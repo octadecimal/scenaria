@@ -373,11 +373,16 @@ setup simple. The database and queue implementation remain open.
 API. Run the generation worker as a lightweight TypeScript process.
 Keep shared job and scene logic independent of the HTTP framework.
 
-**D55 · Desktop hosting during development.** Run the editor server,
-NestJS API, generation worker, database, artwork storage and ComfyUI on
-the Desktop. Access the editor from Strix over Tailscale. Keep the option
-to move the editor, API and project storage to an always-on host while
-the Desktop continues to run the worker and ComfyUI.
+**D55 · VPS hosting with private access to Desktop ComfyUI.** Follow
+Emotiona's VPS deployment model from the first hosted development build.
+Host the editor, NestJS API, TypeScript worker, database, persistent queue
+and artwork on the VPS. Use Emotiona's CI release, systemd services and
+promotion from development to production as the deployment reference.
+
+Join the VPS to the tailnet so its worker can reach ComfyUI on the Desktop
+through the image provider adapter. Limit that access to the ComfyUI
+service. The browser communicates with Scenerra on the VPS. Users can
+open, edit and save existing projects while the Desktop is offline.
 
 ## D10 · Decomposition evidence
 
@@ -503,8 +508,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Clarify who will need access outside the development tailnet. Use that
-   answer to guide project ownership, persistence and job coordination.
+1. Decide what happens when someone requests generation while Desktop
+   ComfyUI is offline. Clarify project ownership and persistence next.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle how the editor receives progress and reconnects to the worker's
@@ -520,12 +525,11 @@ workspace discovery checks during migration.
 
 ## Later iterations
 
-**Access outside Tailscale (D55).** A future deployment must let authorized
-users open Scenerra without joining the development tailnet. Decide how
-users sign in, which projects and artwork they can access and how the
-worker connects to the hosted application. Keep ComfyUI private. Revisit
-what happens to queued jobs when the Desktop is offline. External access
-and moving the API off the Desktop can happen together or independently.
+**Access outside Tailscale (D55).** Authorized users must eventually be
+able to open Scenerra without joining the tailnet. Use Emotiona's
+Cloudflare Tunnel setup as a reference for browser access. Decide who
+can sign in and which projects and artwork they can access. Keep the
+VPS worker's connection to Desktop ComfyUI private throughout.
 
 **D54 · Optional Rust services.** Keep NestJS and the TypeScript worker
 for the first batch. Later, the backend could call a specialized Rust
