@@ -1,10 +1,14 @@
 # PixiJS scene views
 
-Create one renderer per canvas with `await createSceneRenderer(canvas)`.
-Call `render(view, images, options)` after an edit or view change and
-`destroy()` on unmount. Rendering requires WebGL. The caller owns the
-viewport, selection and the immutable map of straight RGBA bytes keyed by
-variant, effect or concept ID. The renderer supplies provisional symbols.
+Pass a fresh canvas to `await createSceneRenderer(canvas)`. The first call
+claims it immediately. Concurrent calls and later attempts on that canvas
+reject, even after failed initialization or destruction. Pixi loses the
+WebGL context during destruction, so reusing the element can freeze the tab.
+Call `render(view, images, options)` after an edit or view change. Call
+`destroy()` on unmount. Repeated destruction is safe. Rendering requires
+WebGL. The caller owns the viewport, selection and the immutable map of
+straight RGBA bytes keyed by variant, effect or concept ID. The renderer
+supplies provisional symbols.
 
 - Use `conceptView(conceptId, size)` for the original and pass the draft grid
   as a third argument for an exact overlay. Only the opening is covered.
@@ -16,12 +20,46 @@ variant, effect or concept ID. The renderer supplies provisional symbols.
   a fraction from 0 to 1. Both views need the same visible region.
 - Use the latest render result's `hitTest({ x, y })` with canvas backing
   coordinates. Convert CSS coordinates using the canvas bounding rectangle.
-  The result lists IDs from root to leaf, or is empty on a miss. The editor
-  chooses the selection depth. Art uses alpha and each reel cell owns its
+  Picking samples the centre of the clicked backing pixel, including when
+  choosing the side of a comparison. The result lists IDs from root to leaf,
+  or is empty on a miss. The editor chooses the selection depth.
+  Art uses alpha and each reel cell owns its
   full rectangle. The returned `reels` and hit targets last until the next render.
 
+## React lifecycle
+
+Use a host element ref and create a canvas inside each effect setup.
+Strict Mode may replay setup before the first initialization finishes.
+Remove that setup's canvas in cleanup and destroy any late result.
+Keep edits in a separate render effect.
+
+```tsx
+useEffect(() => {
+  const canvas = document.createElement('canvas');
+  host.current!.append(canvas);
+  let disposed = false;
+  let renderer: Awaited<ReturnType<typeof createSceneRenderer>> | undefined;
+  createSceneRenderer(canvas).then(instance => {
+    if (disposed) return instance.destroy();
+    renderer = instance;
+    onReady(instance);
+  }, error => {
+    if (!disposed) onError(error);
+  });
+  return () => {
+    disposed = true;
+    renderer?.destroy();
+    canvas.remove();
+  };
+}, [onReady, onError]);
+```
+
+Use stable callbacks and clear any retained renderer reference on cleanup.
+
+## Verification
+
 After `npm run build`, run `npm run preview` and open `/renderer.html`
-for the synthetic fixture. Run `npm run test:browser -- renderer.spec.ts`
+for the synthetic fixture. Run `npm run test:browser -- renderer`
 for pixel comparisons, registration and picking.
 
 ## Type declarations
