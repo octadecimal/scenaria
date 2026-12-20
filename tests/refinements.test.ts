@@ -172,6 +172,11 @@ test('an edge correction and a new design follow the moved anchor and survive re
   assert.equal((await get('/candidates/' + candidateId, stranger)).statusCode, 404);
   const item = (await get('/candidates/' + candidateId)).json();
   assert.equal(item.current, 'left-1');
+  const bypass = await post('/scene/commands', { command: {
+    commandId: 'bypass', expectedRevision: moved.revisionId, target: 'left',
+    edit: { type: 'SelectVariant', variantId: candidateId, variant: item.artwork.variant },
+  } });
+  assert.equal(bypass.statusCode, 404);
   assert.equal(item.artwork.settings.lightingClearance, 'tight');
   assert.ok((await get('/jobs')).json().chat.entries.some((e: { message: { kind: string } }) => e.message.kind === 'issue'));
   assert.equal(item.artwork.variant.crop.region.x, 2);
@@ -278,6 +283,18 @@ test('a child artwork lock set during generation blocks Apply', async t => {
   const candidateId = (await get('/jobs/' + job.id)).json().result.variantId;
   assert.equal((await post('/candidates/apply', { ...target, requestId: 'accept', candidateId })).statusCode, 409);
   assert.equal((await get('/candidates/' + candidateId)).json().current, target.variantId);
+});
+
+test('a selected candidate replays without classifying itself as superseded', async t => {
+  const { mask, target, post, get, turn } = await fixture(t);
+  const job = (await post('/refinements', mask)).json();
+  await turn(await white(44, 80));
+  const candidateId = (await get('/jobs/' + job.id)).json().result.variantId;
+  const apply = { ...target, candidateId, requestId: 'selected' };
+  const first = await post('/candidates/apply', apply);
+  assert.equal(first.statusCode, 201, first.body);
+  assert.deepEqual((await post('/candidates/apply', apply)).json(), first.json());
+  assert.equal((await get('/candidates/' + candidateId)).json().superseded, false);
 });
 
 test('a missing saved extraction blocks until an explicit upgrade and a prop can also regenerate', async t => {

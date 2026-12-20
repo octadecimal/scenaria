@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { artworkStore, getArtwork, type Artwork } from '../../libs/artwork/index.ts';
 import { assessFrame } from '../../libs/assessment/index.ts';
 import type { CropTransform, Dimensions, OperationResult, VariantRef } from '../../libs/contracts/index.ts';
-import { appendChat, publishResult } from '../../libs/jobs/index.ts';
+import { publishResult, reportIssue } from '../../libs/jobs/index.ts';
 import type { openDatabase, Transaction } from '../../libs/persistence/src/index.ts';
 import { expandCrop } from '../../libs/provider/masks.ts';
 import { ProviderError } from '../../libs/provider/workflows.ts';
@@ -158,8 +158,8 @@ export function refinementHandler(db: Database, artworkRoot: string): Handler {
         staged.insert(tx);
         tx.run('UPDATE refinements SET candidate=? WHERE project=? AND job=?', staged.variant.id, projectId, job.id);
         publishResult(tx, projectId, job.id, { kind: 'candidate', elementId, variantId: staged.variant.id });
-        if (staged.tight) appendChat(tx, projectId, job.id, {
-          kind: 'issue', issueId: randomUUID(), elementId, text: 'Tight crop. Inspect the shadow and glow at the edges.',
+        if (staged.tight) reportIssue(tx, projectId, job.id, {
+          elementId, text: 'Tight crop. Inspect the shadow and glow at the edges.',
         });
       } });
       return step;

@@ -124,7 +124,7 @@ export function candidate(tx: Snapshot, scope: Scope, id: string) {
   const { scene } = openScene(tx, scope);
   if (scene.state !== 'built') throw new MissingReference();
   const current = target(scene, elementId).variantId;
-  return { jobId, elementId, revisionId, variantId: parent.id, current, superseded: current !== parent.id,
+  return { jobId, elementId, revisionId, variantId: parent.id, current, superseded: current !== parent.id && current !== id,
     artwork: getArtwork(tx, projectId, id) };
 }
 
@@ -134,8 +134,8 @@ export function applyCandidate(tx: Transaction, scope: Scope, input: z.infer<typ
   if (item.elementId !== elementId || item.variantId !== variantId || item.revisionId !== revisionId) {
     throw new MissingReference();
   }
-  const repeated = tx.get('SELECT 1 FROM scene_receipts WHERE scene=? AND command=?',
-    compareRevision(tx, scope, revisionId).target.sceneId, requestId);
+  const repeated = tx.get(`SELECT 1 FROM scene_receipts r JOIN scenes s ON r.scene=s.id
+    WHERE s.project_id=? AND r.command=?`, scope.projectId, requestId);
   const result = editScene(tx, scope, {
     commandId: requestId, expectedRevision: revisionId, target: elementId,
     expected: { type: 'SelectVariant', variantId },
