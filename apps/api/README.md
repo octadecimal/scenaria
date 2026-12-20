@@ -292,7 +292,9 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   New prop pivots use the lowest row with alpha at least 128, matching
   the shadow baseline. If the entire cutout falls below 128, the pivot
   uses half the peak alpha, rounded up. A detached opaque mark can still
-  count as the base. Translucent feet below a solid body can fall below
+  count as the base. A lone low corner can pull the horizontal pivot to
+  one side. Check alignment in the scene before applying a design.
+  Translucent feet below a solid body can fall below
   the threshold. Inspect the silhouette for missing parts such as a pedestal.
 - Mask corrections and re-extractions from the same source keep the
   current source pixels in place across crop changes, including when
@@ -300,7 +302,17 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   reset on the candidate takes precedence. Reset uses its inferred pivot.
   Local color, mask corrections and extractions map the current pivot
   across crops sharing a tone source, including retries of earlier flags.
-  Generated designs have new pixels and use their own contact point.
+  Generated designs use their own measured base. If a correction moved
+  the measured base away from the placement anchor, comparison and Apply
+  carry that offset into the design. For example, a Keep stroke that
+  restores a lower support also lowers the floor for the next design.
+  An explicit pivot on the selected prop sets the anchor instead. Color
+  and mask edits keep that choice on the source art. Only a change in
+  measured contact carries over to the replacement. A pivot set or reset
+  on the design still wins. An unapplied design superseded by another
+  selection uses its submission anchor for comparison. Apply still requires
+  the original selection. Check the design itself. Aligning
+  its base cannot supply missing details or recover an omitted support.
   Saved pivots are unchanged. When switching from an older design with
   a pivot below its visible base, the new design can appear lower. Adjust
   the pivot or move the prop once if needed.
