@@ -183,6 +183,28 @@ independent background remains an explicit retry option.
   (338,141,32,253), (594,140,34,257), (337,386,294,42),
   (804,188,100,255), (691,433,193,22).
 
+## Frame extraction v4
+
+Run `node --test libs/provider/tests/contours.test.ts` offline. The
+synthetic molding has a shallow sill, unequal side widths, and a
+98 × 130 opening. A simulated mask kept only a corner or left no
+foreground after clearing the opening. V3 retained 130 and zero pixels
+respectively. V4 recovered all 13,383 rail pixels in both cases. The
+source RGB stayed registered and all 15 cells were clear. Removing the
+sill, disconnecting the bars, or substituting tiles or a plain panel
+left the empty matte unchanged.
+
+An offline check also used two engineering screenshots with estimated
+crops and openings. The original segmenter outputs were unavailable.
+With simulated corner-only and empty masks, v3 reported four rail gaps
+and an unavailable frame respectively. V4 produced four visible sides
+in each case with no blocked cells, including when the openings were
+inset or expanded by three pixels. One sill consisted of shallow steps.
+The other screenshot had a grid overlay inside the opening. These
+checks isolate coverage recovery. They cannot establish what the live
+segmenter selected, the reason a generated retry failed, or artistic
+acceptance.
+
 ## Local fill v4
 
 Run `node --test libs/provider/tests/boundary.test.ts` offline. Set
