@@ -1,0 +1,242 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
+import { getArtwork } from '../artwork/index.ts';
+import { ApprovedBreakdown, BuiltScene, EventEnvelope, Id, type SceneDocument } from '../contracts/index.ts';
+import { appendEvent, latestSequence, type Snapshot, type Transaction } from '../persistence/src/index.ts';
+import { ownedProject, type Project } from '../projects/index.ts';
+import { applyEdit, Edit, EditCommand, initializeScene, InitializeScene, SceneConflict } from '../scene/index.ts';
+import { changesBetween, independent } from './changes.ts';
+
+export const manualIdleMs = 30_000;
+export const SnapshotCommand = z.strictObject({
+  commandId: Id, expectedRevision: Id, name: z.string().trim().min(1).max(160).regex(/^[^\p{Cc}]+$/u),
+});
+export const RestoreCommand = z.strictObject({ commandId: Id, expectedRevision: Id, revisionId: Id });
+
+const point = z.strictObject({
+  commandId: Id, revisionId: Id, at: z.int(), actor: z.enum(['artist', 'director']),
+  changes: z.array(z.strictObject({ target: Id, edit: Edit })),
+  kind: z.enum(['manual', 'prompt', 'named', 'restore']),
+  promptId: Id.optional(), name: z.string().optional(), restoredFrom: Id.optional(),
+});
+type Point = z.infer<typeof point>;
+type Scope = { ownerId: string; projectId: string };
+type Authority = { actor: 'artist'; confirmation?: string | undefined } | { actor: 'director'; promptId: string };
+type Result = { scene: BuiltScene; inverse?: ReturnType<typeof applyEdit>['inverse'] };
+
+export class RevisionMissing extends Error {}
+export class RevisionConflict extends Error {
+  readonly saved: BuiltScene;
+  constructor(saved: BuiltScene) {
+    super('Scene conflict');
+    this.saved = saved;
+  }
+}
+
+function owned(tx: Snapshot, scope: Scope) {
+  const project = ownedProject(tx, scope.ownerId, scope.projectId);
+  if (!project) throw new RevisionMissing();
+  return project;
+}
+
+function validateArtwork(tx: Snapshot, project: Project, scene: BuiltScene) {
+  if (scene.projectId !== project.projectId || scene.sceneId !== project.sceneId) throw new RevisionMissing();
+  const ids = scene.variants.map(variant => variant.id);
+  const known = tx.get(`SELECT count(*) AS n FROM artwork_variants
+    WHERE project=? AND id IN (SELECT value FROM json_each(?))`, project.projectId, JSON.stringify(ids));
+  if (known?.n !== ids.length) throw new RevisionMissing();
+  const files = new Set<string>();
+  for (const variant of scene.variants) {
+    // Publication already checked every file in this immutable record. Require
+    // an exact match, including the source, crop, mask, effects and pivot.
+    const record = getArtwork(tx, project.projectId, variant.id);
+    if (!isDeepStrictEqual(record.variant, variant)) throw new RevisionMissing();
+    for (const id of [variant.id, variant.sourceId, variant.maskId, variant.effects?.glow,
+      variant.effects?.shadow, ...record.derivatives, ...record.references]) if (id) files.add(id);
+  }
+  const missing = tx.get(`SELECT 1 FROM json_each(?) link WHERE NOT EXISTS
+    (SELECT 1 FROM artwork_files WHERE project=? AND id=link.value) LIMIT 1`,
+  JSON.stringify([...files]), project.projectId);
+  if (missing) throw new RevisionMissing();
+  return scene;
+}
+
+function load(tx: Snapshot, project: Project, revisionId?: string) {
+  const row = revisionId === undefined
+    ? tx.get('SELECT document FROM scene_revisions WHERE scene=? ORDER BY seq DESC LIMIT 1', project.sceneId)
+    : tx.get('SELECT document FROM scene_revisions WHERE scene=? AND id=?', project.sceneId, revisionId);
+  if (!row) throw new RevisionMissing();
+  return validateArtwork(tx, project, BuiltScene.parse(JSON.parse(String(row.document))));
+}
+
+function hasScene(tx: Snapshot, project: Project) {
+  return !!tx.get('SELECT 1 FROM scene_revisions WHERE scene=? LIMIT 1', project.sceneId);
+}
+
+export function openScene(tx: Snapshot, scope: Scope) {
+  const project = owned(tx, scope);
+  const { projectId, sceneId } = project;
+  const scene: SceneDocument = hasScene(tx, project) ? load(tx, project) : { projectId, sceneId, state: 'unbuilt' };
+  return { scene, cursor: latestSequence(tx, projectId) };
+}
+
+function parsePoint(raw: unknown) {
+  return point.parse(JSON.parse(String(raw)));
+}
+
+// The request includes trusted attribution. Compare before checking the head:
+// a retry after a lost response still gets its original revision and inverse.
+function replay(tx: Snapshot, project: Project, scope: Scope, commandId: string, request: unknown) {
+  const row = tx.get('SELECT * FROM scene_receipts WHERE scene=? AND command=?', project.sceneId, commandId);
+  if (!row) return;
+  if (scope.ownerId !== row.account || !isDeepStrictEqual(JSON.parse(String(row.request)), request)) {
+    throw new RevisionConflict(load(tx, project));
+  }
+  const result: Result = { scene: load(tx, project, String(row.revision)) };
+  if (row.inverse) result.inverse = JSON.parse(String(row.inverse));
+  return { result, entry: parsePoint(row.point) };
+}
+
+function receipt(tx: Transaction, project: Project, scope: Scope, request: unknown, entry: Point,
+  inverse?: Result['inverse']) {
+  tx.run(`INSERT INTO scene_receipts(scene, command, revision, account, request, point, inverse)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`, project.sceneId, entry.commandId, entry.revisionId, scope.ownerId,
+  JSON.stringify(request), JSON.stringify(point.parse(entry)), inverse ? JSON.stringify(inverse) : null);
+}
+
+function commit(tx: Transaction, project: Project, scope: Scope, request: unknown, result: Result,
+  details: Omit<Point, 'revisionId' | 'at'>) {
+  const { scene, inverse } = result;
+  const { projectId, sceneId, revisionId } = validateArtwork(tx, project, scene);
+  tx.run('INSERT INTO scene_revisions(scene,id,document) VALUES (?,?,?)', sceneId, revisionId, JSON.stringify(scene));
+  receipt(tx, project, scope, request, { ...details, revisionId, at: Date.now() }, inverse);
+  const event = EventEnvelope.shape.event.parse({ type: 'revision', sceneId, revisionId });
+  appendEvent(tx, projectId, JSON.stringify(event));
+  return result;
+}
+
+// Worker only. The caller reads the current approval and verifies the job
+// claim in this same transaction. Neither actor nor approval comes from HTTP.
+export function initialize(tx: Transaction, scope: Scope, approval: ApprovedBreakdown,
+  input: InitializeScene, promptId: string) {
+  const project = owned(tx, scope);
+  const { projectId, sceneId } = project;
+  const command = InitializeScene.parse(input);
+  const request = { approval: ApprovedBreakdown.parse(approval), command, promptId: Id.parse(promptId) };
+  const prior = replay(tx, project, scope, command.commandId, request);
+  if (prior) return prior.result;
+  if (hasScene(tx, project)) throw new RevisionConflict(load(tx, project));
+  const { conceptId, source } = request.approval;
+  if (!tx.get('SELECT 1 FROM artwork_files WHERE project=? AND id=? AND width=? AND height=?',
+    projectId, conceptId, source.width, source.height)) throw new RevisionMissing();
+  const { scene, commandId, actor } = initializeScene({ state: 'unbuilt', projectId, sceneId },
+    request.approval, command, { actor: 'director', revisionId: randomUUID() });
+  return commit(tx, project, scope, request, { scene }, { actor, commandId, kind: 'prompt', promptId, changes: [] });
+}
+
+function canRebase(tx: Snapshot, saved: BuiltScene, command: EditCommand) {
+  const base = tx.get(`SELECT seq FROM scene_receipts WHERE scene=? AND revision=? ORDER BY seq LIMIT 1`,
+    saved.sceneId, command.expectedRevision);
+  if (!base) return false;
+  const later = tx.all('SELECT point FROM scene_receipts WHERE scene=? AND seq>?', saved.sceneId, Number(base.seq));
+  return later.every(row => {
+    const entry = parsePoint(row.point);
+    return entry.kind !== 'restore' && entry.changes.every(change => independent(saved, command, change));
+  });
+}
+
+function checked<T>(saved: BuiltScene, apply: () => T) {
+  try {
+    return apply();
+  } catch (error) {
+    if (error instanceof SceneConflict) throw new RevisionConflict(saved);
+    throw error;
+  }
+}
+
+export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
+  authority: Authority = { actor: 'artist' }) {
+  const project = owned(tx, scope);
+  const command = EditCommand.parse(input);
+  const { commandId, target, edit } = command;
+  const { actor } = authority;
+  const attribution = authority.actor === 'artist'
+    ? { actor: authority.actor, kind: 'manual' as const }
+    : { actor: authority.actor, kind: 'prompt' as const, promptId: Id.parse(authority.promptId) };
+  const confirmation = authority.actor === 'artist' ? authority.confirmation : undefined;
+  const request = { ...attribution, command, ...(confirmation === undefined ? {} : { confirmation }) };
+  const prior = replay(tx, project, scope, commandId, request);
+  if (prior) return prior.result;
+  const saved = load(tx, project);
+  if (saved.revisionId !== command.expectedRevision && (confirmation !== undefined || !canRebase(tx, saved, command))) {
+    throw new RevisionConflict(saved);
+  }
+  const { scene, inverse } = checked(saved, () => applyEdit(saved, { ...command, expectedRevision: saved.revisionId },
+    { actor, revisionId: randomUUID(), confirmation }));
+  return commit(tx, project, scope, request, actor === 'artist' ? { scene, inverse } : { scene },
+    { ...attribution, commandId, changes: [{ target, edit }] });
+}
+
+export function snapshot(tx: Transaction, scope: Scope, input: z.infer<typeof SnapshotCommand>) {
+  const project = owned(tx, scope);
+  const request = SnapshotCommand.parse(input);
+  const { commandId, expectedRevision, name } = request;
+  const prior = replay(tx, project, scope, commandId, request);
+  if (prior) return prior.entry;
+  const saved = load(tx, project);
+  if (saved.revisionId !== expectedRevision) throw new RevisionConflict(saved);
+  const entry: Point = { kind: 'named', commandId, revisionId: expectedRevision, name,
+    actor: 'artist', at: Date.now(), changes: [] };
+  receipt(tx, project, scope, request, entry);
+  return entry;
+}
+
+// Derive idle boundaries from durable timestamps, including across restarts.
+// Prompt, named and restore points close the previous manual group immediately.
+export function history(tx: Snapshot, scope: Scope) {
+  const { sceneId } = owned(tx, scope);
+  const entries: Point[] = [];
+  for (const row of tx.all('SELECT point FROM scene_receipts WHERE scene=? ORDER BY seq', sceneId)) {
+    const entry = parsePoint(row.point);
+    const last = entries.at(-1);
+    if (entry.kind === 'manual' && last?.kind === 'manual' && entry.at - last.at < manualIdleMs) {
+      last.at = entry.at;
+      last.commandId = entry.commandId;
+      last.revisionId = entry.revisionId;
+      last.changes.push(...entry.changes);
+      continue;
+    }
+    entries.push(entry);
+  }
+  const last = entries.at(-1);
+  if (last?.kind === 'manual' && Date.now() - last.at < manualIdleMs) entries.pop();
+  return entries.reverse();
+}
+
+export function compareRevision(tx: Snapshot, scope: Scope, revisionId: string) {
+  const project = owned(tx, scope);
+  const current = load(tx, project);
+  const target = load(tx, project, Id.parse(revisionId));
+  return { current, target, changes: checked(current, () => changesBetween(current, target)) };
+}
+
+export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof RestoreCommand>) {
+  const project = owned(tx, scope);
+  const request = RestoreCommand.parse(input);
+  const { commandId, expectedRevision, revisionId } = request;
+  const prior = replay(tx, project, scope, commandId, request);
+  if (prior) return prior.result;
+  const current = load(tx, project);
+  if (current.revisionId !== expectedRevision) throw new RevisionConflict(current);
+  const target = load(tx, project, revisionId);
+  const changes = checked(current, () => changesBetween(current, target));
+  let scene = current;
+  for (const change of changes) {
+    scene = checked(current, () => applyEdit(scene, { ...change, commandId, expectedRevision: scene.revisionId },
+      { actor: 'artist', revisionId: randomUUID() }).scene);
+  }
+  if (!changes.length) scene = { ...current, revisionId: randomUUID() };
+  return commit(tx, project, scope, request, { scene },
+    { actor: 'artist', commandId, kind: 'restore', restoredFrom: revisionId, changes });
+}

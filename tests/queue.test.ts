@@ -8,9 +8,10 @@ import { test, type TestContext } from 'node:test';
 import { EventEnvelope, type ImageOperations, type OperationResult, type Workflow } from '../libs/contracts/index.ts';
 import { eventsAfter, openDatabase } from '../libs/persistence/src/index.ts';
 import {
-  beginDispatch, claimNext, controlJob, enqueue, getJob, projectJobs, queueMigrations, releaseReservation, reserveNext,
+  beginDispatch, claimNext, controlJob, enqueue, getJob, projectJobs, releaseReservation, reserveNext,
   retryWarning, settle, type Control,
 } from '../libs/queue/index.ts';
+import { appMigrations } from '../libs/migrations/index.ts';
 import { approval } from '../libs/testing/index.ts';
 import { fakeOperations } from '../libs/testing/operations.ts';
 import { runTurn, runWorker, type Handler } from '../apps/worker/runner.ts';
@@ -19,7 +20,7 @@ function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'scenerra-queue-'));
   const path = join(root, 'queue.sqlite');
   const db = openDatabase(path);
-  db.migrate(queueMigrations);
+  db.migrate(appMigrations);
   db.write(tx => {
     tx.run('CREATE TABLE scene(revision INTEGER, locked INTEGER)');
     tx.run('INSERT INTO scene VALUES (1, 0)');
