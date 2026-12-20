@@ -17,7 +17,7 @@ import {
   createProject, CreateProject, credentials, listProjects, ownedProject,
   RequestConflict, revoke, sessionAccount, startSession, Username,
 } from '../../libs/projects/index.ts';
-import { appMigrations } from '../../libs/migrations/index.ts';
+import { migrateApiDatabase } from './database.ts';
 import { revisionController } from './revisions.ts';
 import { jobController } from './jobs.ts';
 
@@ -81,7 +81,7 @@ export async function createApi({ db, origin, key, artworkRoot }: ApiOptions) {
   if (url.origin !== origin || (url.protocol !== 'https:' && !origin.startsWith('http://127.0.0.1:'))) {
     throw new Error('Expected an HTTPS origin or a loopback test origin');
   }
-  db.migrate(appMigrations);
+  await migrateApiDatabase(db);
   const adapter = new FastifyAdapter({ bodyLimit: 16 * 1024 });
   const server = adapter.getInstance();
   // A late guest response must never overwrite the cookie issued by a newer login.

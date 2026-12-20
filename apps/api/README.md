@@ -8,6 +8,12 @@ standard input, refuses interactive echo and never replaces an account.
 Usernames use 1–64 ASCII letters, digits, dots, hyphens or underscores and
 are stored in lowercase. There is no registration endpoint.
 
+The API and provisioning command each retry database opening and migration
+up to three times on SQLite BUSY, including extended BUSY codes. They wait
+10, 20 and 40 ms between attempts in addition to SQLite's own lock wait.
+Other errors propagate immediately. Startup retries never repeat account
+creation or request handling.
+
 Run `node dist/node/apps/api/server.js` behind a same-origin HTTPS proxy. Set
 `SCENERRA_DATABASE` to the same file, `SCENERRA_ORIGIN` to the exact HTTPS
 origin without a trailing slash, and `SCENERRA_SESSION_KEY` to a persistent
