@@ -63,11 +63,11 @@ export function refinementResolver(db: Database, artworkRoot: string): JobLayerR
       // A legacy retry may contain only props. Trust the opening only
       // for the original project's concept and frame-first removal list.
       const row = db.read(tx => tx.get(`
-        SELECT r.scene, r.request -> '$.approval' AS approval FROM scene_receipts r
+        SELECT r.scene, CASE WHEN json_valid(r.request) THEN r.request -> '$.approval' END AS approval FROM scene_receipts r
         JOIN scenes s ON s.id=r.scene WHERE s.project_id=? ORDER BY r.seq LIMIT 1`, job.projectId));
       if (row?.approval) {
-        const plan = ApprovedBreakdown.parse(JSON.parse(String(row.approval)));
-        if (plan.projectId === job.projectId && plan.sceneId === row.scene && plan.conceptId === operation.sourceId
+        const plan = ApprovedBreakdown.safeParse(JSON.parse(String(row.approval))).data;
+        if (plan && plan.projectId === job.projectId && plan.sceneId === row.scene && plan.conceptId === operation.sourceId
           && equal(plan.source, operation.dimensions)
           && equal(subjects(plan).slice(1).map(s => s.region), operation.regions)) opening = plan.grid.opening;
       }

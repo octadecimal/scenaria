@@ -19,7 +19,8 @@ plate. Saved checkpoints retain their workflow and version.
 The build resolver supplies the approved opening separately. On Local
 fill v6 retry, use the initialization receipt only when its project,
 scene, concept, dimensions and ordered removal rectangles match.
-Legacy prop-only requests retain the full removal mask. Inspect the
+Legacy prop-only requests and mismatched or malformed approvals retain
+the full removal mask from the frozen operation. Inspect the
 opening when the worker flags a full fill or possible painted symbols.
 The worker produces the plate, extracts the frame and props and regenerates rejected
 cutouts against the concept. Every asset is staged separately. Before

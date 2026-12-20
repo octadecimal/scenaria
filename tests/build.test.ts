@@ -13,7 +13,7 @@ import { refinementHandler, refinementResolver } from '../apps/worker/refinement
 import { RecoveryError, validateResult } from '../apps/hosted/links.ts';
 import { runTurn, type Handler } from '../apps/worker/runner.ts';
 import { prepareLayer } from '../libs/provider/layers.ts';
-import { controlJob, getJob, reserveNext, runningClaim, settle } from '../libs/queue/index.ts';
+import { claimNext, controlJob, getJob, reserveNext, runningClaim, settle } from '../libs/queue/index.ts';
 import { editScene, openScene } from '../libs/revisions/index.ts';
 import 'tsx/esm';
 import { changeJob, publishResult, replay, submitJob, snapshot } from '../libs/jobs/index.ts';
@@ -291,6 +291,37 @@ test('uncertain and repaired local fills prompt separate inspections on build an
   assert.equal(w.calls.length, 5);
   assert.deepEqual(w.calls[4]!.workflow, { id: 'flux-plate', version: 'v6' });
   assert.deepEqual(w.plateOpenings, [approval.grid.opening, approval.grid.opening]);
+});
+
+test('Local fill retry ignores a mismatched or malformed initialization approval', async t => {
+  const f = await fixture(t);
+  const w = worker(f);
+  await w.until(() => w.read().state === 'completed');
+  const issue = f.state().chat.entries.map(e => e.message).find(m => m.kind === 'issue' && m.elementId === 'plate');
+  assert.ok(issue?.kind === 'issue');
+  const job = f.db.write(tx => {
+    const retry = { kind: 'retryElement', elementId: 'plate', issueId: issue.issueId } as const;
+    const next = changeJob(tx, f.scope.projectId, f.id, { ...retry, requestId: 'retry-opening' });
+    freezeRetry(tx, f.scope, next.id, { ...retry, jobId: f.id });
+    return claimNext(tx, Date.now())!;
+  });
+  const { operation } = f.db.read(tx => frozen(tx, job.projectId, job.id));
+  assert.ok(operation.kind === 'inpaint');
+  const resolve = refinementResolver(f.db, f.root);
+  const signal = new AbortController().signal;
+  const plan = f.payload.approval;
+  assert.deepEqual((await resolve(job, operation, signal)).opening, plan.grid.opening);
+  const shifted = structuredClone(plan);
+  const prop = shifted.elements.find(e => e.kind === 'prop');
+  assert.ok(prop?.kind === 'prop');
+  prop.region.x++;
+  for (const bad of [{ ...plan, conceptId: 'different' }, shifted, { ...plan, grid: {} }]) {
+    f.db.write(tx => tx.run(`UPDATE scene_receipts SET request=json_set(request,'$.approval',json(?))
+      WHERE seq=(SELECT MIN(seq) FROM scene_receipts WHERE scene=?)`, JSON.stringify(bad), plan.sceneId));
+    const input = await resolve(job, operation, signal);
+    assert.equal(input.opening, undefined);
+    assert.ok(Buffer.from(input.source).equals(concept));
+  }
 });
 
 test('a painted symbol keeps the opening masked and prompts a specific inspection', async t => {

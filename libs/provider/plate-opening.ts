@@ -3,7 +3,7 @@ import { Region, type Dimensions } from '../contracts/index.ts';
 // A grid opening is a placement approval, not proof that the painting
 // behind the reels is empty. Keep well inside the rim, then look for
 // vertical contours (including curved symbol sides) and horizontal rails.
-// A single horizon is not a rail. Never inspect pixels covered by props.
+// Never inspect pixels covered by props.
 export function clearInterior(source: Uint8Array, size: Dimensions, regions: Region[], opening: Region) {
   const [frame, ...props] = regions;
   if (!frame || !Region.safeParse(opening).success || opening.x < frame.x || opening.y < frame.y
@@ -20,6 +20,26 @@ export function clearInterior(source: Uint8Array, size: Dimensions, regions: Reg
       covered.fill(1, start, start + p.width);
     }
   }
+  return inspect(source, size, covered, { x, y, width, height }, true);
+}
+
+// A horizon and a shoreline may both span the opening. Closely spaced
+// pairs suggest a rail, and repeated bands remain ambiguous.
+function horizontalSteps(height: number) {
+  let last = -1, count = 0;
+  return (row: number) => {
+    if (row !== last + 1) {
+      if (last >= 0 && row - last <= Math.max(16, height / 8)) return false;
+      if (++count > 2) return false;
+    }
+    last = row;
+    return true;
+  };
+}
+
+function inspect(source: Uint8Array, size: Dimensions, covered: Uint8Array, box: Region, trim: boolean): Region | undefined {
+  const { x, y, width, height } = box;
+  const sharpStep = horizontalSteps(height), broadStep = horizontalSteps(height);
   function contrast(a: number, b: number) {
     for (let c = 0; c < 3; c++) {
       if (Math.abs(source[a * 4 + c]! - source[b * 4 + c]!) >= 48) return true;
@@ -27,7 +47,9 @@ export function clearInterior(source: Uint8Array, size: Dimensions, regions: Reg
     return false;
   }
   let previous = new Uint8Array(width), current = new Uint8Array(width);
-  let available = 0, lastStep = -1, lastSharp = -1;
+  let available = 0;
+  const margin = Math.floor(Math.min(width, height) / 8);
+  let left = width, right = -1, top = height, bottom = -1;
   for (let row = y; row < y + height; row++) {
     let across = 0, tested = 0, sharp = 0;
     current.fill(0);
@@ -37,8 +59,15 @@ export function clearInterior(source: Uint8Array, size: Dimensions, regions: Reg
       available++;
       if ((col && !covered[i - 1] && contrast(i, i - 1))
         || (col >= 4 && !covered[i - 4] && contrast(i, i - 4))) {
-        current[col] = 1 + Math.max(previous[col - 1]!, previous[col]!, previous[col + 1] ?? 0);
-        if (current[col]! >= 6) return;
+        current[col] = Math.min(6, 1 + Math.max(previous[col - 1]!, previous[col]!, previous[col + 1] ?? 0));
+        if (current[col] === 6) {
+          if (!trim) return;
+          left = Math.min(left, col - 4);
+          right = Math.max(right, col);
+          top = Math.min(top, row - y - 5);
+          bottom = row - y;
+          if (right - left >= margin || bottom - top >= margin) return;
+        }
       }
       if (row >= y + 4 && !covered[i - 4 * size.width]) {
         tested++;
@@ -47,17 +76,29 @@ export function clearInterior(source: Uint8Array, size: Dimensions, regions: Reg
       if (row > y && !covered[i - size.width] && contrast(i, i - size.width)) sharp++;
     }
     // A narrow rail can merge into one band in the four-pixel check.
-    if (sharp >= width / 2) {
-      if (lastSharp >= 0 && row - lastSharp > 1) return;
-      lastSharp = row;
-    }
-    if (tested >= 8 && across >= tested / 2) {
-      if (lastStep >= 0 && row - lastStep > 1) return;
-      lastStep = row;
-    }
+    if (sharp >= width / 2 && !sharpStep(row)) return;
+    if (tested >= 8 && across >= tested / 2 && !broadStep(row)) return;
     [previous, current] = [current, previous];
   }
-  if (available >= width * height / 2) return { x, y, width, height };
+  if (available < width * height / 2) return;
+  if (right < 0) return box;
+
+  // Only an isolated contour touching an edge may narrow the inset.
+  // Remove the entire affected strip and recheck all evidence once.
+  const inner = { ...box };
+  if (left <= 0 && right < margin) {
+    inner.x += margin;
+    inner.width -= margin;
+  } else if (right >= width - 4 && left >= width - margin) {
+    inner.width -= margin;
+  } else if (top === 0 && bottom < margin) {
+    inner.y += margin;
+    inner.height -= margin;
+  } else if (bottom === height - 1 && top >= height - margin) {
+    inner.height -= margin;
+  } else return;
+  if (inner.width < 16 || inner.height < 16) return;
+  return inspect(source, size, covered, inner, false);
 }
 
 // Split only the working mask. Saved operations and inspection indices

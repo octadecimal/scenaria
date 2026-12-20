@@ -111,11 +111,15 @@ Local fill v6 (`plate-v8`) can retain scenery visible through the approved
 reel opening. The worker supplies the opening separately. Inset all four
 sides by one seventh of the shorter side, rounded up, with an eight-pixel
 minimum. Always mask every prop. Reject a remaining area smaller than
-16 × 16 or less than half visible. Vertical contours spanning six rows
-or separate strong horizontal edges across at least half the visible
-span can indicate painted symbols or rails. In those cases, fill the
-whole opening and flag it for inspection. These checks can miss faint
-symbols or mistake complex scenery for artwork.
+16 × 16 or less than half visible. A strong contour spanning six rows
+can indicate a painted symbol. If the only obstruction is a small
+contour touching an edge, trim one eighth of the inset's shorter side
+from that edge and check the smaller area once more. Allow two broad
+horizontal transitions, such as a horizon and a shoreline, if separated
+by more than 16 rows and more than one eighth of the inset height.
+Closely spaced or repeated bands suggest rails. When these checks fail,
+fill the whole opening and flag it for inspection. The checks can miss
+faint symbols or mistake complex scenery for artwork.
 
 Record `approvedOpening` and `preservedInterior` in processing settings
 when the worker supplied the opening. A null interior indicates fallback.

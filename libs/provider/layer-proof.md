@@ -208,6 +208,12 @@ concept exactly. Separate controls exclude props, painted symbols and
 intrusive rails. They keep horizontal trim beside a 12-pixel donor
 and a sustained vertical molding while rejecting a short stub.
 
+The shoreline control adds a second horizontal transition 59 rows below
+the horizon. With a leaf tip entering at the top right, the guide masks
+the tip and retains both transitions. A central obstruction or third
+strong band still triggers a full fill. With the proof directory set,
+compare `coast.png` with `retained.png` for the solid-white sample.
+
 These checks isolate stretching. A smooth guide can still mute texture,
 change colors or soften a cut object where no opposite edge is visible.
 Inspect the marked areas. This test uses no live generation or artist data.

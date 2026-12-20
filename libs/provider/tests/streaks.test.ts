@@ -6,6 +6,7 @@ import { composite } from '../../scene/index.ts';
 import { boundaryPlate } from '../boundary-plate.ts';
 import { prepareLayer } from '../layers.ts';
 import { lightingGuide } from '../lighting-plate.ts';
+import { clearInterior } from '../plate-opening.ts';
 import { selectLayerWorkflow } from '../workflows.ts';
 
 const dimensions = { width: 1152, height: 672 };
@@ -146,6 +147,60 @@ test('short edges cannot streak into overlapping frame and corner removals on ei
   const settings = current.provenance.settings;
   assert.ok(settings && 'uncertainRegions' in settings);
   assert.deepEqual(settings.uncertainRegions, [0, 1, 2]);
+});
+
+function shoreline(source: Uint8Array) {
+  for (let y = 462; y < 498; y++) {
+    for (let x = 280; x < 880; x++) source.set([195, 168, 95, 255], at(x, y));
+  }
+}
+
+test('a horizon and a distant shoreline can both cross the approved opening', () => {
+  const { source } = landscape();
+  shoreline(source);
+  const keep = clearInterior(source, dimensions, regions, opening);
+  assert.ok(keep && keep.y < 403 && keep.y + keep.height > 462);
+  // A third full-width step is ambiguous even if widely spaced.
+  for (let y = 190; y < 280; y++) {
+    for (let x = 280; x < 880; x++) source.set([200, 120, 40, 255], at(x, y));
+  }
+  assert.equal(clearInterior(source, dimensions, regions, opening), undefined);
+});
+
+test('an isolated leaf tip is masked without discarding the clear shoreline or horizon', async () => {
+  const { source } = landscape();
+  // The original inset ends at x=852. A leaf grazes its first six rows.
+  for (let y = 178; y < 201; y++) {
+    for (let x = 851 - Math.floor((200 - y) / 3); x < 882; x++) source.set([22, 95, 40, 255], at(x, y));
+  }
+  const cropped = clearInterior(source, dimensions, regions, opening);
+  assert.ok(cropped && (cropped.x + cropped.width <= 844 || cropped.y >= 201));
+  shoreline(source);
+  const job = await prepareLayer({ requestId: 'coast', seed: 37, workflow: selectLayerWorkflow('reconstruct'),
+    operation: { kind: 'inpaint', sourceId: 'source', dimensions, regions, prompt: 'Open landscape' } },
+  'test', async () => ({ source, opening }), new AbortController().signal);
+  const guide = await sharp(job.upload.bytes).raw().toBuffer();
+  const { result, provenance } = await job.finish(new Uint8Array(source.length).fill(255));
+  const settings = provenance.settings;
+  assert.ok(settings && 'preservedInterior' in settings);
+  assert.deepEqual(settings.preservedInterior, cropped);
+  assert.equal(guide[at(851, 197) + 3], 0);
+  for (const y of [402, 403, 461, 462]) {
+    for (const data of [guide, result.rgba]) {
+      assert.ok(Buffer.from(data.subarray(at(360, y), at(790, y))).equals(source.subarray(at(360, y), at(790, y))));
+    }
+  }
+  const proof = process.env.SCENERRA_PLATE_PROOF;
+  if (proof) {
+    for (const [name, data] of Object.entries({ coast: source, retained: result.rgba })) {
+      await sharp(data, { raw: { ...dimensions, channels: 4 } }).png().toFile(join(proof, name + '.png'));
+    }
+  }
+  // The edge exception must not conceal a second, central obstruction.
+  for (let y = 246; y < 295; y++) {
+    for (let x = 520; x < 561; x++) source.set([245, 245, 245, 255], at(x, y));
+  }
+  assert.equal(clearInterior(source, dimensions, regions, opening), undefined);
 });
 
 test('a twelve-pixel donor keeps horizontal trim across a full-height gap', () => {
