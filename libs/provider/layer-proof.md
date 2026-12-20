@@ -227,3 +227,13 @@ Visual inspection showed softer paving, fading vertical glazing bars
 and flattened hills. In the estuary, a faint panel and a stepped bank
 remain visible. Check these details in Background Solo with both props
 hidden. Compare independent regeneration if the local structure fails.
+
+The corner regression overlaps the frame and left prop. On a uniform
+100-level source with a 113-level sample, the inside corner moved from
+110 to 101 next to 100. When echoing the guide with a lighter exterior
+quadrant, the largest step across the two joins fell from 36 to 6 levels
+on a flat surface and from 38 to 7 with added texture. The two-pixel
+180-level strip between separate removals stays intact. Twenty pixels
+into either removal the guide reads 101 against a 100-level surface.
+Both rectangles prompt inspection. This limits color spread but can
+leave a visible transition close to the retained strip.

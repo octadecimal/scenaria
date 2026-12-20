@@ -118,11 +118,16 @@ supported structure and suppress unsupported stripes. Estimate the local
 color shift in an 11 × 11 window restricted to the mask. Retain small
 lighting changes and bounded fine detail, attenuating both when the
 sample disagrees with the guide. Fade these contributions in over twelve
-pixels. Keep the original exterior byte-for-byte and preserve sampler
+pixels using the shortest horizontal and vertical path to retained pixels
+across the whole mask. Smooth competing projections along inside corners
+while keeping the first masked pixel fixed. When one strip has fewer than
+eight pixels and its opposite has at least eight, use the longer one for
+the interior color. Keep the original exterior byte-for-byte and preserve sampler
 holes for rejection. With no exterior use the sampler and flag every region.
 
 Both inspection lists use zero-based removal indices. `uncertainRegions`
 flags unsupported bands, pixels without a direct row or column anchor,
+opposing strips differing by at least 24 levels when one is under eight pixels,
 or local mean drift of at least 48 levels in any channel.
 `repairedRegions` flags rectangles where more than 5% of pixels changed
 by at least 24 levels in a channel from the decoded sample. Compare

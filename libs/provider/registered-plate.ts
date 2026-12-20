@@ -3,7 +3,7 @@ import { sceneryGuide } from './scenery.ts';
 
 // Local means from summed rows and columns. A sliding window avoids tile
 // boundaries in both the guide and the final blend.
-type Support = { distance: Uint8Array | Uint16Array; fraction: Float32Array };
+type Support = { distance: Uint8Array; fraction: Float32Array };
 function average({ width, height }: Dimensions, sample: (i: number) => number, support?: Support) {
   const pitch = width + 1;
   const integral = new Uint32Array(pitch * (height + 1));
@@ -81,7 +81,7 @@ function bands(pixels: Uint8Array, size: Dimensions, support: Support, wide = fa
 // Check each v4 projection separately. Averaging competing directions
 // first could hide a row of real mullions behind a horizontal course.
 export function directionalSupport(rows: Uint8Array, columns: Uint8Array, sample: Uint8Array,
-  size: Dimensions, distance: Uint16Array) {
+  size: Dimensions, distance: Uint8Array) {
   const support = { distance, fraction: average(size, i => distance[i] ? 1 : 0) };
   const weak = texture(sample, size, support).weak;
   const axis = new Int8Array(distance.length), rejected = new Uint8Array(distance.length);
@@ -120,11 +120,15 @@ function colorChange(guide: Uint8Array, sample: Uint8Array, size: Dimensions, su
 
 // Distance to retained artwork, capped at the seam radius. Neither the
 // canvas edge nor an overlapping rectangle creates an internal seam.
-function distances({ width, height }: Dimensions, regions: Region[]) {
+export function distances({ width, height }: Dimensions, regions: Region[], cap = 9) {
   const distance = new Uint8Array(width * height);
   for (const r of regions) {
-    for (let y = r.y; y < r.y + r.height; y++) distance.fill(9, y * width + r.x, y * width + r.x + r.width);
+    for (let y = r.y; y < r.y + r.height; y++) distance.fill(cap, y * width + r.x, y * width + r.x + r.width);
   }
+  return propagate(distance, width);
+}
+
+export function propagate(distance: Uint8Array, width: number) {
   for (let i = 0; i < distance.length; i++) {
     if (i % width) distance[i] = Math.min(distance[i]!, distance[i - 1]! + 1);
     if (i >= width) distance[i] = Math.min(distance[i]!, distance[i - width]! + 1);

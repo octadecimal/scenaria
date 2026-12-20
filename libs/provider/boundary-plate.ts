@@ -1,9 +1,9 @@
 import type { Dimensions, Region } from '../contracts/index.ts';
-import { directionalSupport } from './registered-plate.ts';
+import { directionalSupport, distances, propagate } from './registered-plate.ts';
 
 const clamp = (n: number, limit: number) => Math.min(limit, Math.max(-limit, n));
 const byte = (n: number) => Math.round(Math.min(255, Math.max(0, n)));
-const unanchored = 65535; // Greater than either supported image dimension.
+const ramp = 12;
 
 // An endpoint sees only a contiguous strip of retained pixels. Estimate
 // its color along the direction of travel, preserving crosswise features
@@ -48,21 +48,51 @@ function endpoint(source: Uint8Array, offset: number, step: number, length: numb
   return { mean, continuation };
 }
 
+// When neighboring runs change endpoints, the two independent projections
+// can leave a step extending from an inside corner. Diffuse only around
+// these joins. Hold the first masked pixel and all retained pixels fixed.
+function smoothCorners(guide: Uint8Array, depth: Uint8Array, joins: Uint8Array, width: number) {
+  if (!joins.includes(0)) return;
+  propagate(joins, width);
+  const active = new Uint32Array(depth.length);
+  let count = 0;
+  for (let i = 0; i < depth.length; i++) {
+    if (depth[i]! > 1 && joins[i]! < ramp) active[count++] = i;
+  }
+  const field = new Float32Array(depth.length);
+  for (let c = 0; c < 3; c++) {
+    for (let i = 0; i < depth.length; i++) field[i] = guide[i * 4 + c]!;
+    // Alternate sweep directions so neither side dominates the join.
+    for (let pass = 0; pass < 12; pass++) {
+      for (let k = 0; k < count; k++) {
+        const i = active[pass % 2 ? count - k - 1 : k]!;
+        const x = i % width, v = field[i]!;
+        field[i] = ((x ? field[i - 1]! : v) + (x < width - 1 ? field[i + 1]! : v)
+          + (field[i - width] ?? v) + (field[i + width] ?? v)) / 4;
+      }
+    }
+    for (let k = 0; k < count; k++) {
+      const i = active[k]!, j = i * 4 + c;
+      guide[j] = byte(field[i]! + (guide[j]! - field[i]!) * (joins[i]! / ramp) ** 2);
+    }
+  }
+}
+
 // Estimate each run independently from its two ends. Opposing strips
 // with matching colors can carry structure across a long gap. A nearby
 // edge still controls the join even when the far end disagrees.
 export function boundaryGuide(source: Uint8Array, { width, height }: Dimensions, regions: Region[]) {
   const guide = new Uint8Array(source);
   const area = width * height;
-  const depth = new Uint16Array(area);
-  for (const r of regions) {
-    for (let y = r.y; y < r.y + r.height; y++) depth.fill(unanchored, y * width + r.x, y * width + r.x + r.width);
-  }
+  const depth = distances({ width, height }, regions, ramp + 1);
+  const weak = new Uint8Array(area);
+  const joins = new Uint8Array(area).fill(ramp);
   const weight = new Float32Array(area);
   const rows = new Uint8Array(source.length), columns = new Uint8Array(source.length);
   function extend(lines: number, length: number, stride: number, step: number, fallback = false) {
     const input = fallback ? guide : source;
     const projection = step === 1 ? rows : columns;
+    const starts = new Uint16Array(length), ends = new Uint16Array(length);
     for (let line = 0; line < lines; line++) {
       const index = (x: number) => line * stride + x * step;
       const missing = (x: number) => depth[index(x)] && (!fallback || !weight[index(x)]);
@@ -71,27 +101,43 @@ export function boundaryGuide(source: Uint8Array, { width, height }: Dimensions,
         const lo = x;
         while (x < length && missing(x)) x++;
         const hi = x;
-        if (!lo && hi === length) continue;
         let before = 0, after = 0;
         while (before < 20 && lo > before && !missing(lo - before - 1)) before++;
         while (after < 20 && hi + after < length && !missing(hi + after)) after++;
+        const shortLeft = before < 8, shortRight = after < 8;
+        if (!fallback) {
+          // A neighboring removal can shorten a donor strip even when
+          // the endpoint itself stays put. Reserve a bit for each flag.
+          const start = lo * 2 + Number(shortLeft), end = hi * 2 + Number(shortRight);
+          for (let p = lo; p < hi; p++) {
+            const i = index(p);
+            if (line && depth[i - stride] && (starts[p] !== start || ends[p] !== end)) joins[i] = joins[i - stride] = 0;
+            starts[p] = start;
+            ends[p] = end;
+          }
+        }
+        if (!lo && hi === length) continue;
         const left = before ? endpoint(input, index(lo - 1), -step, before) : undefined;
         const right = after ? endpoint(input, index(hi), step, after) : undefined;
         const a = left ?? right!, b = right ?? left!;
         const difference = Math.max(...a.mean.map((v, c) => Math.abs(v - b.mean[c]!)));
-        const confidence = left && right ? 1 / (1 + (difference / 28) ** 2) : 0.12;
+        // A sliver between two removals can carry the color of a cut
+        // object. Honor it at the seam but let longer strips set the base.
+        const reliable = !shortLeft && !shortRight;
+        const confidence = reliable ? 1 / (1 + (difference / 28) ** 2) : 0.12;
         for (let p = lo; p < hi; p++) {
           const i = index(p);
           const start = p - lo + 1, end = hi - p;
           const d = Math.min(left ? start : Infinity, right ? end : Infinity);
-          if (!fallback) depth[i] = Math.min(depth[i]!, d);
+          if (!reliable && difference >= 24) weak[i] = 1;
           const t = start / (start + end);
+          const interior = shortLeft === shortRight ? t : Number(shortLeft);
           const near = 1 / (1 + ((d - 1) / 7) ** 2);
           const w = confidence + 10 * near / d;
           if (!fallback && confidence >= 0.5) projection[i * 4 + 3] = 255;
           for (let c = 0; c < 3; c++) {
             const j = i * 4 + c;
-            const low = a.mean[c]! * (1 - t) + b.mean[c]! * t;
+            const low = a.mean[c]! * (1 - interior) + b.mean[c]! * interior;
             projection[j] = byte(low);
             const edge = a.continuation(start, c) * (1 - t) + b.continuation(end, c) * t;
             const value = low + near * (edge - low);
@@ -106,19 +152,27 @@ export function boundaryGuide(source: Uint8Array, { width, height }: Dimensions,
   extend(width, height, 1, width);
   // A full-width row intersecting a full-height column has no direct
   // neighbor on either axis. Interpolate the already cleared endpoints.
-  if (depth.includes(unanchored)) extend(height, width, width, 1, true);
+  let fallback = false;
+  for (let i = 0; i < area; i++) {
+    if (depth[i] && !weight[i]) {
+      weak[i] = 1;
+      fallback = true;
+    }
+  }
+  if (fallback) extend(height, width, width, 1, true);
   for (let i = 0; i < area; i++) {
     if (!depth[i]) continue;
     if (!weight[i]) guide.fill(128, i * 4, i * 4 + 3);
     guide[i * 4 + 3] = 0;
   }
-  return { guide, depth, rows, columns };
+  smoothCorners(guide, depth, joins, width);
+  return { guide, depth, rows, columns, weak };
 }
 
 // Mask-normalized low pass of the sampler's change. Subtracting this
 // field keeps the original lighting and structure, while allowing new
 // local texture. Exterior decoder drift cannot bleed into the result.
-function meanShift({ width, height }: Dimensions, depth: Uint16Array, read: (i: number) => number) {
+function meanShift({ width, height }: Dimensions, depth: Uint8Array, read: (i: number) => number) {
   const pitch = width + 1;
   const sum = new Int32Array(pitch * (height + 1));
   for (let y = 0; y < height; y++) {
@@ -164,7 +218,7 @@ export function boundaryPlate(input: ReturnType<typeof boundaryGuide>, sample: U
     // palette or solid object is poor evidence even for surface texture.
     const trust = suspect[i] ? 0 : 1 / (1 + (drift / 28) ** 4);
     const lighting = 1 / (1 + (drift / 18) ** 4);
-    const seam = Math.min(1, (distance - 1) / 12);
+    const seam = (distance - 1) / ramp;
     for (let c = 0; c < 3; c++) {
       const j = i * 4 + c;
       const mean = shift[c]!(x, y) / n;
@@ -174,7 +228,7 @@ export function boundaryPlate(input: ReturnType<typeof boundaryGuide>, sample: U
       if (Math.abs(pixels[j]! - sample[j]!) >= 24) repaired[i] = 1;
     }
     pixels[4 * i + 3] = sample[4 * i + 3]!;
-    if (drift >= 48 || distance === unanchored) suspect[i] = 1;
+    if (drift >= 48 || input.weak[i]) suspect[i] = 1;
   }
   for (const [index, region] of regions.entries()) {
     let changed = 0, uncertain = false;

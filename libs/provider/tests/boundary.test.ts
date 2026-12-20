@@ -35,6 +35,77 @@ function prepare(source: Uint8Array, version: string, regions = removals) {
 const at = (data: Uint8Array, x: number, y: number) => Array.from(data.subarray((y * width + x) * 4, (y * width + x) * 4 + 3));
 const occluded = (x: number, y: number) => removals.some(r => inside(r, x, y));
 
+const joined = [removals[0]!, { x: 70, y: 104, width: 54, height: 114 }];
+const gray = (level: number) => [level, level, level];
+
+test('the sampler blend follows the inside corner of the union along both rays', async () => {
+  const job = await prepare(paint(() => gray(100)), 'v4', joined);
+  const { result } = await job.finish(paint(() => gray(113)));
+  for (let d = 0; d <= 16; d++) {
+    const row = at(result.rgba, 98 + d, 104)[0]!;
+    const column = at(result.rgba, 98, 104 + d)[0]!;
+    assert.equal(row, column);
+    assert.ok(Math.abs(row - at(result.rgba, 98 + d, 103)[0]!) <= 1);
+    assert.ok(Math.abs(column - at(result.rgba, 97, 104 + d)[0]!) <= 1);
+    if (d === 0) assert.ok(row <= 101);
+    if (d === 16) assert.equal(row, 110);
+  }
+});
+
+for (const textured of [false, true]) {
+  test('the guide continues both rays of a ' + (textured ? 'textured' : 'flat') + ' inside corner', async () => {
+    const source = paint((x, y) => gray((x < 98 && y < 104 ? 140 : 100)
+      + (textured ? 3 * Math.cos(x / 2 + y / 3) : 0)));
+    const job = await prepare(source, 'v4', joined);
+    const guide = await sharp(job.upload.bytes).raw().toBuffer();
+    const echo = Uint8Array.from(guide, (v, i) => i % 4 === 3 ? 255 : v);
+    const { result } = await job.finish(echo);
+    for (const data of [guide, result.rgba]) {
+      for (let d = 0; d < 80; d++) {
+        for (let cross = -8; cross <= 8; cross++) {
+          const x = 98 + d, y = 104 + d;
+          const a = at(data, x, 104 + cross)[0]! - at(data, x, 103 + cross)[0]!;
+          const b = at(data, 98 + cross, y)[0]! - at(data, 97 + cross, y)[0]!;
+          assert.ok(Math.max(Math.abs(a), Math.abs(b)) <= 8, JSON.stringify({ d, cross, a, b }));
+        }
+      }
+    }
+  });
+}
+
+test('a narrow donor between removals cannot color the interiors and prompts inspection', async () => {
+  const boxes = [removals[0]!, { x: 16, y: 104, width: 80, height: 114 }];
+  const source = paint(x => gray(x === 96 || x === 97 ? 180 : 100));
+  const job = await prepare(source, 'v4', boxes);
+  const guide = await sharp(job.upload.bytes).raw().toBuffer();
+  const { result, provenance } = await job.finish(Uint8Array.from(guide, (v, i) => i % 4 === 3 ? 255 : v));
+  for (const data of [guide, result.rgba]) {
+    for (const x of [96, 97]) assert.equal(at(data, x, 150)[0], 180);
+    for (const x of [76, 117, 152]) assert.ok(at(data, x, 150)[0]! <= 103);
+    // The frame edge stays put as its left donor shrinks to two pixels.
+    for (let x = 98; x < 160; x++) assert.ok(Math.abs(at(data, x, 103)[0]! - at(data, x, 104)[0]!) <= 8);
+  }
+  assert.ok(provenance.settings && 'uncertainRegions' in provenance.settings);
+  assert.deepEqual(provenance.settings.uncertainRegions, [0, 1]);
+});
+
+test('repair threshold counts a 24-level change on strictly more than 5% independently of uncertainty', async () => {
+  // One-pixel-high masks keep the blend at the boundary so every
+  // submitted change is measured exactly against the same guide.
+  const box = { x: 120, y: 130, width: 100, height: 1 };
+  const source = paint(() => gray(100));
+  const job = await prepare(source, 'v4', [box, removals[1]!]);
+  for (const [shift, count, reported] of [[23, 6, false], [24, 5, false], [24, 6, true]] as const) {
+    const sample = paint((x, y) => inside(removals[1]!, x, y) ? gray(140)
+      : inside(box, x, y) && x < box.x + count ? [100 + shift, 100, 100] : gray(100));
+    const { provenance } = await job.finish(sample);
+    const settings = provenance.settings;
+    assert.ok(settings && 'uncertainRegions' in settings && 'repairedRegions' in settings);
+    assert.deepEqual(settings.uncertainRegions, []);
+    assert.deepEqual(settings.repairedRegions, reported ? [0, 1] : [1]);
+  }
+});
+
 test('v4 masks only the approved union, excludes hidden RGB, preserves holes and pins earlier workflows', async () => {
   const source = paint((x, y) => [x % 197, y, 144]);
   const boxes = [...removals, { x: 0, y: 110, width, height: 26 }];

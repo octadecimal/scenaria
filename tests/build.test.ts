@@ -250,27 +250,30 @@ test('masked builds report texture fallback even when it removes every trace of 
   assert.equal(w.calls.length, 4);
 });
 
-test('uncertain local fill prompts inspection of the same region on build and retry', async t => {
+test('uncertain and repaired local fills prompt separate inspections on build and retry', async t => {
   const f = await fixture(t);
   const w = worker(f, undefined, (rgba, width) => {
     if (width !== source.width) return;
-    // Only the left lantern's removal rectangle has a grainy gray fill.
+    // Grainy gray on the left. A 40-level red shift on the right
+    // triggers repair alone, below the 48-level uncertainty threshold.
     for (let y = 84; y < 164; y++) {
       for (let x = 6; x < 46; x++) {
         const i = (y * width + x) * 4;
         rgba.fill((x + y) % 2 ? 125 : 131, i, i + 3);
+        rgba[i + 268 * 4] = 70;
       }
     }
   });
   await w.until(() => w.read().state === 'completed');
   const op = w.calls[0]!.operation;
   assert.ok(op.kind === 'inpaint');
-  function reports(id: string) {
+  function reports(id: string, pattern: RegExp) {
     return f.state().chat.entries.filter(e => e.jobId === id).map(e => e.message)
-      .filter(m => m.kind === 'issue').filter(m => m.elementId === 'plate' && /texture and color/.test(m.text));
+      .filter(m => m.kind === 'issue').filter(m => m.elementId === 'plate' && pattern.test(m.text));
   }
-  const warnings = reports(f.id);
+  const warnings = reports(f.id, /texture and color/);
   assert.deepEqual(warnings.map(w => w.region), [op.regions[1]]);
+  assert.deepEqual(reports(f.id, /repaired background texture/).map(w => w.region), [op.regions[2]]);
   const id = f.db.write(tx => {
     const retry = { kind: 'retryElement', elementId: 'plate', issueId: warnings[0]!.issueId } as const;
     const job = changeJob(tx, f.scope.projectId, f.id, { ...retry, requestId: 'uncertain' });
@@ -278,7 +281,8 @@ test('uncertain local fill prompts inspection of the same region on build and re
     return job.id;
   });
   await w.turn(refinementHandler(f.db, f.root));
-  assert.deepEqual(reports(id).map(w => w.region), [op.regions[1]]);
+  assert.deepEqual(reports(id, /texture and color/).map(w => w.region), [op.regions[1]]);
+  assert.deepEqual(reports(id, /repaired background texture/).map(w => w.region), [op.regions[2]]);
   assert.equal(w.calls.length, 5);
 });
 
