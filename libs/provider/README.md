@@ -6,21 +6,25 @@ There is no alternate provider. The adapter supports the shared
 [`ImageOperations`](../contracts/operations.ts) interface.
 
 1. Use `selectConceptWorkflow()` for new work. For a rerun pass the saved
-   workflow. Probe `await provider.available(workflow)` before dispatch.
-   If the recorded workflow cannot run, retain the artwork and warn the
-   artist. Only after an explicit upgrade choice call
+   workflow. Call `await provider.probe(workflow, signal)` before dispatch.
+   Dispatch only when `ready`. Wait on `offline`. For `unknown_workflow`
+   or `missing_dependency`, retain the artwork and warn the artist.
+   The compatibility method `available` returns true only for `ready`.
+   Only after an explicit upgrade choice call
    `selectConceptWorkflow(recorded, 'latest')` and probe again.
-2. Pass a strict `OperationInput` and an abort signal to `provider.run`.
-   When storing a concept, call `provider.runWithProvenance` **instead**.
-   This makes one submission and returns `{ result, png, provenance }`.
-   Store the original PNG privately with its validated `ConceptProvenance`.
+2. Call `runOperation(provider, input, signal)` once. The worker validates
+   the returned concept against the request. Store `result.png` privately
+   with `result.provenance`. Direct callers of `provider.runWithProvenance`
+   still receive `{ result, png, provenance }` from one submission.
    PNG metadata may contain the graph and prompt. Use `result.rgba` for
    pixel work. The record keeps verbatim text, optional composition
    instructions, actual seed, dimensions, model, settings and workflow.
 3. Handle `ProviderError.kind` in the worker. An unavailable workflow
    was never dispatched. A failed operation was rejected, reported an
-   execution failure or returned an invalid result. An interrupted
-   operation may still be running. Never automatically resubmit it.
+   execution failure, refused the output download or returned invalid
+   pixels. A lost reply, timeout or transient download error (HTTP 408,
+   429 or 5xx) interrupts the attempt. Generation may still be running
+   or already complete. Never automatically resubmit it.
    Cancellation stops polling and discards late output. It leaves the
    shared ComfyUI queue alone.
 

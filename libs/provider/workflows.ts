@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { z } from 'zod';
-import { Id, OperationInput, Workflow } from '../contracts/index.ts';
+import { GenerationProvenance, OperationInput, Workflow } from '../contracts/index.ts';
 
 export class ProviderError extends Error {
   readonly kind: 'unavailable' | 'failed' | 'interrupted';
@@ -20,10 +20,8 @@ const dimensions = z.strictObject({ width: side, height: side })
   .refine(size => size.width * size.height <= 1_572_864);
 const text = z.string().max(8192);
 
-export const ConceptProvenance = z.strictObject({
-  requestId: Id,
-  workflow: Workflow, provider: z.literal('comfyui'), model: z.string().min(1),
-  dimensions, seed: z.int().nonnegative(), prompt: text.regex(/\S/),
+export const ConceptProvenance = GenerationProvenance.extend({
+  provider: z.literal('comfyui'), dimensions, prompt: text.regex(/\S/),
   instructions: text.optional(), references: z.array(z.never()).length(0),
   settings: z.strictObject({
     steps: z.int().positive(), guidance: z.number(), cfg: z.number(),
@@ -66,10 +64,14 @@ export function lookup(workflow: Workflow) {
 }
 
 export function selectConceptWorkflow(recorded?: Workflow, choice?: 'latest'): Workflow {
-  if (recorded && Workflow.parse(recorded).id !== latest.id) {
+  const parsed = Workflow.optional().safeParse(recorded);
+  if (!parsed.success || (choice !== undefined && choice !== 'latest')) {
+    throw new ProviderError('failed', 'Invalid recorded workflow or upgrade choice');
+  }
+  if (parsed.data && parsed.data.id !== latest.id) {
     throw new ProviderError('unavailable', 'Unknown concept workflow');
   }
-  return { ...(!recorded || choice === 'latest' ? latest : recorded) };
+  return !parsed.data || choice === 'latest' ? { ...latest } : parsed.data;
 }
 
 export function prepareConcept(raw: unknown, prefix: string) {

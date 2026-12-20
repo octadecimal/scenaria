@@ -10,7 +10,8 @@ import { eventsAfter, openDatabase } from '../libs/persistence/src/index.ts';
 import {
   claimNext, controlJob, enqueue, getJob, projectJobs, queueMigrations, retryWarning, settle, type Control,
 } from '../libs/queue/index.ts';
-import { approval, fakeOperations } from '../libs/testing/index.ts';
+import { approval } from '../libs/testing/index.ts';
+import { fakeOperations } from '../libs/testing/operations.ts';
 import { runTurn, runWorker, type Handler } from '../apps/worker/runner.ts';
 
 function fixture(t: TestContext) {

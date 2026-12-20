@@ -1,7 +1,8 @@
 import { runTurn } from '../apps/worker/runner.ts';
 import { openDatabase } from '../libs/persistence/src/index.ts';
 import { queueMigrations } from '../libs/queue/index.ts';
-import { approval, fakeOperations } from '../libs/testing/index.ts';
+import { approval } from '../libs/testing/index.ts';
+import { fakeOperations } from '../libs/testing/operations.ts';
 
 const db = openDatabase(process.argv[2]!);
 db.migrate(queueMigrations);

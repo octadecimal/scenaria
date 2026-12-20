@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { OperationInput, OperationResult, type ImageOperations } from '../../libs/contracts/index.ts';
 
 export async function runOperation(provider: ImageOperations, raw: unknown, signal: AbortSignal) {
@@ -8,6 +9,18 @@ export async function runOperation(provider: ImageOperations, raw: unknown, sign
   signal.throwIfAborted();
   if (result.requestId !== requestId || result.workflow.id !== id || result.workflow.version !== version) {
     throw new Error('Operation response mismatch');
+  }
+  const { operation, seed } = input;
+  const { provenance } = result;
+  if (provenance && ((seed !== undefined && seed !== provenance.seed)
+    || ('prompt' in operation && provenance.prompt !== operation.prompt))) {
+    throw new Error('Operation evidence mismatch');
+  }
+  if (operation.kind === 'concept' && (!provenance
+    || provenance.instructions !== operation.instructions
+    || !isDeepStrictEqual(provenance.references, operation.references)
+    || !isDeepStrictEqual(result.dimensions, operation.dimensions))) {
+    throw new Error('Concept evidence mismatch');
   }
   return result;
 }

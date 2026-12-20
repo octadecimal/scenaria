@@ -63,6 +63,7 @@ preview with Ctrl+C.
   to the sprite, local transform and opacity to its layout placement, and
   both alpha mask IDs to the bound variant. File existence and ownership
   need a repository lookup outside the document schema.
-- [Test helpers](libs/testing/index.ts) supply a frozen-plan example, scene
-  factories, RGBA images keyed by ID and a fixed fake response for workflow
-  `garden` version `v1`. Use these from tests and the component harness only.
+- [Browser-safe fixtures](libs/testing/index.ts) supply a frozen-plan example,
+  scene factories and RGBA images keyed by ID. Node tests import the
+  [fake provider](libs/testing/operations.ts) for `garden` version `v1`
+  directly so its PNG encoder stays out of the editor.

@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { OperationResult, Workflow, type Dimensions, type ImageOperations } from '../contracts/index.ts';
+import { OperationResult, Workflow, type Dimensions, type ImageOperations, type ProbeResult } from '../contracts/index.ts';
 import { lookup, prepareConcept, ProviderError } from './workflows.ts';
 
 export { ConceptProvenance, ProviderError, selectConceptWorkflow } from './workflows.ts';
@@ -27,6 +27,12 @@ async function bounded(response: Response, format: 'png' | 'json') {
   const tooLarge = () => new ProviderError(format === 'png' ? 'failed' : 'interrupted', 'Provider response too large');
   if (!response.ok || !response.body) {
     await response.body?.cancel();
+    if (format === 'png') {
+      // A transient download failure must not spend another generation.
+      const transient = response.status === 408 || response.status === 429 || response.status >= 500;
+      if (transient) throw new ProviderError('interrupted', 'Concept download interrupted');
+      throw new ProviderError('failed', 'ComfyUI refused the concept output');
+    }
     throw new Error('Invalid provider response');
   }
   if (Number(response.headers.get('content-length')) > limit) {
@@ -103,25 +109,34 @@ export function createComfyProvider(endpoint: string, { timeoutMs = 300_000 } = 
     || origin.pathname !== '/' || origin.search || origin.hash) throw new Error('Expected a ComfyUI origin');
   z.int().positive().max(900_000).parse(timeoutMs);
 
-  async function available(workflow: Workflow) {
+  async function probe(workflow: Workflow, cancellation?: AbortSignal): Promise<ProbeResult> {
+    cancellation?.throwIfAborted();
     const parsed = Workflow.safeParse(workflow);
     const entry = parsed.success && lookup(parsed.data);
-    if (!entry) return false;
-    const signal = AbortSignal.timeout(Math.min(timeoutMs, 5000));
+    if (!entry) return 'unknown_workflow';
+    const deadline = AbortSignal.timeout(Math.min(timeoutMs, 5000));
+    const signal = cancellation ? AbortSignal.any([deadline, cancellation]) : deadline;
     try {
       for (const name of entry.nodes) {
         const data = await readJson(new URL('/object_info/' + name, origin), signal);
-        const info = z.record(z.string(), nodeInfo).parse(data)[name];
-        if (!info) return false;
-        const { required } = info.input;
-        if (name === 'CheckpointLoaderSimple' && !choices.parse(required.ckpt_name)[0].includes(entry.model)) return false;
-        if (name === 'KSampler' && (!choices.parse(required.sampler_name)[0].includes(entry.settings.sampler)
-          || !choices.parse(required.scheduler)[0].includes(entry.settings.scheduler))) return false;
+        const nodes = z.record(z.string(), z.unknown()).parse(data);
+        const info = nodeInfo.safeParse(nodes[name]);
+        if (!info.success) return 'missing_dependency';
+        const { required } = info.data.input;
+        const supports = (key: string, value: string) => choices.safeParse(required[key]).data?.[0].includes(value);
+        if (name === 'CheckpointLoaderSimple' && !supports('ckpt_name', entry.model)) return 'missing_dependency';
+        if (name === 'KSampler' && (!supports('sampler_name', entry.settings.sampler)
+          || !supports('scheduler', entry.settings.scheduler))) return 'missing_dependency';
       }
-      return true;
+      return 'ready';
     } catch {
-      return false;
+      cancellation?.throwIfAborted();
+      return 'offline';
     }
+  }
+
+  async function available(workflow: Workflow) {
+    return await probe(workflow) === 'ready';
   }
 
   async function runWithProvenance(raw: unknown, cancellation: AbortSignal) {
@@ -138,13 +153,13 @@ export function createComfyProvider(endpoint: string, { timeoutMs = 300_000 } = 
       const file = await waitForOutput(origin, prompt_id, client, concept, signal);
       const view = new URL('/view', origin);
       view.search = new URLSearchParams(file).toString();
-      const response = await fetch(view, { signal, redirect: 'error' });
+      const response = await fetch(view, { signal, redirect: 'manual' });
       const png = await bounded(response, 'png');
       decoding = true;
       const rgba = await decode(png, provenance.dimensions);
       signal.throwIfAborted();
       const { requestId, provider, model, workflow, dimensions } = provenance;
-      const result = OperationResult.parse({ requestId, provider, model, workflow, dimensions, rgba });
+      const result = OperationResult.parse({ requestId, provider, model, workflow, dimensions, rgba, png, provenance });
       return { result, provenance, png };
     } catch (error) {
       cancellation.throwIfAborted();
@@ -156,5 +171,5 @@ export function createComfyProvider(endpoint: string, { timeoutMs = 300_000 } = 
   }
 
   const run: ImageOperations['run'] = async (input, signal) => (await runWithProvenance(input, signal)).result;
-  return { available, run, runWithProvenance };
+  return { probe, available, run, runWithProvenance };
 }

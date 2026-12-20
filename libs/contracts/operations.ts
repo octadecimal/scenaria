@@ -17,6 +17,8 @@ export const EventEnvelope = z.strictObject({
 export type EventEnvelope = z.infer<typeof EventEnvelope>;
 
 const prompt = z.string().regex(/\S/);
+// JSON serializes -0 as 0. Correlate against the same value on the wire.
+const seed = z.int().nonnegative().transform(value => value === 0 ? 0 : value);
 const source = { sourceId: Id, dimensions: Dimensions };
 const mark = z.strictObject({
   mode: z.enum(['keep', 'remove']),
@@ -30,7 +32,7 @@ export type Workflow = z.infer<typeof Workflow>;
 export const OperationInput = z.strictObject({
   requestId: Id,
   workflow: Workflow,
-  seed: z.int().nonnegative().optional(),
+  seed: seed.optional(),
   operation: z.discriminatedUnion('kind', [
     z.strictObject({
       kind: z.literal('concept'), prompt, dimensions: Dimensions,
@@ -54,18 +56,49 @@ export const OperationInput = z.strictObject({
 }, 'Operation lies outside the source');
 export type OperationInput = z.infer<typeof OperationInput>;
 
-export const OperationResult = z.strictObject({
+const identity = {
   requestId: Id,
   dimensions: Dimensions,
-  rgba: z.instanceof(Uint8Array),
   workflow: Workflow,
   provider: Id,
   model: z.string().min(1),
+};
+
+export const GenerationProvenance = z.strictObject({
+  ...identity,
+  seed,
+  prompt,
+  instructions: z.string().optional(),
+  references: z.array(Id),
+  settings: z.record(z.string().min(1), z.json()),
+});
+export type GenerationProvenance = z.infer<typeof GenerationProvenance>;
+
+// Validate the header at the shared boundary. The provider decodes the full PNG.
+const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
+export const OperationResult = z.strictObject({
+  ...identity,
+  rgba: z.instanceof(Uint8Array),
+  provenance: GenerationProvenance.optional(),
+  png: z.instanceof(Uint8Array).optional(),
 }).refine(({ rgba, dimensions }) => rgba.length === dimensions.width * dimensions.height * 4,
-  'Expected four bytes per pixel');
+  'Expected four bytes per pixel')
+  .refine(({ png, provenance, requestId, dimensions, workflow, provider, model }) => {
+    if (!png || !provenance) return !png && !provenance;
+    if (png.byteLength < 33 || !pngSignature.every((byte, i) => png[i] === byte)) return false;
+    const header = new DataView(png.buffer, png.byteOffset, png.byteLength);
+    return header.getUint32(12) === 0x49484452 // IHDR
+      && header.getUint32(16) === dimensions.width && header.getUint32(20) === dimensions.height
+      && provenance.requestId === requestId && provenance.provider === provider && provenance.model === model
+      && provenance.workflow.id === workflow.id && provenance.workflow.version === workflow.version
+      && provenance.dimensions.width === dimensions.width && provenance.dimensions.height === dimensions.height;
+  }, 'Operation evidence mismatch');
 export type OperationResult = z.infer<typeof OperationResult>;
 
+export type ProbeResult = 'ready' | 'offline' | 'unknown_workflow' | 'missing_dependency';
+
 export interface ImageOperations {
+  probe?(workflow: Workflow, signal?: AbortSignal): Promise<ProbeResult>;
   available(workflow: Workflow): Promise<boolean>;
   run(input: OperationInput, signal: AbortSignal): Promise<OperationResult>;
 }
