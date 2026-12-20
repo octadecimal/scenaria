@@ -64,7 +64,11 @@ async function fixture(t: TestContext) {
     const response = await app.inject({ method: 'POST', url: '/session', headers: headers(guest),
       payload: { username, password: 'test' } });
     assert.equal(response.statusCode, 200);
-    return headers(response);
+    const signedIn = headers(response);
+    const anonymous = headers(guest);
+    assert.match(anonymous.cookie, /^__Host-scenerra-guest=/);
+    assert.match(signedIn.cookie, /^__Host-scenerra=/);
+    return { ...signedIn, cookie: signedIn.cookie + '; ' + anonymous.cookie };
   }
   const owner = await signIn('ada');
   const other = await signIn('bo');
