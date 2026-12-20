@@ -84,6 +84,12 @@ areas to keep or remove from an extraction. The art director uses those
 marks to refine the mask. Preserve the mask for a later workflow where
 artists can paint or erase it directly at pixel level.
 
+**D21 · Review in the editor.** When Build Scene finishes, show the editable
+scene. The art director summarizes meaningful differences from the approved
+concept in Chat. Let the artist compare the whole scene or select a change
+to focus the canvas and open the comparison slider over that region.
+The artist can start editing immediately.
+
 **D2 · The artist has priority.** The art director can evaluate, retry and
 place artwork autonomously. Show concise progress with expandable detail.
 Support pause, resume, stop, immediate steering and queued follow-ups.
@@ -215,8 +221,8 @@ Generating a faithful one from a flat concept remains an open challenge.
 
 ## Where to resume
 
-1. Decide how to present the editable scene and any remaining differences
-   from the approved concept when Build Scene finishes.
+1. Decide what the canvas shows during production and when artists can
+   start editing individual elements as they become available.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
