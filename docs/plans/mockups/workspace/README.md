@@ -1,13 +1,30 @@
-# Scenerra workspace study
+# Scenerra workspace studies
 
-[Open the interactive mockup](1.html) in a browser. It works offline. The top
+[Open the scene editor](1.html) or [review a concept](2.html) in a browser.
+Both work offline. In the editor, the top
 strip switches between Editor, Home and Phone review. Choose **100%** to inspect
 the controls at their intended size. Reload to reset the sample project.
 
 **Design review, 19 December 2026.** The brighter Ember palette was selected.
 The workspace is a design reference. Individual controls and flows are still
-open for review. The number in the filename reserves a place for the study
-until a plan assigns it to a slice.
+open for review. File numbers are provisional until a plan assigns slices.
+
+## Approved concept review
+
+On 19 December 2026 the owner approved [concept review revision 2](2.html)
+at the design stage. Start with one concept on the canvas, Chat open and
+**Build Scene** as the primary action. Show the proposed build plan in the
+Inspector. Keep it expanded initially, with its element count and Edit action
+available when collapsed. Section headings double as buttons. Show a text
+hint on hover or keyboard focus and omit permanent disclosure icons.
+
+Choose **Explore variations**, then **Compare**. Drag the divider and switch
+concepts. The split stays in place when changing concepts or folding sections.
+Reuse this comparison pattern for asset variants, before-and-after edits and
+historical snapshots. Those uses are design direction for later work.
+
+Try grouping the braziers in the build plan. The element count updates.
+The final confirmation ends the simulation without starting generation.
 
 ## What to try
 
@@ -55,11 +72,8 @@ Emotiona revision `865ef9b2` fixes the references to the versions used for this 
 
 ## Decisions still open
 
-- Before there are editable layers, how should the concept, Chat and sidebars
-  work together? Try one concept on the canvas with **Build Scene** as the
-  primary action. Check the available space at 1280 and 1440 px.
-- The study gives Export the primary position when idle, with only a progress
-  line emphasized during a run. Confirm the right action for each stage.
+- The editor study gives Export the primary position when idle, with only a
+  progress line emphasized during a run. Confirm this for a built scene.
 - White handles keep selections visible against sandstone and gold. Check
   them against light artwork. Document tabs in the top bar and Art direction
   beside Inspector are also proposals.
