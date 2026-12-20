@@ -111,6 +111,11 @@ opacity and color independently. For example, group a brazier's artwork,
 contact shadow and glow under one parent. Keep the effects separate so a
 future lighting pass can adapt them to the surrounding surfaces after a move.
 
+**D18 · Canvas selection.** Click a grouped prop to select the whole group.
+Double-click to go one level deeper. Escape moves up one level. Ctrl-click
+selects a nested element directly, so an artist can adjust a brazier's glow
+without first navigating the Hierarchy panel.
+
 **D12 · Share order by default.** Landscape and Portrait share parentage.
 Allow an orientation to override the order of siblings. Anubis can be in
 front of the reel assembly in Landscape and behind it in Portrait while
@@ -197,8 +202,8 @@ Generating a faithful one from a flat concept remains an open challenge.
 
 ## Where to resume
 
-1. Decide how artists select a whole prop or reach one of its effects
-   directly on the canvas.
+1. Decide how an artwork edit to one selected instance affects other
+   instances of the same linked asset.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
