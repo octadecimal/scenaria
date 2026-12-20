@@ -14,13 +14,15 @@ const high = { ...common, confidence: z.literal('high') };
 
 export const Finding = z.union([
   z.strictObject({ ...high, category: z.literal('silhouette'), action: z.literal('extract') }),
-  z.strictObject({ ...high, category: z.literal('merged'), action: z.literal('tighter-crop') }),
+  z.strictObject({
+    ...high, category: z.literal('merged'), action: z.literal('tighter-crop'), suggestedCrop: Region,
+  }),
   z.strictObject({ ...high, category: z.literal('hole'), action: z.literal('inpaint') }),
   z.strictObject({
     ...high, category: z.enum(['blocked-cell', 'missing', 'clipped']), action: z.literal('regenerate'),
   }),
   z.strictObject({
-    ...common, category: z.enum(['unavailable', 'uncertain', 'occluded', 'residual', 'seam', 'difference', 'hole']),
+    ...common, category: z.enum(['unavailable', 'uncertain', 'occluded', 'residual', 'seam', 'difference', 'hole', 'merged']),
     confidence: z.literal('low'), action: z.literal('review'),
     options: z.tuple([z.literal('compare'), z.literal('retry')]),
   }),
