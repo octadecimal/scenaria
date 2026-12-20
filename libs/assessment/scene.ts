@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { contains, Dimensions, Grid, Region } from '../contracts/index.ts';
 import { type Finding, prioritize, review } from './decision.ts';
 import { area, colorDelta, components, neighbors, registered, type Image } from './pixels.ts';
@@ -88,31 +89,40 @@ function surroundings(pixels: Int32Array, mask: Uint8Array, source: Dimensions, 
   return samples ? Uint8Array.of(r / samples, g / samples, b / samples, alpha / samples) : null;
 }
 
+const footprint = Region.extend({ x: z.int(), y: z.int() });
+
 export function compareComposition(input: Pair & {
   composition: Image | null; grid: Grid; artistChanges: Region[];
 }): Finding[] {
   const source = Dimensions.parse(input.source);
   const { concept, composition } = input;
-  const excluded = [Grid.parse(input.grid).opening, ...Region.array().parse(input.artistChanges)];
+  const opening = Grid.parse(input.grid).opening;
   if (!registered(concept, source) || !registered(composition, source)
-    || excluded.some(region => !contains(source, region))) {
+    || !contains(source, opening)) {
     return prioritize([review('unavailable', area(source))]);
   }
   const { width, height } = source;
   const mask = new Uint8Array(width * height);
-  for (const region of excluded) {
-    for (let y = region.y; y < region.y + region.height; y++) {
-      const start = y * width + region.x;
-      mask.fill(2, start, start + region.width);
+  for (const region of [opening, ...footprint.array().parse(input.artistChanges)]) {
+    const left = Math.max(0, region.x), right = Math.min(width, region.x + region.width);
+    if (left >= right) continue;
+    const bottom = Math.min(height, region.y + region.height);
+    for (let y = Math.max(0, region.y); y < bottom; y++) {
+      mask.fill(2, y * width + left, y * width + right);
     }
   }
 
   // Global pass. Excluded pixels remain barriers during both flood and detail.
   const a = concept.rgba, b = composition.rgba;
+  let comparable = 0;
   for (let p = 0; p < mask.length; p++) {
     if (mask[p] === 2) continue;
     const i = p * 4;
+    if (a[i + 3] || b[i + 3]) comparable++;
     if (colorDelta(a, i, b, i) > noise || Math.abs(a[i + 3]! - b[i + 3]!) > noise) mask[p] = 1;
+  }
+  if (comparable < Math.max(4, mask.length * 0.01)) {
+    return prioritize([review('unavailable', area(source), comparable)]);
   }
   const findings: Finding[] = [];
   // Keep the largest differences even when scattered noise appears first.
@@ -152,7 +162,7 @@ export function compareComposition(input: Pair & {
     findings.push(finding);
     smallest = findings.reduce((min, f, i) =>
       f.evidence.pixels < findings[min]!.evidence.pixels ? i : min, 0);
-  });
+  }, 8);
   if (overflow) findings.push(review('uncertain', area(source), overflow));
   return prioritize(findings);
 }
