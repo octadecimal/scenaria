@@ -94,6 +94,7 @@ isolation from first prompt through reopen, using only the Scenerra UI.
 | Midnight Arctic Conservatory | Second engineering-selected theme with the v2 defaults | Completed the UI steps. Background, frame and prompt fidelity failed. |
 | Temple and Conservatory follow-up | Two fresh engineering projects with Local fill and separate direct color and design requests | Both completed the UI steps. The frames and direct color passed the observed checks. Local fill and generated design fidelity still failed. |
 | Temple and Conservatory boundary-fill follow-up | Two fresh engineering projects with Local fill v4 and registered design v3 | Both reopened with saved edits and color variants. Frame completeness, Local fill and requested design details failed the visual checks. |
+| Temple and Conservatory support-recovery follow-up | Two fresh engineering projects with frame extraction v4, Local fill v5 and registered design v4 | Both builds retained four visible rails. Direct color and saved edits survived reopen. Local fill and requested redesign details still need work. |
 | Fresh owner theme | Owner supplies prompt at test time | Pending. |
 
 ### Temple of the Sun baseline · 20 December 2026
@@ -230,3 +231,47 @@ exact pixels, masks, reel cells and isolation outside the edited footprints.
 Both live journeys reached a saved, reopened scene. Frame completeness,
 background continuity and prompted design fidelity still need improvement
 before artistic acceptance.
+
+### Support recovery and frame extraction rehearsals with base `74f1487` · 20 December 2026
+
+Engineering used two new projects in the Scenerra UI on a separate private
+Desktop stack. Both concepts were fresh and the first direction was used
+for each. The owner received a separate test preview with its own data.
+These results record the engineering projects. The owner's theme and
+artistic assessment remain pending.
+
+| Step | Temple of the Sun | Midnight Arctic Conservatory |
+| --- | --- | --- |
+| Concept and approval | Turquoise masonry, a continuous gold frame and separate statues on plinths. The opening was nearly square. Corrected the opening and all three subject crops, then fit all 15 cells with Exact grid. | Blue aurora, a silver frame with a visible bottom rail, a brass telescope and the selected right urn. The concept also drew a second urn on the left and appeared to give the telescope a fourth foot. Corrected the opening and all three subject crops, then fit all 15 cells. |
+| Frame and layout | All four gold rails remained visible around the fitted cells. The initial cutouts omitted most of both plinths. Moving and scaling the sphinx carried its glow and hiding the falcon exposed the old right-hand patch. | All four silver rails remained visible around the fitted cells. The telescope separated cleanly enough to move and scale with its glow. Hiding the selected urn exposed the old right-hand patch. The other urn was still present in the scenery. |
+| Local fill | Background Solo showed continued horizontal masonry lines, a large smooth area behind the frame and pronounced vertical streaks near the prior plinths. One Local fill retry kept the streaks and smooth areas. Retained the original plate. | Background Solo showed a dark flat area behind the frame, doubled mullions and rectangular remnants over the old prop sites. One Local fill retry changed some of the edge detail while the doubled lines and streaks remained. Retained the original plate. |
+| Guided correction | Keep recovered most of the sandstone plinth. The recovered edge was scalloped and included some foliage. Compared it in Isolated and In scene and applied it as the source for the design and the independent color check. | The original telescope cutout retained the visible tube, eyepiece and feet. Used it as the source for redesign and color. |
+| Generated redesign and Mark source | The generated cutout retained the sphinx and a full sandstone pedestal with a projecting staircase. The staircase had more than the two requested treads. Mark source showed the same staircase and base, so the mismatch in tread count came from generation. The retained base appeared to meet the floor at the saved placement. | The candidate retained an angled main tube and a tripod-like base. Mark source showed the same single brass tube and a dark bracket below it. The requested separate parallel finder above the tube, with visible open space between the tubes, was absent from the source. The new silhouette kept a similar scale and contact. |
+| Direct color | Cobalt changed the visible sphinx and retained plinth while preserving the outline, placement and glow by eye. The bright plinth face remained light. | Red changed the telescope and its feet while preserving the outline, contact and surrounding scene by eye. |
+| Reopen and independence | Switched among the existing variants, then kept the separate cobalt variant selected. Reopened from Home, moved the prop again and confirmed the saved edit and hidden falcon after editing the other project. | Switched among the existing variants, then kept the separate red variant selected. Reopened from Home, moved the prop again and confirmed the saved edit, hidden urn and selected variant on a further reopen. |
+
+Both generated Mark source views were inspected before marking. Neither
+showed a missing source feature that another Keep pass could recover.
+The configured workflows were `flux-concept/v1`, `flux-plate/v5`,
+`biref-cut/v4`, `guided-mask/v2` for the Temple correction,
+`flux-variant/v4` for both designs and `guided-color/v1` for direct color.
+Each project used one manual Local fill retry. Neither required a frame
+retry or requested an independent whole-background retry.
+
+| Observation from submission | Temple | Conservatory |
+| --- | --- | --- |
+| Concept | ≤40 s | ≤70 s |
+| Scene build | ≤80 s | ≤105 s |
+| Local fill retry | ≤155 s | ≤85 s |
+| Guided Keep correction | ≤25 s | Unneeded for this cutout |
+| Generated redesign | ≤70 s | ≤65 s |
+| Direct color | ≤65 s | ≤40 s |
+
+These are rounded UI observation bounds, including queue time and time
+spent inspecting the other project. Two save observations exceeded the
+initial automation wait. Both edits later showed Saved and survived a new
+Home reopen. The live checks compared visible contact and separation.
+The synthetic checks cover exact masks, rendered pixels and registration.
+The complete rails and retained Temple pedestal improve on the previous
+observations. Background continuity and precise redesign fidelity still
+block artistic acceptance.
