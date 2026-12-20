@@ -4,6 +4,7 @@ import { renderBuild } from '../../apps/worker/build.ts';
 import { getArtwork } from '../../libs/artwork/index.ts';
 import { BuiltScene, type VariantRef } from '../../libs/contracts/index.ts';
 import { snapshot } from '../../libs/jobs/index.ts';
+import { selectLayerWorkflow } from '../../libs/provider/index.ts';
 import { projectJobs } from '../../libs/queue/index.ts';
 import { openScene } from '../../libs/revisions/index.ts';
 import { drawScene, gridCells } from '../../libs/scene/drawing.ts';
@@ -234,17 +235,31 @@ test('two independent concepts become editable scenes with isolated, preserved r
       ]);
       expect(newBase).toEqual(oldBase);
       let differences = 0, cobalt = 0, changesOutsideGroup = 0;
+      let cobaltLeft = Infinity, cobaltRight = -Infinity, cobaltBottom = -Infinity;
+      const { size, placements, safeArea } = afterVariant.layouts.landscape;
       for (let i = 0; i < next.length; i += 4) {
         const a = beforePixels.subarray(i, i + 4), b = afterPixels.subarray(i, i + 4);
         if (a.equals(b)) continue;
         differences++;
         if (b[0] === 43 && b[1] === 145 && b[2] === 247) cobalt++;
+        // Include visibly blue edge pixels blended with the background.
+        if (b[2]! - b[0]! >= 80 && b[2]! - b[1]! >= 40) {
+          const x = i / 4 % size.width, y = Math.floor(i / 4 / size.width);
+          cobaltLeft = Math.min(cobaltLeft, x);
+          cobaltRight = Math.max(cobaltRight, x + 1);
+          cobaltBottom = Math.max(cobaltBottom, y + 1);
+        }
         const oldCovered = oldBase.subarray(i, i + 4).some((value, c) => value !== previous[i + c]);
         const newCovered = newBase.subarray(i, i + 4).some((value, c) => value !== next[i + c]);
         if (!oldCovered && !newCovered) changesOutsideGroup++;
       }
       expect(differences).toBeGreaterThan(1000);
       expect(cobalt).toBeGreaterThan(1000);
+      // The rectangular test subject should sit centered on its placement.
+      // Allow the partially covered resampling fringe around its solid color.
+      const { x, y } = placements.left!.position;
+      expect(Math.abs((cobaltLeft + cobaltRight) / 2 - (safeArea.x + x))).toBeLessThanOrEqual(3);
+      expect(Math.abs(cobaltBottom - (safeArea.y + y))).toBeLessThanOrEqual(3);
       expect(changesOutsideGroup).toBe(0);
       await variant.selectOption(original);
       await saved(page);
@@ -254,7 +269,7 @@ test('two independent concepts become editable scenes with isolated, preserved r
       const persisted = getScene(stack, id);
       const jobLog = stack.db.read(tx => snapshot(tx, id));
       expect(jobLog.chat.entries.map(e => e.message.kind)).toEqual(expect.arrayContaining(['prompt', 'issue', 'summary']));
-      expect(stack.db.read(tx => getArtwork(tx, id, replacement)).workflow).toEqual({ id: 'flux-variant', version: 'v1' });
+      expect(stack.db.read(tx => getArtwork(tx, id, replacement)).workflow).toEqual(selectLayerWorkflow('regenerate'));
       const name = await page.locator('.app-location').textContent();
       expect(name).toBeTruthy();
       projects.push({ id, name: name!, scene: persisted });
@@ -350,23 +365,27 @@ test('provider outage, API restart during work, and browser disconnection preser
       expect(state().at(-1)).toMatchObject({ id: waiting.id, state: 'completed', attempt: 1 });
       expect(provider.calls.filter(op => op.operation === 'regenerate')).toHaveLength(1);
 
-      const attempts: string[] = [];
+      const attempts: { request: string; status: number }[] = [];
+      let firstRevision: string | undefined;
       // The first save reaches SQLite but its response cannot reach the tab.
       await page.route('**/scene/commands', async route => {
-        attempts.push(route.request().postData()!);
         const response = await route.fetch();
-        expect(response.ok()).toBe(true);
-        if (attempts.length === 1) return route.abort();
+        attempts.push({ request: route.request().postData()!, status: response.status() });
+        if (attempts.length === 1) {
+          if (response.ok()) firstRevision = getScene(stack, id).revisionId;
+          return route.abort();
+        }
         await route.fulfill({ response });
       });
       await edit(page, 'X', '252');
-      await expect(page.getByText('Offline · unsaved')).toBeVisible();
+      // A revision event or the reconnect timer can retry before a manual
+      // Retry button stays visible. Observe the replay itself.
+      await expect.poll(() => attempts.length, { timeout: 15_000 }).toBe(2);
       expect(getScene(stack, id).layouts.landscape.placements.left!.position.x).toBe(252);
-      const savedRevision = getScene(stack, id).revisionId;
-      await button(page, 'Retry').click();
       await saved(page);
       expect(attempts).toEqual([attempts[0], attempts[0]]);
-      expect(getScene(stack, id).revisionId).toBe(savedRevision);
+      expect(firstRevision).toBeTruthy();
+      expect(getScene(stack, id).revisionId).toBe(firstRevision);
       await page.reload();
       await built(page);
       await button(page, 'Left ornament').click();

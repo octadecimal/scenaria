@@ -13,28 +13,33 @@ import { freePort } from '../journey-preview.ts';
 import { themes } from '../journey-provider.ts';
 import { journeyWire } from '../journey-wire.ts';
 
-function launch(entry: string, env: NodeJS.ProcessEnv) {
+function launch(entry: 'api' | 'worker', env: NodeJS.ProcessEnv) {
   const child = spawn(process.execPath, ['dist/node/apps/' + entry + '/server.js'], {
     env: { ...process.env, ...env }, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true,
   });
   let output = '';
   child.stderr.setEncoding('utf8').on('data', (chunk: string) => { output += chunk; });
-  const ended = new Promise<{ code: number | null; error?: Error }>(done => {
-    child.once('error', error => done({ code: null, error }));
-    child.once('exit', code => done({ code }));
+  let error: Error | undefined;
+  child.once('error', cause => { error = cause; });
+  const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(done => {
+    child.once('close', (code, signal) => done({ code, signal }));
   });
+  let terminationRequested = false;
   return { pid: child.pid, async stop() {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    terminationRequested ||= child.exitCode === null && child.signalCode === null && child.kill('SIGTERM');
     const state = await ended;
-    if (state.error) throw state.error;
-    if (process.platform !== 'win32' || state.code !== null) expect(state.code, output).toBe(0);
+    if (error) throw error;
+    // Nest re-emits SIGTERM after its shutdown hooks. On Windows Node's kill
+    // terminates the child without POSIX signal delivery.
+    if (terminationRequested && state.signal === 'SIGTERM' && (entry === 'api' || process.platform === 'win32')) return;
+    expect(state, entry + ' shutdown: ' + output).toEqual({ code: 0, signal: null });
   } };
 }
 
 test('packaged API and worker route creative jobs against the loopback provider after an API process restart', async () => {
   test.setTimeout(90_000);
   await using directory = await mkdtempDisposable(join(tmpdir(), 'scenerra-entrypoints-'));
-  const wire = await journeyWire();
+  await using wire = await journeyWire();
   const port = await freePort();
   const origin = 'https://fixture.example';
   const local = 'http://127.0.0.1:' + port;
@@ -52,6 +57,14 @@ test('packaged API and worker route creative jobs against the loopback provider 
 
   let api = launch('api', env);
   const worker = launch('worker', env);
+  await using _processes = {
+    async [Symbol.asyncDispose]() {
+      wire.releasePlate();
+      const stopped = await Promise.allSettled([worker.stop(), api.stop()]);
+      const failures = stopped.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
+      if (failures.length) throw new AggregateError(failures, 'Packaged processes failed to shut down');
+    },
+  };
   let csrf = '', cookie = '';
   const apiReady = () => expect.poll(async () =>
     (await fetch(local + '/session').catch(() => undefined))?.status, { timeout: 10_000 }).toBe(200);
@@ -65,46 +78,46 @@ test('packaged API and worker route creative jobs against the loopback provider 
     if (typeof body.csrfToken === 'string') csrf = body.csrfToken;
     return body;
   }
+  await apiReady();
+  await request('/session');
+  await request('/session', { username: 'artist', password: 'test' });
+  const source = { width: 320, height: 192 };
+  const { project } = StartedConcept.parse(await request('/concepts', {
+    requestId: 'entry-concept', payload: { kind: 'concept', prompt: themes[0].prompt, dimensions: source, references: [] },
+  }));
+  const path = '/projects/' + project.projectId;
+  const jobs = async () => JobSnapshot.parse(await request(path + '/jobs')).jobs;
+  await expect.poll(async () => (await jobs()).at(-1)?.state, { timeout: 25_000 }).toBe('completed');
+  const plan = ConceptState.parse(await request(path + '/concepts')).directions[0]?.plan;
+  if (!plan) throw new Error('Expected a generated concept direction');
+  const approved = ConceptApproval.parse(await request(path + '/concepts/confirm',
+    { requestId: 'entry-build', conceptId: plan.conceptId, planRevision: plan.planRevision, source }));
+  if (!approved.job) throw new Error('Expected approval to queue a build');
+  const buildId = approved.job.id;
+  const buildState = async () => (await jobs()).find(job => job.id === buildId)?.state;
   try {
-    await apiReady();
-    await request('/session');
-    await request('/session', { username: 'artist', password: 'test' });
-    const source = { width: 320, height: 192 };
-    const { project } = StartedConcept.parse(await request('/concepts', {
-      requestId: 'entry-concept', payload: { kind: 'concept', prompt: themes[0].prompt, dimensions: source, references: [] },
-    }));
-    const path = '/projects/' + project.projectId;
-    const jobs = async () => JobSnapshot.parse(await request(path + '/jobs')).jobs;
-    await expect.poll(async () => (await jobs()).at(-1)?.state, { timeout: 25_000 }).toBe('completed');
-    const plan = ConceptState.parse(await request(path + '/concepts')).directions[0]?.plan;
-    if (!plan) throw new Error('Expected a generated concept direction');
-    const approved = ConceptApproval.parse(await request(path + '/concepts/confirm',
-      { requestId: 'entry-build', conceptId: plan.conceptId, planRevision: plan.planRevision, source }));
-    expect(approved.job?.id).toBeTruthy();
+    await expect.poll(() => wire.plateRequested, { timeout: 25_000 }).toBe(true);
+    expect(await buildState()).toBe('running');
     const oldApi = api.pid;
     await api.stop();
     api = launch('api', env);
     expect(api.pid).not.toBe(oldApi);
     await apiReady();
-    await expect.poll(async () => (await jobs()).find(job => job.id === approved.job!.id)?.state,
-      { timeout: 30_000 }).toBe('completed');
-    const { hierarchy, revisionId } = BuiltScene.parse((await request(path + '/scene')).scene);
-    const selected = hierarchy.elements.find(el => el.kind === 'prop' && el.id === 'left');
-    expect(selected?.kind).toBe('prop');
-    if (selected?.kind !== 'prop') throw new Error('Expected the first built prop');
-    await request(path + '/refinements', { requestId: 'entry-variant', payload: {
-      kind: 'refine', revisionId, elementId: 'left', variantId: selected.variantId,
-      change: { kind: 'prompt', prompt: 'Make the ornament cobalt' },
-    } });
-    await expect.poll(async () => (await jobs()).at(-1)?.result?.kind, { timeout: 25_000 }).toBe('candidate');
-    expect(wire.sampled).toEqual(['concept', 'plate', 'frame', 'prop', 'prop', 'variant']);
-    expect(wire.uploads).toBe(5);
-    expect((await jobs()).map(job => job.attempt)).toEqual([1, 1, 1]);
+    expect(await buildState()).toBe('running');
   } finally {
-    try {
-      await Promise.all([worker.stop(), api.stop()]);
-    } finally {
-      await wire.close();
-    }
+    wire.releasePlate();
   }
+  await expect.poll(buildState, { timeout: 30_000 }).toBe('completed');
+  const { hierarchy, revisionId } = BuiltScene.parse((await request(path + '/scene')).scene);
+  const selected = hierarchy.elements.find(el => el.kind === 'prop' && el.id === 'left');
+  expect(selected?.kind).toBe('prop');
+  if (selected?.kind !== 'prop') throw new Error('Expected the first built prop');
+  await request(path + '/refinements', { requestId: 'entry-variant', payload: {
+    kind: 'refine', revisionId, elementId: 'left', variantId: selected.variantId,
+    change: { kind: 'prompt', prompt: 'Make the ornament cobalt' },
+  } });
+  await expect.poll(async () => (await jobs()).at(-1)?.result?.kind, { timeout: 25_000 }).toBe('candidate');
+  expect(wire.sampled).toEqual(['concept', 'plate', 'frame', 'prop', 'prop', 'variant']);
+  expect(wire.uploads).toBe(5);
+  expect((await jobs()).map(job => job.attempt)).toEqual([1, 1, 1]);
 });

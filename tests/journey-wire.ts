@@ -15,6 +15,9 @@ export async function journeyWire() {
   const results = new Map<string, object>();
   const images = new Map<string, Buffer>();
   const sampled: string[] = [];
+  const plate = Promise.withResolvers<void>();
+  let plateFile: string | undefined;
+  let plateRequested = false;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://127.0.0.1');
     res.setHeader('Content-Type', 'application/json');
@@ -50,6 +53,7 @@ export async function journeyWire() {
         const sample = await paintSample(kind, size, themes[0], upload);
         const file = { filename: name + '_00001_.png', type: 'output', subfolder: '' };
         images.set(file.filename, await png(sample, size));
+        if (kind === 'plate') plateFile = file.filename;
         const id = randomUUID();
         results.set(id, {
           prompt: [1, id, prompt, { client_id }, ['8']], status: { completed: true, status_str: 'success' },
@@ -61,8 +65,13 @@ export async function journeyWire() {
         const id = url.pathname.split('/').at(-1)!;
         res.end(JSON.stringify({ [id]: results.get(id) }));
       } else if (url.pathname === '/view') {
-        const png = images.get(url.searchParams.get('filename') ?? '');
+        const filename = url.searchParams.get('filename') ?? '';
+        const png = images.get(filename);
         if (!png) return res.writeHead(404).end();
+        if (filename === plateFile) {
+          plateRequested = true;
+          await plate.promise;
+        }
         res.setHeader('Content-Type', 'image/png');
         res.end(png);
       } else {
@@ -77,7 +86,10 @@ export async function journeyWire() {
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Expected a loopback port');
   return { origin: 'http://127.0.0.1:' + address.port, sampled, get uploads() { return uploads.size; },
-    async close() {
+    get plateRequested() { return plateRequested; },
+    releasePlate: plate.resolve,
+    async [Symbol.asyncDispose]() {
+      plate.resolve();
       const closed = once(server, 'close');
       server.close();
       server.closeAllConnections();

@@ -16,13 +16,15 @@ check covers registered pivots and effects at the chosen integer scales.
 Fractional-scale and rotated views can still hit sampling ties. The tests
 measure each of the 15 cells, the unobstructed plate, the moved and hidden
 props, linked effects, both opposing mask changes and both old and new
-variant footprints. The synthetic plate verifies complete coverage and
-registration with known background pixels. Its output does not model
-ComfyUI reconstruction quality.
+variant footprints. The cobalt replacement's visible center and bottom
+edge are also checked against the saved placement. The synthetic plate
+verifies complete coverage and registration with known background pixels.
+Its output does not model ComfyUI reconstruction quality.
 
 The outage test stops and restarts the Nest API while an independent worker
-connection finishes a build, then checks that the same tab catches up through
-SSE. It makes the synthetic provider unavailable while a saved project can
+connection finishes a build. The same tab reconnects and catches up from the
+saved job snapshot. The check does not establish that missed SSE events were
+replayed. It makes the synthetic provider unavailable while a saved project can
 still be reopened, edited and saved. When the browser goes offline, an edit
 stays pending until reconnect. The test checks that it saves and that the
 missed candidate appears without reloading. It also drops a save reply after
@@ -31,8 +33,10 @@ SQLite commits it and verifies that retrying does not create a second revision.
 The packaged entry point test starts the built API and worker as separate
 processes. A local HTTP double returns correlated workflow history and
 synthetic PNGs to the real ComfyUI adapter. The worker handles a concept,
-an approved build and a prompted candidate. The test restarts the API
-process and uses the existing session to read the original job and scene.
+an approved build and a prompted candidate. The test holds the plate response
+while restarting the API process and uses the existing session to check the
+same running job. Releasing the response lets the original worker finish the
+scene.
 
 To try these fixtures from Home, run
 `node --import tsx tests/journey-preview.ts synthetic` after building.
