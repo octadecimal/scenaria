@@ -61,20 +61,57 @@ function validGeometry(plan: ApprovedBreakdown) {
     && opening.width >= columns && opening.height >= rows && symbols.every(id => provisionalSymbols.includes(id));
 }
 
-const genericProp = /^(?:(?:left|right)\s+)?(?:subject|prop)$/i;
+const genericProp = /^(?:(left|right)\s+)?(?:subject|prop)$/i;
+const noteBreak = /(?<=[.!?])\s+|[;\r\n]+/;
+const detailBreak = /\s+(?:with|featuring)\s+/i;
+const placementCommand = /^(?:arrange|cent(?:er|re)|place|position|put)\b/i;
+const placement = /\b(?:centered|centred|flanks?|flanked|(?:on|at|to) (?:the )?(?:left|right|either side|each side)|in the cent(?:er|re))\b/i;
+const sceneRoles = /\b(?:reels?|slot symbols?|foreground (?:objects?|props?|subjects?))\b|\b(?:left|right|frame|props?)\s*:/i;
+const size = /\b\d+\s*(?:[×x:]|by)\s*\d+\b/gi;
+const frameGeometry = /\b(?:opening|aperture|grid|rails?)\b/i;
+
+function compositionDetail(text: string) {
+  return placementCommand.test(text) || placement.test(text) || sceneRoles.test(text)
+    || (frameGeometry.test(text) && text.search(size) >= 0);
+}
+
+function contextNote(note: string) {
+  // A placement command can govern a whole comma-separated list.
+  if (placementCommand.test(note)) return '';
+  return note.split(/,\s*/).map(part => {
+    const details = part.split(detailBreak);
+    const conflict = details.findIndex(compositionDetail);
+    const appearance = conflict < 0 ? part : details.slice(0, conflict).join(' with ');
+    return appearance.replace(size, '').replace(/\s+slot(?=[.!?]?$)/i, '').replace(/\s{2,}/g, ' ').trim();
+  }).filter(Boolean).join(', ');
+}
 
 // Only short labels borrow context. Keep descriptive directions self-contained
 // and discard concept clauses that specify objects by role, layout or geometry.
 function conceptContext(label: string, direction: string, reference: string) {
   if (label.split(/\s+/).length > 4 || /[,;\r\n]|[.!?]\s+/.test(label)) return '';
-  const placement = /^(?:arrange|cent(?:er|re)|place|position|put)\b|\b(?:centered|centred|flanks?|flanked|(?:on|at|to) (?:the )?(?:left|right|either side|each side)|in the cent(?:er|re))\b/i;
-  const sceneRoles = /\b(?:reels?|slot symbols?|foreground (?:objects?|props?|subjects?))\b|\b(?:left|right|frame|props?)\s*:/i;
-  const geometry = /\d+\s*(?:[×x:]|\bby\b)\s*\d+/i;
-  const context = direction.split(/(?<=[.!?])\s+|[;\r\n]+/)
-    .map(clause => clause.trim())
-    .filter(clause => clause && !placement.test(clause) && !sceneRoles.test(clause) && !geometry.test(clause))
-    .join(' ');
+  const context = direction.split(noteBreak).map(note => contextNote(note.trim())).filter(Boolean).join(' ');
   return context ? `\n${reference} (use only details compatible with this layer): ${context}` : '';
+}
+
+function conceptSubject(direction: string, side: string) {
+  const sidePosition = /\b(?:on|at|to)\s+(?:the\s+)?(left|right)\b(?:\s+side\b)?/gi;
+  const lighting = /\b(?:light|sunlight|moonlight|lighting|illumination|shadows?|glow|highlights?|lit)\b/i;
+  for (const note of direction.split(noteBreak)) {
+    let start = 0;
+    for (const match of note.matchAll(sidePosition)) {
+      const before = note.slice(start, match.index).trim();
+      start = match.index + match[0].length;
+      if (match[1]?.toLowerCase() !== side) continue;
+      const localPhrase = before.replace(/,\s*$/, '').split(/,\s*/).at(-1)!;
+      const subject = localPhrase.split(detailBreak).at(-1)!
+        .replace(/^[,\s]*(?:and\s+)?(?:(?:add|place|position|put)\s+)?/i, '')
+        .replace(/\s+(?:stands?|standing|sits?|sitting|rests?|resting|is|lies)\s*$/i, '')
+        .trim();
+      if (subject && !lighting.test(subject) && !compositionDetail(subject)) return subject;
+    }
+  }
+  return undefined;
 }
 
 function sceneryOrFrameDirection(subject: Subject, plan: ApprovedBreakdown, artDirection: string) {
@@ -102,9 +139,13 @@ function sceneryOrFrameDirection(subject: Subject, plan: ApprovedBreakdown, artD
 
 function studioPropDirection(name: string, artDirection: string, primary: boolean) {
   const label = name.trim();
+  const generic = genericProp.exec(label);
+  const side = generic?.[1]?.toLowerCase();
+  const identity = side && conceptSubject(artDirection, side);
   const accent = primary ? 'the signature motif'
     : 'a complementary accessory with a distinct identity and silhouette from the signature motif';
-  const subject = genericProp.test(label) ? `Choose one prominent thematic accent as ${accent}.` : `Approved subject: ${label}.`;
+  const subject = identity ? `Use this object as the isolated subject: ${identity}.`
+    : generic ? `Choose one prominent thematic accent as ${accent}.` : `Approved subject: ${label}.`;
   return `${subject}\nPaint one prominent, centered standalone object with a clean silhouette. `
     + 'Frame it so its longest side fills 70–80% of the corresponding image dimension. '
     + 'Show the entire object and its base or feet, with breathing room on all sides for glow and shadow. '

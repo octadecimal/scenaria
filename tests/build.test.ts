@@ -567,13 +567,13 @@ test('new independent approvals direct named and generic props as centered studi
   }
 });
 
-test('default roles use concept setting and style without carrying scene composition into individual layers', async t => {
+async function defaultLayerPrompts(t: TestContext, direction: string) {
   const f = await confirmed(t, plan => {
     plan.elements.find(e => e.id === 'plate')!.name = 'Background';
     plan.elements.find(e => e.id === 'frame')!.name = 'Reel frame';
     plan.elements.find(e => e.id === 'left')!.name = 'Left subject';
     plan.elements.find(e => e.id === 'right')!.name = 'Right subject';
-  }, `${artDirection} Use a 7 by 4 opening. Center an ivory gateway, a bronze astrolabe, and a sundial.`);
+  }, direction);
   const w = worker(f, currentApproval);
   await w.turn();
   const job = w.read();
@@ -587,17 +587,65 @@ test('default roles use concept setting and style without carrying scene composi
   assert.ok('operation' in frame && frame.operation.kind === 'regenerate');
   assert.ok('operation' in left && left.operation.kind === 'regenerate');
   assert.ok('operation' in right && right.operation.kind === 'regenerate');
-  for (const { prompt } of [background.operation, frame.operation, left.operation, right.operation]) {
-    assert.ok(prompt.includes(artDirection));
+  return { background: background.operation.prompt, frame: frame.operation.prompt,
+    left: left.operation.prompt, right: right.operation.prompt };
+}
+
+test('default roles use concept setting and style without carrying scene composition into individual layers', async t => {
+  const prompts = await defaultLayerPrompts(t,
+    `${artDirection} Use a 7 by 4 opening. Center an ivory gateway, a bronze astrolabe, and a sundial.`);
+  for (const prompt of Object.values(prompts)) {
+    assert.ok(prompt.includes(artDirection), prompt);
     assert.doesNotMatch(prompt, /ivory gateway|7 by 4|bronze astrolabe|sundial/i);
   }
-  assert.notEqual(left.operation.prompt, right.operation.prompt);
-  assert.match(left.operation.prompt, /signature motif/i);
-  assert.match(right.operation.prompt, /complementary accessory.*distinct identity/i);
-  for (const { prompt } of [left.operation, right.operation]) {
+  assert.notEqual(prompts.left, prompts.right);
+  assert.match(prompts.left, /signature motif/i);
+  assert.match(prompts.right, /complementary accessory.*distinct identity/i);
+  for (const prompt of [prompts.left, prompts.right]) {
     assert.match(prompt, /one prominent, centered standalone object/i);
     assert.match(prompt, /leave scene placement to assembly/i);
   }
+});
+
+test('default layers keep settings and style mixed with reel, size and object instructions', async t => {
+  for (const { direction, keep, omit } of [
+    { direction: 'An Egyptian temple slot with golden reels, torchlit sandstone and turquoise inlay.',
+      keep: ['Egyptian temple', 'torchlit sandstone', 'turquoise inlay'], omit: /golden reels/i },
+    { direction: 'A 5x3 neon cyberpunk alley in heavy rain.', keep: ['neon cyberpunk alley in heavy rain'], omit: /5x3/i },
+    { direction: 'A snowy timber lodge with a 7×4 grid, stippled clouds and warm reflected light.',
+      keep: ['snowy timber lodge', 'stippled clouds', 'warm reflected light'], omit: /7×4/i },
+    { direction: 'A ukiyo-e koi garden with a stone lantern on the left and a bonsai on the right.',
+      keep: ['ukiyo-e koi garden'], omit: /on the left|on the right/i },
+  ]) {
+    const prompts = await defaultLayerPrompts(t, direction);
+    for (const prompt of Object.values(prompts)) {
+      for (const detail of keep) assert.ok(prompt.includes(detail), prompt);
+      assert.doesNotMatch(prompt, omit);
+    }
+    assert.doesNotMatch(prompts.background, /stone lantern|bonsai/i);
+    assert.doesNotMatch(prompts.frame, /stone lantern|bonsai/i);
+  }
+});
+
+test('default prop roles keep only their named object and disregard directional lighting', async t => {
+  for (const direction of [
+    'A misty koi garden. A stone lantern stands on the left; a bonsai on the right.',
+    'A ukiyo-e koi garden with a stone lantern on the left and a bonsai on the right.',
+    'A misty koi garden, a stone lantern on the left, and a bonsai on the right.',
+  ]) {
+    const prompts = await defaultLayerPrompts(t, direction);
+    assert.match(prompts.left, /^Use this object as the isolated subject: a stone lantern\./i);
+    assert.doesNotMatch(prompts.left, /bonsai|on the left|on the right/i);
+    assert.match(prompts.right, /^Use this object as the isolated subject: a bonsai\./i);
+    assert.doesNotMatch(prompts.right, /stone lantern|on the left|on the right/i);
+  }
+
+  const lighting = await defaultLayerPrompts(t,
+    'A rainy courtyard. Soft blue lighting on the left. A lacquered vase on the right.');
+  assert.match(lighting.left, /choose one prominent thematic accent/i);
+  assert.match(lighting.right, /lacquered vase/i);
+  const layout = await defaultLayerPrompts(t, 'Use a 7 by 4 opening. Center an ivory gateway.');
+  for (const prompt of Object.values(layout)) assert.doesNotMatch(prompt, /reference|7 by 4|ivory gateway/i);
 });
 
 test('detailed approved layer directions stand alone after confirmation', async t => {
@@ -608,6 +656,23 @@ test('detailed approved layer directions stand alone after confirmation', async 
     'A small frosted lantern with a red glass globe and a dark patinated copper base',
   ];
   const ids = ['plate', 'frame', 'left', 'right'];
+  const studio = 'Paint one prominent, centered standalone object with a clean silhouette. '
+    + 'Frame it so its longest side fills 70–80% of the corresponding image dimension. '
+    + 'Show the entire object and its base or feet, with breathing room on all sides for glow and shadow. '
+    + 'Use a solid neutral studio background. Omit the landscape, horizon, other objects, cast shadows and text. '
+    + 'Leave scene placement to assembly.';
+  const expected = [
+    'Paint an empty, unobstructed scenic environment edge to edge, with continuous ground and open foreground. '
+      + `Omit foreground subjects, frames, reels, slot symbols, signage and text.\nApproved background: ${directions[0]}.`,
+    'Paint one isolated, straight-on rectangular reel frame with four complete rails and all outer edges in view. '
+      + 'Its single empty central opening has a 200:120 width-to-height ratio. '
+      + 'In a 216 by 136 crop, place the opening 8 pixels from the left and 8 from the top. '
+      + 'Fit the rail thicknesses to the approved margins of 8 top, 8 right, 8 bottom and 8 left pixels. '
+      + 'Align all four inner rails to the opening edges. Use a plain solid backdrop. '
+      + `Keep the opening clear of reels, symbols and text.\nApproved frame: ${directions[1]}.`,
+    `Approved subject: ${directions[2]}.\n${studio}`,
+    `Approved subject: ${directions[3]}.\n${studio}`,
+  ];
   const f = await confirmed(t, plan => {
     for (const [index, id] of ids.entries()) plan.elements.find(e => e.id === id)!.name = directions[index]!;
   }, `${artDirection} Center an ivory gateway over a 7 by 4 grid. Put a bronze astrolabe on the left.`);
@@ -616,18 +681,10 @@ test('detailed approved layer directions stand alone after confirmation', async 
   const job = w.read();
   const checkpoint = job.checkpoint;
   assert.ok(checkpoint && typeof checkpoint === 'object' && !Array.isArray(checkpoint));
-  for (const [index, direction] of directions.entries()) {
+  for (const [index, prompt] of expected.entries()) {
     const input = w.handler.input({ ...job, checkpoint: { ...checkpoint, previews: ids.slice(0, index) } });
     assert.ok('operation' in input && (input.operation.kind === 'inpaint' || input.operation.kind === 'regenerate'));
-    const { prompt } = input.operation;
-    assert.ok(prompt.includes(direction));
-    assert.doesNotMatch(prompt, /glazed ceramic courtyard|ivory gateway|7 by 4|bronze astrolabe/i);
-    for (const other of directions.filter(item => item !== direction)) assert.ok(!prompt.includes(other));
-    if (index === 0) assert.ok(prompt.startsWith('Paint an empty, unobstructed scenic environment'));
-    if (index === 1) {
-      assert.ok(prompt.startsWith('Paint one isolated, straight-on rectangular reel frame'));
-      assert.match(prompt, /200:120.*8 pixels from the left and 8 from the top.*8 top, 8 right, 8 bottom and 8 left/s);
-    }
+    assert.equal(input.operation.prompt, prompt);
   }
 });
 
