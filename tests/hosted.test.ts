@@ -8,7 +8,7 @@ import { runTurn } from '../apps/worker/runner.ts';
 import { artworkStore, getArtwork } from '../libs/artwork/index.ts';
 import { appMigrations } from '../libs/migrations/index.ts';
 import { publishResult, readJob } from '../libs/jobs/index.ts';
-import { openDatabase } from '../libs/persistence/src/index.ts';
+import { appendEvent, openDatabase } from '../libs/persistence/src/index.ts';
 import { createProject, insertAccount } from '../libs/projects/index.ts';
 import { claimNext, enqueue, getJob, reserveNext } from '../libs/queue/index.ts';
 import { initialize, openRevision, openScene, RevisionMissing } from '../libs/revisions/index.ts';
@@ -41,28 +41,38 @@ test('rehearse a consistent private point, including the file used only by an ol
   const oldBytes = await sharp(originalBytes).negate({ alpha: false }).png().toBuffer();
   assert.notDeepEqual(oldBytes, originalBytes);
   await art.publish(projectId, { ...original, variant: alternate }, [{ id: alternate.id, bytes: oldBytes }]);
+  // Model a retained prior catalog without rewriting any committed revision.
+  // Record its event first, then insert the older revision and receipt at seq 0
+  // after initialization, which requires an empty scene.
+  const archived = structuredClone(command.document);
+  archived.revisionId = 'older';
+  archived.variants[0] = alternate;
+  const left = archived.hierarchy.elements.find(e => e.id === 'left')!;
+  assert.ok('variantId' in left);
+  left.variantId = alternate.id;
+  const prior = { kind: 'prompt', commandId: 'older-build', revisionId: archived.revisionId,
+    actor: 'director', promptId: 'older-prompt', at: Date.now(), changes: [] };
+  const request = { approval: plan, command: { ...command, commandId: prior.commandId, document: archived },
+    promptId: prior.promptId };
   const build = db.write(tx => enqueue(tx, projectId, 'build', { kind: 'build', approval: plan, references: [] }));
   await runTurn(worker, undefined, {
     input: () => ({ local: async () => ({ kind: 'advance', progress: 1, checkpoint: {} }) }),
     async prepare() { throw new Error('unexpected provider'); },
     canPublish: () => true,
     publish(tx) {
+      appendEvent(tx, projectId, JSON.stringify({ type: 'revision', sceneId, revisionId: prior.revisionId }));
       const { scene } = initialize(tx, scope, plan, command, 'prompt');
+      tx.run('INSERT INTO scene_revisions(seq,scene,id,document) VALUES(0,?,?,?)',
+        sceneId, archived.revisionId, JSON.stringify(archived));
+      tx.run(`INSERT INTO scene_receipts(seq,scene,command,revision,account,request,point)
+        VALUES(0,?,?,?,?,?,?)`, sceneId, prior.commandId, prior.revisionId, ownerId,
+      JSON.stringify(request), JSON.stringify(prior));
       publishResult(tx, projectId, build.id, { kind: 'build', revisionId: scene.revisionId, previews: ['left-1'] });
     },
   });
   const current = db.read(tx => openScene(tx, scope)).scene;
   assert.equal(current.state, 'built');
   assert.ok(!current.variants.some(v => v.id === alternate.id));
-  // Model a retained prior catalog without rewriting any committed revision.
-  const archived = structuredClone(current);
-  archived.revisionId = 'older';
-  archived.variants[0] = alternate;
-  const left = archived.hierarchy.elements.find(e => e.id === 'left')!;
-  assert.ok('variantId' in left);
-  left.variantId = alternate.id;
-  db.write(tx => tx.run('INSERT INTO scene_revisions(seq,scene,id,document) VALUES(0,?,?,?)',
-    sceneId, archived.revisionId, JSON.stringify(archived)));
   const active = db.write(tx => enqueue(tx, projectId, 'active', {}));
   worker.write(tx => claimNext(tx, Date.now()));
   const pending = db.write(tx => enqueue(tx, projectId, 'pending', {}));

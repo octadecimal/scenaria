@@ -22,10 +22,14 @@ export function validateResult(tx: Snapshot, project: string, result: JobResult,
 }
 
 export function validateJournal(tx: Snapshot, projects: Index, revisions: Index) {
+  const unopened = new Set(tx.all("SELECT id FROM worker_jobs WHERE job ->> '$.payload.kind'='retryElement'")
+    .map(row => String(row.id)));
+  const latest = new Map<string, string>();
   // project_chat references (project, sequence). Compare its original entry with
   // the typed event so neither copy can silently redirect a retry or selection.
   for (const row of tx.all(`SELECT e.project,e.sequence,e.payload,c.entry FROM event_journal e
-    LEFT JOIN project_chat c ON c.project=e.project AND c.sequence=e.sequence`)) {
+    LEFT JOIN project_chat c ON c.project=e.project AND c.sequence=e.sequence
+    ORDER BY e.project,e.sequence`)) {
     const project = String(row.project);
     if (!projects.has(project)) throw new RecoveryError('Event has no owning project');
     const { event } = ProjectEvent.parse({
@@ -66,17 +70,23 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
             || action.issueId !== payload.issueId || action.elementId !== payload.elementId) {
           throw new RecoveryError('Chat action does not match its job');
         }
+        if (action.kind === 'retryElement') {
+          if (entry.attempt !== 1 || !unopened.delete(job.id)) {
+            throw new RecoveryError('Invalid retry opening');
+          }
+          // The journal records creation order. Queue turns change on every transition.
+          latest.set(`${project}:${action.issueId}`, job.id);
+        }
       }
     }
   }
-  // Old retry jobs remain in the queue. Only the latest is indexed by issue.
+  if (unopened.size) throw new RecoveryError('Retry job missing opening chat record');
   for (const row of tx.all('SELECT project,issue,job FROM issue_retries')) {
-    const job = getJob(tx, String(row.project), String(row.job));
-    const payload = job && JobPayload.parse(job.payload);
-    if (payload?.kind !== 'retryElement' || payload.issueId !== row.issue) {
-      throw new RecoveryError('Issue retry has no matching job');
-    }
+    const key = `${row.project}:${row.issue}`;
+    if (latest.get(key) !== row.job) throw new RecoveryError('Issue retry does not match latest job');
+    latest.delete(key);
   }
+  if (latest.size) throw new RecoveryError('Missing issue retry pointer');
 }
 
 export function validateConcepts(tx: Snapshot, projects: Index) {
@@ -114,14 +124,14 @@ export function validateConcepts(tx: Snapshot, projects: Index) {
       || (job?.id ?? null) !== row.job || (job && !isDeepStrictEqual(job.payload, frozen))) {
       throw new RecoveryError('Frozen approval does not match its project, job or artwork');
     }
-    // A pending approval may not have a build job yet. Superseded approvals
-    // keep the original frozen input even after the artist edits the draft.
+    // A plan can be edited before its build is submitted. Superseded approvals
+    // keep the original frozen input even if they never had a job.
     const draft = ConceptDraft.parse(JSON.parse(String(row.draft)));
     if (row.superseded === 0) {
       if (!isDeepStrictEqual(draft.plan, approval) || !isDeepStrictEqual(draft.references, references)) {
         throw new RecoveryError('Current approval differs from concept draft');
       }
-    } else if (row.superseded !== 1 || !job) {
+    } else if (row.superseded !== 1) {
       throw new RecoveryError('Inconsistent concept approval history');
     }
   }
