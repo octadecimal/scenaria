@@ -313,8 +313,76 @@ for (const started of [false, true]) {
   });
 }
 
+test('selecting the frame on the canvas saves the focused Inspector draft', async ({ page }) => {
+  await button(page, 'Left lantern').click();
+  const field = page.getByLabel('X', { exact: true });
+  await field.fill('35');
+  const canvas = page.locator('canvas');
+  const box = (await canvas.boundingBox())!;
+  await canvas.click({ position: { x: box.width / 2, y: box.height * 25 / 180 } });
+  await expect(page.locator('.workspace-inspector h3')).toHaveText('Gilded frame');
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await button(page, 'Left lantern').click();
+  await expect(field).toHaveValue('35');
+  await expect(button(page, 'Undo')).toBeEnabled();
+  await page.reload();
+  await button(page, 'Left lantern').click();
+  await expect(field).toHaveValue('35');
+});
+
 for (const accept of [true, false]) {
-  test('a mouse release inside a lock prompt ends the press · ' + (accept ? 'accept' : 'dismiss'), async ({ page }) => {
+  test('canvas picking follows the protected draft decision · ' + (accept ? 'accept' : 'dismiss'), async ({ page }) => {
+    await button(page, 'Left lantern').click();
+    await page.getByLabel('Protection').selectOption('layout');
+    await expect(page.getByRole('status')).toHaveText('Saved');
+    let prompts = 0;
+    page.on('dialog', async dialog => {
+      prompts++;
+      if (accept) await dialog.accept();
+      else await dialog.dismiss();
+    });
+    const field = page.getByLabel('X', { exact: true });
+    await field.fill('55');
+    const canvas = page.locator('canvas');
+    const box = (await canvas.boundingBox())!;
+    // At X=55 the lantern would cover the frame's left edge.
+    await canvas.click({ position: { x: box.width * 55 / 320, y: box.height * 116 / 180 } });
+    await expect(page.getByRole('status')).toHaveText('Saved');
+    expect(prompts).toBe(1);
+    await expect(page.locator('.workspace-inspector h3')).toHaveText(accept ? 'Left lantern' : 'Gilded frame');
+    await button(page, 'Left lantern').click();
+    await expect(field).toHaveValue(accept ? '55' : '26');
+    await expect(page.getByLabel('Protection')).toHaveValue('layout');
+  });
+}
+
+test('releasing left while holding right finishes exactly one move', async ({ page }) => {
+  await button(page, 'Left lantern').click();
+  await expect(page.locator('canvas')).toHaveAttribute('width', '320');
+  const box = (await page.locator('canvas').boundingBox())!;
+  const x = box.x + box.width * 26 / 320;
+  const y = box.y + box.height * 116 / 180;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.up();
+  try {
+    await expect(button(page, 'Undo')).toBeEnabled();
+  } finally {
+    await page.mouse.up({ button: 'right' });
+  }
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  const field = page.getByLabel('X', { exact: true });
+  expect(Number(await field.inputValue())).toBeCloseTo(26 + 40 * 320 / box.width, 0);
+  await button(page, 'Undo').click();
+  await expect(field).toHaveValue('26');
+  await expect(button(page, 'Undo')).toBeDisabled();
+});
+
+for (const accept of [true, false]) for (const next of ['hover', 'Ctrl-click']) {
+  const response = accept ? 'accept' : 'dismiss';
+  test('a mouse release inside a lock prompt ends the press · ' + response + ' ' + next, async ({ page }) => {
     await button(page, 'Left lantern').click();
     await page.getByLabel('Protection').selectOption('layout');
     await expect(page.getByRole('status')).toHaveText('Saved');
@@ -337,12 +405,21 @@ for (const accept of [true, false]) {
     const selection = page.locator('.scene-box');
     const before = await selection.boundingBox();
     let extra = 0;
-    page.on('dialog', async next => { extra++; await next.dismiss(); });
-    await page.mouse.move(x + 60, y);
-    const after = await selection.boundingBox();
-    await page.mouse.click(x + 60, y);
+    page.on('dialog', async prompt => { extra++; await prompt.dismiss(); });
+    if (next === 'hover') {
+      await page.mouse.move(x + 60, y);
+      const after = await selection.boundingBox();
+      await page.mouse.click(x + 60, y);
+      expect(after).toEqual(before);
+    } else {
+      // No intervening pointermove or implicit move from mouse.click.
+      await page.keyboard.down('Control');
+      await page.mouse.down();
+      await page.mouse.up();
+      await page.keyboard.up('Control');
+      await expect(page.locator('.workspace-inspector h3')).toHaveText('Artwork');
+    }
     expect(extra).toBe(0);
-    expect(after).toEqual(before);
     await expect(page.getByRole('alert')).toHaveCount(0);
   });
 }
