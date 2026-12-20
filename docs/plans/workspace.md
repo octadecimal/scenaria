@@ -451,6 +451,9 @@ Rules:
 - Use `submitJob`, `appendChat` and `publishResult` in the associated
   command or guarded publication transaction. Keep claims, reservations
   and checkpoints private.
+- Use `reportIssue` for a fresh `issueId` on every report, even for the
+  same flaw on a later pass or retry. The retry input's `issueId` only
+  locates the original report.
 - Subscribe after the snapshot cursor and fetch state again on gaps.
   Never submit on reconnect. Abort and clear state on access loss.
 

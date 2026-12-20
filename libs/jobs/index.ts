@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { hasFile } from '../artwork/index.ts';
 import { BuiltScene } from '../contracts/scene.ts';
@@ -41,6 +42,8 @@ function requireJob(tx: Snapshot, project: string, id: string) {
   return job;
 }
 
+// Each issueId identifies one published report, even if the same flaw persists.
+// Use reportIssue for fresh IDs. A retry's input ID only locates its source report.
 export function appendChat(tx: Transaction, project: string, jobId: string, input: ChatMessage) {
   const { requestId, attempt } = requireJob(tx, project, jobId);
   const message = ChatMessage.parse(input);
@@ -48,6 +51,14 @@ export function appendChat(tx: Transaction, project: string, jobId: string, inpu
   const sequence = appendEvent(tx, project, JSON.stringify({ type: 'chat', ...entry }));
   tx.run('INSERT INTO project_chat(project, sequence, entry) VALUES (?, ?, ?)',
     project, sequence, JSON.stringify(entry));
+}
+
+type IssueDetails = Omit<Extract<ChatMessage, { kind: 'issue' }>, 'kind' | 'issueId'>;
+
+export function reportIssue(tx: Transaction, project: string, jobId: string, details: IssueDetails) {
+  const issueId = randomUUID();
+  appendChat(tx, project, jobId, { ...details, kind: 'issue', issueId });
+  return issueId;
 }
 
 export function chatHistory(tx: Snapshot, project: string, before = Number.MAX_SAFE_INTEGER, limit = 50) {

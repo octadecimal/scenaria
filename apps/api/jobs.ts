@@ -40,7 +40,7 @@ export function jobController(
   requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string },
 ) {
   const store = artworkRoot && artworkStore(db, artworkRoot);
-  const streams = new Set<AbortController>();
+  const streams = new Set<() => void>();
   function authorize(tx: Snapshot, req: FastifyRequest, project: string) {
     const owner = requireAccount(tx, req);
     if (!Id.safeParse(project).success || !ownedProject(tx, owner.id, project)) throw new NotFoundException();
@@ -49,7 +49,7 @@ export function jobController(
   @Controller('projects/:project')
   class JobsController {
     beforeApplicationShutdown() {
-      for (const stream of streams) stream.abort();
+      for (const shutdown of streams) shutdown();
     }
 
     @Post('jobs')
@@ -124,10 +124,20 @@ export function jobController(
       if (req.method === 'HEAD') return reply.type('text/event-stream').send();
       const controller = new AbortController();
       const { signal } = controller;
-      streams.add(controller);
+      function shutdown() {
+        // A paused reader can leave writes pending even after the response
+        // emits close. Bound the drain by the lifetime of the socket itself.
+        const socket = reply.raw.socket;
+        if (socket) {
+          const deadline = setTimeout(() => socket.destroy(), 1000);
+          socket.once('close', () => clearTimeout(deadline));
+        }
+        controller.abort();
+      }
+      streams.add(shutdown);
       reply.raw.once('close', () => {
         controller.abort();
-        streams.delete(controller);
+        streams.delete(shutdown);
       });
       async function* tail() {
         yield ': connected\n\n';
