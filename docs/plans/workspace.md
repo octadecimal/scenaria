@@ -270,28 +270,19 @@ cannot retarget an outstanding request.
 
 ### Slice 4: Executable contracts and test host
 
-- **Status:** in progress
+- **Status:** merged in #4
 - **Merge:** after testing
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+Added strict TypeScript builds, shared Zod schemas and a browser harness
+for synthetic scenes. The PR check exercises the contracts, fake image
+operations and fixture selection alongside plan and mockup validation.
 
-**Outcome** Contributors can build, validate and test shared TypeScript
-contracts in a clean checkout (D53, D65).
+Rules:
 
-Own root tooling, lockfile, app and library entry points, CI and a browser
-component harness. Enable strict checks including indexed access and exact
-optional properties. Define Zod schemas and inferred types for identity,
-coordinates, hierarchy, layout, grid, variant references, an unbuilt scene
-and a versioned built scene. Include job states, source dimensions and crop
-transforms, operation inputs, approved breakdown and event envelopes. Model
-shadow and glow as ordered child sprites with per-variant alpha mask IDs,
-local transform, tint and opacity. Supply a five-role fixture, a nested
-alternative, synthetic images and a fake operation interface. Keep domain
-libraries free of UI, NestJS and database dependencies.
-
-**Verify** Build and test in isolation, mount the fixture, round-trip both
-documents and reject bad dimensions, references, duplicate IDs, cycles,
-unknown versions and malformed external events.
+- Parse shared documents and events with the schemas in `libs/contracts`.
+- Read roots and children frontmost first. Resolve each prop's shadow and
+  glow masks from its selected variant and local placements from its layout.
+- Use `libs/testing` for synthetic fixtures and fake operations in tests.
 
 ### Slice 4a: Shared SQLite transactions
 
