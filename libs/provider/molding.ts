@@ -33,6 +33,7 @@ export function recoverMolding(alpha: Uint8Array, source: Uint8Array, size: Dime
     if (reach < 3) return;
     function transition(row: number, d: number) {
       const offset = 4 * row * (horizontal ? size.width : 1);
+      let quiet = true;
       for (let c = 0; c < 3; c++) {
         // Require a consistent direction of contrast over most of the
         // span. Random texture has large differences of both signs.
@@ -40,12 +41,16 @@ export function recoverMolding(alpha: Uint8Array, source: Uint8Array, size: Dime
           const i = offset + p * along + c;
           return source[i + step]! - source[i]!;
         };
-        let light = 0, dark = 0;
+        let light = 0, dark = 0, flat = 0;
         for (let p = start; p < start + length; p++) {
           const change = delta(p);
           if (change >= contrast) light++;
           if (change <= -contrast) dark++;
+          if (Math.abs(change) < contrast / 2) flat++;
         }
+        // Rounding a smooth ramp can alternate between 11 and 12.
+        // Require a low-contrast interval across the span in every channel.
+        if (flat < length * 0.55) quiet = false;
         const support = Math.max(light, dark) / length;
         if (support < 0.55) continue;
         // A line that continues into the wall at just one end is still
@@ -77,10 +82,11 @@ export function recoverMolding(alpha: Uint8Array, source: Uint8Array, size: Dime
           if (polarity * delta(start - p - 1) >= contrast) a++;
           if (polarity * delta(start + length + p) >= contrast) b++;
         }
-        return { polarity, joined: span >= 3 && Math.min(a, b) >= span * 0.75 };
+        return { channel: c, polarity, joined: span >= 3 && Math.min(a, b) >= span * 0.75 };
       }
+      return quiet ? 'quiet' : undefined;
     }
-    let previous = 0, sign = 0, separated = 0, count = 0;
+    let previous = 0, sign = 0, channel = -1, separated = 0, count = 0;
     let lastJoin = 0, joins = 0;
     for (let d = 1; d <= depth; d++) {
       if (d > (previous ? previous + gapLimit : firstLimit)) break;
@@ -88,18 +94,24 @@ export function recoverMolding(alpha: Uint8Array, source: Uint8Array, size: Dime
       if (row + direction < 0 || row + direction >= axis) break;
       const edge = transition(row, d);
       if (!edge) continue;
-      // Count a ramp as one change even if it lasts several pixels.
-      // A new step needs a quiet interval or a reversal of contrast.
-      if (!count || (d - separated >= 3 && (d > previous + 1 || edge.polarity !== sign))) {
+      if (edge === 'quiet') {
+        sign = 0;
+        continue;
+      }
+      // Compare with the last counted step. A genuine reversal can
+      // begin before the minimum separation and continue past it.
+      const reversed = channel === edge.channel && edge.polarity !== sign;
+      if (!count || (d - separated >= 3 && (!sign || reversed))) {
         count++;
         separated = d;
+        channel = edge.channel;
+        sign = edge.polarity;
       }
       if (edge.joined && separated !== lastJoin) {
         lastJoin = separated;
         joins++;
       }
       previous = d;
-      sign = edge.polarity;
     }
     if (count >= 3) return { depth: previous, connected: joins >= 2 };
   }

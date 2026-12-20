@@ -199,6 +199,17 @@ The tests also cover a line continuing past just one end, distant
 stripes in place of a sill, seven-pixel gradients on an inset and
 in place of a sill, and disconnected bars on textured corners.
 
+At 11.6 levels per pixel, rounding a single gradient produced alternating
+changes of 11 and 12. Treating each dip below 12 as a gap previously
+added 5,314 pixels on the inset and 13,383 with a missing sill. Both
+now retain zero coverage. The same test includes rising and falling
+fractional slopes and a positive control with real steps.
+
+A nearby broad stripe remains ambiguous. A two-pixel line spanning the
+frame at rows 202–203 looks like another lip and extends the sill from
+13 to 20 pixels, including the intervening floor. Compare against the
+concept after automatic restoration.
+
 An offline check also used two engineering screenshots with estimated
 crops and openings. The original segmenter outputs were unavailable.
 With simulated corner-only and empty masks, v3 reported four rail gaps

@@ -127,21 +127,56 @@ test('distant floor stripes cannot establish a sill after an initial gap', () =>
   uncovered(source);
 });
 
+function gradient(panel: boolean, slope: number, length: number) {
+  const source = painting(panel ? 'inset' : 'no sill');
+  for (let y = outer.y; y < outer.y + outer.height; y++) {
+    for (let x = outer.x; x < outer.x + outer.width; x++) {
+      const below = y - (opening.y + opening.height - 1);
+      if (!panel && below <= 0) continue;
+      const depth = panel ? Math.max(opening.x - x, x - (opening.x + opening.width - 1), opening.y - y, below) : below;
+      const shade = Math.round((slope > 0 ? 129 : 10) - slope * Math.min(length, Math.max(0, depth - 1)));
+      source.set([shade, shade + 12, shade + 31], (y * dimensions.width + x) * 4);
+    }
+  }
+  return source;
+}
+
 for (const panel of [false, true]) {
-  test('one continuous gradient cannot establish ' + (panel ? 'a molded inset' : 'a missing sill'), () => {
-    const source = painting(panel ? 'inset' : 'no sill');
-    for (let y = outer.y; y < outer.y + outer.height; y++) {
+  const subject = panel ? 'a molded inset' : 'a missing sill';
+  test('one continuous gradient cannot establish ' + subject, () => uncovered(gradient(panel, 12, 7)));
+  for (const slope of [11.25, 11.4, 11.6, 11.75, 11.9, 12.1, -11.6, -11.75]) {
+    test('rounding a gradient of ' + slope + ' levels per pixel cannot establish ' + subject, () => {
+      uncovered(gradient(panel, slope, 10));
+    });
+  }
+}
+
+test('opposite slopes in different color channels are still one continuous gradient', () => {
+  const source = gradient(false, 11.5, 10);
+  const rising = gradient(false, -11.5, 10);
+  for (let i = 1; i < source.length; i += 4) source[i] = rising[i]!;
+  uncovered(source);
+});
+
+test('the sill can have flat steps or a sustained reversal of contrast', () => {
+  for (const levels of [
+    [210, 210, 210, 165, 165, 165, 165, 125, 125, 125, 125, 125, 125],
+    [180, 160, 140, 160, 180, 200, 180, 160, 160, 160, 160, 160, 160],
+  ]) {
+    const source = painting('no sill');
+    for (const [row, shade] of levels.entries()) {
+      const y = opening.y + opening.height + row;
       for (let x = outer.x; x < outer.x + outer.width; x++) {
-        const below = y - (opening.y + opening.height - 1);
-        if (!panel && below <= 0) continue;
-        const depth = panel ? Math.max(opening.x - x, x - (opening.x + opening.width - 1), opening.y - y, below) : below;
-        const shade = 129 - 12 * Math.min(7, Math.max(0, depth - 1));
-        source.set([shade, shade + 12, shade + 31], (y * dimensions.width + x) * 4);
+        source.set([shade, shade, shade], (y * dimensions.width + x) * 4);
       }
     }
-    uncovered(source);
-  });
-}
+    const alpha = new Uint8Array(region.width * region.height);
+    const area = outer.width * outer.height - opening.width * opening.height;
+    assert.equal(recoverMolding(alpha, source, dimensions, region, opening), area);
+    assert.equal(alpha[index(100, 196)], 255);
+    assert.equal(alpha[index(100, 197)], 0);
+  }
+});
 
 test('textured wall in all four corners cannot connect separate bars', () => {
   const source = painting('bars');
