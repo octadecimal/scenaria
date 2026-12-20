@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ConfirmPlan } from '../../../libs/contracts/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
 import { ConceptReview, type Direction } from '../concept/ConceptReview.tsx';
@@ -11,6 +11,14 @@ import { useProject } from './useProject.ts';
 
 type Edit = { base: number; plan: Plan; submitted?: Plan };
 type Props = { id: string; session: Session; signal: AbortSignal; expire: () => void; status: ReactNode };
+
+// Edit plan only rotates the approval ID and increments the revision. A local
+// correction can follow that transition if we confirmed its exact base here.
+function reopenedOwnPlan(plan: Plan, edit: Edit, confirmed: Plan) {
+  if (confirmed.approvalId === plan.approvalId || edit.plan.approvalId !== confirmed.approvalId) return false;
+  if (edit.base !== confirmed.planRevision && !stillCurrent(confirmed, edit.submitted ?? null)) return false;
+  return stillCurrent(plan, { ...confirmed, approvalId: plan.approvalId, planRevision: confirmed.planRevision + 1 });
+}
 
 export default function Review(props: Props) {
   const { id, session, signal, expire, status } = props;
@@ -31,23 +39,26 @@ function ProjectReview({ session, signal, expire, status, state, offline, client
   const [error, setError] = useState('');
   const pending = useRef(false);
   const variation = useRef<{ key: string; requestId: string }>(undefined);
-  const confirmation = useRef<{ key: string; requestId: string }>(undefined);
+  const confirmation = useRef<{ plan: Plan; requestId: string }>(undefined);
 
   // A committed save can arrive through the journal even if its HTTP reply was lost.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const confirmed = confirmation.current?.plan;
     setEdits(previous => {
       const next = new Map(previous);
       let changed = false;
       for (const { plan } of state.concepts.directions) {
         const edit = previous.get(plan.conceptId);
         if (!edit) continue;
-        if (stillCurrent(plan, validated(edit.plan))) {
+        const reopened = confirmed && reopenedOwnPlan(plan, edit, confirmed);
+        const local = validated(edit.plan);
+        if (stillCurrent(plan, local) || (reopened && stillCurrent(confirmed, local))) {
           next.delete(plan.conceptId);
-        } else if (edit.submitted && stillCurrent(plan, edit.submitted)) {
-          // The artist kept editing while offline. Only an exact match to our
-          // submitted plan allows the newer correction to move to this revision.
+        } else if (reopened || (edit.submitted && stillCurrent(plan, edit.submitted))) {
+          // The artist kept editing while offline. Preserve the newer correction.
           next.set(plan.conceptId, {
-            base: plan.planRevision, plan: { ...edit.plan, planRevision: plan.planRevision + 1 },
+            base: plan.planRevision,
+            plan: { ...edit.plan, approvalId: plan.approvalId, planRevision: plan.planRevision + 1 },
           });
         } else continue;
         changed = true;
@@ -176,8 +187,9 @@ function ProjectReview({ session, signal, expire, status, state, offline, client
         // Keep showing the correction until a snapshot acknowledges it, even
         // when confirmation or the following refresh fails.
       }
-      const key = JSON.stringify(saved);
-      if (confirmation.current?.key !== key) confirmation.current = { key, requestId: crypto.randomUUID() };
+      if (!confirmation.current || !stillCurrent(saved, confirmation.current.plan)) {
+        confirmation.current = { plan: saved, requestId: crypto.randomUUID() };
+      }
       await read(base + '/confirm', Approval, signal, csrf, ConfirmPlan.parse({
         requestId: confirmation.current.requestId, conceptId, planRevision: saved.planRevision, source,
       }));

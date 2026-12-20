@@ -13,7 +13,7 @@ function projectPath(id: string) {
   return '/projects/' + Id.parse(id);
 }
 
-function readDeadline(signal: AbortSignal) {
+function requestDeadline(signal: AbortSignal) {
   return AbortSignal.any([signal, AbortSignal.timeout(5000)]);
 }
 
@@ -28,15 +28,15 @@ export function jobClient(project: string, csrf: string, signal: AbortSignal) {
   function post(path: string, body: unknown) {
     return read(base + path, JobView, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
-      body: JSON.stringify(body), signal,
+      body: JSON.stringify(body), signal: requestDeadline(signal),
     });
   }
   return {
     submit: (command: z.input<typeof SubmitJob>) => post('/jobs', SubmitJob.parse(command)),
     control: (id: string, action: JobControl) =>
       post('/jobs/' + Id.parse(id) + '/control', JobControl.parse(action)),
-    job: (id: string) => read(base + '/jobs/' + Id.parse(id), JobView, { signal: readDeadline(signal) }),
-    history: (before: number) => read(base + '/chat?before=' + before, ChatPage, { signal: readDeadline(signal) }),
+    job: (id: string) => read(base + '/jobs/' + Id.parse(id), JobView, { signal: requestDeadline(signal) }),
+    history: (before: number) => read(base + '/chat?before=' + before, ChatPage, { signal: requestDeadline(signal) }),
     file: (id: string) => base + '/files/' + Id.parse(id),
     follow: (sink: Sink) => followProject(project, sink, signal),
   };
@@ -71,7 +71,7 @@ export function followProject(project: string, sink: Sink, signal: AbortSignal, 
     if (signal.aborted) return;
     let state: JobSnapshot;
     try {
-      state = await transport.read(base + '/jobs', readDeadline(signal));
+      state = await transport.read(base + '/jobs', requestDeadline(signal));
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof JobHttpError && [401, 403, 404].includes(error.status)) {

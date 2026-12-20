@@ -64,8 +64,10 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
   const [error, setError] = useState(false);
   const [confirmation, confirm] = useState<Plan | null>(null);
   const [pending, setPending] = useState(false);
-  const [submitted, setSent] = useState(false);
-  const sent = frozen || submitted;
+  // A reopened direction has a new approval ID even if we missed the intervening
+  // frozen snapshot. Only the submitted approval should stay locked.
+  const [submitted, setSent] = useState<string>();
+  const sent = frozen || submitted === plan.approvalId;
   const complete = sent && !canReconfirm;
   const locked = useRef(false);
   const gridBase = useRef<Plan | null>(null);
@@ -104,12 +106,11 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
     confirm(null);
     try {
       await onApprove(confirmation);
-      if (canReconfirm) locked.current = false;
-      else setSent(true);
+      if (!canReconfirm) setSent(confirmation.approvalId);
     } catch {
-      locked.current = false;
       setError(true);
     } finally {
+      locked.current = false;
       setPending(false);
     }
   }

@@ -46,8 +46,9 @@ export function denied(error: unknown) {
 }
 
 export async function read<T>(path: string, schema: z.ZodType<T>, signal: AbortSignal, csrf?: string, body?: unknown) {
-  const response = await request(path, signal, csrf, body);
+  const active = body === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+  const response = await request(path, active, csrf, body);
   const data = schema.parse(await response.json());
-  signal.throwIfAborted();
+  active.throwIfAborted();
   return data;
 }

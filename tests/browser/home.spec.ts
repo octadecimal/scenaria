@@ -812,3 +812,196 @@ test('retry recovery hides other tabs after a revoked session loses its DELETE r
   await expect(button(page, 'Sign in')).toBeVisible();
   await tab.close();
 });
+
+const writeTimeout = { timeout: 8500 };
+
+// Keep the browser waiting even after the server commits. Release only after
+// checking recovery, so connection failures cannot stand in for timeouts.
+async function holdReply(page: Page, path: string, method = 'POST') {
+  const held = Promise.withResolvers<void>();
+  const committed = Promise.withResolvers<void>();
+  let count = 0;
+  await page.route(path, async route => {
+    if (route.request().method() !== method) return route.continue();
+    count++;
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    committed.resolve();
+    await held.promise;
+    await route.fulfill({ response });
+  });
+  return { release: held.resolve, committed: committed.promise, count: () => count };
+}
+
+test('held sign-out reply clears private Home in another tab and offers reconnect', async ({ page, context }) => {
+  await create(page, 'held-logout');
+  await page.getByRole('link', { name: 'Scenerra Home' }).click();
+  const project = page.getByText('Paint the sky for held-logout');
+  await expect(project).toBeVisible();
+  const tab = await context.newPage();
+  await tab.goto(url);
+  await expect(button(tab, 'Sign out')).toBeVisible();
+  const reply = await holdReply(tab, '**/session', 'DELETE');
+  try {
+    await button(tab, 'Sign out').click();
+    await reply.committed;
+    await expect(project).toBeHidden(writeTimeout);
+    await expect(button(page, 'Sign in')).toBeVisible();
+    await expect(button(tab, 'Reconnect')).toBeEnabled();
+    expect(reply.count()).toBe(1);
+  } finally {
+    reply.release();
+    await tab.close();
+  }
+});
+
+test('held draft reply keeps the saved correction and waits for explicit confirmation', async ({ page }) => {
+  const row = await create(page, 'held-save');
+  const reply = await holdReply(page, '**/concepts/draft');
+  const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+  try {
+    await button(page, 'Edit').click();
+    await x.fill('62');
+    await confirmBuild(page);
+    await reply.committed;
+    await expect(button(page, 'Build Scene').first()).toBeEnabled(writeTimeout);
+    await expect(x).toHaveValue('62');
+    expect(row.concepts.current).toBeNull();
+    await confirmBuild(page);
+    await expect(button(page, 'Edit plan')).toBeVisible();
+    expect(row.concepts.current!.frozen.approval.planRevision).toBe(2);
+    expect(reply.count()).toBe(1);
+  } finally {
+    reply.release();
+  }
+});
+
+test('held confirmation and cancellation replies release controls without replay', async ({ page }) => {
+  const row = await create(page, 'held-build');
+  row.buildEnabled = true;
+  const approval = await holdReply(page, '**/confirm');
+  const control = await holdReply(page, '**/control');
+  try {
+    await confirmBuild(page);
+    await approval.committed;
+    demo.publish(row, row.concepts.current!.job!);
+    const cancel = button(page, 'Cancel job');
+    await expect(cancel).toBeVisible();
+    await expect(cancel).toBeEnabled(writeTimeout);
+    await cancel.click();
+    await control.committed;
+    await expect(button(page, 'Edit plan')).toBeEnabled(writeTimeout);
+    expect(row.concepts.current!.job!.state).toBe('cancelled');
+    expect(row.snapshot.jobs).toHaveLength(2);
+    expect(approval.count()).toBe(1);
+    expect(control.count()).toBe(1);
+  } finally {
+    approval.release();
+    control.release();
+  }
+});
+
+test('reopened own approval preserves the newer offline correction without a false conflict', async ({ page }) => {
+  const row = await create(page, 'own-approval');
+  let offline = false;
+  await page.route('**/concepts', route => offline ? route.abort() : route.continue());
+  await page.route('**/confirm', async route => {
+    await route.fetch();
+    offline = true;
+    await route.abort();
+  }, { times: 1 });
+  await button(page, 'Edit').click();
+  const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+  await x.fill('62');
+  await confirmBuild(page);
+  await expect(page.getByText('Reconnecting…')).toBeVisible();
+  await x.fill('63');
+  offline = false;
+  demo.publish(row, row.snapshot.jobs[0]!);
+  await button(page, 'Edit plan').click();
+  await button(page, 'Edit').click();
+  await expect(x).toHaveValue('63');
+  await expect(page.getByText(/plan changed elsewhere/)).toHaveCount(0);
+  await expect(button(page, 'Build Scene').first()).toBeEnabled();
+  await confirmBuild(page);
+  await expect(button(page, 'Edit plan')).toBeVisible();
+  expect(row.concepts.current!.frozen.approval.grid.opening.x).toBe(63);
+  expect(row.concepts.current!.frozen.approval.planRevision).toBe(4);
+});
+
+test('reopened approval in another tab unlocks a submitted direction after a failed refresh', async ({ page, context }) => {
+  const row = await create(page, 'missed-reopen');
+  await button(page, 'Explore variations').click();
+  await button(page, 'Concept 2').click();
+  let offline = true;
+  await page.route('**/concepts', route => offline ? route.abort() : route.continue());
+  await confirmBuild(page);
+  await expect(page.getByText('Reconnecting…')).toBeVisible();
+  await expect(button(page, 'Scene approved').first()).toBeDisabled();
+  const tab = await context.newPage();
+  await tab.goto(page.url());
+  await button(tab, 'Edit plan').click();
+  await expect(button(tab, 'Build Scene').first()).toBeEnabled();
+  offline = false;
+  demo.publish(row, row.snapshot.jobs[0]!);
+  await expect(page.getByText('Reconnecting…')).toHaveCount(0);
+  await expect(button(page, 'Build Scene').first()).toBeEnabled();
+  await button(page, 'Concept 2').click();
+  await button(page, 'Edit').click();
+  const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+  await x.fill('64');
+  await expect(x).toHaveValue('64');
+  await tab.close();
+});
+
+test('unanswered draft before commit leaves the correction editable without submitting again', async ({ page }) => {
+  const row = await create(page, 'pending-draft');
+  const held = Promise.withResolvers<void>();
+  let writes = 0;
+  await page.route('**/concepts/draft', async route => {
+    writes++;
+    await held.promise;
+    await route.abort();
+  });
+  try {
+    await button(page, 'Edit').click();
+    const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+    await x.fill('62');
+    await confirmBuild(page);
+    await expect(page.getByText(/Could not submit/)).toBeVisible(writeTimeout);
+    await expect(x).toHaveValue('62');
+    await x.fill('63');
+    await expect(x).toHaveValue('63');
+    expect(writes).toBe(1);
+    expect(row.concepts.current).toBeNull();
+    expect(row.concepts.directions[0]!.plan.planRevision).toBe(1);
+  } finally {
+    held.resolve();
+  }
+});
+
+test('unanswered variation and Edit plan replies recover without automatic resubmission', async ({ page }) => {
+  const row = await create(page, 'held-variation');
+  const variation = await holdReply(page, '**/jobs');
+  const edit = await holdReply(page, '**/concepts/edit');
+  try {
+    const text = page.getByLabel('Variation request');
+    await text.fill('Snow at dusk');
+    await button(page, 'Send variation').click();
+    await variation.committed;
+    await expect(button(page, 'Concept 2')).toBeVisible();
+    await expect(button(page, 'Send variation')).toBeEnabled(writeTimeout);
+    await expect(text).toHaveValue('Snow at dusk');
+    expect(row.snapshot.jobs).toHaveLength(2);
+    expect(variation.count()).toBe(1);
+    await confirmBuild(page);
+    await button(page, 'Edit plan').click();
+    await edit.committed;
+    await expect(button(page, 'Edit plan')).toHaveCount(0, writeTimeout);
+    await expect(button(page, 'Build Scene').first()).toBeEnabled();
+    expect(edit.count()).toBe(1);
+  } finally {
+    variation.release();
+    edit.release();
+  }
+});

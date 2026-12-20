@@ -210,7 +210,7 @@ export function Editor() {
     scope.abort();
     setSession(undefined);
     try {
-      await request('/session', new AbortController().signal, session.csrfToken);
+      await request('/session', AbortSignal.timeout(5000), session.csrfToken);
       location.replace('/');
     } catch {
       setError('Could not verify sign-out. Reconnect and check your account.');

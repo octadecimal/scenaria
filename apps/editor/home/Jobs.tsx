@@ -127,6 +127,7 @@ export async function controlJob(client: Client, job: JobView, command: JobContr
     if (denied(error)) throw error;
     // A prior response may have been lost. Reconcile even a conflict without replaying the control.
     const current = await client.job(job.id);
+    if (command.kind === 'pause' && (current.pauseRequested || current.state === 'paused')) return;
     if (command.kind === 'retry' && current.attempt > job.attempt) return;
     if (command.kind === 'resume' && current.state !== 'paused') return;
     if (['dismiss', 'cancel'].includes(command.kind) && current.state === 'cancelled') return;
