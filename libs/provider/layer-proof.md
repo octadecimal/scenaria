@@ -194,13 +194,19 @@ Compare RGB values 60 pixels apart vertically in the two side strips.
 A pair counts as repeated when the mean absolute channel difference is
 at most three levels.
 
-The synthetic source repeats 1.10% and 1.57% of pairs. The v5 guide
-repeats 100% on both sides before sampling, then the plate repeats
-73.72% and 69.98%. With v6 both guide and plate stay below 0.04% per
-side. Peak blue-channel differences across the horizontal and vertical
-streaks fall from 178 and 116 to 1 and 0. The isolated CPU render matches
-the plate byte for byte. A separate control keeps 80 levels of rail
-contrast and a sustained vertical molding while rejecting a short stub.
+The synthetic source repeats 1.10% and 1.57% of pairs. The clean sample
+repeats 3.62% and 3.63%. The v5 guide repeats 100% on both sides before
+sampling, then the plate repeats 72.39% and 69.06%. The corresponding
+v6 guide repeats 2.86% and 3.03%, the plate 4.58% and 4.33%. The longest
+run of identical 15-pixel strips falls from 320 to 10 rows in the guide
+and from 309 to 8 in the plate. The isolated CPU render matches the
+plate byte for byte.
+
+The horizon stays visible on both sides of the opening even with a
+solid white sampler result. The central 512 × 268 pixels match the
+concept exactly. Separate controls exclude props, painted symbols and
+intrusive rails. They keep horizontal trim beside a 12-pixel donor
+and a sustained vertical molding while rejecting a short stub.
 
 These checks isolate stretching. A smooth guide can still mute texture,
 change colors or soften a cut object where no opposite edge is visible.

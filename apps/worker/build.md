@@ -16,6 +16,11 @@ The first local turn pins the selected workflows. New builds use Local fill
 approved removal union. Retry with Regenerate entire background
 (`flux-empty/v2`, processing `plate-v4`) for an independent reference-guided
 plate. Saved checkpoints retain their workflow and version.
+The build resolver supplies the approved opening separately. On Local
+fill v6 retry, use the initialization receipt only when its project,
+scene, concept, dimensions and ordered removal rectangles match.
+Legacy prop-only requests retain the full removal mask. Inspect the
+opening when the worker flags a full fill or possible painted symbols.
 The worker produces the plate, extracts the frame and props and regenerates rejected
 cutouts against the concept. Every asset is staged separately. Before
 initialization, `buildPreview.previews` lists immutable image IDs in plate,

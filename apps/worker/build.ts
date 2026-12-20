@@ -92,7 +92,7 @@ export function buildResolver(db: Database, root: string, guard: Guard): JobLaye
     const image = await readImage(store, job.projectId, approval.conceptId);
     signal.throwIfAborted();
     if (!equal(image.dimensions, approval.source)) throw new ProviderError('failed', 'Wrong source dimensions');
-    return { source: image.rgba, ...(subject.kind === 'frame' ? { opening: approval.grid.opening } : {}) };
+    return { source: image.rgba, ...(subject.kind !== 'prop' && { opening: approval.grid.opening }) };
   };
 }
 

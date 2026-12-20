@@ -90,13 +90,18 @@ function worker(f: Fixture, guardOverride?: Parameters<typeof buildHandler>[2],
   const resolve = buildResolver(db, root, guard);
   const resolveRetry = refinementResolver(db, root);
   const calls: OperationInput[] = [];
+  const plateOpenings: unknown[] = [];
   const provider: ImageOperations = {
     async available() { return true; },
     async run(input, signal) {
       calls.push(input);
       const job = db.read(tx => runningClaim(tx, input.requestId))!;
       const resolver = job.id === id ? resolve : resolveRetry;
-      const layer = await prepareLayer(input, 'fixture', (op, abort) => resolver(job, op, abort), signal);
+      const layer = await prepareLayer(input, 'fixture', async (op, abort) => {
+        const resolved = await resolver(job, op, abort);
+        if (op.kind === 'inpaint') plateOpenings.push(resolved.opening);
+        return resolved;
+      }, signal);
       const { width, height } = layer.size;
       const raw = { width, height, channels: 4 as const };
       const decoded = Buffer.alloc(width * height * 4);
@@ -127,7 +132,7 @@ function worker(f: Fixture, guardOverride?: Parameters<typeof buildHandler>[2],
     for (let i = 0; i < 24 && !done(); i++) assert.ok(await turn(active), read().state);
     assert.ok(done());
   }
-  return { calls, provider, handler, guard, turn, until, read, scene,
+  return { calls, plateOpenings, provider, handler, guard, turn, until, read, scene,
     supersede() { current = structuredClone(payload); current.approval.planRevision++; } };
 }
 
@@ -285,6 +290,17 @@ test('uncertain and repaired local fills prompt separate inspections on build an
   assert.deepEqual(reports(id, /repaired background texture/).map(w => w.region), [op.regions[2]]);
   assert.equal(w.calls.length, 5);
   assert.deepEqual(w.calls[4]!.workflow, { id: 'flux-plate', version: 'v6' });
+  assert.deepEqual(w.plateOpenings, [approval.grid.opening, approval.grid.opening]);
+});
+
+test('a painted symbol keeps the opening masked and prompts a specific inspection', async t => {
+  const painted = Buffer.from(concept);
+  for (let y = 65; y < 98; y++) painted.fill(Buffer.from([200, 55, 70, 255]), (y * 320 + 143) * 4, (y * 320 + 177) * 4);
+  const f = await fixture(t, undefined, await sharp(painted, { raw: { ...source, channels: 4 } }).png().toBuffer());
+  const w = worker(f);
+  await w.until(() => w.read().state === 'completed');
+  const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
+  assert.ok(issues.some(m => m.elementId === 'plate' && /entire reel opening was filled/i.test(m.text)));
 });
 
 test('partial rail restoration prompts inspection on the build and its retry without automatic regeneration', async t => {

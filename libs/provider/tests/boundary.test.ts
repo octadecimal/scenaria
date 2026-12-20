@@ -94,10 +94,12 @@ for (const h of [114, 136]) {
     const boxes = [removals[0]!, { x: 0, y: 104, width: 96, height: h }];
     const source = paint(x => gray(x === 96 || x === 97 ? 180 : 100));
     const job = await prepare(source, 'v4', boxes);
-    assert.ok(job.upload.bytes.equals((await prepare(source, 'v6', boxes)).upload.bytes));
+    const latest = await prepare(source, 'v6', boxes);
+    const current = await sharp(latest.upload.bytes).raw().toBuffer();
+    const echo = await latest.finish(Uint8Array.from(current, (v, i) => i % 4 === 3 ? 255 : v));
     const guide = await sharp(job.upload.bytes).raw().toBuffer();
     const { result, provenance } = await job.finish(Uint8Array.from(guide, (v, i) => i % 4 === 3 ? 255 : v));
-    for (const data of [guide, result.rgba]) {
+    for (const data of [guide, result.rgba, current, echo.result.rgba]) {
       for (const x of [96, 97]) assert.equal(at(data, x, 150)[0], 180);
       assert.ok(at(data, 95, 150)[0]! > 150, 'keep the join against the visible strip');
       for (const x of [83, 76, 20, 0]) {

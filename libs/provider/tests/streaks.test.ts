@@ -16,6 +16,7 @@ const regions = [
   { x: 921, y: 268, width: 231, height: 404 },
 ];
 const at = (x: number, y: number) => 4 * (x + width * y);
+const opening = { x: 241, y: 134, width: 670, height: 404 };
 
 function landscape() {
   const sample = new Uint8Array(width * height * 4);
@@ -26,6 +27,7 @@ function landscape() {
       const sand = Math.min(1, Math.max(0, (y - 350) / 220));
       const light = 9 * Math.sin(x / 25 + y / 14) + 5 * Math.cos(x / 7 - y / 6);
       sample.set([48 + y / 6 + sand * 70 + light, 140 + y / 11 + light, 230 - sand * 115 + light, 255], i);
+      if (y >= 403 && y < 498) sample.set([30 + light, 118 + light, 166 + light, 255], i);
       const side = Math.min(x, width - x - 1);
       let color = sample.subarray(i, i + 4);
       if (Math.abs(side - 149 + y / 3) < 22) color = Uint8Array.of(87 + light, 49 + light, 23 + light, 255);
@@ -44,6 +46,18 @@ function landscape() {
 // Fraction of near-identical pairs sixty pixels apart down each side.
 // Also measure contrast across the cut leaves and the short top ornament.
 function measure(data: Uint8Array) {
+  // Count full runs, so local stretching cannot hide in the average.
+  const runs = new Uint16Array(width).fill(1);
+  let longest = 1;
+  for (let y = 1; y < height; y++) {
+    let same = 0;
+    for (let x = width - 1; x >= 0; x--) {
+      const i = at(x, y), j = at(x, y - 1);
+      same = data[i] === data[j] && data[i + 1] === data[j + 1] && data[i + 2] === data[j + 2] ? same + 1 : 0;
+      runs[x] = same >= 15 ? runs[x]! + 1 : 1;
+      longest = Math.max(longest, runs[x]!);
+    }
+  }
   function repeated(start: number, end: number) {
     let count = 0;
     for (let x = start; x < end; x++) {
@@ -63,7 +77,7 @@ function measure(data: Uint8Array) {
     }
     return peak;
   }
-  return { left: repeated(1, 156), right: repeated(1000, 1150),
+  return { longest, left: repeated(1, 156), right: repeated(1000, 1150),
     horizontal: contrast(300, 100, 0, 1, 4 * width), vertical: contrast(580, 310, 0, 1, 4 * 8) };
 }
 
@@ -73,10 +87,27 @@ test('short edges cannot streak into overlapping frame and corner removals on ei
   async function run(version: string) {
     const job = await prepareLayer({ requestId: 'corners', seed: 37, workflow: { id: 'flux-plate', version },
       operation: { kind: 'inpaint', sourceId: 'source', dimensions, regions, prompt: 'Open landscape' } },
-    'test', async () => ({ source }), new AbortController().signal);
+    'test', async () => ({ source, opening }), new AbortController().signal);
     const guide = await sharp(job.upload.bytes).raw().toBuffer();
+    if (version === 'v5') assert.equal(guide[at(500, 403) + 3], 0);
+    else {
+      assert.equal(guide[at(500, 403) + 3], 255, 'leave the horizon out of the sampling mask');
+      assert.equal(guide[at(500, 152) + 3], 0, 'keep the inner rim masked');
+    }
     const { result, provenance } = await job.finish(sample.slice());
     const plate = result.rgba;
+    if (version !== 'v5') {
+      const flat = (await job.finish(new Uint8Array(source.length).fill(255))).result.rgba;
+      for (const data of [guide, plate, flat]) {
+        for (const x of [70, 570, 1050]) {
+          assert.ok(data[at(x, 392)]! - data[at(x, 420)]! >= 45, 'horizon continues at ' + x);
+        }
+        for (let y = 202; y < 470; y++) {
+          const row = data.subarray(at(320, y), at(832, y));
+          assert.ok(Buffer.from(row).equals(source.subarray(at(320, y), at(832, y))), 'scenery at row ' + y);
+        }
+      }
+    }
     for (let i = 0; i < guide.length; i += 4) {
       if (guide[i + 3]) {
         for (let j = i; j < i + 4; j++) assert.equal(plate[j], source[j]);
@@ -103,16 +134,87 @@ test('short edges cannot streak into overlapping frame and corner removals on ei
   assert.equal(old.provenance.processing, 'plate-v7');
   assert.ok(old.guide.left > 0.95 && old.guide.right > 0.95);
   assert.ok(old.plate.left > 0.65 && old.plate.right > 0.65);
+  assert.ok(old.guide.longest > 300 && old.plate.longest > 300);
   assert.ok(old.plate.horizontal > 40 && old.plate.vertical > 40, JSON.stringify(old.plate));
   const current = await run(selectLayerWorkflow('reconstruct').version);
   for (const stats of [current.guide, current.plate]) {
     assert.ok(stats.left < 0.05 && stats.right < 0.05, JSON.stringify(stats));
     assert.ok(stats.horizontal < 20 && stats.vertical < 20, JSON.stringify(stats));
+    assert.ok(stats.longest < 15, JSON.stringify(stats));
   }
   assert.equal(current.provenance.processing, 'plate-v8');
   const settings = current.provenance.settings;
   assert.ok(settings && 'uncertainRegions' in settings);
   assert.deepEqual(settings.uncertainRegions, [0, 1, 2]);
+});
+
+test('a twelve-pixel donor keeps horizontal trim across a full-height gap', () => {
+  const size = { width: 320, height: 192 };
+  const boxes = [
+    { x: 40, y: 0, width: 160, height: 192 },
+    { x: 212, y: 32, width: 70, height: 128 },
+  ];
+  const source = new Uint8Array(320 * 192 * 4).fill(255);
+  const index = (x: number, y: number) => 4 * (y * 320 + x);
+  for (let y = 0; y < 192; y++) {
+    for (let x = 0; x < 320; x++) {
+      source.fill(y === 82 || y === 87 ? 180 : 80, index(x, y), index(x, y) + 3);
+    }
+  }
+  const { guide } = lightingGuide(source, size, boxes, true);
+  for (const y of [82, 87]) assert.equal(guide[index(120, y)]! - guide[index(120, y + 1)]!, 100);
+});
+
+test('a short strip beside part of an open gap cannot enable unrelated streaks', () => {
+  const size = { width: 320, height: 192 };
+  const boxes = [
+    { x: 40, y: 0, width: 160, height: 192 },
+    { x: 203, y: 120, width: 70, height: 36 },
+  ];
+  const source = new Uint8Array(320 * 192 * 4).fill(255);
+  const index = (x: number, y: number) => 4 * (y * 320 + x);
+  for (let y = 0; y < 192; y++) {
+    for (let x = 0; x < 320; x++) {
+      source.fill(y === 42 && x >= 36 && x < 40 ? 180 : 80, index(x, y), index(x, y) + 3);
+    }
+  }
+  const { guide } = lightingGuide(source, size, boxes, true);
+  assert.ok(Math.abs(guide[index(120, 42)]! - guide[index(120, 43)]!) < 4);
+});
+
+test('the opening guard excludes props and falls back on painted symbols or intrusive rails', async () => {
+  const size = { width: 320, height: 192 };
+  const frame = { x: 40, y: 10, width: 240, height: 172 };
+  const prop = { x: 0, y: 80, width: 120, height: 112 };
+  const gap = { x: 60, y: 22, width: 200, height: 148 };
+  const index = (x: number, y: number) => 4 * (y * 320 + x);
+  for (const kind of ['clear', 'symbol', 'rail', 'thin-rail']) {
+    const pixels = new Uint8Array(320 * 192 * 4).fill(255);
+    for (let y = 0; y < 192; y++) {
+      for (let x = 0; x < 320; x++) {
+        const suspect = kind === 'symbol' ? Math.hypot(x - 164, y - 92) < 24
+          : kind === 'thin-rail' ? y >= 54 && y < 58 : kind === 'rail' && y >= 54 && y < 66;
+        const covered = x < 120 && y >= 80;
+        pixels.fill(suspect || covered ? 200 : 80, index(x, y), index(x, y) + 3);
+      }
+    }
+    const operation = { kind: 'inpaint', sourceId: 'source', dimensions: size, regions: [frame, prop], prompt: 'Empty' };
+    const job = await prepareLayer({ requestId: kind, seed: 1, workflow: selectLayerWorkflow('reconstruct'), operation },
+      'test', async () => ({ source: pixels, opening: gap }), new AbortController().signal);
+    const guide = await sharp(job.upload.bytes).raw().toBuffer();
+    assert.equal(guide[index(110, 100) + 3], 0);
+    assert.equal(guide[index(164, 92) + 3], kind === 'clear' ? 255 : 0, kind);
+    assert.equal(guide[index(164, 58) + 3], kind === 'clear' ? 255 : 0, kind);
+    const { provenance } = await job.finish(new Uint8Array(pixels.length).fill(255));
+    assert.deepEqual(provenance.operation, operation);
+    const settings = provenance.settings;
+    assert.ok(settings && 'uncertainRegions' in settings && 'repairedRegions' in settings);
+    assert.ok('preservedInterior' in settings && 'approvedOpening' in settings);
+    assert.deepEqual(settings.approvedOpening, gap);
+    assert.equal(Boolean(settings.preservedInterior), kind === 'clear');
+    assert.deepEqual(settings.repairedRegions, [0, 1]);
+    if (kind !== 'clear') assert.ok(Array.isArray(settings.uncertainRegions) && settings.uncertainRegions.includes(0));
+  }
 });
 
 test('an open union keeps supported trim, rejects a short lookalike and ignores the hidden colors', () => {

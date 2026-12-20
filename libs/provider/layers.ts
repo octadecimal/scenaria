@@ -7,6 +7,7 @@ import { recoverRails } from './rails.ts';
 import { recoverMolding } from './molding.ts';
 import { boundaryGuide, boundaryPlate } from './boundary-plate.ts';
 import { lightingGuide } from './lighting-plate.ts';
+import { clearInterior } from './plate-opening.ts';
 import { designGuide, designPrompt, isDesignProcessing } from './design.ts';
 import { registeredGuide, registeredPlate } from './registered-plate.ts';
 import { repairFlatRegions, sceneryGuide } from './scenery.ts';
@@ -168,9 +169,15 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
       },
     };
   }
+  const approved = processing === 'plate-v8' ? opening : undefined;
+  const interior = approved && clearInterior(source, size, operation.regions, approved);
   const boundary = processing === 'plate-v8' || processing === 'plate-v7'
-    ? lightingGuide(source, size, operation.regions, processing === 'plate-v8')
+    ? lightingGuide(source, size, operation.regions, processing === 'plate-v8', interior)
     : processing === 'plate-v6' ? boundaryGuide(source, size, operation.regions) : undefined;
+  if (boundary && approved && !interior) {
+    const frame = operation.regions[0]!;
+    boundary.weak[frame.y * width + frame.x] = 1;
+  }
   const legacyMask = workflow.id === 'flux-plate' && processing !== 'plate-v5' && !boundary;
   const registered = processing === 'plate-v5' ? registeredGuide(source, size, operation.regions) : undefined;
   const data = boundary?.guide ?? registered?.guide ?? (processing === 'plate-v4' ? sceneryGuide(source, size, operation.regions)
@@ -227,7 +234,8 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
       const { pixels, ...inspection } = plate;
       return {
         result: OperationResult.parse({ ...base, dimensions: size, rgba: pixels }),
-        provenance: { ...base, operation, seed, settings: { ...settings, ...inspection }, processing },
+        provenance: { ...base, operation, seed, settings: { ...settings, ...inspection,
+          ...(approved && { approvedOpening: approved, preservedInterior: interior ?? null }) }, processing },
         variant: undefined,
       };
     },

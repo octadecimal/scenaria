@@ -77,7 +77,9 @@ export function plateWarnings(layer: NonNullable<OperationResult['layer']>, find
     const repaired = layer.settings?.repairedRegions;
     const uncertain = local ? layer.settings?.uncertainRegions : undefined;
     for (const [i, region] of layer.operation.regions.entries()) {
-      if (Array.isArray(uncertain) && uncertain.includes(i)) {
+      if (i === 0 && layer.processing === 'plate-v8' && layer.settings?.preservedInterior === null) {
+        warnings.push({ region, text: 'Check the scenery here. The entire reel opening was filled to avoid keeping frame details or painted symbols.' });
+      } else if (Array.isArray(uncertain) && uncertain.includes(i)) {
         warnings.push({ region, text: 'Check the background texture and color here. Local fill may differ from the surrounding scenery.' });
       } else if (Array.isArray(repaired) && repaired.includes(i)) {
         warnings.push({ region, text: 'Check the repaired background texture for seams or repeated details.' });

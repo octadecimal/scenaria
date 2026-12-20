@@ -107,15 +107,34 @@ rejections fail. Never automatically resubmit an interrupted prompt.
 
 The workflow version pins local processing as well as the ComfyUI graph.
 
-Local fill v6 (`plate-v8`) changes how v5 handles a fallback rectangle
+Local fill v6 (`plate-v8`) can retain scenery visible through the approved
+reel opening. The worker supplies the opening separately. Inset all four
+sides by one seventh of the shorter side, rounded up, with an eight-pixel
+minimum. Always mask every prop. Reject a remaining area smaller than
+16 × 16 or less than half visible. Vertical contours spanning six rows
+or separate strong horizontal edges across at least half the visible
+span can indicate painted symbols or rails. In those cases, fill the
+whole opening and flag it for inspection. These checks can miss faint
+symbols or mistake complex scenery for artwork.
+
+Record `approvedOpening` and `preservedInterior` in processing settings
+when the worker supplied the opening. A null interior indicates fallback.
+Split only the temporary mask. The request and both inspection lists
+keep the original frame and prop ordering. Use the retained span's mean
+lighting by row to carry horizons across open gaps, and borrow only
+bounded fine detail from the clear part of that row. Flat scenery gets
+no artificial grain.
+
+V6 also changes how v5 handles a fallback rectangle
 that spans a fully masked row or column or reaches a corner of the canvas.
 A single remaining donor can otherwise stretch a cut edge across the
-whole gap. If any retained strip is under eight pixels wide, keep the
-earlier seam treatment for that rectangle. Otherwise, solve the light
+whole gap. Keep the earlier seam treatment on runs with retained strips
+under eight pixels wide. On the other runs, solve the light
 field across the union of affected gaps, keeping exterior pixels fixed.
 Anchor adjacent rows or columns where a brightness step of at least
 16 levels has the same sign in every donor strip at the ends of the
-actual masked run. Use the same strip lengths as v5. Mark the remaining
+actual masked run. Two-sided gaps need at least eight pixels per side.
+One-sided gaps still need the full v5 strip length. Mark the remaining
 diffused areas uncertain and exclude their unsupported projections from
 the sampler check. The sample blend, graph and saved versions are unchanged.
 
