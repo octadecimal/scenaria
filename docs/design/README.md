@@ -373,11 +373,6 @@ setup simple. The database and queue implementation remain open.
 API. Run the generation worker as a lightweight TypeScript process.
 Keep shared job and scene logic independent of the HTTP framework.
 
-**Performance consideration.** The studies in D10 measured generation and
-image processing, without comparing backend languages. Measure provider
-wait time separately from local processing. Consider Rust for a specific
-CPU-intensive operation if profiling shows it delays edits or generation.
-
 ## D10 · Decomposition evidence
 
 **Study 1, Temple of the Sun.** One fixed 1152 × 672 FLUX.1 dev FP8 render
@@ -502,7 +497,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide how the API and worker persist project data and coordinate jobs.
+1. Decide where the API, worker and project data live in the first deployment.
+   Use that decision to guide persistence and job coordination.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle how the editor receives progress and reconnects to the worker's
@@ -517,6 +513,14 @@ workspace discovery checks during migration.
    artwork.
 
 ## Later iterations
+
+**D54 · Optional Rust services.** Keep NestJS and the TypeScript worker
+for the first batch. Later, the backend could call a specialized Rust
+service for work such as mask refinement or image comparison. Measure
+local processing separately from provider wait time. A service is worth
+considering when a workload needs dedicated hardware, independent scaling
+or failure isolation. For a CPU bottleneck alone, first compare a local
+native library with the cost of transferring artwork to a service.
 
 **Worker recovery and scaling (D43, D52).** Revisit recovery of interrupted
 jobs after a worker crash. Consider multiple worker pools and distributed
