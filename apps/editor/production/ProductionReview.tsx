@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, FieldError } from '../../../libs/ui/index.tsx';
 import { Workspace } from '../Workspace.tsx';
 import { ReviewCanvas, type Brush } from './ReviewCanvas.tsx';
@@ -42,7 +42,7 @@ function BrushControls({ brush, update, apply, target }: {
     <div className="production-row">
       <Button disabled={empty} onClick={() => replace(marks.slice(0, -1))}>Undo</Button>
       <Button disabled={empty} onClick={() => replace([])}>Clear</Button>
-      <span>{marks.length} marks</span>
+      <span>{marks.length} {marks.length === 1 ? 'mark' : 'marks'}</span>
     </div>
     <Button tone="quiet" onClick={() => replace([...marks, ...exampleMarks(target)])}>Try sample marks</Button>
     <Button onClick={() => update({ ...brush, preview: preview === 'marks' ? 'scene' : 'marks' })}>
@@ -120,7 +120,10 @@ export function ProductionReview({ onRequest = generate, onApply }: {
         setZoom(1);
       }
     } catch {
-      if (inFlight.current === request) setError('Could not prepare the artwork. Try again.');
+      if (inFlight.current === request) {
+        if (request.kind === 'prompt') setTarget(request.target);
+        setError('Could not prepare ' + names[request.target] + '. Try again.');
+      }
     } finally {
       if (inFlight.current === request) {
         inFlight.current = null;
@@ -130,6 +133,7 @@ export function ProductionReview({ onRequest = generate, onApply }: {
   }
 
   function pick(id: Target) {
+    setError('');
     select(id);
     setTarget(id);
   }
@@ -148,13 +152,21 @@ export function ProductionReview({ onRequest = generate, onApply }: {
     : stage === 2 ? 'The first composition is editable. Checking the cutouts now.'
     : issue ?? 'Both lanterns are editable. The gilded frame fits all 15 symbols.';
 
-  return <main className="ember scenerra production" onKeyDown={e => {
-    if (e.key === 'Escape' && busy) cancel();
-    if (brush && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-      e.preventDefault();
-      setBrush({ ...brush, marks: brush.marks.slice(0, -1), preview: 'marks' });
+  // Entering a tool can unmount the focused button and return focus to body.
+  useEffect(() => {
+    if (!busy) return;
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') cancel();
+      if (brush && !pending && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        setBrush({ ...brush, marks: brush.marks.slice(0, -1), preview: 'marks' });
+      }
     }
-  }}>
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [busy, brush, pending]);
+
+  return <main className="ember scenerra production">
     <header className="app-bar">
       <a className="brand" href="/"><span className="brand-mark" />Scenerra</a>
       <span className="app-location">Moonlit Garden</span>
@@ -209,7 +221,7 @@ export function ProductionReview({ onRequest = generate, onApply }: {
       canvas={<ReviewCanvas scene={scene} active={active} focus={focus} assembled={assembled} detail={detail}
         zoom={zoom} brush={brush} split={split} onSplit={setSplit}
         comparison={candidate?.art ?? (comparison === 'concept' ? 'concept' : null)}
-        onMark={mark => setBrush(prev => prev && { ...prev, marks: [...prev.marks, mark] })} />}
+        onMark={pending ? null : mark => setBrush(prev => prev && { ...prev, marks: [...prev.marks, mark] })} />}
       inspector={<div className="inspector-content production-tools">
         {stage < 3 && <>
           <strong>{stages[stage]}</strong>
@@ -223,8 +235,10 @@ export function ProductionReview({ onRequest = generate, onApply }: {
             <div><h3>{comparison ? 'Compare ' : ''}{names[focus]}</h3>
               <p>{candidate ? 'Candidate · ' + candidate.art.name : active[focus].name}</p></div>
           </div>
-          {brush ? <BrushControls brush={brush} update={setBrush} target={focus}
-            apply={() => void submit({ kind: 'refine', target: focus, base: active[focus], marks: brush.marks })} />
+          {brush ? <fieldset disabled={!!pending} aria-label="Refine cutout">
+            <BrushControls brush={brush} update={setBrush} target={focus}
+              apply={() => void submit({ kind: 'refine', target: focus, base: active[focus], marks: brush.marks })} />
+          </fieldset>
             : comparison ? <>
               <p>Current on the left · {candidate ? 'Candidate' : 'Approved concept'} on the right</p>
               <p>Drag the divider or use the arrow keys. Switch to Scene to check the whole composition.</p>

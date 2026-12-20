@@ -7,6 +7,7 @@
 .production .layer-list .production-warning { margin-left: auto; font-size: 11px; }
 .production .production-layer { display: flex; align-items: center; gap: 8px; padding: 4px 13px; color: var(--muted); }
 .production .production-form, .production .production-tools { display: grid; gap: 12px; }
+.production .production-tools fieldset { display: grid; gap: 12px; border: 0; margin: 0; padding: 0; min-width: 0; }
 .production .production-form { border-top: 1px solid var(--line); padding-top: 12px; gap: 8px; }
 .production .production-form button:first-child { justify-self: start; border-radius: 20px; }
 .production .production-tools p:not(.production-warning) { color: var(--muted); }

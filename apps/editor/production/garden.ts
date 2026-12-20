@@ -55,22 +55,36 @@ for (const id of provisionalSymbols) {
   assets.set(id, surface(image, image.rgba).canvas);
 }
 
+const missingRows = 12;
+const leftOrigin = { x: 6, y: 84 };
+
 export function garden(): BuiltScene {
   const input = scene(true);
   const left = input.variants.find(v => v.assetId === 'left')!;
   // Simulate a too-tight extraction while keeping the base registered.
-  left.crop.region.y += 12;
-  left.crop.region.height -= 12;
-  left.crop.output.height -= 12;
-  left.pivot.y -= 12;
+  left.crop.region.y += missingRows;
+  left.crop.region.height -= missingRows;
+  left.crop.output.height -= missingRows;
+  left.pivot.y -= missingRows;
   return input;
 }
 
 function lantern(target: Target, clipped = false) {
   const ctx = surface(size);
-  ctx.drawImage(assets.get(target + '-1')!, target === 'left' ? 6 : 274, 84);
-  if (clipped) ctx.clearRect(0, 0, size.width, 96);
+  ctx.drawImage(assets.get(target + '-1')!, target === 'left' ? leftOrigin.x : 274, leftOrigin.y);
+  if (clipped) ctx.clearRect(0, 0, size.width, leftOrigin.y + missingRows);
   return ctx.canvas;
+}
+
+// Only the synthetic provider knows which opaque roof pixels were lost.
+function coversRoof(cutout: HTMLCanvasElement) {
+  const { width } = assets.get('left-1')!;
+  const source = pixels.get('left-1')!;
+  const mask = cutout.getContext('2d')!.getImageData(leftOrigin.x, leftOrigin.y, width, missingRows).data;
+  for (let i = 3; i < mask.length; i += 4) {
+    if (source[i] && mask[i]! < 128) return false;
+  }
+  return true;
 }
 
 export const originals: Record<Target, Artwork> = {
@@ -125,7 +139,7 @@ export function exampleMarks(target: Target): Mark[] {
   return [
     { mode: 'keep', axisX: { x: 2, y: 0 }, axisY: { x: 0, y: 2 },
       points: [{ x: x - 9, y: 96 }, { x, y: 87 }, { x: x + 9, y: 96 }] },
-    { mode: 'keep', axisX: { x: 5, y: 0 }, axisY: { x: 0, y: 5 }, points: [{ x, y: 94 }] },
+    { mode: 'keep', axisX: { x: 6, y: 0 }, axisY: { x: 0, y: 6 }, points: [{ x, y: 94 }] },
     { mode: 'remove', axisX: { x: 2, y: 0 }, axisY: { x: 0, y: 2 },
       points: [{ x: x + 3, y: 85 }, { x: x + 13, y: 95 }] },
   ];
@@ -137,7 +151,10 @@ export async function generate(request: Request, number: number): Promise<Artwor
   const { target, base } = request;
   const id = target + '-' + (number + 1);
   if (request.kind === 'refine') {
-    return { id, name: 'Correction ' + number, source: base.source, cutout: corrected(base, request.marks) };
+    const cutout = corrected(base, request.marks);
+    const art: Artwork = { id, name: 'Correction ' + number, source: base.source, cutout };
+    if (base.issue && !coversRoof(cutout)) art.issue = base.issue;
+    return art;
   }
   await new Promise(resolve => setTimeout(resolve, 1200));
   if (request.kind === 'retry') {
