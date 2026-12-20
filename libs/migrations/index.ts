@@ -21,4 +21,15 @@ export const appMigrations = [
       ) STRICT;
     `,
   },
+  {
+    id: 1901,
+    sql: `
+      ALTER TABLE worker_jobs ADD COLUMN refinement_version INTEGER NOT NULL DEFAULT 0
+        CHECK (refinement_version IN (0, 1900, 1901));
+      UPDATE worker_jobs SET refinement_version=1900 WHERE id IN (SELECT job FROM refinements);
+      CREATE TRIGGER mark_refinement AFTER INSERT ON refinements BEGIN
+        UPDATE worker_jobs SET refinement_version=1901 WHERE id=NEW.job;
+      END;
+    `,
+  },
 ] as const;

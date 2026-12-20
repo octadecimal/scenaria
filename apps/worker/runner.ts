@@ -7,6 +7,7 @@ import {
   type Claim, type Decision, type Job, type Outcome, type Publisher,
 } from '../../libs/queue/index.ts';
 import { runOperation } from './index.ts';
+import { InvalidLayerArtwork } from '../../libs/provider/layers.ts';
 import { appMigrations } from '../../libs/migrations/index.ts';
 
 type Database = ReturnType<typeof openDatabase>;
@@ -138,6 +139,7 @@ async function perform(
       }, input, signal));
   } catch (error) {
     if (received) return { kind: 'reject' };
+    if (error instanceof InvalidLayerArtwork) return { kind: 'blocked', reason: 'invalid_artwork' };
     if (error && typeof error === 'object' && 'kind' in error) {
       if (error.kind === 'unavailable') return { kind: 'offline' };
       if (error.kind === 'failed') return { kind: 'reject' };

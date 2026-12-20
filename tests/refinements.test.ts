@@ -18,13 +18,14 @@ import { drawScene, transformPoint } from '../libs/scene/index.ts';
 import { endpoint } from '../libs/provider/tests/endpoint.ts';
 import { runTurn } from '../apps/worker/runner.ts';
 import { syntheticImages } from '../libs/testing/images.ts';
-import { appendChat, chatHistory, publishResult, submitJob } from '../libs/jobs/index.ts';
-import { claimNext, getJob, settle } from '../libs/queue/index.ts';
+import { appendChat, chatHistory, publishResult, reportIssue, submitJob } from '../libs/jobs/index.ts';
+import { appMigrations } from '../libs/migrations/index.ts';
+import { claimNext, controlJob, getJob, settle } from '../libs/queue/index.ts';
 import { selectLayerWorkflow } from '../libs/provider/index.ts';
 import { refinementHandler, refinementResolver } from '../apps/worker/refinements.ts';
 import { layerProvider } from '../apps/worker/layer-provider.ts';
 import { backupPoint, restorePoint, type PrivateStore } from '../apps/hosted/recovery.ts';
-import { applyCandidate, candidate, frozen } from '../libs/refinements/index.ts';
+import { applyCandidate, candidate, frozen, requestRefinement } from '../libs/refinements/index.ts';
 import { artworkStore } from '../libs/artwork/index.ts';
 import 'tsx/esm';
 
@@ -65,6 +66,7 @@ async function fixture(t: TestContext, nested = false) {
     const { crop, sourceId, assetId } = record.variant;
     const source = { sourceId, dimensions: crop.source };
     if (assetId === 'plate') {
+      record.variant.sourceId = record.variant.id;
       record.workflow = { id: 'flux-plate', version: 'v1' };
       record.settings.operation = { ...source, kind: 'inpaint', prompt: 'Empty garden',
         regions: [{ x: 6, y: 84, width: 40, height: 80 }] };
@@ -76,7 +78,7 @@ async function fixture(t: TestContext, nested = false) {
   });
   const scope = { ownerId, projectId };
   if (nested) {
-    command.document = { ...scene(true), projectId, sceneId };
+    command.document = { ...scene(true), projectId, sceneId, variants: command.document.variants };
     plan.roots = command.document.hierarchy.roots;
     plan.elements = [...plan.elements, { id: 'pair', kind: 'group', name: 'Lantern pair', children: ['left', 'right'] }];
   }
@@ -144,6 +146,117 @@ test('only the owner can submit marks against the matching full source and mask'
   assert.deepEqual((await send(mask)).json(), sent.json());
   assert.equal((await send({ ...mask, workflow: 'latest' })).statusCode, 409);
   assert.equal((await get('/jobs')).json().jobs.length, 1);
+});
+
+test('submission budgets brush coverage inside the expanded crop before queueing', async t => {
+  const { mask, post, get } = await fixture(t);
+  const points = Array.from({ length: 16384 }, () => ({ x: 23, y: 121 }));
+  const stroke = { mode: 'remove', radius: 36, points };
+  mask.payload.change.marks = [stroke];
+  assert.equal((await post('/refinements', mask)).statusCode, 400);
+  assert.deepEqual((await get('/jobs')).json().jobs, []);
+  // The same long stroke barely touches this crop.
+  for (const point of points) point.x = 80;
+  assert.equal((await post('/refinements', mask)).statusCode, 201);
+});
+
+function memoryStore(): PrivateStore {
+  const objects = new Map<string, Buffer>();
+  return {
+    async put(key, file) { objects.set(key, await readFile(file)); },
+    async get(key, file) { await writeFile(file, objects.get(key)!); },
+  };
+}
+
+test('recovery checks the frozen request, revision, input files and candidate against its job', async t => {
+  const { dir, db, mask, post, turn, flag } = await fixture(t);
+  const retry = flag('left');
+  const job = (await post('/refinements', mask)).json();
+  const damage = async (id: string, changes: string) => {
+    const row = db.write(tx => tx.get('DELETE FROM refinements WHERE job=? RETURNING *', id))!;
+    const restore = () => db.write(tx => tx.run(
+      'INSERT INTO refinements(job,project,request,spec,candidate,original) VALUES(?,?,?,?,?,?)',
+      id, row.project!, row.request!, row.spec!, row.candidate!, row.original!));
+    if (changes) {
+      restore();
+      db.write(tx => tx.run('UPDATE refinements SET ' + changes + ' WHERE job=?', id));
+    }
+    try {
+      await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i, changes || 'missing spec');
+    } finally {
+      db.write(tx => tx.run('DELETE FROM refinements WHERE job=?', id));
+      restore();
+    }
+  };
+  for (const changes of ['', "spec='{}'", "spec=json_set(spec,'$.elementId','right')",
+    "spec=json_set(spec,'$.operation.maskId','gone','$.parent.maskId','gone')",
+    "spec=json_set(spec,'$.revisionId','gone')", "request=json_set(request,'$.requestId','other')",
+    "spec=json_set(spec,'$.operation.marks[0].radius',3)"]) await damage(job.id, changes);
+  await turn(await white(44, 80));
+  await damage(job.id, "candidate='left-1'");
+  await damage(job.id, 'original=NULL');
+  const next = (await retry({ strategy: 'extract' })).json();
+  await damage(next.id, '');
+  await damage(next.id, "request=json_set(request,'$.strategy','regenerate')");
+  await damage(next.id, "spec=json_set(spec,'$.operation.sourceId','gone')");
+  await backupPoint(dir, memoryStore());
+});
+
+test('recovery distinguishes legacy jobs from refinements across the 1900 and 1901 upgrades', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'legacy-refine-'));
+  const db = openDatabase(join(dir, 'scenerra.sqlite'));
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  db.migrate(appMigrations.filter(m => m.id < 1900));
+  const ownerId = db.write(tx => insertAccount(tx, 'artist', 'unused'));
+  const { projectId, sceneId } = db.write(tx => createProject(tx, ownerId, {
+    name: 'Garden', requestId: 'garden',
+  }).project);
+  const scope = { ownerId, projectId };
+  const { plan, command } = await seedArtwork(db, dir, projectId, sceneId);
+  const { revisionId } = db.write(tx => initialize(tx, scope, plan, command, 'build')).scene;
+  const payload = { kind: 'refine', revisionId, elementId: 'left', variantId: 'left-1',
+    change: { kind: 'prompt', prompt: 'A bell' } } as const;
+  const build = db.write(tx => submitJob(tx, projectId, 'build', { kind: 'build', approval: plan, references: [] }));
+  const claim = db.write(tx => claimNext(tx, Date.now()))!;
+  db.write(tx => settle(tx, claim, { kind: 'advance', progress: 1, checkpoint: null }, {
+    canPublish: () => true, publish(tx) { publishResult(tx, projectId, build.id, { kind: 'build', revisionId, previews: [] }); },
+  }, Date.now()));
+  const issueId = db.write(tx => reportIssue(tx, projectId, build.id, { elementId: 'left', text: 'Inspect edge' }));
+  const retry = { kind: 'retryElement', jobId: build.id, issueId, elementId: 'left' } as const;
+  db.write(tx => {
+    for (const job of [submitJob(tx, projectId, 'legacy', payload), submitJob(tx, projectId, 'legacy-retry', retry)]) {
+      controlJob(tx, projectId, job.id, { kind: 'pause' });
+    }
+  });
+  await backupPoint(dir, memoryStore());
+  db.migrate(appMigrations.filter(m => m.id <= 1900));
+  const add = (requestId: string) => db.write(tx => requestRefinement(tx, scope, { requestId, payload }));
+  const completed = add('completed');
+  const png = await sharp(await designPng()).resize(256, 512, { fit: 'fill' }).png().toBuffer();
+  const server = await endpoint(t, png, 'flux1-dev-fp8.safetensors');
+  const art = join(dir, 'art');
+  await runTurn(db, layerProvider(db, server.origin, refinementResolver(db, art)), refinementHandler(db, art));
+  assert.equal(db.read(tx => getJob(tx, projectId, completed.id))?.state, 'completed');
+  await backupPoint(dir, memoryStore());
+  const output = db.write(tx => tx.get('DELETE FROM refinements WHERE job=? RETURNING *', completed.id))!;
+  await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
+  db.write(tx => tx.run('INSERT INTO refinements(job,project,request,spec,candidate,original) VALUES(?,?,?,?,?,?)',
+    completed.id, projectId, output.request!, output.spec!, output.candidate!, output.original!));
+  const pending = add('pending');
+  const ambiguous = add('unmarked');
+  db.write(tx => tx.run('DELETE FROM refinements WHERE job=?', ambiguous.id));
+  // A plain job without a row before 1901 is indistinguishable from 'legacy'.
+  await backupPoint(dir, memoryStore());
+  // Explicit strategies were introduced with specs. An old retry cannot have one.
+  db.write(tx => tx.run(`UPDATE worker_jobs SET job=json_set(job,'$.payload.strategy','extract')
+    WHERE request='legacy-retry'`));
+  await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
+  db.write(tx => tx.run(`UPDATE worker_jobs SET job=json_remove(job,'$.payload.strategy')
+    WHERE request='legacy-retry'`));
+  db.migrate(appMigrations);
+  await backupPoint(dir, memoryStore());
+  db.write(tx => tx.run('DELETE FROM refinements WHERE job=?', pending.id));
+  await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
 });
 
 test('an edge correction and a new design follow the moved anchor and survive reopening', async t => {
@@ -252,11 +365,7 @@ test('an edge correction and a new design follow the moved anchor and survive re
   // a full private-store recovery, using a fresh database connection.
   const pending = await flag('left')({ strategy: 'extract', workflow: 'latest' });
   assert.equal(pending.statusCode, 200, pending.body);
-  const objects = new Map<string, Buffer>();
-  const store: PrivateStore = {
-    async put(key, file) { objects.set(key, await readFile(file)); },
-    async get(key, file) { await writeFile(file, objects.get(key)!); },
-  };
+  const store = memoryStore();
   const point = await backupPoint(dir, store);
   const destination = join(dir, 'restored');
   await mkdir(destination);
@@ -366,6 +475,33 @@ test('a selected candidate replays without classifying itself as superseded', as
   assert.equal(first.statusCode, 201, first.body);
   assert.deepEqual((await post('/candidates/apply', apply)).json(), first.json());
   assert.equal((await get('/candidates/' + candidateId)).json().superseded, false);
+  const undo = await post('/scene/commands', { command: { ...first.json().inverse, commandId: 'undo',
+    expectedRevision: first.json().scene.revisionId } });
+  assert.equal(undo.statusCode, 201);
+  const choose = async (requestId: string) => {
+    const item = (await get('/candidates/' + candidateId)).json();
+    assert.equal(item.superseded, false);
+    const selection = { ...apply, requestId, revisionId: item.currentRevision, variantId: item.current };
+    const result = await post('/candidates/apply', selection);
+    assert.equal(result.statusCode, 201, result.body);
+    assert.deepEqual((await post('/candidates/apply', selection)).json(), result.json());
+    return BuiltScene.parse(result.json().scene);
+  };
+  let scene = await choose('again');
+  const pivot = { x: 9, y: 33 };
+  for (const edit of [{ type: 'SetPivot', variantId: candidateId, pivot },
+    { type: 'SelectVariant', variantId: 'left-1' }]) {
+    const response = await post('/scene/commands', { command: {
+      commandId: randomUUID(), target: 'left', expectedRevision: scene.revisionId, edit,
+    } });
+    scene = BuiltScene.parse(response.json().scene);
+  }
+  assert.deepEqual((await get('/candidates/' + candidateId)).json().pivot, pivot);
+  const selected = await choose('adjusted');
+  assert.deepEqual(selected.variants, scene.variants);
+  const left = selected.hierarchy.elements.find(e => e.id === 'left');
+  assert.ok(left?.kind === 'prop');
+  assert.deepEqual(left.pivots?.[candidateId], pivot);
 });
 
 test('a missing saved extraction blocks until an explicit upgrade and a prop can also regenerate', async t => {
@@ -433,6 +569,17 @@ test('plate retries preserve the recorded fill and support a new reference-guide
       ? { id: 'flux-plate', version: 'v1' } : selectLayerWorkflow('inpaint'));
     assert.equal(operation.prompt, 'Empty garden');
     assert.deepEqual(operation.regions, [{ x: 6, y: 84, width: 40, height: 80 }]);
+    const pivot = { x: 100, y: 50 };
+    let reviewed = first;
+    if (strategy === 'inpaint') {
+      for (const edit of [{ type: 'SetPivot', variantId: 'plate-1', pivot },
+        { type: 'MoveElement', position: pivot }]) {
+        const response = await post('/scene/commands', { command: {
+          target: 'plate', commandId: randomUUID(), expectedRevision: reviewed.revisionId, edit,
+        } });
+        reviewed = BuiltScene.parse(response.json().scene);
+      }
+    }
     const dimensions = operation.dimensions;
     const original = await white(dimensions.width, dimensions.height);
     await runTurn(db, { async available() { return true; }, async run(input) {
@@ -441,31 +588,36 @@ test('plate retries preserve the recorded fill and support a new reference-guide
     } }, refinementHandler(db, artworkRoot));
     const result = (await get('/jobs/' + job.id)).json().result;
     assert.equal(result.elementId, 'plate');
-    assert.deepEqual((await get('/scene')).json().scene, first);
+    assert.deepEqual((await get('/scene')).json().scene, reviewed);
     if (strategy === 'inpaint') {
+      assert.deepEqual((await get('/candidates/' + result.variantId)).json().pivot, pivot);
       const applied = await post('/candidates/apply', { requestId: 'choose', elementId: 'plate',
-        variantId: 'plate-1', revisionId: first.revisionId, candidateId: result.variantId });
+        variantId: 'plate-1', revisionId: reviewed.revisionId, candidateId: result.variantId });
       assert.equal(applied.statusCode, 201, applied.body);
-      assert.deepEqual(applied.json().scene.layouts, first.layouts);
+      const plate = (s: BuiltScene) => drawScene(s).sprites.find(e => e.elementId === 'plate')!.transform;
+      assert.deepEqual(plate(applied.json().scene), plate(first));
     }
   }
 });
 
 
-test('missing and corrupt sources fail without waiting indefinitely for the provider', async t => {
+test('missing masks and corrupt sources block immediately with an artwork warning', async t => {
   const { db, artworkRoot, mask, post, turn, get, scope } = await fixture(t);
-  const job = (await post('/refinements', mask)).json();
-  const file = db.read(tx => tx.get('SELECT batch,slot FROM artwork_files WHERE project=? AND id=?',
-    scope.projectId, 'painting'))!;
-  const path = join(artworkRoot, String(file.batch), String(file.slot));
   const fs = await import('node:fs/promises');
-  await fs.writeFile(path, 'bad pixels');
-  for (let i = 0; i < 3; i++) {
-    if (i === 1) await fs.unlink(path);
+  for (const name of ['left-cutout', 'painting']) {
+    const job = (await post('/refinements', { ...mask, requestId: name })).json();
+    const file = db.read(tx => tx.get('SELECT batch,slot FROM artwork_files WHERE project=? AND id=?',
+      scope.projectId, name))!;
+    const path = join(artworkRoot, String(file.batch), String(file.slot));
+    if (name === 'painting') await fs.writeFile(path, 'bad pixels');
+    else await fs.unlink(path);
     const server = await turn(await white(44, 80));
     assert.equal(server.uploads.length, 0);
+    const details = (await get('/refinements/' + job.id)).json();
+    assert.equal(details.job.state, 'blocked');
+    assert.equal(details.blockedReason, 'invalid_artwork');
+    assert.match(details.warning, /missing or damaged/);
   }
-  assert.equal((await get('/jobs/' + job.id)).json().state, 'failed');
 });
 
 test('review at the latest head preserves the parent, effects and manual pivot across repeated corrections', async t => {
@@ -550,10 +702,12 @@ test('missing dependencies on the latest workflow do not suggest an upgrade', as
 });
 
 test('retry targets the art seen at submission, using the original report inputs', async t => {
-  const { flag, mask, turn, get, post, target } = await fixture(t);
+  const { db, dir, flag, turn, get, post, target } = await fixture(t);
   const retry = flag('left');
-  const change = (await post('/refinements', mask)).json();
-  await turn(await white(44, 80));
+  const change = (await post('/refinements', { requestId: 'design', payload: {
+    kind: 'refine', ...target, change: { kind: 'prompt', prompt: 'Blue glass orb' },
+  } })).json();
+  await turn(await sharp(await designPng()).resize(256, 512, { fit: 'fill' }).png().toBuffer());
   const candidateId = (await get('/jobs/' + change.id)).json().result.variantId;
   const applied = await post('/candidates/apply', { ...target, candidateId, requestId: 'choose' });
   assert.equal(applied.statusCode, 201);
@@ -565,6 +719,19 @@ test('retry targets the art seen at submission, using the original report inputs
   const item = (await get('/candidates/' + replacement)).json();
   assert.equal(item.superseded, false);
   assert.equal(item.variantId, candidateId);
+  assert.equal(item.artwork.prompt, 'garden');
+  assert.equal(item.artwork.settings.inputVariantId, 'left-1');
+  const legacy = (await retry()).json();
+  db.write(tx => {
+    tx.run("UPDATE refinements SET spec=json_remove(spec,'$.prior') WHERE job=?", legacy.id);
+    tx.run('UPDATE worker_jobs SET refinement_version=1900 WHERE id=?', legacy.id);
+  });
+  await backupPoint(dir, memoryStore());
+  await turn(await white(40, 80));
+  const repeated = (await get('/jobs/' + legacy.id)).json().result.variantId;
+  const previous = (await get('/candidates/' + repeated)).json().artwork;
+  assert.equal(previous.prompt, 'garden');
+  assert.equal(previous.settings.inputVariantId, 'left-1');
   const chosen = await post('/candidates/apply', { requestId: 'accept', elementId: 'left',
     candidateId: replacement, revisionId: item.currentRevision, variantId: item.current });
   assert.equal(chosen.statusCode, 201, chosen.body);

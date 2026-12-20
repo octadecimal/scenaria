@@ -165,3 +165,14 @@ revoke stale sessions before any
 live cutover, and verify both current and earlier artwork offline. Keep the
 worker disabled until separate operational authorization and a decision
 on interrupted work. Never replay an uncertain dispatch automatically.
+
+### Refinement history
+
+Backup and restore check each frozen request against its job, saved revision,
+artwork and candidate result. Migration 1901 marks existing specs on their
+jobs and marks new ones when inserted. A missing marked spec fails recovery.
+For older snapshots, an explicit layer retry strategy or workflow, or a
+candidate checkpoint with refinement provenance, also identifies a lost spec.
+Before migration 1901, a plain pending job with a missing spec can look
+identical to a legitimate job from before migration 1900. Recovery retains
+these unmarked jobs without inventing inputs. Inspect them before resuming.
