@@ -24,6 +24,7 @@ import { claimNext, controlJob, getJob, settle } from '../libs/queue/index.ts';
 import { selectLayerWorkflow } from '../libs/provider/index.ts';
 import { refinementHandler, refinementResolver } from '../apps/worker/refinements.ts';
 import { designPrompt } from '../libs/provider/design.ts';
+import { lighting } from '../libs/provider/masks.ts';
 import { layerProvider } from '../apps/worker/layer-provider.ts';
 import { backupPoint, restorePoint, type PrivateStore } from '../apps/hosted/recovery.ts';
 import { applyCandidate, candidate, frozen, requestRefinement, upgradedBy } from '../libs/refinements/index.ts';
@@ -212,6 +213,7 @@ async function colorSession(t: TestContext, gray = false) {
   const edit = async (edit: Edit) => {
     scene = BuiltScene.parse((await send('/scene/commands', { command: { target: 'left', commandId: randomUUID(),
       expectedRevision: scene.revisionId, edit } })).scene);
+    if (edit.type === 'SelectVariant') current = scene.variants.find(v => v.id === edit.variantId)!;
   };
   const result = async (job: string) => {
     const item = (await get('/jobs/' + job)).json();
@@ -1233,6 +1235,149 @@ for (const kind of ['refine', 'extract']) {
     await backupPoint(dir, memoryStore());
   });
 }
+
+test('a shorter redesign stays on the floor recovered by Keep, through comparison, Apply and reopen', async t => {
+  const { submit, apply, turn, send, selection, result, mask, get, post, edit, dir } = await colorSession(t);
+  const read = async () => BuiltScene.parse((await get('/scene')).json().scene);
+  await edit({ type: 'MoveElement', position: { x: 71, y: 130 } });
+  await edit({ type: 'ResizeElement', scaleX: 1.25, scaleY: 1.5 });
+  // Keep exposes a support below the extraction. Its lowest row is off center.
+  const corrected = await send('/refinements', { ...mask, payload: { ...mask.payload, ...selection(),
+    change: { kind: 'mask', marks: [{ mode: 'keep', radius: 3, points: [{ x: 28, y: 176 }] }] } } });
+  const matte = Buffer.alloc(40 * 96);
+  for (let y = 8; y < 96; y++) {
+    const x = y < 80 ? 10 : 8;
+    matte.fill(255, 40 * y + x, 40 * y + (y < 80 ? 30 : 36));
+  }
+  await turn(await sharp(matte, { raw: { width: 40, height: 96, channels: 1 } }).png().toBuffer());
+  const kept = await result(corrected.id);
+  assert.deepEqual(kept.pivot, { x: 20, y: 80 });
+  assert.deepEqual(kept.artwork.variant.pivot, { x: 22, y: 96 });
+  await apply(kept);
+  const before = await read();
+  const floor = { x: 73.5, y: 154 };
+  const check = (scene: BuiltScene, foot: { x: number; y: number }) => {
+    const sprites = drawScene(scene).sprites.filter(s => s.elementId.startsWith('left-'));
+    assert.equal(sprites.length, 3);
+    for (const sprite of sprites) assert.deepEqual(transformPoint(sprite.transform, foot), floor);
+    assert.deepEqual(scene.layouts, before.layouts);
+  };
+  check(before, kept.artwork.variant.pivot);
+  const job = await submit('Redesign the lantern with a low domed top and a stepped base');
+  // The generated cutout ends well above the recovered support.
+  await turn(await sharp(Buffer.from(`<svg width="320" height="768" xmlns="http://www.w3.org/2000/svg">
+    <path fill="#bc8423" d="M64 240Q160 32 256 240V512H64Z"/>
+  </svg>`)).png().toBuffer());
+  const design = await result(job.id);
+  const { pivot, id } = design.artwork.variant;
+  assert.deepEqual(pivot, { x: 20, y: 64 });
+  // A second design from the same correction has twice the horizontal
+  // resolution and half the vertical resolution of the source crop.
+  const second = await submit('Replace the lantern with a square lamp');
+  const output = { width: 80, height: 48 };
+  const effects = await lighting(Buffer.alloc(80 * 48, 255), output);
+  await turn(await white(320, 768), undefined, sample => {
+    const cut = sample.layer!.variant!;
+    cut.crop.output = sample.dimensions = output;
+    cut.effects = effects;
+  });
+  const other = await result(second.id);
+  const alternative = other.artwork.variant.id;
+  assert.deepEqual(other.artwork.variant.pivot, { x: 40, y: 48 });
+  assert.deepEqual(other.pivot, { x: 36, y: 40 });
+  await apply(design);
+  check(await read(), pivot);
+  assert.deepEqual(design.pivot, { x: 18, y: 48 });
+  assert.deepEqual((await get('/candidates/' + id)).json().pivot, design.pivot);
+  const late = (await get('/candidates/' + alternative)).json();
+  assert.equal(late.superseded, true);
+  assert.deepEqual(late.pivot, other.pivot);
+  assert.equal((await post('/candidates/apply', { ...selection(), requestId: randomUUID(),
+    candidateId: alternative })).statusCode, 409);
+  const next = await submit('Replace the lamp with a tall column');
+  await turn(await white(320, 768));
+  assert.deepEqual((await result(next.id)).pivot, { x: 18, y: 80 });
+  await edit({ type: 'SelectVariant', variantId: kept.artwork.variant.id });
+  check(await read(), kept.artwork.variant.pivot);
+  await edit({ type: 'SelectVariant', variantId: id });
+  check(await read(), pivot);
+  // A deliberate reset on the retained design opts out of registration.
+  await edit({ type: 'SetPivot', variantId: id, pivot: null });
+  await edit({ type: 'SelectVariant', variantId: kept.artwork.variant.id });
+  assert.deepEqual((await get('/candidates/' + id)).json().pivot, pivot);
+  await apply(design);
+  assert.deepEqual((await get('/candidates/' + id)).json().pivot, pivot);
+  await backupPoint(dir, memoryStore());
+});
+
+test('a pivot deliberately set on the original remains the anchor for a generated replacement', async t => {
+  const { edit, submit, turn, result } = await colorSession(t);
+  await edit({ type: 'SetPivot', variantId: 'left-1', pivot: { x: 12, y: 41 } });
+  const job = await submit('Replace the lantern with a vase');
+  await turn(await designPng());
+  const design = await result(job.id);
+  assert.deepEqual(design.pivot, design.artwork.variant.pivot);
+});
+
+for (const route of ['recolor', 'correction', 'both']) {
+  test('design excludes the inherited artist displacement after ' + route, async t => {
+    const { edit, submit, turn, result, apply, color, expand, get, send, dir, scope, selection } = await colorSession(t);
+    await edit({ type: 'SetPivot', variantId: 'left-1', pivot: { x: 12, y: 41 } });
+    if (route !== 'correction') await apply(await color('red'));
+    if (route !== 'recolor') await expand();
+    const base = selection();
+    const job = await submit('Replace the lantern with a vase');
+    await turn(await designPng(route === 'recolor' ? 384 : 416));
+    const design = await result(job.id);
+    const { id, pivot } = design.artwork.variant;
+    // Expanding the left edge by four moves the new center two source
+    // pixels left. Carry just that change, never the artist's (-8, -39).
+    const automatic = { x: pivot.x + (route === 'recolor' ? 0 : 2), y: pivot.y };
+    assert.deepEqual(design.pivot, automatic);
+    if (route !== 'both') return;
+    const review = async () => (await get('/candidates/' + id)).json().pivot;
+    const command = async (change: object) => send('/scene/commands', { command: {
+      commandId: randomUUID(), target: 'left', ...change, expectedRevision: (await get('/scene')).json().scene.revisionId,
+    } });
+    const reset = { edit: { type: 'SetPivot', variantId: base.variantId, pivot: null } };
+    const { inverse } = await command(reset);
+    assert.deepEqual(await review(), pivot);
+    await command(inverse);
+    assert.deepEqual(await review(), automatic);
+    const input = { ...base, revisionId: (await get('/scene')).json().scene.revisionId,
+      candidateId: id, requestId: randomUUID() };
+    const applied = await send('/candidates/apply', input);
+    await send('/scene/restore', { commandId: 'restore', revisionId: base.revisionId,
+      expectedRevision: applied.scene.revisionId });
+    assert.deepEqual(await review(), automatic);
+    const store = memoryStore();
+    const point = await backupPoint(dir, store);
+    const destination = join(dir, 'restored');
+    await mkdir(destination);
+    await restorePoint(point, destination, store);
+    const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+    try {
+      assert.deepEqual(restored.read(tx => candidate(tx, scope, id).pivot), automatic);
+      assert.deepEqual(restored.write(tx => applyCandidate(tx, scope, input)), applied);
+    } finally { restored.close(); }
+  });
+}
+
+test('reapplying a color after an explicit return to the same pivot updates the inherited choice', async t => {
+  const { expand, color, apply, edit, submit, turn, result } = await colorSession(t);
+  const kept = await expand();
+  const red = await color('red');
+  await apply(red);
+  const variantId = kept.artwork.variant.id;
+  await edit({ type: 'SelectVariant', variantId });
+  await edit({ type: 'SetPivot', variantId, pivot: { x: 9, y: 61 } });
+  await edit({ type: 'SetPivot', variantId, pivot: kept.pivot });
+  await apply(red);
+  const job = await submit('Replace the lantern with a vase');
+  await turn(await designPng(416));
+  const item = await result(job.id);
+  assert.deepEqual(item.pivot, item.artwork.variant.pivot);
+});
 
 test('a resampled prompted prop lands on its visible base and retains an artist override', async t => {
   const { first, get, post, target, turn } = await fixture(t, { legacy: true });
