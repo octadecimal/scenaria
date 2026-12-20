@@ -120,7 +120,7 @@ export function snapshot(tx: Snapshot, projectId: string) {
   });
 }
 
-function requestMessage(input: JobPayload, requestId: string): ChatMessage {
+export function requestMessage(input: JobPayload, requestId: string): ChatMessage {
   switch (input.kind) {
     case 'concept': return { kind: 'prompt', prompt: input.prompt };
     case 'build': return { kind: 'action', action: { kind: 'build', approvalId: input.approval.approvalId } };
@@ -144,6 +144,11 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
     if (!isDeepStrictEqual(prior.payload, payload)) throw new InvalidTransition();
     return view(tx, prior);
   }
+  // Older retries and refinements could share a never-submitted approval's
+  // request ID. Replay them above, but do not create new collisions.
+  if ((payload.kind === 'retryElement' || payload.kind === 'refine') && tx.get(
+    'SELECT 1 FROM concept_approvals WHERE project=? AND request=?', project, requestId,
+  )) throw new InvalidTransition();
   switch (payload.kind) {
     case 'concept': checkFiles(tx, project, payload.references); break;
     case 'refine': {

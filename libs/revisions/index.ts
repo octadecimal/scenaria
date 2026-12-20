@@ -86,11 +86,59 @@ function parsePoint(raw: unknown) {
   return point.parse(JSON.parse(String(raw)));
 }
 
+const initialization = z.strictObject({ approval: ApprovedBreakdown, command: InitializeScene, promptId: Id });
+const editRequest = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('manual'), actor: z.literal('artist'), command: EditCommand,
+    confirmation: z.string().optional() }),
+  z.strictObject({ kind: z.literal('prompt'), actor: z.literal('director'), command: EditCommand, promptId: Id }),
+]);
+const undo = z.strictObject({ target: Id, edit: Edit, expected: Edit });
+
+// Use the stored command, including its original base on a rebase. Replaying
+// against today's scene or lock policy could reject a valid historical edit.
+function validateReplay(entry: Point, request: unknown, inverse: unknown, project: string, scene: string,
+  revisionProjects: ReadonlyMap<string, string>) {
+  if (entry.kind !== 'manual' && inverse !== null) throw new RevisionMissing();
+  if (entry.kind === 'named') {
+    const saved = SnapshotCommand.parse(request);
+    if (entry.actor !== 'artist' || saved.commandId !== entry.commandId || saved.name !== entry.name
+      || saved.expectedRevision !== entry.revisionId) throw new RevisionMissing();
+    return;
+  }
+  if (entry.kind === 'restore') {
+    const saved = RestoreCommand.parse(request);
+    if (entry.actor !== 'artist' || saved.commandId !== entry.commandId || saved.revisionId !== entry.restoredFrom
+      || revisionProjects.get(saved.expectedRevision) !== project) throw new RevisionMissing();
+    return;
+  }
+  if (entry.kind === 'prompt' && !entry.changes.length) {
+    const { command, approval, promptId } = initialization.parse(request);
+    if (entry.actor !== 'director' || promptId !== entry.promptId || command.commandId !== entry.commandId
+      || command.approvalId !== approval.approvalId || command.planRevision !== approval.planRevision
+      || approval.projectId !== project || approval.sceneId !== scene
+      || command.document.projectId !== project || command.document.sceneId !== scene) throw new RevisionMissing();
+    return;
+  }
+  const saved = editRequest.parse(request);
+  const { commandId, expectedRevision, target, edit, expected } = saved.command;
+  if (saved.kind !== entry.kind || saved.actor !== entry.actor || commandId !== entry.commandId
+    || (saved.kind === 'prompt' && saved.promptId !== entry.promptId)
+    || revisionProjects.get(expectedRevision) !== project
+    || !isDeepStrictEqual(entry.changes, [{ target, edit }])) throw new RevisionMissing();
+  if (saved.kind === 'manual') {
+    const prior = undo.parse(JSON.parse(String(inverse)));
+    // Apply stores the full candidate in the request, but guards undo by ID.
+    const guard = edit.type === 'SelectVariant' ? { type: edit.type, variantId: edit.variantId } : edit;
+    if (prior.target !== target || prior.edit.type !== edit.type || !isDeepStrictEqual(prior.expected, guard)
+      || (expected && !isDeepStrictEqual(prior.edit, expected))) throw new RevisionMissing();
+  }
+}
+
 // Recovery must inspect every receipt, including manual edits hidden or
 // grouped by history(). The composite foreign key only covers the column.
 export function validateHistory(tx: Snapshot, revisionProjects: ReadonlyMap<string, string>) {
   const missing = new Set(revisionProjects.keys());
-  for (const row of tx.all(`SELECT r.point,r.revision,r.command,r.account,p.id,p.owner_id
+  for (const row of tx.all(`SELECT r.point,r.revision,r.command,r.account,r.request,r.inverse,r.scene,p.id,p.owner_id
     FROM scene_receipts r JOIN scenes s ON s.id=r.scene JOIN projects p ON p.id=s.project_id`)) {
     const entry = parsePoint(row.point);
     if (entry.commandId !== row.command || entry.revisionId !== row.revision || row.account !== row.owner_id
@@ -102,6 +150,7 @@ export function validateHistory(tx: Snapshot, revisionProjects: ReadonlyMap<stri
     // Each commit creates one revision and one receipt. Named snapshots only
     // refer to an existing revision and cannot replace its original receipt.
     if (entry.kind !== 'named' && !missing.delete(entry.revisionId)) throw new RevisionMissing();
+    validateReplay(entry, JSON.parse(String(row.request)), row.inverse, String(row.id), String(row.scene), revisionProjects);
   }
   if (missing.size) throw new RevisionMissing();
 }
