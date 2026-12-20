@@ -25,6 +25,12 @@ export function validateResult(tx: Snapshot, project: string, result: JobResult,
 export function validateJournal(tx: Snapshot, projects: Index, revisions: Index) {
   const missingRevisions = new Set(revisions.keys());
   const cursors = new Map<string, number>();
+  const states = new Map<string, string>();
+  const results = new Map<string, JobResult>();
+  // Initial publication writes a result at revision one. Only subsequent
+  // draft changes and approvals write concept events.
+  const drafts = new Map(tx.all(`SELECT project,concept,draft ->> '$.plan.planRevision' AS revision
+    FROM concept_drafts`).map(row => [`${row.project}:${row.concept}`, { revision: Number(row.revision), latest: 1 }]));
   // A missing last event leaves no sequence gap. Require openings for recorded
   // submissions, but allow legacy queue entries created without Chat.
   const unopened = new Set(tx.all(`
@@ -53,14 +59,19 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
       }
       missingRevisions.delete(event.revisionId);
     } else if (event.type === 'concept') {
-      if (!tx.get(`SELECT 1 FROM concept_drafts WHERE project=? AND concept=?
-        AND draft ->> '$.plan.planRevision' >= ?`, project, event.conceptId, event.planRevision)) {
+      const draft = drafts.get(`${project}:${event.conceptId}`);
+      if (!draft || event.planRevision > draft.revision) {
         throw new RecoveryError('Concept event has no matching draft');
       }
+      draft.latest = event.planRevision;
     } else {
       const job = getJob(tx, project, event.jobId);
       if (!job) throw new RecoveryError('Event has no job in its project');
-      if (event.type === 'result') validateResult(tx, project, event.result, revisions);
+      if (event.type === 'job') states.set(job.id, event.state);
+      if (event.type === 'result') {
+        validateResult(tx, project, event.result, revisions);
+        results.set(job.id, event.result);
+      }
       if (event.type !== 'chat') continue;
       const { type: _type, ...entry } = event;
       if (entry.requestId !== job.requestId || entry.attempt > job.attempt
@@ -94,6 +105,18 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
   }
   if (missingRevisions.size) throw new RecoveryError('Missing revision event');
   if (unopened.size) throw new RecoveryError('Job missing opening chat record');
+  for (const draft of drafts.values()) {
+    if (draft.latest !== draft.revision) throw new RecoveryError('Draft differs from latest concept event');
+  }
+  // Queue reservations can change without an event, but state transitions
+  // (including pauses and interruptions on restore) and publications cannot.
+  for (const row of tx.all(`SELECT j.id,j.state,r.result FROM worker_jobs j
+    LEFT JOIN job_results r ON r.project=j.project AND r.job=j.id`)) {
+    const id = String(row.id);
+    if (states.get(id) !== row.state) throw new RecoveryError('Job differs from latest state event');
+    const result = row.result === null ? undefined : JSON.parse(String(row.result));
+    if (!isDeepStrictEqual(results.get(id), result)) throw new RecoveryError('Job differs from latest result event');
+  }
   for (const row of tx.all('SELECT project,issue,job FROM issue_retries')) {
     const key = `${row.project}:${row.issue}`;
     if (latest.get(key) !== row.job) throw new RecoveryError('Issue retry does not match latest job');

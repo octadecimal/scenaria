@@ -6,7 +6,7 @@ import { ApprovedBreakdown, BuiltScene, EventEnvelope, Id, type SceneDocument } 
 import { appendEvent, latestSequence, type Snapshot, type Transaction } from '../persistence/src/index.ts';
 import { ownedProject, type Project } from '../projects/index.ts';
 import { applyEdit, Edit, EditCommand, initializeScene, InitializeScene, LockError, SceneConflict } from '../scene/index.ts';
-import { changesBetween, independent } from './changes.ts';
+import { changesBetween, independent, previousValue } from './changes.ts';
 import { SnapshotName } from './snapshot.ts';
 
 export const manualIdleMs = 30_000;
@@ -94,10 +94,15 @@ const editRequest = z.discriminatedUnion('kind', [
 ]);
 const undo = z.strictObject({ target: Id, edit: Edit, expected: Edit });
 
+function parentRevision(tx: Snapshot, scene: string, revision: string) {
+  const row = tx.get(`SELECT id,seq FROM scene_revisions WHERE scene=? AND seq <
+    (SELECT seq FROM scene_revisions WHERE id=?) ORDER BY seq DESC LIMIT 1`, scene, revision);
+  return row && { id: String(row.id), seq: Number(row.seq) };
+}
+
 // Use the stored command, including its original base on a rebase. Replaying
 // against today's scene or lock policy could reject a valid historical edit.
-function validateReplay(entry: Point, request: unknown, inverse: unknown, project: string, scene: string,
-  revisionProjects: ReadonlyMap<string, string>) {
+function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: unknown, project: string, scene: string) {
   if (entry.kind !== 'manual' && inverse !== null) throw new RevisionMissing();
   if (entry.kind === 'named') {
     const saved = SnapshotCommand.parse(request);
@@ -108,7 +113,7 @@ function validateReplay(entry: Point, request: unknown, inverse: unknown, projec
   if (entry.kind === 'restore') {
     const saved = RestoreCommand.parse(request);
     if (entry.actor !== 'artist' || saved.commandId !== entry.commandId || saved.revisionId !== entry.restoredFrom
-      || revisionProjects.get(saved.expectedRevision) !== project) throw new RevisionMissing();
+      || saved.expectedRevision !== parentRevision(tx, scene, entry.revisionId)?.id) throw new RevisionMissing();
     return;
   }
   if (entry.kind === 'prompt' && !entry.changes.length) {
@@ -121,15 +126,27 @@ function validateReplay(entry: Point, request: unknown, inverse: unknown, projec
   }
   const saved = editRequest.parse(request);
   const { commandId, expectedRevision, target, edit, expected } = saved.command;
+  const parent = parentRevision(tx, scene, entry.revisionId);
+  if (!parent) throw new RevisionMissing();
+  // A confirmation is bound to the reviewed head. Only unconfirmed edits
+  // can have been submitted against an earlier revision of this scene.
+  if (expectedRevision !== parent.id) {
+    if (saved.kind === 'manual' && saved.confirmation !== undefined) throw new RevisionMissing();
+    if (!tx.get('SELECT 1 FROM scene_revisions WHERE scene=? AND id=? AND seq<?',
+      scene, expectedRevision, parent.seq)) throw new RevisionMissing();
+  }
   if (saved.kind !== entry.kind || saved.actor !== entry.actor || commandId !== entry.commandId
     || (saved.kind === 'prompt' && saved.promptId !== entry.promptId)
-    || revisionProjects.get(expectedRevision) !== project
     || !isDeepStrictEqual(entry.changes, [{ target, edit }])) throw new RevisionMissing();
   if (saved.kind === 'manual') {
     const prior = undo.parse(JSON.parse(String(inverse)));
+    const row = tx.get('SELECT document FROM scene_revisions WHERE id=?', parent.id);
+    if (!row) throw new RevisionMissing();
+    const before = BuiltScene.parse(JSON.parse(String(row.document)));
     // Apply stores the full candidate in the request, but guards undo by ID.
     const guard = edit.type === 'SelectVariant' ? { type: edit.type, variantId: edit.variantId } : edit;
-    if (prior.target !== target || prior.edit.type !== edit.type || !isDeepStrictEqual(prior.expected, guard)
+    if (prior.target !== target || !isDeepStrictEqual(prior.edit, previousValue(before, saved.command))
+      || !isDeepStrictEqual(prior.expected, guard)
       || (expected && !isDeepStrictEqual(prior.edit, expected))) throw new RevisionMissing();
   }
 }
@@ -150,7 +167,7 @@ export function validateHistory(tx: Snapshot, revisionProjects: ReadonlyMap<stri
     // Each commit creates one revision and one receipt. Named snapshots only
     // refer to an existing revision and cannot replace its original receipt.
     if (entry.kind !== 'named' && !missing.delete(entry.revisionId)) throw new RevisionMissing();
-    validateReplay(entry, JSON.parse(String(row.request)), row.inverse, String(row.id), String(row.scene), revisionProjects);
+    validateReplay(tx, entry, JSON.parse(String(row.request)), row.inverse, String(row.id), String(row.scene));
   }
   if (missing.size) throw new RevisionMissing();
 }
@@ -252,9 +269,7 @@ export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
   if (prior) {
     // The original parent, not today's head, determines whether the server
     // rebased this command. A lost receipt must report the same decision.
-    const parent = tx.get(`SELECT id FROM scene_revisions WHERE scene=? AND seq <
-      (SELECT seq FROM scene_revisions WHERE id=?) ORDER BY seq DESC LIMIT 1`,
-    project.sceneId, prior.result.scene.revisionId);
+    const parent = parentRevision(tx, project.sceneId, prior.result.scene.revisionId);
     if (parent?.id !== command.expectedRevision) prior.result.rebased = true;
     return prior.result;
   }

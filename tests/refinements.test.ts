@@ -18,13 +18,13 @@ import { drawScene, transformPoint } from '../libs/scene/index.ts';
 import { endpoint } from '../libs/provider/tests/endpoint.ts';
 import { runTurn } from '../apps/worker/runner.ts';
 import { syntheticImages } from '../libs/testing/images.ts';
-import { appendChat, publishResult, submitJob } from '../libs/jobs/index.ts';
+import { appendChat, chatHistory, publishResult, submitJob } from '../libs/jobs/index.ts';
 import { claimNext, getJob, settle } from '../libs/queue/index.ts';
 import { selectLayerWorkflow } from '../libs/provider/index.ts';
 import { refinementHandler, refinementResolver } from '../apps/worker/refinements.ts';
 import { layerProvider } from '../apps/worker/layer-provider.ts';
 import { backupPoint, restorePoint, type PrivateStore } from '../apps/hosted/recovery.ts';
-import { candidate, frozen } from '../libs/refinements/index.ts';
+import { applyCandidate, candidate, frozen } from '../libs/refinements/index.ts';
 import { artworkStore } from '../libs/artwork/index.ts';
 import 'tsx/esm';
 
@@ -263,9 +263,19 @@ test('an edge correction and a new design follow the moved anchor and survive re
   await restorePoint(point, destination, store);
   const restored = openDatabase(join(destination, 'scenerra.sqlite'));
   try {
+    // Replaying Apply must find the original receipt, including the mapped
+    // initial pivot, even though the artist later selected different art.
+    const replay = restored.write(tx => applyCandidate(tx, scope, apply));
+    assert.deepEqual(replay.scene, changed);
+    assert.deepEqual(replay.inverse?.edit, { type: 'SelectVariant', variantId: 'left-1' });
     const retryId = pending.json().id;
     restored.read(tx => {
       assert.deepEqual(openScene(tx, scope).scene, returned);
+      const opening = chatHistory(tx, scope.projectId).entries.find(e => e.jobId === job.id);
+      assert.deepEqual(opening?.message, { kind: 'action', action: {
+        kind: 'refine', elementId: 'left', variantId: 'left-1', revisionId: manual.revisionId,
+      } });
+      assert.deepEqual(frozen(tx, scope.projectId, job.id).operation, details.operation);
       assert.equal(candidate(tx, scope, designId).artwork.prompt, prompt);
       const retry = getJob(tx, scope.projectId, retryId)!;
       assert.equal(retry.state, 'paused');

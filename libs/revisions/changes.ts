@@ -3,6 +3,41 @@ import { SceneConflict, type Edit, type EditCommand } from '../scene/index.ts';
 
 export type Change = Pick<EditCommand, 'target' | 'edit' | 'expected'>;
 
+// Read only the fields the command would have saved for undo. In particular,
+// partial resizes and effect adjustments leave the other fields untouched.
+export function previousValue(scene: BuiltScene, { target, edit }: Change): Edit | undefined {
+  const { elements, roots } = scene.hierarchy;
+  const element = elements.find(e => e.id === target);
+  const placement = scene.layouts.landscape.placements[target];
+  if (!element || !placement) return;
+  const { type } = edit;
+  switch (type) {
+    case 'MoveElement': return { type, position: placement.position };
+    case 'ResizeElement': return { type,
+      ...(edit.scaleX !== undefined && { scaleX: placement.scaleX }),
+      ...(edit.scaleY !== undefined && { scaleY: placement.scaleY }) };
+    case 'SetVisibility': return { type, visible: placement.visible };
+    case 'ReorderElement': {
+      const parent = elements.find(e => 'children' in e && e.children.includes(target));
+      return { type, siblings: parent && 'children' in parent ? parent.children : roots };
+    }
+    case 'AdjustEffect':
+      if (!('tint' in element)) return;
+      return { type, ...(edit.tint !== undefined && { tint: element.tint }),
+        ...(edit.opacity !== undefined && { opacity: placement.opacity }) };
+    case 'SetPivot': {
+      if (!('variantId' in element)) return;
+      const { variantId } = edit;
+      const pivot = element.pivots && Object.hasOwn(element.pivots, variantId) ? element.pivots[variantId]! : null;
+      return { type, variantId, pivot };
+    }
+    case 'SelectVariant':
+      if ('variantId' in element) return { type, variantId: element.variantId };
+      return;
+    case 'SetLock': return { type, lock: element.lock ?? null };
+  }
+}
+
 // Only commands with disjoint effects may cross an intervening edit.
 // Check each intervening command, even when later edits cancelled it out.
 export function independent(scene: BuiltScene, a: Change, b: Change) {

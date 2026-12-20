@@ -140,4 +140,7 @@ test('rehearse a consistent private point, including the file used only by an ol
   } };
   await assert.rejects(backupPoint(root, corrupt), /digest/);
   assert.equal([...objects.keys()].filter(k => k.endsWith('point.json')).length, 1);
+  // Pausing queued work and interrupting a dispatch during restore must
+  // produce a consistent journal for the next recovery point.
+  await backupPoint(target, store);
 });

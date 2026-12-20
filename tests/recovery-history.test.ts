@@ -3,11 +3,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { ZodError } from 'zod';
 import { backupPoint, RecoveryError, restorePoint, type PrivateStore } from '../apps/hosted/recovery.ts';
 import { recoveryFailure } from '../apps/hosted/r2.ts';
-import { concepts, confirm, editPlan, publishDirection, startConcept, submitConcept } from '../libs/concepts/index.ts';
+import { concepts, confirm, editPlan, publishDirection, saveDraft, startConcept, submitConcept } from '../libs/concepts/index.ts';
 import { changeJob, publishResult, reportIssue, submitJob } from '../libs/jobs/index.ts';
 import { appMigrations } from '../libs/migrations/index.ts';
 import { openDatabase, type Transaction } from '../libs/persistence/src/index.ts';
@@ -16,6 +16,7 @@ import { selectLayerWorkflow } from '../libs/provider/workflows.ts';
 import { claimNext, enqueue, getJob, InvalidTransition, settle } from '../libs/queue/index.ts';
 import { freezeRetry, requestRefinement } from '../libs/refinements/index.ts';
 import { editScene, history, initialize, restore, RevisionMissing, snapshot } from '../libs/revisions/index.ts';
+import { LockError, type Edit } from '../libs/scene/index.ts';
 import { seedArtwork } from './revision-fixture.ts';
 
 function memoryStore(objects = new Map<string, Buffer>()): PrivateStore {
@@ -41,7 +42,7 @@ function completeNext(tx: Transaction, id: string) {
   }, Date.now())?.state, 'completed');
 }
 
-async function seed(root: string, path: string, initialBuild: boolean) {
+async function seed(root: string, path: string, initialBuild: boolean | null) {
   const db = openDatabase(path);
   try {
     db.migrate(appMigrations);
@@ -68,6 +69,7 @@ async function seed(root: string, path: string, initialBuild: boolean) {
       completeNext(tx, foreignJob);
       publishDirection(tx, draft);
       completeNext(tx, job.id);
+      if (initialBuild === null) return;
       const first = confirm(tx, project, {
         requestId: 'initial', conceptId, planRevision: 1, source: plan.source,
       }, initialBuild);
@@ -198,6 +200,82 @@ function removeOpening(tx: Transaction, request: string) {
   return tx.run('DELETE FROM event_journal WHERE project=? AND sequence=?', String(row.project), Number(row.sequence));
 }
 
+test('recovery reads partial edits and nested sibling order from the original parent', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'scenerra-undo-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { db, foreign, other, foreignRevision } = await seed(root, join(root, 'scenerra.sqlite'), null);
+  const scope = { ownerId: other, projectId: foreign.projectId };
+  let expectedRevision = foreignRevision;
+  const save = (commandId: string, target: string, edit: Edit) => {
+    expectedRevision = db.write(tx => editScene(tx, scope, { commandId, target, edit, expectedRevision })).scene.revisionId;
+  };
+  try {
+    save('wide', 'left', { type: 'ResizeElement', scaleX: 2 });
+    save('wider', 'left', { type: 'ResizeElement', scaleX: 3 });
+    save('tint', 'left-glow', { type: 'AdjustEffect', tint: '#ffeedd' });
+    save('fade', 'left-glow', { type: 'AdjustEffect', opacity: 0 });
+    save('reorder', 'left-glow', { type: 'ReorderElement', siblings: ['left-glow', 'left-art', 'left-shadow'] });
+    save('hide', 'right', { type: 'SetVisibility', visible: false });
+    save('lock', 'right', { type: 'SetLock', lock: 'layout' });
+    const show = { commandId: 'show', expectedRevision, target: 'right',
+      edit: { type: 'SetVisibility' as const, visible: true } };
+    let confirmation: string | undefined;
+    assert.throws(() => db.write(tx => editScene(tx, scope, show)), (error: unknown) => {
+      if (error instanceof LockError) confirmation = error.confirmation;
+      return !!confirmation;
+    });
+    expectedRevision = db.write(tx => editScene(tx, scope, show, { actor: 'artist', confirmation })).scene.revisionId;
+    save('unlock', 'right', { type: 'SetLock', lock: null });
+  } finally { db.close(); }
+  const objects = new Map<string, Buffer>();
+  const { id, restored } = await roundTrip(root, memoryStore(objects));
+  restored.close();
+  await checkDamage(t, root, objects, id, {
+    'original instead of immediate parent scale': tx => tx.run(
+      "UPDATE scene_receipts SET inverse=json_set(inverse,'$.edit.scaleX',1) WHERE command='wider'"),
+    'unexpected second axis': tx => tx.run(
+      "UPDATE scene_receipts SET inverse=json_set(inverse,'$.edit.scaleY',1) WHERE command='wide'"),
+  });
+});
+
+test('a contiguous journal must still reflect the current job, result and edited draft', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'scenerra-tail-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { db, project, foreign, foreignJob, foreignRevision } = await seed(root, join(root, 'scenerra.sqlite'), null);
+  const { projectId } = project;
+  // Initial publication emits a result, but no concept event until the first change.
+  const draft = db.read(tx => concepts(tx, projectId)).directions[0]!;
+  db.close();
+  const objects = new Map<string, Buffer>();
+  const { id, restored } = await roundTrip(root, memoryStore(objects));
+  restored.close();
+  function dropLast(tx: Transaction, project: string, type: string) {
+    return tx.run(`DELETE FROM event_journal WHERE project=? AND payload->>'$.type'=?
+      AND sequence=(SELECT MAX(sequence) FROM event_journal WHERE project=?)`, project, type, project);
+  }
+  await checkDamage(t, root, objects, id, {
+    'missing completion': tx => dropLast(tx, projectId, 'job'),
+    'missing opaque job completion': tx => dropLast(tx, foreign.projectId, 'job'),
+    'missing first draft change': tx => {
+      saveDraft(tx, project, draft);
+      return dropLast(tx, projectId, 'concept');
+    },
+    'missing subsequent draft change': tx => {
+      saveDraft(tx, project, saveDraft(tx, project, draft));
+      return dropLast(tx, projectId, 'concept');
+    },
+    'missing result event': tx => {
+      publishResult(tx, foreign.projectId, foreignJob, { kind: 'build', revisionId: foreignRevision, previews: [] });
+      return dropLast(tx, foreign.projectId, 'result');
+    },
+    'stale preview event': tx => {
+      publishResult(tx, foreign.projectId, foreignJob, { kind: 'buildPreview', previews: ['left-1'] });
+      publishResult(tx, foreign.projectId, foreignJob, { kind: 'build', revisionId: foreignRevision, previews: [] });
+      return dropLast(tx, foreign.projectId, 'result');
+    },
+  });
+});
+
 test('recovery checks history, event, retry and concept ownership on both paths', async t => {
   const root = await mkdtemp(join(tmpdir(), 'scenerra-history-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -258,6 +336,14 @@ test('recovery checks history, event, retry and concept ownership on both paths'
   } finally { restored.close(); }
 
   const cases: Record<string, (tx: Transaction) => { changes: number | bigint }> = {
+    'restore based on itself': tx => tx.run("UPDATE scene_receipts SET request=json_set(request,'$.expectedRevision',revision) WHERE command='restore'"),
+    'restore based on an older ancestor': tx => tx.run("UPDATE scene_receipts SET request=json_set(request,'$.expectedRevision',?) WHERE command='restore'", revision),
+    'edit based on itself': tx => tx.run("UPDATE scene_receipts SET request=json_set(request,'$.command.expectedRevision',revision) WHERE command='manual'"),
+    'edit based on a future revision': tx => tx.run(`UPDATE scene_receipts SET request=json_set(request,'$.command.expectedRevision',
+      (SELECT revision FROM scene_receipts WHERE command='restore')) WHERE command='directed'`),
+    'confirmation attached to a rebased edit': tx => tx.run("UPDATE scene_receipts SET request=json_set(request,'$.confirmation','stale') WHERE command='manual'"),
+    'wrong prior position': tx => tx.run("UPDATE scene_receipts SET inverse=json_set(inverse,'$.edit.position.x',999) WHERE command='manual'"),
+    'lost final result row': tx => tx.run('DELETE FROM job_results WHERE job=?', build),
     'missing manual inverse': tx => tx.run("UPDATE scene_receipts SET inverse=NULL WHERE command='manual'"),
     'invalid manual inverse': tx => tx.run("UPDATE scene_receipts SET inverse='{}' WHERE command='manual'"),
     'wrong inverse target': tx => tx.run("UPDATE scene_receipts SET inverse=json_set(inverse,'$.target','right') WHERE command='manual'"),
@@ -322,6 +408,23 @@ test('recovery checks history, event, retry and concept ownership on both paths'
     'missing frozen reference': tx => tx.run("UPDATE concept_approvals SET frozen=json_set(frozen,'$.references[0]','gone') WHERE superseded=0"),
     'changed approval payload': tx => tx.run("UPDATE concept_approvals SET frozen=json_set(frozen,'$.approval.planRevision',9) WHERE superseded=0"),
   };
+  await checkDamage(t, root, objects, id, cases);
+  await t.test('migration mismatch has a fixed redacted diagnostic', async () => {
+    const copy = openDatabase(path);
+    try { copy.write(tx => tx.run("UPDATE schema_migrations SET sql='private input' WHERE id=1400")); }
+    finally { copy.close(); }
+    await assert.rejects(backupPoint(root, store), error => {
+      assert.match(recoveryFailure(error), /migration history/i);
+      assert.doesNotMatch(recoveryFailure(error), /private input/);
+      return true;
+    });
+  });
+});
+
+async function checkDamage(t: TestContext, root: string, objects: Map<string, Buffer>, id: string,
+  cases: Record<string, (tx: Transaction) => { changes: number | bigint }>) {
+  const path = join(root, 'scenerra.sqlite');
+  const store = memoryStore(objects);
   const dbKey = id + '/scenerra.sqlite';
   const marker = id + '/point.json';
   const original = objects.get(dbKey)!;
@@ -347,15 +450,5 @@ test('recovery checks history, event, retry and concept ownership on both paths'
       assert.deepEqual(await readdir(empty), []);
     });
   }
-  await t.test('migration mismatch has a fixed redacted diagnostic', async () => {
-    await writeFile(path, original);
-    const copy = openDatabase(path);
-    try { copy.write(tx => tx.run("UPDATE schema_migrations SET sql='private input' WHERE id=1400")); }
-    finally { copy.close(); }
-    await assert.rejects(backupPoint(root, store), error => {
-      assert.match(recoveryFailure(error), /migration history/i);
-      assert.doesNotMatch(recoveryFailure(error), /private input/);
-      return true;
-    });
-  });
-});
+  await writeFile(path, original);
+}
