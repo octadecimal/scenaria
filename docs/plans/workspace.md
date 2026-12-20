@@ -382,38 +382,23 @@ retrieval of an older variant.
 
 ### Slice 8: Durable worker queue
 
-- **Status:** in progress
+- **Status:** merged in #7
 - **Depends on:** Slice 4, Slice 4a
 - **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The [SQLite queue](../../libs/queue/README.md) stores project jobs,
+checkpoints and progress events. The worker runs one step per turn,
+waits for offline providers and interrupts uncertain dispatches.
 
-**Outcome** A standalone TypeScript worker processes jobs without the API
-or browser (D43, D52, D56, D58, D64, D68).
+Rules:
 
-Own the SQLite queue and worker runner using 4a's journal. Exercise
-4's fake operations in a temporary database. Deduplicate by project and
-request ID with matching payload. Atomically claim each queued job once.
-Keep provider work outside transactions. Persist progress, pause at step
-boundaries, resume, cancellation and terminal results. Give queued jobs
-one step per turn. Persist each checkpoint and release the single worker
-on pause or waiting. Allow a refinement after initial publication to run
-between review steps. Recheck revision, locks and cancellation at commit.
-
-Probe before dispatch with backoff. Offline waits consume no retries.
-Only confirmed failed operations or rejected results count against limits.
-Treat an uncertain dispatch or lost reply as interrupted. Stop that attempt,
-reject late publication and never resubmit it automatically. Explicit retry
-creates a new attempt on the same job after warning that prior work may
-still run. Resume at the interrupted step with the last committed checkpoint.
-Allow dismissal without losing saved work. Dismissal closes the job as
-cancelled, enabling Edit plan if the scene is still unbuilt.
-
-**Verify** Race claims and cancellations, simulate duplicate requests, a
-lost provider reply and exhausted retries. Restore provider availability
-with no API running. One waiting request starts, a cancelled one stays
-cancelled and a late completion cannot publish. Check that a paused account
-cannot starve another and interleaved review never overwrites a newer edit.
+- Submit matching payloads under the same project and request ID. Register
+  queue migration 800 with the shared migration list at integration.
+- Keep provider work outside transactions. Check the current claim, revision
+  and locks in the transaction that publishes each checkpoint.
+- Allow two retries per operation and six per job for confirmed failures or
+  rejected results. Require an acknowledged warning and matching attempt
+  to retry interrupted work, or dismiss it to retain saved steps.
 
 ### Slice 9: Prompt to concept image
 
