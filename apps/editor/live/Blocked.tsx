@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { Id, OperationInput, Workflow, type BuiltScene, type JobSnapshot } from '../../../libs/contracts/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
-import { denied, read } from '../home/http.ts';
+import { denied } from '../home/http.ts';
+import { resource } from './session.ts';
 
 const Details = z.object({
   warning: z.string().nullable(), canUpgrade: z.boolean(), elementId: Id, workflow: Workflow,
@@ -20,7 +21,7 @@ export function Blocked({ path, signal, expire, entry, entries, scene, ready, se
   useEffect(() => {
     const scope = new AbortController();
     const active = AbortSignal.any([signal, scope.signal]);
-    void read(path + '/refinements/' + entry.jobId, Details, active).then(show, error => {
+    void resource(path, '/refinements/' + entry.jobId, Details, active).then(show, error => {
       if (active.aborted) return;
       if (denied(error)) expire();
       else fail(true);

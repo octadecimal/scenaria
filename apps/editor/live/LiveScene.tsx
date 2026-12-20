@@ -1,22 +1,23 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { JobView, Refinement, type JobSnapshot, type Region } from '../../../libs/contracts/index.ts';
+import { JobControl, JobView, SubmitRefinement, type JobSnapshot, type Region } from '../../../libs/contracts/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
-import { denied, read } from '../home/http.ts';
+import { Chat, GenerationReady, useChatEntries, type IssueEntry } from '../home/Jobs.tsx';
+import { denied } from '../home/http.ts';
 import type { SceneController } from '../scene/controller.ts';
 import { SceneEditor } from '../scene/SceneEditor.tsx';
-import { Candidate, inspect, type Mark } from './inspection.tsx';
+import { Candidate, inspect, type Comparison, type Mark } from './inspection.tsx';
 import { Blocked } from './Blocked.tsx';
-import type { Access, DocumentSession } from './session.ts';
+import { resource, type Access, type DocumentSession } from './session.ts';
 
 type Props = Access & {
   controller: SceneController; document: DocumentSession; snapshot: JobSnapshot;
-  status: ReactNode; info: ReactNode; chat: ReactNode; conceptId: string | undefined;
+  status: ReactNode; info: ReactNode; conceptId: string | undefined;
   offline: boolean; refresh: () => Promise<void>;
 };
 type Mode = { kind: 'concept'; id: string; region?: Region } | { kind: 'candidate'; item: Candidate }
-  | { kind: 'mask'; id: string };
+  | { kind: 'alternative'; item: Comparison } | { kind: 'mask'; id: string };
 
-export function LiveScene({ controller, document, project, snapshot, status, info, chat, conceptId,
+export function LiveScene({ controller, document, project, snapshot, status, info, client, conceptId,
   signal, account, expire, offline, refresh }: Props) {
   useSyncExternalStore(controller.subscribe, controller.snapshot);
   const [selected, setSelected] = useState('');
@@ -40,11 +41,15 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const concept = conceptId ?? scene.variants.find(v => v.assetId === variant?.assetId)?.sourceId
     ?? scene.variants[0]?.sourceId;
   const ready = controller.ready && !offline && !busy;
-  const issues = snapshot.chat.entries.flatMap(({ message, jobId }) => message.kind === 'issue'
+  const entries = useChatEntries(snapshot);
+  const issues = entries.flatMap(({ message, jobId }) => message.kind === 'issue'
     ? [{ ...message, jobId }] : []);
   const flags = issues.filter(issue => issue.elementId === selected);
   const candidates = snapshot.jobs.flatMap(job => job.state === 'completed' && job.result?.kind === 'candidate'
     && job.result.elementId === selected ? [{ ...job.result, jobId: job.id }] : []);
+  const alternatives = snapshot.jobs.flatMap(({ result }) => result?.kind === 'build'
+    ? (result.alternatives ?? []).filter(a => a.elementId === selected && a.variant.assetId === variant?.assetId)
+    : []);
   const brush = { marks, mode: tool, radius, commit: (mark: Mark) => paint(list => [...list, mark]) };
   const inspection = mode?.kind === 'mask'
     ? variant && mode.id === variant.id ? inspect(scene, selected, zoom, false, { kind: 'mask', variant, brush }) : undefined
@@ -86,7 +91,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   }
   function compareCandidate(id: string, jobId: string) {
     void show(selected, async () => {
-      const item = await read(document.path + '/candidates/' + id, Candidate, signal);
+      const item = await resource(document.path, '/candidates/' + id, Candidate, signal);
       if (item.elementId !== selected || item.artwork.variant.id !== id || item.jobId !== jobId ||
         item.artwork.variant.assetId !== variant?.assetId) throw new Error('Candidate does not match selection');
       await document.variant(item.artwork.variant);
@@ -103,8 +108,13 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     wait(true);
     fail('');
     try {
-      await read(document.path + path, JobView, AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-        account.csrfToken, { requestId, ...body });
+      const schema = path === '/refinements' ? SubmitRefinement : JobControl;
+      const command = schema.safeParse({ requestId, ...body });
+      if (!command.success) {
+        fail('Check your request. For large corrections, undo a few marks and try again.');
+        return false;
+      }
+      await resource(document.path, path, JobView, signal, account.csrfToken, command.data);
       requests.current.delete(key);
       return true;
     } catch (error) {
@@ -119,8 +129,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   async function refine(change: { kind: 'prompt'; prompt: string } | { kind: 'mask'; marks: Mark[] }) {
     if (!variant) return;
     const token = generation.current;
-    const payload = Refinement.parse({ kind: 'refine', elementId: selected, variantId: variant.id,
-      revisionId: scene.revisionId, change });
+    const payload = { kind: 'refine', elementId: selected, variantId: variant.id,
+      revisionId: scene.revisionId, change };
     const done = await send('/refinements', { payload, ...(change.kind === 'mask' && {
       sourceId: variant.sourceId, maskId: variant.maskId,
     }) });
@@ -132,6 +142,13 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       });
       select(selected);
     }
+  }
+  function renderIssue({ message }: IssueEntry) {
+    const target = scene.hierarchy.elements.find(e => e.id === message.elementId);
+    if (!target || !concept) return null;
+    return <Button disabled={!controller.editable} onClick={() => compare(target.id, message.region)}>
+      Compare {target.name} · {message.text}
+    </Button>;
   }
   const item = mode?.kind === 'candidate' ? mode.item : undefined;
   const outdated = item && (item.currentRevision !== scene.revisionId || item.current !== variant?.id);
@@ -155,11 +172,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
             onClick={() => refine({ kind: 'mask', marks })}>Refine marked area</Button>
         </div>
       </>}
+      {(item || mode?.kind === 'alternative') && <div className="scene-row">
+        <Button aria-pressed={isolated} onClick={() => isolate(true)}>Isolated</Button>
+        <Button aria-pressed={!isolated} onClick={() => isolate(false)}>In scene</Button>
+      </div>}
       {item && <>
-        <div className="scene-row">
-          <Button aria-pressed={isolated} onClick={() => isolate(true)}>Isolated</Button>
-          <Button aria-pressed={!isolated} onClick={() => isolate(false)}>In scene</Button>
-        </div>
         {outdated ? <Button onClick={() => compareCandidate(item.artwork.variant.id, item.jobId)}>
           Compare latest placement</Button>
           : item.superseded ? <p>Another version is selected. This candidate is preserved.</p>
@@ -195,6 +212,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           await document.image(variant.sourceId, variant.crop.source);
           return { kind: 'mask', id: variant.id };
         })}>Refine cutout</Button>}
+      {alternatives.map(({ elementId, variant }, i) => <Button key={variant.id} disabled={pending}
+        onClick={() => show(selected, async () => {
+          await document.variant(variant);
+          return { kind: 'alternative', item: { elementId, artwork: { variant }, pivot: variant.pivot } };
+        })}>Compare alternative {i + 1}</Button>)}
       {candidates.map(({ variantId, jobId }, i) => <Button key={jobId} disabled={pending}
         onClick={() => compareCandidate(variantId, jobId)}>Compare candidate {i + 1}</Button>)}
     </>}
@@ -210,12 +232,12 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           onClick={() => compare(id, issue.region)}>!</Button>;
       },
     }} chat={(_, canGenerate) => <>
-      {info}
+      <GenerationReady value={ready && canGenerate}>{info}</GenerationReady>
       {snapshot.jobs.filter(j => j.state === 'blocked').map(job => {
-        const entry = snapshot.chat.entries.find(e => e.jobId === job.id && (
+        const entry = entries.find(e => e.jobId === job.id && (
           (e.message.kind === 'prompt' && e.message.elementId) || (e.message.kind === 'action' &&
           ['refine', 'retryElement'].includes(e.message.action.kind))));
-        return entry && <Blocked key={job.id} path={document.path} entries={snapshot.chat.entries}
+        return entry && <Blocked key={job.id} path={document.path} entries={entries}
           {...{ entry, scene, signal, expire, send }} ready={ready && canGenerate} />;
       })}
       {element?.kind === 'prop' && variant && !inspection && <>
@@ -224,11 +246,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         <Button disabled={!ready || !canGenerate || !prompt.trim()}
           onClick={() => refine({ kind: 'prompt', prompt })}>Generate variant</Button>
       </>}
-      {chat}
-      {issues.map(issue => <Button key={issue.issueId} disabled={!controller.editable}
-        onClick={() => compare(issue.elementId, issue.region)}>
-        Compare {scene.hierarchy.elements.find(e => e.id === issue.elementId)?.name} · {issue.text}
-      </Button>)}
+      <Chat {...{ snapshot, client, expire, renderIssue }} />
       {!selected && error && <p role="alert">{error}</p>}
     </>} />;
 }

@@ -22,6 +22,10 @@ type Page = JobSnapshot['chat'];
 export type IssueEntry = Page['entries'][number] & { message: Extract<ChatMessage, { kind: 'issue' }> };
 const History = createContext<[Page, Dispatch<SetStateAction<Page>>] | null>(null);
 
+export function useChatEntries(snapshot: JobSnapshot) {
+  return useContext(History)?.[0].entries ?? snapshot.chat.entries;
+}
+
 export function ChatHistory({ initial, children }: { initial: Page; children: ReactNode }) {
   const history = useState(initial);
   return <History value={history}>{children}</History>;
@@ -96,10 +100,13 @@ export function Chat({ snapshot, client, expire, renderIssue }: {
   </>;
 }
 
+export const GenerationReady = createContext(true);
+
 export function JobStatus({ job, busy, control, production }: {
   production?: boolean;
   job: JobView; busy: boolean; control: (job: JobView, command: JobControl) => void;
 }) {
+  const canGenerate = useContext(GenerationReady);
   const { state, warning, attempt } = job;
   const active = ['waiting', 'queued', 'running', 'paused'].includes(state);
   return <div className="job">
@@ -115,7 +122,7 @@ export function JobStatus({ job, busy, control, production }: {
     {state === 'interrupted' && <>
       <p role="alert">{warning}</p>
       <div className="cr-row">
-        <Button disabled={!warning || busy} onClick={() => control(job, { kind: 'retry', attempt, acknowledged: true })}>
+        <Button disabled={!canGenerate || !warning || busy} onClick={() => control(job, { kind: 'retry', attempt, acknowledged: true })}>
           Retry anyway
         </Button>
         <Button disabled={busy} onClick={() => control(job, { kind: 'dismiss', attempt })}>Dismiss</Button>

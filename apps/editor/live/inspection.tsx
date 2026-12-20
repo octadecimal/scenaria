@@ -11,6 +11,7 @@ export const Candidate = z.object({
   superseded: z.boolean(), pivot: Point, artwork: z.object({ variant: VariantRef }),
 });
 export type Candidate = z.infer<typeof Candidate>;
+export type Comparison = Pick<Candidate, 'elementId' | 'pivot' | 'artwork'>;
 export type Mark = { mode: 'keep' | 'remove'; radius: number; points: Point[] };
 export type Brush = {
   marks: Mark[]; mode: Mark['mode']; radius: number; commit: (mark: Mark) => void;
@@ -62,7 +63,7 @@ function Strokes({ brush, matrix, source, crop }: {
   </svg>;
 }
 
-export function replacement(scene: BuiltScene, candidate: Candidate) {
+export function replacement(scene: BuiltScene, candidate: Comparison) {
   const next = structuredClone(scene);
   const element = next.hierarchy.elements.find(e => e.id === candidate.elementId);
   const variant = candidate.artwork.variant;
@@ -74,7 +75,7 @@ export function replacement(scene: BuiltScene, candidate: Candidate) {
 }
 
 export function inspect(scene: BuiltScene, selected: string, zoom: number, isolated: boolean,
-  review: { kind: 'concept'; id: string; region?: Region } | { kind: 'candidate'; item: Candidate }
+  review: { kind: 'concept'; id: string; region?: Region } | { kind: 'candidate' | 'alternative'; item: Comparison }
     | { kind: 'mask'; variant: VariantRef; brush: Brush }): Inspection | undefined {
   const focus = sceneView(scene, selected || undefined);
   const sprite = focus.sprites.find(s => s.kind === 'artwork') ?? focus.sprites[0];
@@ -91,8 +92,8 @@ export function inspect(scene: BuiltScene, selected: string, zoom: number, isola
   if (review.kind === 'concept') return {
     label: 'Concept / Scene', view, crop, before: conceptView(review.id, focus.size),
   };
-  if (review.kind === 'candidate') return {
-    label: 'Current / Candidate', before: view, crop,
+  if (review.kind !== 'mask') return {
+    label: review.kind === 'candidate' ? 'Current / Candidate' : 'Current / Alternative', before: view, crop,
     view: sceneView(replacement(scene, review.item), isolated ? selected : undefined),
   };
   if (!sprite || sprite.kind !== 'artwork') return;

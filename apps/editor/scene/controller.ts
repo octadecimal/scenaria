@@ -150,12 +150,12 @@ export class SceneController {
     if (change) this.edit(change, direction);
   }
 
-
   draftName(name: string) {
     if (name !== this.snapshotName) this.snapshotError = '';
     this.snapshotName = name;
     this.emit();
   }
+
   // Apply is a separate guarded endpoint. Serialize its receipt with manual
   // writes so SSE cannot replace the reviewed base or lose the undo record.
   applyCandidate(revision: string, send: () => Promise<{ scene: BuiltScene; inverse: Change }>) {
@@ -179,7 +179,6 @@ export class SceneController {
       this.refresh = true;
     }
     this.candidate = undefined;
-
     this.emit();
   }
 

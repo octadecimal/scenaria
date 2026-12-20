@@ -19,7 +19,7 @@ async function withProject(page: Page, check: (server: ReturnType<typeof fork>, 
     await expect(button(page, 'Garden')).toBeVisible();
     await check(server, url);
   } finally {
-    await page.unrouteAll({ behavior: 'wait' });
+    if (!page.isClosed()) await page.unrouteAll({ behavior: 'wait' });
     await page.close();
     if (server.connected) {
       const exit = once(server, 'exit');
@@ -70,6 +70,49 @@ test('private files and SSE survive reopening, pending edits and artwork stay wi
     expect(prompts).toEqual(['confirm']);
     expect(writes).toHaveLength(1);
     await tab.close();
+  });
+});
+
+test('a preview arriving behind a local move leaves the selected prop in place', async ({ page }) => {
+  await withProject(page, async server => {
+    await button(page, 'Left lantern').click();
+    await page.getByLabel('Refinement prompt').fill('Cool glass');
+    const requests: string[] = [];
+    await page.route('**/refinements', async route => {
+      requests.push(route.request().postData()!);
+      if (requests.length > 1) return route.continue();
+      await route.fetch();
+      await route.abort();
+    });
+    await button(page, 'Generate variant').click();
+    await expect(page.getByText(/Request not confirmed/)).toBeVisible();
+    await expect(page.getByLabel('Refinement prompt')).toHaveValue('Cool glass');
+    await button(page, 'Generate variant').click();
+    await expect(page.getByLabel('Refinement prompt')).toHaveValue('');
+    expect(requests).toEqual([requests[0], requests[0]]);
+    const held = Promise.withResolvers<void>();
+    const pending = page.waitForRequest('**/scene/commands');
+    await page.route('**/scene/commands', async route => {
+      await held.promise;
+      await route.continue();
+    });
+    const x = page.getByLabel('X', { exact: true });
+    try {
+      await x.fill('53');
+      await x.press('Enter');
+      await pending;
+      server.send('finish');
+      await expect(button(page, 'Compare candidate 1')).toBeVisible({ timeout: 8000 });
+      await expect(button(page, 'Left lantern')).toHaveAttribute('aria-pressed', 'true');
+      await expect(x).toHaveValue('53');
+      await expect(page.getByLabel('Artwork variant')).toHaveValue('left-1');
+      await page.getByLabel('Refinement prompt').fill('Try copper');
+      await expect(button(page, 'Generate variant')).toBeDisabled();
+    } finally { held.resolve(); }
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await expect(x).toHaveValue('53');
+    await expect(button(page, 'Generate variant')).toBeEnabled();
+    await expect(button(page, 'Compare candidate 2')).toHaveCount(0);
   });
 });
 
@@ -157,9 +200,16 @@ test('source corrections and prompted candidates follow the selected instance at
     expect(await original!.evaluate(c => c.isConnected)).toBe(true);
     await button(page, 'Apply candidate').click();
     const variant = page.getByLabel('Artwork variant');
-    await expect(variant).not.toHaveValue('left-1');
+    await expect(variant).toHaveValue(/^(?!left-1$).+/);
     await button(page, 'Undo').click();
     await expect(variant).toHaveValue('left-1');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await button(page, 'Compare candidate 1').click();
+    await button(page, 'Apply candidate').click();
+    await expect(variant).toHaveValue(/^(?!left-1$).+/);
+    await button(page, 'Undo').click();
+    await expect(variant).toHaveValue('left-1');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
     await page.getByLabel('Refinement prompt').fill('Blue glass');
     await button(page, 'Generate variant').click();
     await expect(page.getByLabel('Refinement prompt')).toHaveValue('');
@@ -173,7 +223,7 @@ test('source corrections and prompted candidates follow the selected instance at
     await expect(variant).toHaveValue('left-1');
     await button(page, 'Compare candidate 2').click();
     await button(page, 'Apply candidate').click();
-    await expect(variant).not.toHaveValue('left-1');
+    await expect(variant).toHaveValue(/^(?!left-1$).+/);
     await expect(x).toHaveValue('48');
     await variant.selectOption('left-1');
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();
@@ -188,12 +238,14 @@ test('source corrections and prompted candidates follow the selected instance at
   });
 });
 
-test('a lock applied while retrying stays in force through inspection and rejected Apply', async ({ page }) => {
+test('a lock applied while retrying survives both declined and confirmed overrides', async ({ page }) => {
   await withProject(page, async server => {
     await button(page, 'Left lantern').click();
+    await page.getByLabel('Retry method').selectOption('regenerate');
     const submitted = page.waitForResponse(r => r.url().endsWith('/control'));
     await button(page, 'Retry element').click();
     expect((await submitted).ok()).toBe(true);
+    expect((await submitted).request().postDataJSON()).toMatchObject({ strategy: 'regenerate', elementId: 'left' });
     await button(page, 'Lock Left lantern').click();
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();
     server.send('finish');
@@ -204,6 +256,17 @@ test('a lock applied while retrying stays in force through inspection and reject
     await expect(page.getByText(/Replacement not applied/)).toBeVisible();
     await expect(button(page, 'Lock Left lantern')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByLabel('Artwork variant')).toHaveValue('left-1');
+    const attempts: { requestId: string; revisionId: string; confirmation?: string }[] = [];
+    page.on('request', r => {
+      if (r.url().endsWith('/candidates/apply')) attempts.push(r.postDataJSON());
+    });
+    await button(page, 'Compare candidate 1').click();
+    page.once('dialog', dialog => dialog.accept());
+    await button(page, 'Apply candidate').click();
+    await expect(page.getByLabel('Artwork variant')).toHaveValue(/^(?!left-1$).+/);
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1]).toEqual({ ...attempts[0], confirmation: expect.any(String) });
+    await expect(button(page, 'Lock Left lantern')).toHaveAttribute('aria-pressed', 'true');
   });
 });
 
@@ -253,7 +316,9 @@ test('a late comparison cannot steal selection or apply over a newer placement',
     await expect(button(page, 'Apply candidate')).toHaveCount(0);
     await button(page, 'Compare latest placement').click();
     await expect(button(page, 'Apply candidate')).toBeEnabled();
-    await button(page, 'Done reviewing').click();
+    await page.route('**/candidates/apply', route => route.fulfill({ status: 404 }));
+    await button(page, 'Apply candidate').click();
+    await expect(page.getByText(/This result is unavailable/)).toBeVisible();
     await expect(page.getByLabel('X', { exact: true })).toHaveValue('66');
     await tab.close();
   });
@@ -302,13 +367,62 @@ test('a hierarchy flag uses the latest report and exits History comparison', asy
   });
 });
 
+test('earlier Chat issues keep their focused comparison and retry controls', async ({ page }) => {
+  await withProject(page, async () => {
+    await page.route('**/jobs', async route => {
+      const snapshot = await (await route.fetch()).json();
+      const last = snapshot.chat.entries.at(-1);
+      snapshot.chat = { before: last.sequence, entries: [last] };
+      await route.fulfill({ json: snapshot });
+    });
+    await page.reload();
+    await expect(button(page, 'Inspect Left lantern')).toHaveCount(0);
+    await button(page, 'Earlier messages').click();
+    await button(page, 'Compare Left lantern · Check the left edge.').click();
+    await expect(page.getByText('Concept / Scene')).toBeVisible();
+    await expect(button(page, 'Retry element')).toBeEnabled();
+    await expect(button(page, 'Inspect Left lantern')).toBeVisible();
+  });
+});
+
+test('a failed identity check keeps unsaved work hidden until the same session is verified', async ({ page }) => {
+  await withProject(page, async () => {
+    await button(page, 'Left lantern').click();
+    await page.route('**/jobs', async route => {
+      const snapshot = await (await route.fetch()).json();
+      snapshot.jobs.push({ ...snapshot.jobs[0], id: 'uncertain', requestId: 'retry', result: null,
+        state: 'interrupted', warning: 'This operation might have run.' });
+      await route.fulfill({ json: snapshot });
+    });
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    await expect(button(page, 'Retry anyway')).toBeEnabled();
+    await page.route('**/scene/commands', route => route.abort());
+    await button(page, 'Hide').click();
+    await expect(page.getByText('Offline · unsaved')).toBeVisible();
+    await expect(button(page, 'Retry anyway')).toBeDisabled();
+    await expect(button(page, 'Dismiss')).toBeEnabled();
+    await page.route('**/session', route => route.abort());
+    await page.evaluate(() => {
+      const channel = new BroadcastChannel('scenerra-session');
+      channel.postMessage('changed');
+      channel.close();
+    });
+    await expect(page.getByText('Connecting to Scenerra…')).toBeVisible();
+    await expect(page.locator('canvas')).toBeHidden();
+    await expect(button(page, 'Left lantern')).toBeHidden();
+    await page.unroute('**/session');
+    await expect(page.getByText('Offline · unsaved')).toBeVisible();
+    await expect(button(page, 'Left lantern')).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
 test('a saved build alternative compares its own registered lighting without changing selection', async ({ page }) => {
   await withProject(page, async () => {
     const url = page.url().replace('/project/', '/projects/');
     const { scene } = await (await page.request.get(url + '/scene')).json();
-    const variant = { ...scene.variants[0], id: 'left-2', effects: { shadow: 'right-shadow-1', glow: 'right-glow-1' } };
+    const variant = { ...scene.variants[0], id: 'left-2', effects: { shadow: 'other-shadow', glow: 'other-glow' } };
     const files: string[] = [];
-    variant.effects = { shadow: 'other-shadow', glow: 'other-glow' };
     await page.route('**/files/other-*', async route => {
       const file = route.request().url();
       files.push(file.split('/').at(-1)!);

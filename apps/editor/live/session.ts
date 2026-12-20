@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { SceneDocument, BuiltScene, SelectCandidate, type Dimensions, type VariantRef } from '../../../libs/contracts/index.ts';
-import type { jobClient } from '../../../libs/job-client/index.ts';
-import { denied, read, type Project, type Session } from '../home/http.ts';
+import { SceneDocument, BuiltScene, ApplyCandidate, type Dimensions, type VariantRef } from '../../../libs/contracts/index.ts';
+import { JobHttpError, type jobClient } from '../../../libs/job-client/index.ts';
+import { denied, read, Project, type Session } from '../home/http.ts';
 import { artwork } from '../home/Artwork.tsx';
 import { change, Rejected, revisions } from '../scene/revisions.ts';
 import type { Candidate } from './inspection.tsx';
@@ -11,6 +11,19 @@ export type Access = {
   account: Session; signal: AbortSignal; expire: () => void; project: Project;
   client: ReturnType<typeof jobClient>;
 };
+
+// An absent candidate or workflow can be reported as 404 even if the project is accessible.
+export async function resource<T>(path: string, suffix: string, schema: z.ZodType<T>, signal: AbortSignal,
+  csrf?: string, body?: unknown) {
+  const active = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
+  try {
+    return await read(path + suffix, schema, active, csrf, body);
+  } catch (error) {
+    if (!(error instanceof JobHttpError) || error.status !== 404) throw error;
+    await read(path, Project, active);
+    throw new Rejected('This result is unavailable. Compare the latest artwork.');
+  }
+}
 
 export function openProject({ account, signal, expire, project, client }: Access) {
   const ownerId = account.account!.id;
@@ -97,16 +110,24 @@ export function openProject({ account, signal, expire, project, client }: Access
     },
   };
   function apply(item: Candidate) {
-    const body = SelectCandidate.parse({ requestId: crypto.randomUUID(), candidateId: item.artwork.variant.id,
+    const body = ApplyCandidate.parse({ requestId: crypto.randomUUID(), candidateId: item.artwork.variant.id,
       revisionId: item.currentRevision, elementId: item.elementId, variantId: item.current });
     let confirmation: string | undefined;
     return async function send(): Promise<{ scene: BuiltScene; inverse: z.infer<typeof change> }> {
+      const active = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
       const response = await fetch(path + '/candidates/apply', {
-        method: 'POST', body: JSON.stringify({ ...body, confirmation }), mode: 'same-origin',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+        method: 'POST', body: JSON.stringify({ ...body, confirmation }), mode: 'same-origin', signal: active,
         headers: { 'X-CSRF-Token': account.csrfToken, 'Content-Type': 'application/json' },
       });
-      if ([401, 403, 404].includes(response.status)) expire();
+      if (response.status === 404) {
+        try { await read(path, Project, active); }
+        catch (error) {
+          if (denied(error)) expire();
+          throw error;
+        }
+        throw new Rejected('This result is unavailable. Compare the latest artwork.');
+      }
+      if ([401, 403].includes(response.status)) expire();
       signal.throwIfAborted();
       if (response.status === 409) {
         const error = await response.json();

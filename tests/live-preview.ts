@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { hash } from '@node-rs/argon2';
 import { preview } from 'vite';
 import { createApi } from '../apps/api/http.ts';
-import { runTurn } from '../apps/worker/runner.ts';
+import { runTurn, type Handler } from '../apps/worker/runner.ts';
 import { refinementHandler, refinementResolver } from '../apps/worker/refinements.ts';
 import { selectLayerWorkflow } from '../libs/provider/index.ts';
 import { liveProvider } from './live-provider.ts';
@@ -49,7 +49,15 @@ db.write(tx => {
 });
 const root = join(dir, 'art');
 const provider = liveProvider(db, refinementResolver(db, root));
-const handler = refinementHandler(db, root);
+const refinements = refinementHandler(db, root);
+const handler: Handler = {
+  ...refinements,
+  input(job) {
+    if (job.projectId === projectId) return refinements.input(job);
+    // This fixture supplies synthetic refinement rasters only.
+    return { async local() { return { kind: 'blocked', reason: 'missing_dependency' }; } };
+  },
+};
 let work: Promise<unknown> | undefined;
 function finish() {
   work ??= runTurn(db, provider, handler).finally(() => { work = undefined; });
