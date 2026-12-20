@@ -62,6 +62,11 @@ of interrupted jobs after a server restart or crash comes later.
 the desktop editor for the first batch. Revisit the phone companion in a
 later iteration, starting with read-only access to the same jobs and artwork.
 
+**D45 · One editable scene per project.** Artists can create and reopen
+multiple projects from Home. Each has one editable scene in the first batch.
+Keep the project and its scene distinct so that adding a second scene
+later preserves the original scene and its artwork.
+
 ## Design references
 
 | Reference | What to carry forward |
@@ -416,7 +421,8 @@ with the preserved original for generated replacements.
 
 ## Where to resume
 
-1. Decide whether the first batch needs more than one scene per project.
+1. Decide whether the first batch uses provisional symbols throughout
+   the editable scene or generates a themed set for the reel preview.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, job tracking and the backend. The client
@@ -428,6 +434,11 @@ with the preserved original for generated replacements.
    the first merge. Decide licensing before distributing software or artwork.
 
 ## Later iterations
+
+**Multiple scenes per project (D45).** Let an artist add Free Spins
+alongside Base Game, switch between them and reopen each with its own
+layout and edits. Start with independent scenes. Shared components and
+local overrides (D34–D37) can follow separately.
 
 **Phone companion follow-up (D44).** Revisit **Phone review** in the
 [workspace mockup](../plans/mockups/workspace/1.html). Design the first
