@@ -72,3 +72,39 @@ submission. No failed submission was retried.
   The desert retains a continuous warmly lit tile grid and mesa silhouette
   but adds low walls and a central sun. Inspect these differences in context
   before choosing an alternative.
+
+## Registered cutouts
+
+At full size against dark violet, one `biref-cut/v1` run per crop
+preserved the kettle handle hole, duck bill, vase lip and fine cactus
+spines. A small pale fringe remains on the kettle and some sky color
+around the cactus. Both frames lost material, along the lower rail
+in the harbor and at the lower right in the desert.
+
+Use `guided-mask/v1` once per first prop. Relative to its crop origin,
+Keep from (2,10) to (6,10) with radius 2 and Remove at (95,76) with
+radius 3. Both produced the intended isolated patch and small hole.
+These deliberately visible marks test polarity. Neither mask operation
+uses randomness.
+
+One additional guided pass on each original frame restored continuous
+rails with zero nontransparent pixels in either specified opening.
+The harbor still has a small step in the lower bevel and the desert
+has a rounded lower right corner. Keep strokes in source coordinates
+were as follows.
+
+| Frame | Radius | From | To |
+| --- | ---: | --- | --- |
+| Harbor | 11 | 356,443 | 611,443 |
+| Harbor | 3 | 364,432 | 610,432 |
+| Desert | 10 | 614,246 | 614,403 |
+| Desert | 10 | 478,402 | 614,402 |
+| Desert | 3 | 601,242 | 601,400 |
+| Desert | 3 | 478,393 | 614,393 |
+
+Each `flux-variant/v1` ran once. The kettle gained gold floral decoration
+but remained red. The vase became rounder with a gold motif but stayed
+turquoise instead of cobalt. Both held their crop and retained unmasked
+RGB. The two new shadows followed the lower contours, with soft exterior
+halos visible separately. These samples demonstrate revision and partial
+prompt adherence. They do not establish a reliable color change.

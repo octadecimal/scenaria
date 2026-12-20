@@ -60,10 +60,14 @@ const layerIds = { extract: 'biref-cut', refine: 'guided-mask', regenerate: 'flu
 
 export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Workflow, choice?: 'latest'): Workflow {
   const id = layerIds[kind];
-  if (recorded && Workflow.parse(recorded).id !== id) {
+  const parsed = Workflow.optional().safeParse(recorded);
+  if (!Object.hasOwn(layerIds, kind) || !parsed.success || (choice !== undefined && choice !== 'latest')) {
+    throw new ProviderError('failed', 'Invalid layer workflow or upgrade choice');
+  }
+  if (parsed.data && parsed.data.id !== id) {
     throw new ProviderError('unavailable', 'Mismatched layer workflow');
   }
-  return recorded && choice !== 'latest' ? { ...recorded } : { id, version: 'v1' };
+  return parsed.data && choice !== 'latest' ? parsed.data : { id, version: 'v1' };
 }
 
 const registry = new Map<string, { model: string; settings: typeof settings; nodes: string[] }>([

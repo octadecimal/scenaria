@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import sharp from 'sharp';
-import { createComfyProvider } from '../index.ts';
+import { assessCutout, assessFrame } from '../../assessment/index.ts';
+import { createComfyProvider, selectLayerWorkflow } from '../index.ts';
 import { endpoint } from './endpoint.ts';
 
 const dimensions = { width: 64, height: 32 };
@@ -73,12 +74,13 @@ test('probes installed weights, rejects mismatches and only upgrades by explicit
   assert.equal(await provider.available(extract.workflow), true);
   fake.weights = false;
   assert.equal(await provider.available(extract.workflow), false);
-  const { selectLayerWorkflow } = await import('../index.ts');
   const old = { ...extract.workflow, version: 'v0' };
   assert.deepEqual(selectLayerWorkflow('extract', old), old);
   assert.equal(await provider.available(old), false);
   assert.deepEqual(selectLayerWorkflow('extract', old, 'latest'), extract.workflow);
   assert.throws(() => selectLayerWorkflow('regenerate', old, 'latest'));
+  assert.throws(() => selectLayerWorkflow('extract', null as never, 'latest'), { kind: 'failed' });
+  assert.throws(() => selectLayerWorkflow('extract', old, 'automatic' as never), { kind: 'failed' });
   await assert.rejects(provider.run({ ...extract, workflow: plate.workflow }, signal), { kind: 'unavailable' });
   await assert.rejects(provider.run({ ...extract, workflow: old }, signal), { kind: 'unavailable' });
   await assert.rejects(provider.runWithProvenance({ ...plate, operation: {
@@ -106,6 +108,10 @@ test('retains unmasked RGB, holes and registered effects at the crop edges', asy
   assert.deepEqual([...alpha], [...mask]);
   assert.deepEqual(Array.from(unmasked.subarray(0, 4)), [27, 255, 255, 255]);
   assert.equal(job.result.rgba[3], 0);
+  const input = { crop, cutout: job.result };
+  assert.equal(assessCutout(input).findings[0]?.category, 'silhouette');
+  job.result.rgba[3] = 255;
+  assert.equal(assessCutout(input).findings[0]?.category, 'clipped');
   assert.ok(effects);
   const at = (a: Uint8Array, x: number, y: number) => a[(y * 20 + x) * 4 + 3]!;
   assert.equal(effects.glow.length, 1600);
@@ -120,11 +126,16 @@ test('punches a source-space opening and rejects a frame cropped through it', as
   const { origin, requests } = await endpoint(t, matte, model);
   const opening = { x: 16, y: 12, width: 6, height: 6 };
   const provider = createComfyProvider(origin, { resolve: async () => ({ source, opening }) });
-  const { variant } = await provider.runLayer(extract, signal);
+  const { variant, result } = await provider.runLayer(extract, signal);
   assert.ok(variant);
   assert.equal(variant.effects, undefined);
   assert.equal(variant.alpha[4 * 20 + 6], 0);
   assert.equal(variant.alpha[4 * 20 + 5], 255);
+  const grid = { opening, columns: 1, rows: 1, symbols: ['bell'] };
+  const frame = { crop: variant.crop, frame: result, grid };
+  assert.deepEqual(assessFrame(frame).findings, []);
+  result.rgba[(4 * 20 + 6) * 4 + 3] = 1;
+  assert.equal(assessFrame(frame).findings[0]?.category, 'blocked-cell');
   opening.x = 9;
   await assert.rejects(provider.runLayer(extract, signal), { kind: 'failed' });
   assert.equal(requests.filter(r => r.pathname === '/prompt').length, 1);

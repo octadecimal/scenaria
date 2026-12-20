@@ -374,37 +374,23 @@ Rules:
 
 ### Slice 10: Layer and revision workflows
 
-- **Status:** in progress
+- **Status:** merged in #25
 - **Depends on:** Slice 9
 - **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The [layer provider](../../libs/provider/README.md#layers-and-revisions)
+extracts registered cutouts, refines masks, generates variants and offers
+two plate strategies. [Engineering runs](../../libs/provider/layer-proof.md)
+show where plate reconstruction and automatic masking need correction.
 
-**Outcome** The adapter can prepare a clean plate, extract and refine a
-mask and regenerate a prop or frame against a reference (D15–16, D41, D69–70).
+Rules:
 
-Extend 9's registry with one tested graph per additional provider operation.
-Use a supplied region to isolate an object, combine removal regions for the
-background and retain the unmasked source and source-to-crop mappings.
-Support reconstruction under the frame and both props and an alternative
-reference-guided empty background when reconstruction changes the scene.
-Support opening transparency, expanding a crop to include Keep marks,
-mask guidance and reference plus text for a new variant. Generate a soft
-contact shadow from the lower silhouette and a feathered glow mask around
-the subject locally. Return registered alpha sprites with every prop variant.
-Record processing versions. These are editable lighting approximations.
-
-**Verify** Test crop boundaries, mark polarity, hole and edge detection,
-version availability and unavailable capabilities. Run each graph on safe
-test art. As soon as 9 is available, generate novel concepts in two distinct
-styles using public test prompts, separate from the owner's acceptance theme.
-Compare reconstructed and independently generated plates with both objects
-removed. Inspect paving or other continuous features, ghosting, light,
-opening clearance and edge quality at full size. Capture workflow versions,
-seeds, attempts, failures and human judgments. If neither strategy yields
-a usable plate for a theme, repair and repeat before declaring the workflow
-viable. Keep independent work moving. This engineering test cannot count
-as either artist run.
+- Resolve authorized source pixels, masks and openings in the worker.
+  Probe recorded workflows and upgrade only by explicit choice.
+- Preserve the unmasked source, crop, alpha, processing versions and
+  registered effects together. Keep generated variants separate.
+- Inspect hidden areas and frame clearance. A new plate can change the
+  scene. Engineering runs do not replace artist acceptance.
 
 ### Slice 11: Transactional revisions and history
 
