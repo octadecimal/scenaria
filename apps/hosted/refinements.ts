@@ -4,7 +4,7 @@ import { JobPayload, OperationInput, RetryElement, SubmitRefinement } from '../.
 import { readJob } from '../../libs/jobs/index.ts';
 import type { Snapshot } from '../../libs/persistence/src/index.ts';
 import { lookupLayer } from '../../libs/provider/workflows.ts';
-import { matchesDesign } from '../../libs/provider/design.ts';
+import { isDesignProcessing, matchesDesign } from '../../libs/provider/design.ts';
 import { colorWorkflow } from '../../libs/refinements/color.ts';
 import { getJob, type Job } from '../../libs/queue/index.ts';
 import { bindDesign, frozen, refinementInputs, retryInputs, validateUpgrade } from '../../libs/refinements/index.ts';
@@ -63,7 +63,7 @@ export function validateRefinements(tx: Snapshot) {
       // Direct designs can either inherit the previous graph (old writer)
       // or start a registered design. Unupgraded retries still inherit.
       const freshDesign = 'payload' in request && expected.operation.kind === 'regenerate'
-        && lookupLayer(spec.workflow)?.processing === 'design-v1';
+        && isDesignProcessing(lookupLayer(spec.workflow)?.processing);
       const inherited = !freshDesign && !request.workflow && source.workflow.id === spec.workflow.id;
       if (inherited ? !equal(source.workflow, spec.workflow)
         : spec.color ? !equal(spec.workflow, colorWorkflow) : !lookupLayer(spec.workflow)) invalid();
@@ -93,7 +93,7 @@ export function validateRefinements(tx: Snapshot) {
       if (spec.designInput) {
         const { id, maskId } = spec.designInput;
         if (!maskId || operation.kind !== 'regenerate' || art.prompt !== operation.prompt
-          || art.settings.designVariantId !== id || !matchesDesign(art.settings, operation.prompt, maskId)
+          || art.settings.designVariantId !== id || !matchesDesign(art.settings, spec.workflow, operation.prompt, maskId)
           || !art.references.includes(id) || !art.references.includes(maskId)) invalid();
       }
       if (spec.color) {

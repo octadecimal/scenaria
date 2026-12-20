@@ -5,6 +5,21 @@ import type { openDatabase } from '../libs/persistence/src/index.ts';
 import { prepareLayer } from '../libs/provider/layers.ts';
 import { runningClaim } from '../libs/queue/index.ts';
 
+export const steppedBasePrompt = 'Redesign the lantern with a two-step base';
+
+export function steppedBasePixels(width: number, height: number) {
+  const decoded = Buffer.alloc(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const u = x * 40 / width, v = y * 80 / height;
+    const body = u >= 12 && u < 28 && v >= 15 && v < 72;
+    const upper = u >= 12 && u < 28 && v >= 72 && v < 75;
+    const lower = u >= 9 && u < 31 && v >= 75;
+    decoded.set(body ? [40, 175, 255, 255] : upper ? [235, 228, 211, 0] : lower ? [218, 211, 192, 0]
+      : [150, 150, 150, 0], (y * width + x) * 4);
+  }
+  return decoded;
+}
+
 // Only the sampled raster is synthetic. Use the layer adapter for source
 // registration, edge correction, lighting, crop and publication evidence.
 export function liveProvider(db: ReturnType<typeof openDatabase>, resolve: JobLayerResolver): ImageOperations {
@@ -14,14 +29,18 @@ export function liveProvider(db: ReturnType<typeof openDatabase>, resolve: JobLa
       const job = db.read(tx => runningClaim(tx, input.requestId))!;
       const layer = await prepareLayer(input, 'fixture', (op, abort) => resolve(job, op, abort), signal);
       const { width, height } = layer.size;
-      const decoded = Buffer.alloc(width * height * 4);
+      const op = input.operation;
+      const stepped = op.kind === 'regenerate' && op.prompt === steppedBasePrompt;
+      const decoded = stepped ? steppedBasePixels(width, height) : Buffer.alloc(width * height * 4);
       const frame = 'region' in input.operation && input.operation.region.width === 216;
       const color = input.operation.kind !== 'regenerate' ? [255, 255, 255, 255]
         : frame ? [246, 184, 68, 255] : [40, 175, 255, 255];
-      for (let y = 0; y < height; y++) {
-        const half = width * (frame ? 0.5 : y < height * 0.6 ? 0.32 : y < height * 0.85 ? 0.08 : 0.24);
-        for (let x = Math.ceil(width / 2 - half); x < width / 2 + half; x++) {
-          decoded.set(color, (y * width + x) * 4);
+      if (!stepped) {
+        for (let y = 0; y < height; y++) {
+          const half = width * (frame ? 0.5 : y < height * 0.6 ? 0.32 : y < height * 0.85 ? 0.08 : 0.24);
+          for (let x = Math.ceil(width / 2 - half); x < width / 2 + half; x++) {
+            decoded.set(color, (y * width + x) * 4);
+          }
         }
       }
       const original = await sharp(decoded, { raw: { width, height, channels: 4 } }).png().toBuffer();

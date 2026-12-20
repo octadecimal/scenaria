@@ -91,7 +91,7 @@ async function stage(store: Store, project: string, spec: Publication, record: A
   const { variant: cut, original, ...evidence } = layer;
   const design = spec.designInput;
   if (design && (operation.kind !== 'regenerate' || !design.maskId
-    || !matchesDesign(evidence, operation.prompt, design.maskId))) return;
+    || !matchesDesign(evidence, workflow, operation.prompt, design.maskId))) return;
   const warnings: { region: Region; text: string }[] = [];
   if (role === 'frame') {
     if (!cut || !spec.frameConceptId || !equal(layer.opening, spec.grid.opening)) return;

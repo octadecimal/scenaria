@@ -109,7 +109,7 @@ test('v1 and v2 variant replays keep their original input colors, prompts and sa
   const current = { ...old, version: 'v2' };
   assert.deepEqual(selectLayerWorkflow('regenerate', old), old);
   assert.deepEqual(selectLayerWorkflow('regenerate', current), current);
-  assert.deepEqual(selectLayerWorkflow('regenerate', old, 'latest'), { ...old, version: 'v3' });
+  assert.deepEqual(selectLayerWorkflow('regenerate', old, 'latest'), { ...old, version: 'v4' });
   const prompt = 'Indigo vase on a square plinth';
   const operation = { ...common, kind: 'regenerate', region, prompt };
   const painting = source.slice();
