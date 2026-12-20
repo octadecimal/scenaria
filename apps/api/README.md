@@ -29,8 +29,12 @@ shares that peer budget. Forwarded addresses are ignored.
    original `{ projectId, sceneId, name }`. A different name for the same
    request ID returns 409. GET `/projects` lists your projects newest first.
    GET `/projects/:projectId` returns one or 404.
-4. DELETE `/session` to sign out. Discard account state on logout or 401.
-   Start again with GET `/session`.
+4. DELETE `/session` revokes the submitted session on the server. Its 204
+   response leaves cookies untouched so it cannot clear a newer sign-in
+   from another tab. A revoked cookie grants no access. Discard account
+   state on logout or 401 and call GET `/session` for the current account
+   and CSRF token. If the revoked cookie is still present, the response
+   starts a guest session.
 
 ## Integration
 

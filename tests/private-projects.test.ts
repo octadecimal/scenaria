@@ -186,7 +186,7 @@ test('a guest cannot make project creation compete for the writer lock', async t
   }
 });
 
-test('repeated logout clears a revoked cookie while another connection holds the writer lock', async t => {
+test('repeated logout leaves the old session unauthorized without taking the writer lock', async t => {
   const { app, login, path } = await fixture(t);
   const { headers } = await login('ada');
   const logout = () => app.inject({ method: 'DELETE', url: '/session', headers });
@@ -196,9 +196,35 @@ test('repeated logout clears a revoked cookie while another connection holds the
     writer.exec('BEGIN IMMEDIATE');
     const response = await logout();
     assert.equal(response.statusCode, 204);
-    assert.match(String(response.headers['set-cookie']), /Max-Age=0/);
+    assert.equal((await app.inject({ url: '/projects', headers })).statusCode, 401);
   } finally {
     writer.close();
+  }
+});
+
+test('a delayed logout cannot clear cookies from a newer sign-in', async t => {
+  const { app, db, login, anonymous } = await fixture(t);
+  for (const state of ['live', 'revoked', 'expired', 'guest']) {
+    await t.test(state, async () => {
+      const headers = { ...anonymous };
+      if (state !== 'guest') {
+        const { headers: ada } = await login('ada');
+        headers.cookie += '; ' + ada.cookie;
+        headers['x-csrf-token'] = ada['x-csrf-token'];
+      }
+      const logout = () => app.inject({ method: 'DELETE', url: '/session', headers });
+      if (state === 'revoked') assert.equal((await logout()).statusCode, 204);
+      if (state === 'expired') db.write(tx => tx.run('UPDATE sessions SET expires_at = 0'));
+
+      const delayed = await logout();
+      assert.equal(delayed.statusCode, 204);
+      assert.equal((await app.inject({ url: '/projects', headers })).statusCode, 401);
+      const newer = await login('bo', headers);
+      // A browser applies Set-Cookie on arrival, even after another tab signed in.
+      assert.equal(delayed.headers['set-cookie'], undefined);
+      const current = await app.inject({ url: '/session', headers: newer.headers });
+      assert.deepEqual(current.json(), newer.response.json());
+    });
   }
 });
 

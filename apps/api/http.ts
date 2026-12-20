@@ -147,10 +147,10 @@ export async function createApi({ db, origin, key, artworkRoot }: ApiOptions) {
     @Delete('session')
     @HttpCode(204)
     signOut(@Req() req: FastifyRequest) {
+      // A delayed Set-Cookie could erase a newer login in another tab.
+      // Revoke only the session that accompanied this request.
       const id = req.session.get('sessionId');
       if (id && db.read(tx => sessionAccount(tx, id))) db.write(tx => revoke(tx, id));
-      req.session.delete();
-      if (req.guest.get('csrf')) req.guest.delete();
     }
   }
 
