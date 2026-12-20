@@ -6,12 +6,16 @@ import { join } from 'node:path';
 import { hash } from '@node-rs/argon2';
 import { preview } from 'vite';
 import { createApi } from '../apps/api/http.ts';
+import { buildHandler, buildResolver } from '../apps/worker/build.ts';
+import { conceptHandler } from '../apps/worker/concepts.ts';
 import { runTurn, type Handler } from '../apps/worker/runner.ts';
 import { refinementHandler, refinementResolver } from '../apps/worker/refinements.ts';
 import { selectLayerWorkflow } from '../libs/provider/index.ts';
 import { liveProvider } from './live-provider.ts';
 import { lanternImages } from '../apps/editor/scene/fixture.ts';
 import { artworkStore, getArtwork } from '../libs/artwork/index.ts';
+import { currentApproval } from '../libs/concepts/index.ts';
+import { JobPayload } from '../libs/contracts/index.ts';
 import { appendChat, publishResult, reportIssue, submitJob } from '../libs/jobs/index.ts';
 import { openDatabase } from '../libs/persistence/src/index.ts';
 import { createProject, insertAccount } from '../libs/projects/index.ts';
@@ -22,7 +26,8 @@ import { seedArtwork } from './revision-fixture.ts';
 const dir = mkdtempSync(join(tmpdir(), 'live-preview-'));
 const db = openDatabase(join(dir, 'demo.sqlite'));
 const origin = 'https://fixture.example';
-const app = await createApi({ db, origin, key: randomBytes(32), artworkRoot: join(dir, 'art') });
+const plateFirst = process.argv.includes('--plate-first');
+const app = await createApi({ db, origin, key: randomBytes(32), artworkRoot: join(dir, 'art'), buildEnabled: plateFirst });
 const digest = await hash('test');
 const ownerId = db.write(tx => insertAccount(tx, 'artist', digest));
 db.write(tx => insertAccount(tx, 'other', digest));
@@ -74,15 +79,32 @@ db.write(tx => {
     },
   }, now);
 });
-const provider = liveProvider(db, refinementResolver(db, root));
+const resolveBuild = buildResolver(db, root, currentApproval);
+const resolveRefinement = refinementResolver(db, root);
+const provider = liveProvider(db, (job, operation, signal) =>
+  (JobPayload.parse(job.payload).kind === 'build' ? resolveBuild : resolveRefinement)(job, operation, signal));
 const refinements = refinementHandler(db, root);
+const build = buildHandler(db, root, currentApproval);
+const concepts = conceptHandler(db, root);
+const route = (job: Parameters<Handler['input']>[0]) => {
+  if (plateFirst) {
+    const { kind } = JobPayload.parse(job.payload);
+    if (kind === 'build') return build;
+    if (kind === 'concept') return concepts;
+  }
+  return refinements;
+};
 const handler: Handler = {
-  ...refinements,
   input(job) {
-    if (job.projectId === projectId) return refinements.input(job);
+    if (plateFirst || job.projectId === projectId) return route(job).input(job);
     // This fixture supplies synthetic refinement rasters only.
     return { async local() { return { kind: 'blocked', reason: 'missing_dependency' }; } };
   },
+  prepare: (job, result) => route(job).prepare(job, result),
+  canPublish: (tx, job, step) => route(job).canPublish(tx, job, step),
+  publish: (tx, job, step) => route(job).publish(tx, job, step),
+  exhausted: job => route(job).exhausted?.(job),
+  stopped: (tx, job, now) => route(job).stopped?.(tx, job, now),
 };
 let work: Promise<unknown> | undefined;
 function finish() {
@@ -90,7 +112,7 @@ function finish() {
 }
 // In tests, the parent releases one operation at a time to exercise edits
 // while a result is in flight. Standalone previews advance automatically.
-const worker = process.send ? undefined : setInterval(finish, 900);
+const worker = process.send && !plateFirst ? undefined : setInterval(finish, plateFirst ? 200 : 900);
 process.on('message', message => {
   if (message === 'finish') return finish();
   if (message === 'summary') {

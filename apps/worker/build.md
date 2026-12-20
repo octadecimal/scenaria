@@ -11,26 +11,38 @@ If a probe blocks dispatch, `reservedApproval` checks the unexpired
 reservation and frozen plan before posting a stop message and any saved
 review findings. Only a running claim can publish artwork.
 
-The first local turn pins the selected workflows. New builds use Local fill
-(`flux-plate/v6`, processing `plate-v8`) to preserve scenery outside the
-approved removal union. Retry with Regenerate entire background
-(`flux-empty/v2`, processing `plate-v4`) for an independent reference-guided
-plate. Saved checkpoints retain their workflow and version.
+New confirmations pin `flux-scenery/v1` for the clean background and
+`flux-artwork/v1` for the frame and props in the private checkpoint. It also
+retains the prompt from the approved concept's immutable artwork record.
+Each request combines that direction with the approved element's role and
+description. The frame request includes the measured opening aspect, position
+and rail thicknesses. Leave room on all four sides of the approved opening.
+Approved regions register the generated layers and the exact runtime grid.
+The artwork records retain the final prompts, seeds, generated RGB, masks
+and effect files. Keep strokes clip at the real bounds of the generated
+source, including after a saved correction or recolor. Automatic retries
+keep the same method and vary the seed by retry count. An interrupted
+dispatch reuses its seed when resumed.
+
+Saved legacy checkpoints retain their methods and versions. A legacy job
+queued before its first turn uses Local fill (`flux-plate/v6`, processing
+`plate-v8`), extraction and reference-guided correction. A retry by saved
+method keeps its workflow family. The explicit Local fill and Regenerate
+entire background strategies use the approved concept to guide repairs.
 The build resolver supplies the approved opening separately. On Local
 fill v6 retry, use the initialization receipt only when its project,
 scene, concept, dimensions and ordered removal rectangles match.
 Legacy prop-only requests and mismatched or malformed approvals retain
 the full removal mask from the frozen operation. Inspect the
 opening when the worker flags a full fill or possible painted symbols.
-The worker produces the plate, extracts the frame and props and regenerates rejected
-cutouts against the concept. Every asset is staged separately. Before
+Every asset is staged separately. Before
 initialization, `buildPreview.previews` lists immutable image IDs in plate,
 frame, then approved prop element order. The final required asset, the
 initial revision, its `build` result and progress commit together. A stopped
 pre-initialization job keeps its previews for inspection. Correct the plan
 and confirm a fresh job. Element retry needs a saved scene.
 
-Reject a likely copy of the painting if at least 95% of pixels in every
+For legacy builds, reject a likely copy of the painting if at least 95% of pixels in every
 removal rectangle match within 16 levels per RGB channel. For the frame,
 judge the rails and both rims independently of the opening. Check each
 removal rectangle for [surviving contours](../../libs/assessment/README.md#synthetic-calibration).
@@ -46,11 +58,13 @@ A match flags the opening for inspection without triggering a retry or
 rejection. Painted symbols can show through transparent parts of runtime
 symbols, but scenery visible through the frame can also match.
 
-An empty opening can coexist with missing rails. Compare the registered
-frame with the concept on all four sides and report each suspect band
-on the frame itself. Regenerate frame requests new rails around the saved
-opening. Check retry candidates against the concept from the scene's
-initialization receipt, even after regeneration replaces the source.
+An empty opening can coexist with missing rails. On an extraction or
+reference-guided regeneration, compare the registered frame with the
+concept on all four sides and report each suspect band on the frame itself.
+Use the concept from the scene's initialization receipt after regeneration
+replaces the source. Independently generated frames are checked against the
+registered opening and runtime grid. Visible gaps along an opening edge
+are reported against the generated frame itself.
 When extraction restores any rail pixels, ask the artist to inspect all
 four edges on builds and candidates. A narrow strip can hide a missing
 outer edge. This caution alone neither triggers regeneration nor assigns
@@ -67,8 +81,9 @@ remain available for comparison. Only the artist applies a candidate.
 Review renders the first saved revision with the shared CPU compositor.
 The job result continues to identify that revision even as edits advance
 the head. Compare differences outside the runtime grid. Chat issues carry
-source rectangles and unique IDs. An optional fourth argument to the
-handler can supply independently verified masks registered to a prop crop.
+source rectangles and unique IDs. Independent builds report asset defects
+and keep the concept available for manual comparison. An optional fourth
+argument to the handler can supply verified masks for legacy extraction builds.
 Without that evidence, keep the approved placement and flag uncertain
 regions. Regenerate only a measured missing or clipped part in a changed
 area. Require exact reference alpha, agreement with visible concept RGB

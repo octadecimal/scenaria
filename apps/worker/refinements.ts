@@ -15,7 +15,7 @@ import { type Advance, type Decision, type Job } from '../../libs/queue/index.ts
 import { colorWorkflow, recolor } from '../../libs/refinements/color.ts';
 import { brushFits, frozen, publicationInputs, toneSource, type Spec } from '../../libs/refinements/index.ts';
 import { framePivot, propPivot } from '../../libs/scene/index.ts';
-import { inspectFrame, plateWarnings, readImage, subjects } from './build-art.ts';
+import { inspectFrame, layerSeed, plateWarnings, readImage, registeredSource, subjects } from './build-art.ts';
 import type { Handler } from './runner.ts';
 import type { JobLayerResolver } from './layer-provider.ts';
 
@@ -49,7 +49,7 @@ async function readPrior(store: Store, project: string, spec: Spec) {
   const { hasAlpha } = await image.metadata();
   const alpha = await image.extractChannel(hasAlpha ? 'alpha' : 0).raw().toBuffer();
   if (spec.designInput && !alpha.some(Boolean)) throw new DamagedFile('Empty design mask');
-  return { sourceId, maskId, region, alpha };
+  return { sourceId, maskId, region, alpha, ...(spec.sourceBounds && { bounds: spec.sourceBounds }) };
 }
 
 export function refinementResolver(db: Database, artworkRoot: string): JobLayerResolver {
@@ -105,15 +105,17 @@ async function stage(store: Store, project: string, spec: Publication, record: A
   if (!layer || operation.kind === 'concept' || !equal(layer.operation, operation)
     || !equal(workflow, spec.workflow)) return;
   const { variant: cut, original, ...evidence } = layer;
+  const independentArtwork = workflow.id === 'flux-artwork';
   const design = spec.designInput;
   if (design && (operation.kind !== 'regenerate' || !design.maskId
     || !matchesDesign(evidence, workflow, operation.prompt, design.maskId))) return;
   const warnings: { region: Region; text: string }[] = [];
   if (role === 'frame') {
-    if (!cut || !spec.frameConceptId || !equal(layer.opening, spec.grid.opening)) return;
-    const concept = await readImage(store, project, spec.frameConceptId);
-    if (!equal(concept.dimensions, cut.crop.source)) return;
-    const advice = inspectFrame({ crop: cut.crop, frame: result, grid: spec.grid, concept });
+    if (!cut || !equal(layer.opening, spec.grid.opening)) return;
+    const concept = !independentArtwork && spec.frameConceptId
+      ? await readImage(store, project, spec.frameConceptId) : undefined;
+    if (!independentArtwork && (!concept || !equal(concept.dimensions, cut.crop.source))) return;
+    const advice = inspectFrame({ crop: cut.crop, frame: result, grid: spec.grid, ...(concept && { concept }) });
     if (!advice) return;
     for (const { region, text } of advice.warnings) warnings.push({ region, text });
   }
@@ -137,7 +139,8 @@ async function stage(store: Store, project: string, spec: Publication, record: A
   const files: { id: string; bytes: Uint8Array }[] = [
     { id, bytes: await png(rgba, dimensions) }, { id: originalId, bytes: original },
   ];
-  const variant: VariantRef = { id, assetId: parent.assetId, crop, sourceId: operation.sourceId,
+  const variant: VariantRef = { id, assetId: parent.assetId, crop,
+    sourceId: workflow.id === 'flux-scenery' ? id : operation.sourceId,
     pivot: pivotFor(spec, crop, result) };
   if (cut) {
     variant.maskId = randomUUID();
@@ -151,22 +154,17 @@ async function stage(store: Store, project: string, spec: Publication, record: A
     if (operation.kind === 'regenerate') {
       // Future Keep strokes must reveal the generated RGB, including pixels
       // currently hidden by the matte, in the same full-source coordinates.
-      const full = await readSource(store, project, spec);
-      const { region, source } = crop;
-      const patch = await sharp(cut.unmasked, { raw: { ...dimensions, channels: 4 } })
-        .resize(region.width, region.height, { fit: 'fill' }).raw().toBuffer();
-      for (let y = 0; y < region.height; y++) {
-        const offset = 4 * region.width * y;
-        full.set(patch.subarray(offset, offset + 4 * region.width), 4 * ((region.y + y) * source.width + region.x));
-      }
+      const base = independentArtwork ? undefined : await readSource(store, project, spec);
+      const full = await registeredSource(crop, cut.unmasked, base);
       variant.sourceId = randomUUID();
-      files.push({ id: variant.sourceId, bytes: await png(full, source) });
+      files.push({ id: variant.sourceId, bytes: await png(full, crop.source) });
     }
   }
   const input = spec.prior ?? parent;
   // A 1900 API still reads inputVariantId to replay the original brush
   // strokes. Keep the corrected artwork that raised the issue separate.
   const settings = JSON.parse(JSON.stringify({ ...evidence, originalId, designVariantId: design?.id,
+    sourceBounds: independentArtwork ? crop.region : spec.sourceBounds,
     inputVariantId: (spec.maskInput ?? input).id, reportedVariantId: spec.maskInput && input.id }));
   const insert = await store.stagePublication(project, {
     variant, workflow, provider, model, settings, prompt: 'prompt' in operation ? operation.prompt : record.prompt,
@@ -237,6 +235,7 @@ async function stageColor(store: Store, project: string, spec: Publication, inpu
   const insert = await store.stagePublication(project, {
     variant, workflow, provider: 'local', model: 'none', prompt: operation.prompt,
     settings: { originalId, inputVariantId, operation, color, lighting: input.settings.lighting ?? 'retained',
+      ...(spec.sourceBounds && { sourceBounds: spec.sourceBounds }),
       lightingClearance: clearance },
     references: [...new Set([inputVariantId, id, sourceId, maskId, color.toneSourceId])], derivatives: [originalId],
   }, [
@@ -293,7 +292,9 @@ export function refinementHandler(db: Database, artworkRoot: string): Handler {
       }
       // The old API could accept a valid stroke count with excessive area.
       if (!brushFits(spec)) return { async local() { return { kind: 'blocked', reason: 'invalid_artwork' }; } };
-      return { operation: spec.operation, workflow: spec.workflow };
+      const { operation, workflow, elementId } = spec;
+      const independent = workflow.id === 'flux-scenery' || workflow.id === 'flux-artwork';
+      return { operation, workflow, ...(independent && { seed: layerSeed(job, elementId) }) };
     },
     prepare,
     canPublish(_tx, job, step) { return !!job.claim && prepared.get(step)?.claim === job.claim; },

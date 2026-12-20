@@ -2,7 +2,7 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { z } from 'zod';
 import { findArtwork, getArtwork, type Artwork } from '../artwork/index.ts';
 import {
-  Grid, Id, OperationInput, Point, SubmitRefinement, VariantRef, Workflow,
+  Grid, Id, OperationInput, Point, Region, SubmitRefinement, VariantRef, Workflow,
   RetryElement, type ApplyCandidate, type BuiltScene,
 } from '../contracts/index.ts';
 import { appendChat, MissingReference, readJob, submitJob } from '../jobs/index.ts';
@@ -22,6 +22,7 @@ const Spec = z.strictObject({
   revisionId: Id, elementId: Id, role: z.enum(['prop', 'frame', 'background']),
   parent: VariantRef, prior: VariantRef.optional(), maskInput: VariantRef.optional(), manual: Point.optional(), grid: Grid,
   workflow: Workflow, operation: OperationInput.shape.operation, color: ColorEdit.optional(),
+  sourceBounds: Region.optional(),
   designInput: VariantRef.optional(),
 });
 export type Spec = z.infer<typeof Spec>;
@@ -43,6 +44,11 @@ function linkedArtwork(tx: Snapshot, project: string, id: string) {
   const record = findArtwork(tx, project, id);
   if (!record || record.variant.id !== id) throw new MissingReference();
   return record;
+}
+
+function sourceBounds(record: Artwork) {
+  if (record.settings.sourceBounds !== undefined) return Region.parse(record.settings.sourceBounds);
+  if (record.workflow.id === 'flux-artwork') return record.variant.crop.region;
 }
 
 // A 1900 retry could name the live selection in both inputVariantId and
@@ -148,7 +154,7 @@ export function brushFits(spec: Spec) {
   const entry = lookupLayer(spec.workflow);
   if (spec.operation.kind !== 'refine' || !entry || !('lighting' in entry)) return true;
   const input = spec.maskInput ?? spec.prior ?? spec.parent;
-  return withinBrushBudget(spec.operation, input.crop.region, entry.processing);
+  return withinBrushBudget(spec.operation, input.crop.region, entry.processing, spec.sourceBounds);
 }
 
 // The saved request is the receipt. Even identical work submitted separately
@@ -260,6 +266,8 @@ export function refinementInputs(tx: Snapshot, scene: BuiltScene, request: Reque
   if (base.role !== 'prop' || id !== payload.variantId || (change.kind === 'mask'
     && (sourceId !== request.sourceId || !maskId || maskId !== request.maskId))) throw new MissingReference();
   const record = getArtwork(tx, scene.projectId, id);
+  const bounds = sourceBounds(record);
+  const registrationBounds = bounds ? { sourceBounds: bounds } : {};
   const source = { sourceId, dimensions: crop.source };
   const operation = change.kind === 'mask'
     ? { kind: 'refine' as const, ...source, maskId: maskId!, marks: change.marks }
@@ -272,14 +280,14 @@ export function refinementInputs(tx: Snapshot, scene: BuiltScene, request: Reque
     && crop.region.width === crop.output.width && crop.region.height === crop.output.height) {
     const hex = colorTarget(operation.prompt, target(scene, elementId).name);
     const selected = record.workflow.id === colorWorkflow.id && !request.workflow ? record.workflow : colorWorkflow;
-    if (hex) return { ...base, operation, workflow: selected,
+    if (hex) return { ...base, ...registrationBounds, operation, workflow: selected,
       color: { variantId: id, hex, toneSourceId: toneSource(tx, scene.projectId, record) } };
   }
   // A new prompt describes a new design, even on an older generated prop.
   // Existing request IDs replay above and issue retries use retryInputs.
   const selected = operation.kind === 'regenerate' && maskId
     ? selectLayerWorkflow(operation.kind) : workflow(operation.kind, record, request.workflow);
-  return { ...base, operation, workflow: selected };
+  return { ...base, ...registrationBounds, operation, workflow: selected };
 }
 
 // Called in the same transaction as the authenticated issue retry. An old
@@ -332,6 +340,8 @@ export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision
   const { projectId } = scope;
   const record = reportedArtwork(tx, scope, request);
   if (!record) return;
+  const bounds = sourceBounds(record);
+  const registrationBounds = bounds ? { sourceBounds: bounds } : {};
   const scene = revision ?? openScene(tx, scope).scene;
   if (scene.state !== 'built') throw new MissingReference();
   const base = registration(scene, request.elementId);
@@ -345,7 +355,7 @@ export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision
     if (saved.kind !== 'regenerate' || base.role !== 'prop') throw new InvalidTransition();
     const color = ColorEdit.parse(record.settings.color);
     if (color.toneSourceId !== toneSource(tx, projectId, record)) throw new MissingReference();
-    return { ...base, prior: record.variant, operation, workflow: choice ? colorWorkflow : record.workflow, color };
+    return { ...base, ...registrationBounds, prior: record.variant, operation, workflow: choice ? colorWorkflow : record.workflow, color };
   }
   let selected = selectLayerWorkflow(saved.kind, local ? undefined : record.workflow, choice);
   if (base.role === 'background') {
@@ -369,7 +379,7 @@ export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision
   const maskInput = operation.kind === 'refine'
     ? getArtwork(tx, projectId, Id.parse(record.settings.maskVariantId ?? record.settings.inputVariantId)).variant
     : undefined;
-  return { ...base, prior: record.variant, maskInput, workflow: selected, operation };
+  return { ...base, ...registrationBounds, prior: record.variant, maskInput, workflow: selected, operation };
 }
 
 // Restore retains registered variants but restores earlier pivot choices.

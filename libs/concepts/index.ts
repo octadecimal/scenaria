@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { z } from 'zod';
-import { hasFile } from '../artwork/index.ts';
+import { getArtwork, hasFile } from '../artwork/index.ts';
 import {
-  ConceptDraft, FrozenApproval, Workflow, type ConceptApproval, type ConceptState, type ConfirmPlan, type SubmitJob,
+  ConceptDraft, frameOpeningFits, frameRailClearanceMessage, FrozenApproval, Workflow,
+  type ConceptApproval, type ConceptState, type ConfirmPlan, type SubmitJob,
 } from '../contracts/index.ts';
 import { MissingReference, publishResult, readJob, submitJob } from '../jobs/index.ts';
 import { appendEvent, type Migration, type Snapshot, type Transaction } from '../persistence/src/index.ts';
@@ -154,6 +155,10 @@ export function saveDraft(tx: Transaction, project: Project, draft: ConceptDraft
   return replace(tx, draft);
 }
 
+export class NoFrameRailSpace extends Error {
+  constructor() { super(frameRailClearanceMessage); }
+}
+
 export function confirm(tx: Transaction, project: Project, command: z.infer<typeof ConfirmPlan>, enabled: boolean) {
   const { projectId, sceneId } = project;
   const { conceptId, planRevision, requestId, source } = command;
@@ -171,13 +176,19 @@ export function confirm(tx: Transaction, project: Project, command: z.infer<type
   }
   if (built(tx, sceneId)) throw new InvalidTransition();
   const frozen = current?.frozen ?? FrozenApproval.parse({ kind: 'build', approval: plan, references });
+  if (enabled && !frameOpeningFits(frozen.approval, 1)) throw new NoFrameRailSpace();
   const request = current?.request ?? requestId;
   if (!current) {
     tx.run('INSERT INTO concept_approvals(id, project, concept, request, frozen) VALUES (?, ?, ?, ?, ?)',
       plan.approvalId, projectId, conceptId, request, JSON.stringify(frozen));
   }
   if (enabled) {
-    const job = submitJob(tx, projectId, request, frozen);
+    // The approved concept's artwork record supplies immutable art direction.
+    // Seed the private checkpoint on enqueue so preexisting queued jobs keep their path.
+    const { prompt: artDirection } = getArtwork(tx, projectId, frozen.approval.conceptId);
+    const job = submitJob(tx, projectId, request, frozen, { artDirection, workflows: {
+      inpaint: { id: 'flux-scenery', version: 'v1' }, regenerate: { id: 'flux-artwork', version: 'v1' },
+    }, previews: [], issues: [], repairs: [] });
     tx.run('UPDATE concept_approvals SET job = ? WHERE id = ?', job.id, plan.approvalId);
   }
   changed(tx, plan);

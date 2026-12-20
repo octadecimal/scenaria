@@ -317,6 +317,44 @@ test('lost create response reuses its ID, reload and reconnect replay only reads
   expect(submissions).toEqual(['/session', '/concepts', '/concepts']);
 });
 
+for (const [theme, width, background, prop] of [
+  ['harbor', 1280, 'Arctic harbor with a wooden deck', 'Red enamel kettle'],
+  ['desert', 375, 'Sandstone plaza at sunset', 'Turquoise ceramic vase'],
+] as const) {
+  test(`new build guidance follows the editable ${theme} plan at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    const row = await create(page, theme);
+    const original = row.concepts.directions[0]!.plan;
+    const inspector = page.getByRole('region', { name: 'Inspector' });
+    await expect(inspector).toContainText(/prompt.*names.*layout/i);
+    const name = inspector.getByRole('textbox', { name: 'Element name' });
+    for (const [label, value] of [
+      ['Garden background', background], ['Left lantern prop', prop], ['Gilded frame frame', 'Gold filigree frame'],
+    ] as const) {
+      await button(page, label).click();
+      await expect(name).toHaveAccessibleDescription(/default.*guide/i);
+      await name.fill(value);
+    }
+    await button(page, 'Runtime reels reels').click();
+    await expect(name).toHaveAccessibleDescription('');
+    await button(page, 'Done').click();
+    await button(page, 'Build Scene').first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toHaveAccessibleDescription(/background first.*frame.*props.*visual direction.*may differ/i);
+    await expect(dialog).toBeInViewport({ ratio: 0.99 });
+    await expect(button(page, 'Confirm build')).toBeInViewport({ ratio: 0.99 });
+    await button(page, 'Confirm build').click();
+    await expect(button(page, 'Edit plan')).toBeVisible();
+    const approved = row.concepts.current!.frozen.approval;
+    const names = new Map([['plate', background], ['left', prop], ['frame', 'Gold filigree frame']]);
+    expect(approved.elements).toEqual(original.elements.map(item => ({ ...item, name: names.get(item.id) ?? item.name })));
+    expect(approved.grid).toEqual(original.grid);
+    await button(page, 'Build Scene').first().click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAccessibleDescription(/background first.*frame.*props/i);
+  });
+}
+
 test('alternatives retain the prompt, exact pixels follow the opening and approval freezes the saved revision', async ({ page }) => {
   const row = await create(page, 'painter');
   row.buildEnabled = true;
@@ -488,6 +526,36 @@ test('unfinished grid input survives a background job event', async ({ page }) =
   await expect(page.getByRole('dialog')).toContainText('6 × 3');
 });
 
+test('new builds require room for the frame rails before opening confirmation', async ({ page }) => {
+  await create(page, 'rails');
+  await button(page, 'Edit').click();
+  const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+  await x.fill('52');
+  await x.press('Tab');
+  await expect(page.getByText(/leave room for frame rails on all four sides/i)).toBeVisible();
+  for (const build of await button(page, 'Build Scene').all()) await expect(build).toBeDisabled();
+  await x.fill('53');
+  await x.press('Tab');
+  await expect(button(page, 'Build Scene').first()).toBeEnabled();
+});
+
+test('an unsubmitted legacy approval with a flush opening explains how to correct the saved plan', async ({ page }) => {
+  const row = await create(page, 'legacy-rails');
+  const { plan } = row.concepts.directions[0]!;
+  plan.grid.opening.x = 52;
+  row.concepts.current = { frozen: { kind: 'build', approval: plan, references: [] }, job: null, canEdit: true };
+  await page.reload();
+  await expect(page.getByRole('alert').filter({ hasText: /choose edit plan to adjust the opening/i })).toBeVisible();
+  await expect(button(page, 'Edit plan')).toBeEnabled();
+  await expect(button(page, 'Build Scene').first()).toBeDisabled();
+
+  await page.getByRole('link', { name: 'Scenerra Home' }).click();
+  await page.getByLabel('Scene prompt').fill('A fresh courtyard scene');
+  await button(page, 'Generate concept').click();
+  await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
+  await expect(button(page, 'Build Scene').first()).toBeEnabled();
+});
+
 async function confirmBuild(page: Page) {
   await button(page, 'Build Scene').first().click();
   await button(page, 'Confirm build').click();
@@ -525,10 +593,13 @@ test('paged Chat keeps seen messages and bridges disjoint snapshots after a burs
   }
   append(60);
   await page.reload();
+  const chat = page.getByRole('region', { name: 'Chat' });
+  await expect(button(page, 'Build Scene').first()).toBeEnabled();
   await page.route('**/chat?before=*', route => route.abort(), { times: 1 });
-  await button(page, 'Earlier messages').click();
-  await expect(page.getByRole('alert')).toContainText('Could not load earlier messages');
-  await button(page, 'Earlier messages').click();
+  await chat.getByRole('button', { name: 'Earlier messages' }).click();
+  await expect(chat.getByRole('alert')).toContainText('Could not load earlier messages');
+  await chat.getByRole('button', { name: 'Earlier messages' }).click();
+  await expect(chat.getByRole('alert')).toHaveCount(0);
   await expect(page.getByText('Update 2', { exact: true })).toBeVisible();
   for (const count of [63, 178]) {
     if (count === 178) await page.route('**/chat?before=*', route => route.abort(), { times: 1 });
@@ -632,6 +703,7 @@ test('only explicit reconfirmation starts an available build from the frozen pla
   row.buildEnabled = true;
   await page.reload();
   await button(page, 'Build Scene').first().click();
+  await expect(page.getByRole('dialog')).toContainText(/background first/i);
   await button(page, 'Cancel').click();
   expect(commands).toHaveLength(2);
   expect(row.snapshot.jobs).toHaveLength(1);

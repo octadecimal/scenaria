@@ -181,7 +181,8 @@ The following routes start with `/projects/:projectId/concepts`.
   approval returns 409. Reload before retrying. Without a build handler
   the approval is frozen with a null job. With `createApi({ …, buildEnabled:
   true })`, confirming queues one build, including on explicit reconfirmation
-  of an approval saved while disabled. Reuse the same request ID.
+  of an approval saved while disabled. An opening without room for all four
+  frame rails returns 400 before a build is queued. Reuse the same request ID.
 - POST `/edit` with `{ approvalId }` only when `current.canEdit` is true.
   Before initialization, reopen an approval that has no job or a blocked,
   cancelled or failed build. Correct the draft, save and confirm with a
@@ -254,12 +255,13 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   `regenerate` to request new frame artwork with the registered crop and
   clear reel opening. A blocked cell rejects the result. Suspected rail
   loss or a smooth background patch flags the new candidate for review.
-  New builds use Local fill (`flux-plate/v6`) to retain scenery outside
-  the removal rectangles. **Regenerate entire background** (`strategy`
-  set to `inpaint`) selects an independent reference-guided candidate
-  (`flux-empty/v2`) that can change the whole scene. Both strategies
-  store an `inpaint` operation. Check the frozen workflow to distinguish
-  them. Staying on the same strategy keeps the saved version unless upgraded.
+  New builds start with independent scenery (`flux-scenery/v1`). **Local
+  fill** (`reconstruct`, `flux-plate/v6`) uses the concept as a reference and
+  retains scenery outside the removal rectangles. **Regenerate entire
+  background** (`inpaint`, `flux-empty/v2`) uses the reference to produce a
+  new candidate for the whole scene. All three store an `inpaint` operation.
+  The frozen workflow specifies the method and version. Retrying the saved
+  method keeps its version unless explicitly upgraded.
 - GET `/refinements/:jobId` returns the job, frozen operation and workflow,
   base revision, element, `blockedReason`, `canUpgrade` and warning. For an
   element retry, `retry` holds the saved source job, issue, element and any
