@@ -271,7 +271,7 @@ cannot retarget an outstanding request.
 ### Slice 4: Executable contracts and test host
 
 - **Status:** merged in #4
-- **Merge:** after testing
+- **Merge:** on green
 
 Added strict TypeScript builds, shared Zod schemas and a browser harness
 for synthetic scenes. The PR check exercises the contracts, fake image

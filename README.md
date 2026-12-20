@@ -14,8 +14,9 @@ reopens the project with both versions of the artwork intact.
 
 ## Local contract checks
 
-Use Node.js 24 and npm 11. From a clean checkout, install the locked
-dependencies and Chromium headless shell once.
+Use Node.js 24.10 or later for SQLite transaction authorization and npm 11
+or later. From a clean checkout, install the locked dependencies and
+Chromium headless shell once.
 
 ```sh
 npm ci
