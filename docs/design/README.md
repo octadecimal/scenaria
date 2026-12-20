@@ -1,13 +1,13 @@
 # Scenerra design brief
 
-**19 December 2026 · Brainstorming and feasibility**
+**19–20 December 2026 · Brainstorming and feasibility**
 
 Scenerra turns a prompt into a scene that an artist can direct in conversation
 and edit on a canvas. Slot games are the first use case. Emotiona owns game
 math. Scenerra owns visual composition. The game engine supplies live behavior.
 
 Use this page to resume design. The owner chose the product direction below in
-the 19 December brainstorm and workspace reviews. The first milestone is
+the 19–20 December brainstorm and workspace reviews. The first milestone is
 narrower than the full product. The studies authorize design exploration only.
 Formal planning, implementation and publication remain separate decisions.
 
@@ -89,6 +89,12 @@ Approve with **Build Scene** or in Chat. Show an adjustable breakdown. Isolate
 elements that need independent editing, reuse or movement. Keep incidental
 details together and allow later splits or grouping. Choose extraction,
 background reconstruction or reference-guided regeneration per element.
+
+**D33 · Reel geometry at concept review.** When the reel dimensions are
+known, let the artist toggle between the original concept and a preview
+with the exact grid and provisional symbols before choosing **Build Scene**.
+Use the specified dimensions even if the painted reels show a different
+arrangement. Preserve the original concept for comparison.
 
 **D15 · Hybrid scene production.** For the first milestone, Build Scene
 establishes a clean background and keeps it available for later edits.
@@ -310,8 +316,8 @@ technique for each source remains a recommendation.
 
 ## Where to resume
 
-1. Decide when an exact reel grid should first appear in the concept
-   workflow if the artist has already specified the dimensions.
+1. Decide how related scenes such as Base Game and Free Spins share
+   layout changes after the artist creates the second scene.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
