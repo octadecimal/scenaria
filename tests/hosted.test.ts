@@ -10,7 +10,7 @@ import { appMigrations } from '../libs/migrations/index.ts';
 import { publishResult, readJob } from '../libs/jobs/index.ts';
 import { appendEvent, openDatabase } from '../libs/persistence/src/index.ts';
 import { createProject, insertAccount } from '../libs/projects/index.ts';
-import { claimNext, enqueue, getJob, reserveNext } from '../libs/queue/index.ts';
+import { claimNext, enqueue, getJob, reserveNext, settle } from '../libs/queue/index.ts';
 import { initialize, openRevision, openScene, RevisionMissing } from '../libs/revisions/index.ts';
 import { backupPoint, restorePoint } from '../apps/hosted/recovery.ts';
 import { seedArtwork } from './revision-fixture.ts';
@@ -74,8 +74,16 @@ test('rehearse a consistent private point, including the file used only by an ol
   assert.equal(current.state, 'built');
   assert.ok(!current.variants.some(v => v.id === alternate.id));
   const active = db.write(tx => enqueue(tx, projectId, 'active', {}));
-  worker.write(tx => claimNext(tx, Date.now()));
   const pending = db.write(tx => enqueue(tx, projectId, 'pending', {}));
+  worker.write(tx => {
+    for (const progress of [1 / 3, 0.625]) {
+      const claim = claimNext(tx, Date.now())!;
+      settle(tx, claim, { kind: 'advance', progress, checkpoint: {} }, {
+        canPublish: () => true, publish: () => undefined,
+      }, Date.now());
+    }
+    assert.equal(claimNext(tx, Date.now())?.id, active.id);
+  });
   const old = db.read(tx => tx.get("SELECT batch, slot FROM artwork_files WHERE id='archived'"))!;
   const oldPath = join(String(old.batch), String(old.slot));
   const objects = new Map<string, Buffer>();
@@ -110,6 +118,8 @@ test('rehearse a consistent private point, including the file used only by an ol
     assert.equal(restored.read(tx => getJob(tx, projectId, late)), undefined);
     assert.equal(restored.read(tx => getJob(tx, projectId, pending.id))?.state, 'paused');
     assert.equal(restored.read(tx => getJob(tx, projectId, active.id))?.state, 'interrupted');
+    assert.equal(restored.read(tx => getJob(tx, projectId, pending.id))?.progress, 0.625);
+    assert.equal(restored.read(tx => getJob(tx, projectId, active.id))?.progress, 1 / 3);
     assert.equal(restored.write(tx => reserveNext(tx, Date.now())), undefined);
     for (const id of ['left-1', 'archived']) {
       const { variant } = restored.read(tx => getArtwork(tx, projectId, id));

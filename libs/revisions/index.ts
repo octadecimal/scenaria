@@ -100,9 +100,12 @@ function parentRevision(tx: Snapshot, scene: string, revision: string) {
   return row && { id: String(row.id), seq: Number(row.seq) };
 }
 
+type ReceiptWindow = { bases: ReadonlyMap<string, number>; before: number };
+
 // Use the stored command, including its original base on a rebase. Replaying
 // against today's scene or lock policy could reject a valid historical edit.
-function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: unknown, project: string, scene: string) {
+function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: unknown, project: string, scene: string,
+  window: ReceiptWindow) {
   if (entry.kind !== 'manual' && inverse !== null) throw new RevisionMissing();
   if (entry.kind === 'named') {
     const saved = SnapshotCommand.parse(request);
@@ -130,7 +133,8 @@ function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: u
   if (!parent) throw new RevisionMissing();
   // A confirmation is bound to the reviewed head. Only unconfirmed edits
   // can have been submitted against an earlier revision of this scene.
-  if (expectedRevision !== parent.id) {
+  const rebased = expectedRevision !== parent.id;
+  if (rebased) {
     if (saved.kind === 'manual' && saved.confirmation !== undefined) throw new RevisionMissing();
     if (!tx.get('SELECT 1 FROM scene_revisions WHERE scene=? AND id=? AND seq<?',
       scene, expectedRevision, parent.seq)) throw new RevisionMissing();
@@ -138,11 +142,13 @@ function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: u
   if (saved.kind !== entry.kind || saved.actor !== entry.actor || commandId !== entry.commandId
     || (saved.kind === 'prompt' && saved.promptId !== entry.promptId)
     || !isDeepStrictEqual(entry.changes, [{ target, edit }])) throw new RevisionMissing();
+  if (!rebased && saved.kind !== 'manual') return;
+  const row = tx.get('SELECT document FROM scene_revisions WHERE id=?', parent.id);
+  if (!row) throw new RevisionMissing();
+  const before = BuiltScene.parse(JSON.parse(String(row.document)));
+  if (rebased && !canRebase(tx, before, saved.command, window)) throw new RevisionMissing();
   if (saved.kind === 'manual') {
     const prior = undo.parse(JSON.parse(String(inverse)));
-    const row = tx.get('SELECT document FROM scene_revisions WHERE id=?', parent.id);
-    if (!row) throw new RevisionMissing();
-    const before = BuiltScene.parse(JSON.parse(String(row.document)));
     // Apply stores the full candidate in the request, but guards undo by ID.
     const guard = edit.type === 'SelectVariant' ? { type: edit.type, variantId: edit.variantId } : edit;
     if (prior.target !== target || !isDeepStrictEqual(prior.edit, previousValue(before, saved.command))
@@ -155,8 +161,11 @@ function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: u
 // grouped by history(). The composite foreign key only covers the column.
 export function validateHistory(tx: Snapshot, revisionProjects: ReadonlyMap<string, string>) {
   const missing = new Set(revisionProjects.keys());
-  for (const row of tx.all(`SELECT r.point,r.revision,r.command,r.account,r.request,r.inverse,r.scene,p.id,p.owner_id
-    FROM scene_receipts r JOIN scenes s ON s.id=r.scene JOIN projects p ON p.id=s.project_id`)) {
+  // Record creation receipts once. A named snapshot must not move a base
+  // forward, and a long history must not be rescanned to find each base.
+  const bases = new Map<string, number>();
+  for (const row of tx.all(`SELECT r.seq,r.point,r.revision,r.command,r.account,r.request,r.inverse,r.scene,p.id,p.owner_id
+    FROM scene_receipts r JOIN scenes s ON s.id=r.scene JOIN projects p ON p.id=s.project_id ORDER BY r.seq`)) {
     const entry = parsePoint(row.point);
     if (entry.commandId !== row.command || entry.revisionId !== row.revision || row.account !== row.owner_id
       || revisionProjects.get(entry.revisionId) !== row.id
@@ -167,7 +176,9 @@ export function validateHistory(tx: Snapshot, revisionProjects: ReadonlyMap<stri
     // Each commit creates one revision and one receipt. Named snapshots only
     // refer to an existing revision and cannot replace its original receipt.
     if (entry.kind !== 'named' && !missing.delete(entry.revisionId)) throw new RevisionMissing();
-    validateReplay(tx, entry, JSON.parse(String(row.request)), row.inverse, String(row.id), String(row.scene));
+    validateReplay(tx, entry, JSON.parse(String(row.request)), row.inverse, String(row.id), String(row.scene),
+      { bases, before: Number(row.seq) });
+    if (entry.kind !== 'named') bases.set(entry.revisionId, Number(row.seq));
   }
   if (missing.size) throw new RevisionMissing();
 }
@@ -230,11 +241,16 @@ export function initialize(tx: Transaction, scope: Scope, approval: ApprovedBrea
   return commit(tx, project, scope, request, { scene }, { actor, commandId, kind: 'prompt', promptId, changes: [] });
 }
 
-function canRebase(tx: Snapshot, saved: BuiltScene, command: EditCommand) {
-  const base = tx.get(`SELECT seq FROM scene_receipts WHERE scene=? AND revision=? ORDER BY seq LIMIT 1`,
-    saved.sceneId, command.expectedRevision);
-  if (!base) return false;
-  const later = tx.all('SELECT point FROM scene_receipts WHERE scene=? AND seq>?', saved.sceneId, Number(base.seq));
+function canRebase(tx: Snapshot, saved: BuiltScene, command: EditCommand, window?: ReceiptWindow) {
+  const base = window ? window.bases.get(command.expectedRevision)
+    : tx.get('SELECT seq FROM scene_receipts WHERE scene=? AND revision=? ORDER BY seq LIMIT 1',
+      saved.sceneId, command.expectedRevision)?.seq;
+  if (base === undefined) return false;
+  // Live edits check through the head. Recovery stops before this command,
+  // so neither the edit itself nor later changes can invalidate its rebase.
+  const later = window
+    ? tx.all('SELECT point FROM scene_receipts WHERE scene=? AND seq>? AND seq<?', saved.sceneId, base, window.before)
+    : tx.all('SELECT point FROM scene_receipts WHERE scene=? AND seq>?', saved.sceneId, base);
   return later.every(row => {
     const entry = parsePoint(row.point);
     return entry.kind !== 'restore' && entry.changes.every(change => independent(saved, command, change));

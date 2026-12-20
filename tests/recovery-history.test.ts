@@ -206,12 +206,21 @@ test('recovery reads partial edits and nested sibling order from the original pa
   const { db, foreign, other, foreignRevision } = await seed(root, join(root, 'scenerra.sqlite'), null);
   const scope = { ownerId: other, projectId: foreign.projectId };
   let expectedRevision = foreignRevision;
+  let beforeRestore: string;
+  const vertical = { commandId: 'vertical', target: 'left', expectedRevision: foreignRevision,
+    edit: { type: 'ResizeElement' as const, scaleY: 2 } };
   const save = (commandId: string, target: string, edit: Edit) => {
     expectedRevision = db.write(tx => editScene(tx, scope, { commandId, target, edit, expectedRevision })).scene.revisionId;
   };
   try {
     save('wide', 'left', { type: 'ResizeElement', scaleX: 2 });
     save('wider', 'left', { type: 'ResizeElement', scaleX: 3 });
+    // Both intervening resizes are independent of this axis. The later
+    // scaleY change and restore must not be considered on recovery.
+    const applied = db.write(tx => editScene(tx, scope, vertical));
+    assert.equal(applied.rebased, true);
+    expectedRevision = applied.scene.revisionId;
+    save('taller', 'left', { type: 'ResizeElement', scaleY: 3 });
     save('tint', 'left-glow', { type: 'AdjustEffect', tint: '#ffeedd' });
     save('fade', 'left-glow', { type: 'AdjustEffect', opacity: 0 });
     save('reorder', 'left-glow', { type: 'ReorderElement', siblings: ['left-glow', 'left-art', 'left-shadow'] });
@@ -226,16 +235,48 @@ test('recovery reads partial edits and nested sibling order from the original pa
     });
     expectedRevision = db.write(tx => editScene(tx, scope, show, { actor: 'artist', confirmation })).scene.revisionId;
     save('unlock', 'right', { type: 'SetLock', lock: null });
+    beforeRestore = expectedRevision;
+    expectedRevision = db.write(tx => restore(tx, scope, {
+      commandId: 'restore', expectedRevision, revisionId: beforeRestore,
+    })).scene.revisionId;
+    save('after', 'right', { type: 'SetVisibility', visible: false });
   } finally { db.close(); }
   const objects = new Map<string, Buffer>();
   const { id, restored } = await roundTrip(root, memoryStore(objects));
-  restored.close();
+  try {
+    assert.equal(restored.write(tx => editScene(tx, scope, vertical)).rebased, true);
+  } finally { restored.close(); }
   await checkDamage(t, root, objects, id, {
+    'rebase across an overlapping resize': tx => tx.run(
+      "UPDATE scene_receipts SET request=json_set(request,'$.command.expectedRevision',?) WHERE command='wider'", foreignRevision),
+    'rebase across a restore with no visible changes': tx => tx.run(
+      "UPDATE scene_receipts SET request=json_set(request,'$.command.expectedRevision',?) WHERE command='after'", beforeRestore),
     'original instead of immediate parent scale': tx => tx.run(
       "UPDATE scene_receipts SET inverse=json_set(inverse,'$.edit.scaleX',1) WHERE command='wider'"),
     'unexpected second axis': tx => tx.run(
       "UPDATE scene_receipts SET inverse=json_set(inverse,'$.edit.scaleY',1) WHERE command='wide'"),
   });
+});
+
+test('recover a disabled approval submitted later without changing the saved revision', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'scenerra-delayed-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { db, project, replacement } = await seed(root, join(root, 'scenerra.sqlite'), false);
+  let build: string;
+  try {
+    const disabled = db.write(tx => confirm(tx, project, replacement, false));
+    assert.equal(disabled.job, null);
+    const submitted = db.write(tx => confirm(tx, project, { ...replacement, requestId: 'later' }, true));
+    assert.deepEqual(submitted.frozen, disabled.frozen);
+    build = submitted.job!.id;
+  } finally { db.close(); }
+  const { restored } = await roundTrip(root);
+  try {
+    const current = restored.read(tx => concepts(tx, project.projectId)).current!;
+    assert.equal(current.job?.id, build);
+    assert.equal(current.job?.state, 'paused');
+    assert.equal(current.frozen.approval.planRevision, 2);
+  } finally { restored.close(); }
 });
 
 test('a contiguous journal must still reflect the current job, result and edited draft', async t => {
@@ -245,6 +286,7 @@ test('a contiguous journal must still reflect the current job, result and edited
   const { projectId } = project;
   // Initial publication emits a result, but no concept event until the first change.
   const draft = db.read(tx => concepts(tx, projectId)).directions[0]!;
+  const approval = { requestId: 'final', conceptId: draft.plan.conceptId, planRevision: 1, source: draft.plan.source };
   db.close();
   const objects = new Map<string, Buffer>();
   const { id, restored } = await roundTrip(root, memoryStore(objects));
@@ -255,6 +297,32 @@ test('a contiguous journal must still reflect the current job, result and edited
   }
   await checkDamage(t, root, objects, id, {
     'missing completion': tx => dropLast(tx, projectId, 'job'),
+    'completed job with stale progress': tx => tx.run(`UPDATE event_journal SET payload=json_set(payload,'$.progress',0)
+      WHERE project=? AND sequence=(SELECT MAX(sequence) FROM event_journal WHERE project=?)`, projectId, projectId),
+    'missing disabled approval': tx => {
+      confirm(tx, project, approval, false);
+      return dropLast(tx, projectId, 'concept');
+    },
+    'missing approval after a save': tx => {
+      const { plan } = saveDraft(tx, project, draft);
+      confirm(tx, project, { ...approval, planRevision: plan.planRevision }, false);
+      return dropLast(tx, projectId, 'concept');
+    },
+    'missing submitted approval': tx => {
+      confirm(tx, project, approval, true);
+      return dropLast(tx, projectId, 'concept');
+    },
+    'disabled approval cannot replace submission event': tx => {
+      confirm(tx, project, approval, false);
+      confirm(tx, project, approval, true);
+      return dropLast(tx, projectId, 'concept');
+    },
+    'lost superseded approval with intact sequence numbers': tx => {
+      confirm(tx, project, approval, false);
+      editPlan(tx, project, draft.plan.approvalId);
+      return tx.run(`UPDATE event_journal SET payload=json_set(payload,'$.planRevision',2)
+        WHERE project=? AND payload->>'$.type'='concept' AND payload->>'$.planRevision'=1`, projectId);
+    },
     'missing opaque job completion': tx => dropLast(tx, foreign.projectId, 'job'),
     'missing first draft change': tx => {
       saveDraft(tx, project, draft);
