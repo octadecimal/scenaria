@@ -113,6 +113,10 @@ test('a preview arriving behind a local move leaves the selected prop in place',
     await expect(x).toHaveValue('53');
     await expect(button(page, 'Generate variant')).toBeEnabled();
     await expect(button(page, 'Compare candidate 2')).toHaveCount(0);
+    await button(page, 'Right lantern').click();
+    await button(page, 'Inspect Left lantern').click();
+    await expect(page.getByText('Current / Candidate')).toBeVisible();
+    await expect(page.getByRole('separator', { name: 'Compare scenes' })).toHaveAttribute('aria-valuenow', '33');
   });
 });
 
@@ -161,7 +165,6 @@ test('source corrections and prompted candidates follow the selected instance at
     await button(page, 'Left lantern').click();
     const canvas = page.locator('canvas');
     const original = await canvas.elementHandle();
-    const submitted = page.waitForRequest(r => r.url().endsWith('/refinements'));
     await button(page, 'Refine cutout').click();
     const marks = page.getByRole('img', { name: 'Mark source' });
     const zoom = page.getByRole('slider', { name: 'Zoom' });
@@ -175,6 +178,11 @@ test('source corrections and prompted candidates follow the selected instance at
         y: box.height * (factor === 1 ? 104 : 25) * factor / 180,
       } });
     }
+    await page.route('**/refinements', route => route.fulfill({ status: 400 }), { times: 1 });
+    await button(page, 'Refine marked area').click();
+    await expect(page.getByText(/try fewer or shorter strokes/)).toBeVisible();
+    await expect(button(page, 'Undo mark')).toBeEnabled();
+    const submitted = page.waitForRequest(r => r.url().endsWith('/refinements'));
     await button(page, 'Refine marked area').click();
     const request = (await submitted).postDataJSON();
     expect(request).toMatchObject({ sourceId: 'painting', maskId: 'left-cutout',
@@ -189,6 +197,8 @@ test('source corrections and prompted candidates follow the selected instance at
     await expect(button(page, 'Compare candidate 1')).toBeVisible({ timeout: 8000 });
     await button(page, 'Compare candidate 1').click();
     const divider = page.getByRole('separator', { name: 'Compare scenes' });
+    // The lantern sits near the left edge. Both versions must be visible on entry.
+    await expect(divider).toHaveAttribute('aria-valuenow', '16');
     await divider.press('ArrowRight');
     await button(page, 'Isolated').click();
     await zoom.fill('1');
@@ -196,16 +206,10 @@ test('source corrections and prompted candidates follow the selected instance at
     await button(page, 'In scene').click();
     await zoom.fill('2');
     await expect(canvas).toHaveAttribute('width', '160');
-    await expect(divider).toHaveAttribute('aria-valuenow', '55');
+    await expect(divider).toHaveAttribute('aria-valuenow', '21');
     expect(await original!.evaluate(c => c.isConnected)).toBe(true);
     await button(page, 'Apply candidate').click();
     const variant = page.getByLabel('Artwork variant');
-    await expect(variant).toHaveValue(/^(?!left-1$).+/);
-    await button(page, 'Undo').click();
-    await expect(variant).toHaveValue('left-1');
-    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
-    await button(page, 'Compare candidate 1').click();
-    await button(page, 'Apply candidate').click();
     await expect(variant).toHaveValue(/^(?!left-1$).+/);
     await button(page, 'Undo').click();
     await expect(variant).toHaveValue('left-1');
@@ -221,7 +225,10 @@ test('source corrections and prompted candidates follow the selected instance at
     await expect(button(page, 'Compare candidate 2')).toBeVisible({ timeout: 8000 });
     await expect(x).toHaveValue('48');
     await expect(variant).toHaveValue('left-1');
-    await button(page, 'Compare candidate 2').click();
+    await button(page, 'Right lantern').click();
+    await page.getByRole('button', { name: /Compare Left lantern · Tight crop/ }).last().click();
+    await expect(page.getByText('Current / Candidate')).toBeVisible();
+    await expect(button(page, 'Left lantern')).toHaveAttribute('aria-pressed', 'true');
     await button(page, 'Apply candidate').click();
     await expect(variant).toHaveValue(/^(?!left-1$).+/);
     await expect(x).toHaveValue('48');
@@ -235,6 +242,37 @@ test('source corrections and prompted candidates follow the selected instance at
     await button(page, 'Right lantern').click();
     await expect(variant).toHaveValue('right-1');
     await expect(variant.locator('option')).toHaveCount(1);
+  });
+});
+
+test('a lost Apply reply replays exactly once and the retained candidate can be applied after undo', async ({ page }) => {
+  await withProject(page, async server => {
+    await button(page, 'Left lantern').click();
+    const submitted = page.waitForResponse(r => r.url().endsWith('/control'));
+    await button(page, 'Retry element').click();
+    expect((await submitted).ok()).toBe(true);
+    server.send('finish');
+    await button(page, 'Compare candidate 1').click();
+    const requests: string[] = [];
+    await page.route('**/candidates/apply', async route => {
+      requests.push(route.request().postData()!);
+      if (requests.length > 1) return route.continue();
+      await route.fetch();
+      await route.abort();
+    });
+    await button(page, 'Apply candidate').click();
+    const variant = page.getByLabel('Artwork variant');
+    await expect(variant).toHaveValue(/^(?!left-1$).+/, { timeout: 12000 });
+    const chosen = await variant.inputValue();
+    expect(requests).toEqual([requests[0], requests[0]]);
+    await button(page, 'Undo').click();
+    await expect(variant).toHaveValue('left-1');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await button(page, 'Compare candidate 1').click();
+    await button(page, 'Apply candidate').click();
+    await expect(variant).toHaveValue(chosen);
+    expect(requests).toHaveLength(3);
+    expect(requests[2]).not.toBe(requests[0]);
   });
 });
 

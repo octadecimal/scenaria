@@ -86,7 +86,7 @@ function adjust(drag: Drag, start: Point, point: Point): Drag {
 
 export type Inspection = {
   label: string; view: View; before?: View; crop: import('../../../libs/contracts/index.ts').Region;
-  overlay?: React.ReactNode; revealed?: boolean;
+  overlay?: React.ReactNode; revealed?: boolean; initialSplit?: number;
 };
 
 export function Canvas({ scene, artwork, selected, select, edit, localActions, solo, before, editable, comparison, inspection }: {
@@ -100,7 +100,9 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   const [renderer, setRenderer] = useState<Renderer>();
   const [error, setError] = useState('');
   const hit = useRef<ReturnType<Renderer['render']> | undefined>(undefined);
-  const [split, setSplit] = useState(50);
+  const [manualSplit, setSplit] = useState<number>();
+  const split = manualSplit ?? inspection?.initialSplit ?? 50;
+  useLayoutEffect(() => { setSplit(undefined); }, [inspection?.label, selected]);
   const [drag, setDrag] = useState<Drag>();
   const [cancelled, setCancelled] = useState(false);
   const layout = scene.layouts.landscape;

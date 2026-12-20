@@ -111,12 +111,14 @@ export function inspect(saved: BuiltScene, selected: string, zoom: number, isola
   const h = Math.max(1, Math.round(height / zoom));
   const crop = { x: Math.max(0, Math.min(width - w, Math.round(center.x - w / 2))),
     y: Math.max(0, Math.min(height - h, Math.round(center.y - h / 2))), width: w, height: h };
+  // Crops clamp at the scene edge. Keep both versions of an edge prop visible.
+  const initialSplit = Math.max(1, Math.min(99, Math.round(100 * (center.x - crop.x) / w)));
   const view = isolated ? focus : sceneView(scene);
   if (review.kind === 'concept') return {
-    label: 'Concept / Scene', view, crop, before: conceptView(review.id, focus.size),
+    label: 'Concept / Scene', view, crop, initialSplit, before: conceptView(review.id, focus.size),
   };
   if (review.kind !== 'mask') return {
-    label: review.kind === 'candidate' ? 'Current / Candidate' : 'Current / Alternative', before: view, crop, revealed,
+    label: review.kind === 'candidate' ? 'Current / Candidate' : 'Current / Alternative', before: view, crop, initialSplit, revealed,
     view: sceneView(replacement(scene, review.item), isolated ? selected : undefined),
   };
   if (!sprite || sprite.kind !== 'artwork') return;

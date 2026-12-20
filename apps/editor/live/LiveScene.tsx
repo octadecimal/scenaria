@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { JobControl, JobView, SubmitRefinement, type JobSnapshot, type Region } from '../../../libs/contracts/index.ts';
+import { JobHttpError } from '../../../libs/job-client/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
 import { Chat, GenerationReady, useChatEntries, type IssueEntry } from '../home/Jobs.tsx';
 import { denied } from '../home/http.ts';
@@ -89,11 +90,13 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       return { kind: 'concept', id: concept, ...(region && { region }) };
     }, id ? 2 : 1);
   }
-  function compareCandidate(id: string, jobId: string) {
-    void show(selected, async () => {
+  function compareCandidate(id: string, jobId: string, elementId = selected) {
+    const target = scene.hierarchy.elements.find(e => e.id === elementId);
+    if (!target || !('assetId' in target)) return;
+    void show(elementId, async () => {
       const item = await resource(document.path, '/candidates/' + id, Candidate, signal);
-      if (item.elementId !== selected || item.artwork.variant.id !== id || item.jobId !== jobId ||
-        item.artwork.variant.assetId !== variant?.assetId) throw new Error('Candidate does not match selection');
+      if (item.elementId !== elementId || item.artwork.variant.id !== id || item.jobId !== jobId ||
+        item.artwork.variant.assetId !== target.assetId) throw new Error('Candidate does not match selection');
       await document.variant(item.artwork.variant);
       return { kind: 'candidate', item };
     });
@@ -104,22 +107,26 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     if (!ready || signal.aborted) return;
     const key = JSON.stringify([path, body]);
     const requestId = requests.current.get(key) ?? crypto.randomUUID();
+    const schema = path === '/refinements' ? SubmitRefinement : JobControl;
+    const command = schema.safeParse({ requestId, ...body });
+    const invalid = 'Check your request. For a large correction, try fewer or shorter strokes.';
+    if (!command.success) {
+      fail(invalid);
+      return false;
+    }
     requests.current.set(key, requestId);
     wait(true);
     fail('');
     try {
-      const schema = path === '/refinements' ? SubmitRefinement : JobControl;
-      const command = schema.safeParse({ requestId, ...body });
-      if (!command.success) {
-        fail('Check your request. For large corrections, undo a few marks and try again.');
-        return false;
-      }
       await resource(document.path, path, JobView, signal, account.csrfToken, command.data);
       requests.current.delete(key);
       return true;
     } catch (error) {
       if (denied(error)) expire();
-      else fail('Request not confirmed. Check progress before trying again.');
+      else if (error instanceof JobHttpError && [400, 409].includes(error.status)) {
+        requests.current.delete(key);
+        fail(error.status === 400 ? invalid : 'Check the latest artwork and active jobs before trying again.');
+      } else fail('Request not confirmed. Check progress before trying again.');
       return false;
     } finally {
       if (!signal.aborted) await refresh();
@@ -143,10 +150,18 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       select(selected);
     }
   }
-  function renderIssue({ message }: IssueEntry) {
+  function compareIssue({ elementId, region }: IssueEntry['message'], jobId: string) {
+    const result = snapshot.jobs.find(j => j.id === jobId)?.result;
+    const target = scene.hierarchy.elements.find(e => e.id === elementId);
+    if (result?.kind === 'candidate' && result.elementId === elementId && target &&
+      'variantId' in target && target.variantId !== result.variantId) {
+      compareCandidate(result.variantId, jobId, elementId);
+    } else compare(elementId, region);
+  }
+  function renderIssue({ message, jobId }: IssueEntry) {
     const target = scene.hierarchy.elements.find(e => e.id === message.elementId);
     if (!target || !concept) return null;
-    return <Button disabled={!controller.editable} onClick={() => compare(target.id, message.region)}>
+    return <Button disabled={!controller.editable} onClick={() => compareIssue(message, jobId)}>
       Compare {target.name} · {message.text}
     </Button>;
   }
@@ -230,7 +245,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         const issue = issues.findLast(issue => issue.elementId === id);
         const name = scene.hierarchy.elements.find(e => e.id === id)?.name;
         return issue && <Button className="live-flag" aria-label={'Inspect ' + name} title={issue.text}
-          onClick={() => compare(id, issue.region)}>!</Button>;
+          onClick={() => compareIssue(issue, issue.jobId)}>!</Button>;
       },
     }} chat={(_, canGenerate) => <>
       <GenerationReady value={ready && canGenerate}>{info}</GenerationReady>
