@@ -1,0 +1,168 @@
+import 'reflect-metadata';
+import { randomBytes } from 'node:crypto';
+import {
+  BadRequestException, ConflictException, Controller, Delete, ForbiddenException, Get,
+  HttpCode, HttpException, Module, NotFoundException, Param, Post, Req, UnauthorizedException,
+} from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { FastifyAdapter } from '@nestjs/platform-fastify';
+import rateLimit from '@fastify/rate-limit';
+import secureSession from '@fastify/secure-session';
+import { hash, verify } from '@node-rs/argon2';
+import type { FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { Id } from '../../libs/contracts/index.ts';
+import type { openDatabase, Snapshot } from '../../libs/persistence/src/index.ts';
+import {
+  createProject, CreateProject, credentials, listProjects, ownedProject, projectMigrations,
+  RequestConflict, revoke, sessionAccount, startSession, Username,
+} from '../../libs/projects/index.ts';
+
+declare module '@fastify/secure-session' {
+  interface SessionData {
+    sessionId: string;
+    csrf: string;
+  }
+}
+
+const SignIn = z.strictObject({ username: Username, password: z.string().min(1).max(1024) });
+const lifetime = 8 * 60 * 60;
+
+function account(tx: Snapshot, req: FastifyRequest) {
+  const id = req.session.get('sessionId');
+  return id ? sessionAccount(tx, id) : undefined;
+}
+
+// Check the session in the same snapshot as the protected read or write.
+export function requireAccount(tx: Snapshot, req: FastifyRequest) {
+  const current = account(tx, req);
+  if (!current) throw new UnauthorizedException();
+  return current;
+}
+
+function token(req: FastifyRequest) {
+  const current = req.session.get('csrf');
+  if (current) return current;
+  const csrf = randomBytes(32).toString('base64url');
+  req.session.set('csrf', csrf);
+  return csrf;
+}
+
+interface ApiOptions {
+  db: ReturnType<typeof openDatabase>;
+  origin: string;
+  key: Buffer;
+}
+
+export async function createApi({ db, origin, key }: ApiOptions) {
+  const url = new URL(origin);
+  if (url.origin !== origin || (url.protocol !== 'https:' && !origin.startsWith('http://127.0.0.1:'))) {
+    throw new Error('Expected an HTTPS origin or a loopback test origin');
+  }
+  db.migrate(projectMigrations);
+  const adapter = new FastifyAdapter({ bodyLimit: 16 * 1024 });
+  const server = adapter.getInstance();
+  await server.register(secureSession, {
+    key, cookieName: '__Host-scenerra', expiry: lifetime,
+    cookie: { path: '/', secure: true, httpOnly: true, sameSite: 'strict', maxAge: lifetime },
+  });
+  await server.register(rateLimit, { global: false });
+  const byIp = server.createRateLimit({ max: 30, timeWindow: '1 minute' });
+  const byName = server.createRateLimit({
+    max: 6, timeWindow: '1 minute',
+    keyGenerator: req => SignIn.parse(req.body).username,
+  });
+  // Unknown names must also pay the password verification cost.
+  const dummyHash = await hash(randomBytes(32));
+
+  @Controller()
+  class SessionController {
+    @Get('session')
+    current(@Req() req: FastifyRequest) {
+      return { account: db.read(tx => account(tx, req)) ?? null, csrfToken: token(req) };
+    }
+
+    @Post('session')
+    @HttpCode(200)
+    async signIn(@Req() req: FastifyRequest) {
+      const input = SignIn.safeParse(req.body);
+      if (!input.success) throw new BadRequestException();
+      for (const check of [byIp, byName]) {
+        const attempt = await check(req);
+        if (!attempt.isAllowed && attempt.isExceeded) throw new HttpException('Too many attempts', 429);
+      }
+      const { username, password } = input.data;
+      const record = db.read(tx => credentials(tx, username));
+      if (!await verify(record?.hash ?? dummyHash, password) || !record) throw new UnauthorizedException();
+
+      const previous = req.session.get('sessionId');
+      const id = db.write(tx => {
+        if (previous) revoke(tx, previous);
+        return startSession(tx, record.id, lifetime);
+      });
+      req.session.regenerate();
+      req.session.set('sessionId', id);
+      return { account: { id: record.id, username }, csrfToken: token(req) };
+    }
+
+    @Delete('session')
+    @HttpCode(204)
+    signOut(@Req() req: FastifyRequest) {
+      const id = req.session.get('sessionId');
+      if (id) db.write(tx => revoke(tx, id));
+      req.session.delete();
+    }
+  }
+
+  @Controller('projects')
+  class ProjectsController {
+    @Get()
+    list(@Req() req: FastifyRequest) {
+      return db.read(tx => listProjects(tx, requireAccount(tx, req).id));
+    }
+
+    @Get(':projectId')
+    open(@Req() req: FastifyRequest, @Param('projectId') id: string) {
+      return db.read(tx => {
+        const owner = requireAccount(tx, req);
+        const project = Id.safeParse(id).success && ownedProject(tx, owner.id, id);
+        if (!project) throw new NotFoundException();
+        return project;
+      });
+    }
+
+    @Post()
+    create(@Req() req: FastifyRequest) {
+      const input = CreateProject.safeParse(req.body);
+      if (!input.success) throw new BadRequestException();
+      try {
+        return db.write(tx => createProject(tx, requireAccount(tx, req).id, input.data).project);
+      } catch (error) {
+        if (error instanceof RequestConflict) throw new ConflictException();
+        throw error;
+      }
+    }
+  }
+
+  @Module({ controllers: [SessionController, ProjectsController] })
+  class ApiModule {}
+
+  const app = await NestFactory.create(ApiModule, adapter, { logger: false, abortOnError: false });
+  app.useSecurityHeaders();
+  server.addHook('onRequest', async (_req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+  });
+  app.useGlobalGuards({
+    canActivate(context) {
+      const req = context.switchToHttp().getRequest<FastifyRequest>();
+      if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return true;
+      const csrf = req.session.get('csrf');
+      if (req.headers.origin !== origin || !csrf || req.headers['x-csrf-token'] !== csrf) {
+        throw new ForbiddenException();
+      }
+      return true;
+    },
+  });
+  await app.init();
+  return app;
+}

@@ -318,25 +318,22 @@ Rules:
 
 ### Slice 6: Private projects and sign-in
 
-- **Status:** in progress
+- **Status:** merged in #13
 - **Depends on:** Slice 4, Slice 4a
-- **Merge:** after testing
+- **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+Added CLI account provisioning, expiring NestJS sessions and private project
+creation, listing and reopening. Each project starts with a separate scene ID.
+See the [API guide](../../apps/api/README.md) for setup and request details.
 
-**Outcome** An operator can provision two accounts and each can own
-multiple private projects (D45, D57–58, D71–72).
+Rules:
 
-Implement account and project migrations and repositories through 4a,
-CLI and NestJS session and project routes against 4's IDs. Use established
-password hashing and session libraries, expiring secure cookies, origin
-and request forgery checks, sign-in throttling and logout invalidation.
-Create a separate scene identity with each project. Scope lookups to the
-authenticated owner. Expose no public registration or arbitrary file routes.
-
-**Verify** Apply migrations twice on a test database. Check creation,
-listing, sign-in, logout, expired sessions, forged requests, duplicate
-submissions and guessed IDs across accounts with no content leakage.
+- Check session and project ownership in the same snapshot or transaction as
+  protected data. Never derive ownership from client input.
+- Register `projectMigrations` from `libs/projects`. Call `createProject` in
+  the initial job transaction and enqueue only for a newly created project.
+- Send the exact Origin and the current CSRF token for every mutation.
+  Replace the token after sign-in and discard account state on logout or 401.
 
 ### Slice 7: Immutable artwork storage
 

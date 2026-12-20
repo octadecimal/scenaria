@@ -12,6 +12,7 @@
     "verbatimModuleSyntax": true,
     "rewriteRelativeImportExtensions": true,
     "erasableSyntaxOnly": true,
+    "experimentalDecorators": true,
     "jsx": "react-jsx",
     "types": ["node", "vite/client"]
   },
