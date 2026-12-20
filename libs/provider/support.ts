@@ -4,6 +4,10 @@ type Span = { left: number; right: number };
 type Row = Span & { y: number };
 type Generated = Dimensions & { rgba: Uint8Array; alpha: Uint8Array };
 
+function luminance(pixels: Uint8Array, i: number) {
+  return (54 * pixels[i]! + 183 * pixels[i + 1]! + 19 * pixels[i + 2]!) / 256;
+}
+
 function overlap(a: Span, b: Span): Span {
   return { left: Math.max(a.left, b.left), right: Math.min(a.right, b.right) };
 }
@@ -29,8 +33,7 @@ export function recoverSupport(alpha: Uint8Array, rgb: Uint8Array, prior: Uint8A
   const margin = Math.max(2, Math.round(width / 160));
   const edge = Math.max(2, Math.round(width / 384));
   function light(y: number, x: number) {
-    const i = 4 * (y * width + x);
-    return (54 * rgb[i]! + 183 * rgb[i + 1]! + 19 * rgb[i + 2]!) / 256;
+    return luminance(rgb, 4 * (y * width + x));
   }
   function contrast(y: number, x: number) {
     const left = light(y, 0), right = light(y, width - 1);
@@ -58,28 +61,66 @@ export function recoverSupport(alpha: Uint8Array, rgb: Uint8Array, prior: Uint8A
       || light(y, right - edge) - light(y, right + edge - 1) < 22) return;
     return { y, left, right };
   }
+  const native = generated.rgba;
+  const stride = 4 * generated.width;
+  const farEdge = stride - 4;
+  function distanceFromBackdrop(y: number, x: number) {
+    const row = y * stride;
+    const weight = x / (generated.width - 1);
+    let distance = 0;
+    for (let c = 0; c < 3; c++) {
+      const left = native[row + c]!, right = native[row + farEdge + c]!;
+      distance = Math.max(distance, Math.abs(native[row + 4 * x + c]! - (left + (right - left) * weight)));
+    }
+    return distance;
+  }
+  function isAntialiasBlend(y: number, x: number) {
+    const row = y * stride;
+    const i = row + 4 * x;
+    const left = luminance(native, row), right = luminance(native, row + farEdge);
+    const backdrop = left + (right - left) * x / (generated.width - 1);
+    const above = luminance(native, i - stride), below = luminance(native, i + stride);
+    if (Math.min(above, below) > backdrop - 12 || Math.max(above, below) < backdrop + 12) return false;
+    const weight = (luminance(native, i) - above) / (below - above);
+    for (let c = 0; c < 3; c++) {
+      const top = native[i - stride + c]!, bottom = native[i + stride + c]!;
+      if (Math.abs(native[i + c]! - (top + (bottom - top) * weight)) > 3) return false;
+    }
+    return true;
+  }
+  function hasMaterialOnBothSides(y: number, x: number) {
+    const radius = Math.max(2, Math.min(12, Math.round(generated.width / 64)));
+    let left = false, right = false;
+    for (let offset = 1; offset <= radius && !(left && right); offset++) {
+      left ||= x - offset >= 0 && distanceFromBackdrop(y, x - offset) >= 12;
+      right ||= x + offset < generated.width && distanceFromBackdrop(y, x + offset) >= 12;
+    }
+    return left && right;
+  }
   function joins(x: number, from: number, to: number, bodyContact = false) {
     // Use the provider raster before resampling. Mixing either side of a
     // contact can hide it against the backdrop, or hide a true empty gap.
     const column = Math.floor((x + 0.5) * generated.width / width);
     const start = Math.floor((from + 0.5) * generated.height / height);
     const end = Math.floor((to + 0.5) * generated.height / height);
-    const weight = column / (generated.width - 1);
+    let ambiguous = false;
     // The contour test already established the endpoint. Its center can
     // fall outside an antialiased diagonal even when that pixel is bright.
     for (let y = start + 1; y < end; y++) {
       const i = y * generated.width + column;
-      bodyContact &&= generated.alpha[i]! >= 64;
+      bodyContact &&= generated.alpha[i]! >= 24;
       if (bodyContact) continue;
-      const row = 4 * y * generated.width;
-      let distance = 0;
-      for (let c = 0; c < 3; c++) {
-        const left = generated.rgba[row + c]!, right = generated.rgba[row + 4 * (generated.width - 1) + c]!;
-        distance = Math.max(distance, Math.abs(generated.rgba[4 * i + c]! - (left + (right - left) * weight)));
-      }
-      if (distance < 12) return false;
+      const distance = distanceFromBackdrop(y, column);
+      if (distance >= 12) continue;
+      if (distanceFromBackdrop(y - 1, column) < 12 || distanceFromBackdrop(y + 1, column) < 12) return 'gap';
+      // A single near-neutral sample must be distinguishable from the
+      // backdrop before a color blend or a thin vein can explain it.
+      const noise = Math.max(1, distanceFromBackdrop(y, 1), distanceFromBackdrop(y, generated.width - 2));
+      if (distance > noise && (isAntialiasBlend(y, column) || hasMaterialOnBothSides(y, column))) continue;
+      if (ambiguous) return 'gap';
+      ambiguous = true;
     }
-    return true;
+    return ambiguous ? 'ambiguous' : 'connected';
   }
 
   const runs: Row[] = [];
@@ -107,16 +148,22 @@ export function recoverSupport(alpha: Uint8Array, rgb: Uint8Array, prior: Uint8A
     const first = runs.length === 0;
     if (y > previous.y + 1 && sharedWidth < Math.max(previousWidth, span) * 0.7) break;
 
-    // Verify every intervening pixel in the shared span. A true background
-    // row ends recovery even when the old mask covers the disconnected slab.
+    // Require support across the shared span. A few unresolved samples
+    // can be texture, but a coherent backdrop gap ends recovery.
     const joined: number[] = [];
-    let connected = true;
-    for (let x = shared.left; x < shared.right && connected; x++) {
+    const uncertainLimit = Math.max(1, Math.min(3, Math.floor(sharedWidth * 0.05)));
+    let uncertain = 0;
+    for (let x = shared.left; x < shared.right && uncertain <= uncertainLimit; x++) {
       const from = first ? anchors[x]! : previous.y;
-      connected = joins(x, from, y, first);
+      const connection = joins(x, from, y, first);
+      if (connection === 'gap') {
+        uncertain = uncertainLimit + 1;
+        break;
+      }
+      if (connection === 'ambiguous') uncertain++;
       for (let row = from + 1; row < y; row++) joined.push(row * width + x);
     }
-    if (!connected) break;
+    if (uncertain > uncertainLimit) break;
     for (const i of joined) connections.push(i);
     runs.push(next);
     narrowing = centered && leftInset + rightInset > 0 ? narrowing + 1 : 0;
@@ -141,7 +188,9 @@ export function recoverSupport(alpha: Uint8Array, rgb: Uint8Array, prior: Uint8A
     const shoulder = brightSpan(y, true);
     if (!shoulder || shoulder.left < first.left || shoulder.right > first.right) break;
     for (let x = shoulder.left; x < shoulder.right; x++) {
-      if ((x < body.left || x >= body.right) && contrast(y, x) >= 24 && joins(x, y, first.y)) cover(y * width + x);
+      if ((x < body.left || x >= body.right) && contrast(y, x) >= 24 && joins(x, y, first.y) === 'connected') {
+        cover(y * width + x);
+      }
     }
   }
   return restored;

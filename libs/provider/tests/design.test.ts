@@ -154,8 +154,9 @@ async function supportFixture(kind: SupportFixture, workflow = selectLayerWorkfl
       || kind === 'fractional-shadow' && top && y >= 54 + 1 / 3 && y < 55 + 1 / 3) {
       pixel = [105, 96, 80, 0];
     } else if (attached) {
-      if (top) pixel = kind === 'iron' ? [226, 224, 220, 0] : [235, 228, 207, 0];
-      if (lower) pixel = [221, 211, 186, 0];
+      if (top) pixel = kind === 'native-slope' ? [226, 226, 226, 0]
+        : kind === 'iron' || kind === 'native-shadow' ? [226, 224, 220, 0] : [235, 228, 207, 0];
+      if (lower) pixel = kind === 'native-slope' || kind === 'native-crease' ? [226, 224, 220, 0] : [221, 211, 186, 0];
     }
     const nativeContact = Math.floor(contact * job.size.height / region.height);
     if (kind === 'native-slope' && x >= 32 && x < 99 && j === nativeContact) {

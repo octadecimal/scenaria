@@ -278,9 +278,12 @@ For the other three operations, v1 remains available for replay.
   edges are distinct against the backdrop and the prior mask overlaps the
   support. The provider raster before resizing supplies color and continuous
   body coverage at thin contacts and creases. This preserves evidence that
-  resampling can blend into the backdrop. Distinct shoulders can continue
-  beside the body, and sustained, centered contours can taper into a rounded
-  foot. Missing side edges and backdrop gaps limit what can be recovered.
+  resampling can blend into the backdrop. A single near-neutral sample can
+  belong to an antialiased contact or a thin vein when neighboring pixels
+  support that interpretation. A continuous backdrop gap still separates
+  the surfaces. Shoulders above contact need visible side edges on both
+  sides, and sustained, centered contours can taper into a rounded foot.
+  Keep is available for a shoulder whose opposite edge is ambiguous.
   Settings record `restoredSupportPixels`, including zero when the evidence
   is weak. Keep still edits the generated source.
 
