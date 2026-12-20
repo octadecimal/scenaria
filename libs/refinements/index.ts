@@ -36,21 +36,28 @@ function registration(scene: BuiltScene, elementId: string) {
   return { elementId, revisionId: scene.revisionId, grid: scene.grid, role: kind, parent, manual };
 }
 
-// The source coordinate of a hand-placed pivot survives crop and resolution
-// changes. A regenerated source instead starts with its inferred anchor.
-function mappedPivot({ parent, manual, role }: ReturnType<typeof registration>, variant: VariantRef) {
+function mappedPivot({ parent, manual, role }: ReturnType<typeof registration>, variant: VariantRef,
+  operation: Spec['operation']) {
+  // A prompted design uses the source as a reference, not as registered pixels.
+  if (operation.kind === 'regenerate') return;
   // Built plates are their own sources. Replacement plates use the concept,
   // but both are registered to the same full frame. A 1900 plate may have
   // the submission pivot baked in. After reset, map the live default too.
   if (role !== 'background' && parent.sourceId !== variant.sourceId) return;
-  const pivot = manual ?? (role === 'background' && !equal(parent.pivot, variant.pivot) ? parent.pivot : undefined);
+  // A saved prop may predate the current contact rule. Keep the same
+  // source pixels in place even if the new crop infers a different foot.
+  const correction = role === 'prop' && (operation.kind === 'refine' || operation.kind === 'extract');
+  const plate = role === 'background' && !equal(parent.pivot, variant.pivot);
+  const pivot = manual ?? (correction || plate ? parent.pivot : undefined);
   if (!pivot) return;
   const { region, output } = parent.crop;
   const { crop } = variant;
   const x = region.x + pivot.x * region.width / output.width;
   const y = region.y + pivot.y * region.height / output.height;
-  return { x: (x - crop.region.x) * crop.output.width / crop.region.width,
+  const mapped = { x: (x - crop.region.x) * crop.output.width / crop.region.width,
     y: (y - crop.region.y) * crop.output.height / crop.region.height };
+  if (!manual && equal(mapped, variant.pivot)) return;
+  return mapped;
 }
 
 export function brushFits(spec: Spec) {
@@ -144,7 +151,14 @@ export function publicationInputs(tx: Snapshot, job: Job) {
     spec.maskInput = spec.prior;
     spec.prior = report.variant;
   }
-  return { ...spec, legacyPlatePivot };
+  // Regeneration creates a new full-size source for later extraction.
+  // Judge every frame against the concept saved at initialization, even
+  // when the reported variant and its source have both changed.
+  const frameConceptId = spec.role === 'frame' ? Id.parse(tx.get(`
+    SELECT r.request ->> '$.approval.conceptId' AS concept
+    FROM scene_receipts r JOIN scenes s ON s.id=r.scene
+    WHERE s.project_id=? ORDER BY r.seq LIMIT 1`, projectId)?.concept) : undefined;
+  return { ...spec, legacyPlatePivot, frameConceptId };
 }
 
 export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision?: BuiltScene): Spec | undefined {
@@ -166,13 +180,13 @@ export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision
     }
     if (strategy && selectLayerWorkflow(strategy).id !== selected.id) selected = selectLayerWorkflow(strategy);
   } else if (strategy && saved.kind !== strategy) {
-    if (strategy !== 'extract' && !(strategy === 'regenerate' && base.role === 'prop')) {
-      throw new InvalidTransition();
-    }
+    if (strategy !== 'extract' && strategy !== 'regenerate') throw new InvalidTransition();
     const { sourceId, crop } = record.variant;
     const source = { sourceId, dimensions: crop.source, region: crop.region };
-    operation = strategy === 'extract' ? { kind: strategy, ...source }
-      : { kind: strategy, ...source, prompt: record.prompt || 'Redesign this prop using the reference' };
+    const prompt = base.role === 'frame'
+      ? 'Recreate the reference frame with complete rails around the clear reel opening. Preserve its placement, size and style. No symbols.'
+      : record.prompt || 'Redesign this prop using the reference';
+    operation = strategy === 'extract' ? { kind: strategy, ...source } : { kind: strategy, ...source, prompt };
     selected = workflow(strategy, record, choice);
   }
   // A repeat uses the original mask input. Earlier split-lineage records
@@ -217,9 +231,10 @@ function artistPivot(tx: Snapshot, scene: BuiltScene, elementId: string, variant
   return inverses.length > 0;
 }
 
-function registrationEdit(tx: Snapshot, scene: BuiltScene, elementId: string, variant: VariantRef) {
+function registrationEdit(tx: Snapshot, scene: BuiltScene, elementId: string, variant: VariantRef,
+  operation: Spec['operation']) {
   const live = registration(scene, elementId);
-  const mapped = mappedPivot(live, variant);
+  const mapped = mappedPivot(live, variant, operation);
   if (!scene.variants.some(v => v.id === variant.id)) return { variant, initialPivot: mapped };
   const pivots = target(scene, elementId).pivots;
   const existing = pivots && Object.hasOwn(pivots, variant.id) ? pivots[variant.id] : undefined;
@@ -232,12 +247,12 @@ function comparison(tx: Snapshot, scope: Scope, id: string) {
   const row = tx.get('SELECT job FROM refinements WHERE project=? AND candidate=?', projectId, id);
   if (!row) throw new MissingReference();
   const jobId = String(row.job);
-  const { elementId, revisionId, parent } = frozen(tx, projectId, jobId);
+  const { elementId, revisionId, parent, operation } = frozen(tx, projectId, jobId);
   const { scene } = openScene(tx, scope);
   if (scene.state !== 'built') throw new MissingReference();
   const { variantId: current, pivots } = target(scene, elementId);
   const artwork = getArtwork(tx, projectId, id);
-  const edit = registrationEdit(tx, scene, elementId, artwork.variant);
+  const edit = registrationEdit(tx, scene, elementId, artwork.variant, operation);
   const pivot = edit.initialPivot === undefined && pivots && Object.hasOwn(pivots, id)
     ? pivots[id]! : edit.initialPivot ?? artwork.variant.pivot;
   const item = { jobId, elementId, revisionId, variantId: parent.id, current, currentRevision: scene.revisionId,

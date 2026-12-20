@@ -30,7 +30,10 @@ const { projectId, sceneId } = db.write(tx => createProject(tx, ownerId, {
   requestId: 'demo', name: 'Lantern garden',
 }).project);
 const scope = { ownerId, projectId };
-const { plan, command, alternate } = await seedArtwork(db, dir, projectId, sceneId, 'left-2', lanternImages(), record => {
+const images = lanternImages();
+const missingRail = process.argv.includes('--missing-rail');
+if (missingRail) images.get('frame-1')!.fill(0, 0, 8 * 216 * 4);
+const { plan, command, alternate } = await seedArtwork(db, dir, projectId, sceneId, 'left-2', images, record => {
   const { crop, sourceId } = record.variant;
   record.workflow = selectLayerWorkflow('extract');
   record.settings.operation = { kind: 'extract', sourceId, dimensions: crop.source, region: crop.region };
@@ -56,6 +59,8 @@ db.write(tx => {
       publishResult(tx, projectId, job.id, { kind: 'build', revisionId: scene.revisionId, previews: ['painting', variant.id],
         alternatives: [{ elementId: 'left', variant }] });
       reportIssue(tx, projectId, job.id, { elementId: 'left', text: 'Check the left edge.' });
+      if (missingRail) reportIssue(tx, projectId, job.id, { elementId: 'frame',
+        text: 'Check the missing top rail.', region: { x: 60, y: 22, width: 200, height: 8 } });
       appendChat(tx, projectId, job.id, { kind: 'summary', text: 'Both lanterns are ready. Inspect the left edge.' });
     },
   }, now);

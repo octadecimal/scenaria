@@ -214,8 +214,11 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   both IDs. The server resolves them from the immutable artwork.
 - POST `/jobs/:id/control` with `retryElement` uses the saved issue inputs.
   Omit `strategy` to repeat the operation. A plate accepts `reconstruct`
-  (local fill) or `inpaint` (new empty scene from the reference). A prop
-  accepts `extract` or `regenerate`. A frame must keep all reel cells clear.
+  (local fill) or `inpaint` (new empty scene from the reference). Props
+  and frames accept `extract` or `regenerate`. For missing rails, choose
+  `regenerate` to request new frame artwork with the registered crop and
+  clear reel opening. A blocked cell rejects the result. Suspected rail
+  loss or a smooth background patch flags the new candidate for review.
 - GET `/refinements/:jobId` returns the job, frozen operation and workflow,
   base revision, element, `blockedReason`, `canUpgrade` and warning. For an
   element retry, `retry` holds the saved source job, issue, element and any
@@ -229,6 +232,19 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   `currentRevision` and `current` variant ID. Read the cutout and effects via the private
   file routes. Compare using the current placements. A tight crop warrants
   edge inspection. A design change may leave colors or materials unchanged.
+  New prop pivots use the lowest row with alpha at least 128, matching
+  the shadow baseline. If the entire cutout falls below 128, the pivot
+  uses half the peak alpha, rounded up. A detached opaque mark can still
+  count as the base. Translucent feet below a solid body can fall below
+  the threshold. Inspect the silhouette for missing parts such as a pedestal.
+- Mask corrections and re-extractions from the same source keep the
+  current source pixels in place across crop changes, including when
+  the original pivot came from an older contact rule. A pivot set or
+  reset on the candidate takes precedence. Reset uses its inferred pivot.
+  Prompted designs have new pixels and use their own contact point.
+  Saved pivots are unchanged. When switching from an older design with
+  a pivot below its visible base, the new design can appear lower. Adjust
+  the pivot or move the prop once if needed.
 - POST `/candidates/apply` takes `ApplyCandidate`. Set `revisionId` to the
   `currentRevision` just compared and `variantId` to `current`. Include the
   target element ID, candidate ID and a fresh request ID. Replay with

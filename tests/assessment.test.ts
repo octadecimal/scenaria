@@ -78,6 +78,99 @@ test('checks frame alpha against the registered opening and centers the pivot', 
   assert.deepEqual(blocked[0]?.region, { x: 100, y: 110, width: 40, height: 40 });
 });
 
+test('a clear opening with only one corner left needs review on all four rails', () => {
+  const frame = image('frame-1', frameCrop.output);
+  frame.rgba.fill(0);
+  paint(frame, { x: 0, y: 0, width: 1, height: 1 }, gold);
+  const advice = assessFrame({ crop: frameCrop, grid, frame, concept });
+  assert.deepEqual(advice.pivot, { x: 108, y: 68 });
+  assert.deepEqual(advice.findings.map(f => f.region), [
+    { x: 60, y: 22, width: 200, height: 8 }, { x: 60, y: 150, width: 200, height: 8 },
+    { x: 52, y: 30, width: 8, height: 120 }, { x: 260, y: 30, width: 8, height: 120 },
+  ]);
+  for (const f of advice.findings) {
+    assert.equal(Finding.parse(f).category, 'rail-gap');
+    assert.equal(f.action, 'review');
+    assert.ok(f.evidence.pixels > 0);
+  }
+});
+
+test('checks just the lost side of an asymmetric frame and still blocks cell obstructions', () => {
+  const region = { x: 87, y: 11, width: 157, height: 156 };
+  const opening = { x: 121, y: 32, width: 103, height: 110 };
+  const output = { width: region.width, height: region.height };
+  const frame = { dimensions: output, rgba: new Uint8Array(output.width * output.height * 4).fill(255) };
+  const original = image('plate-1');
+  paint(original, region, gold);
+  const fit = () => assessFrame({ frame, concept: original, crop: { source, region, output }, grid: { ...grid, opening } });
+  paint(frame, { x: 34, y: 21, width: 123, height: 110 }, clear);
+  const advice = fit();
+  assert.deepEqual(advice.findings.map(f => f.region), [{ x: 224, y: 32, width: 20, height: 110 }]);
+  paint(frame, { x: 35, y: 22, width: 1, height: 1 }, gold);
+  assert.equal(fit().findings[0]?.category, 'blocked-cell');
+});
+
+test('thin rails, short gaps and sparse decoration over a plain field stay usable', () => {
+  const frame = image('frame-1', frameCrop.output);
+  const fit = (original = concept) => assessFrame({ crop: frameCrop, grid, frame, concept: original });
+  paint(frame, { x: 0, y: 0, width: 216, height: 8 }, clear);
+  paint(frame, { x: 8, y: 3, width: 184, height: 1 }, gold);
+  assert.deepEqual(fit().findings, []);
+  const sparse = image('plate-1');
+  paint(sparse, { x: 0, y: 0, ...source }, [45, 83, 96, 255]);
+  paint(sparse, grid.opening, gold);
+  paint(sparse, { x: 52, y: 22, width: 8, height: 8 }, gold);
+  frame.rgba.fill(0);
+  paint(frame, { x: 0, y: 0, width: 8, height: 8 }, gold);
+  assert.deepEqual(fit(sparse).findings, []);
+});
+
+test('isolates an offset smooth fill within patterned scenery, including the opening', () => {
+  const plate = image('plate-1');
+  const frame = { region: frameCrop.region, opening: grid.opening };
+  const check = () => assessPlate({ source, concept, plate, frame, occluded: [] })
+    .filter(f => f.category === 'smooth-patch');
+  assert.deepEqual(check(), []); // gradients, stars and a horizon
+  for (let y = 0; y < source.height; y++) {
+    for (let x = 0; x < source.width; x++) {
+      const shade = (x * 3 + y * 7) % 37;
+      plate.rgba.set([45, 80 + shade, 86 + shade, 255], 4 * (y * source.width + x));
+    }
+  }
+  assert.deepEqual(check(), []);
+  const patch = { x: 117, y: 43, width: 69, height: 93 };
+  for (let x = patch.x; x < patch.x + patch.width; x++) {
+    paint(plate, { ...patch, x, width: 1 }, [44 + Math.max(0, 66 - 4 * Math.abs(x - 159)), 87, 82, 255]);
+  }
+  const matches = check();
+  assert.equal(matches.length, 1);
+  const match = matches[0]!;
+  assert.equal(Finding.parse(match).action, 'review');
+  assert.ok(Math.abs(match.region.x - patch.x) <= 5 && Math.abs(match.region.y - patch.y) <= 5);
+  assert.ok(Math.abs(match.region.width - patch.width) <= 9 && Math.abs(match.region.height - patch.height) <= 9);
+  assert.ok(match.evidence.pixels > 0);
+  assert.ok(!assessPlate({ source, concept, plate, occluded: [crop.region] }).some(f => f.category === 'smooth-patch'));
+  paint(plate, { x: 0, y: 0, width: source.width, height: 140 }, [44, 87, 82, 255]);
+  assert.deepEqual(check(), []); // a smooth sky over textured ground
+});
+
+test('a second scale distinguishes a boxed repair from a rounded pool of light', () => {
+  const size = { width: 704, height: 512 };
+  const plate = { dimensions: size, rgba: new Uint8Array(size.width * size.height * 4) };
+  const region = { x: 180, y: 80, width: 358, height: 347 };
+  const check = () => assessPlate({ source: size, plate, concept: null, occluded: [region] })
+    .filter(f => f.category === 'smooth-patch');
+  for (let y = 0; y < size.height; y++) {
+    for (let x = 0; x < size.width; x++) {
+      const level = Math.hypot(x - 350, y - 245) <= 110 ? 66 : 25 + (3 * x + 19 * y) % 52;
+      plate.rgba.set([level, 37, 29, 255], 4 * (y * size.width + x));
+    }
+  }
+  assert.deepEqual(check(), []);
+  paint(plate, { x: 225, y: 115, width: 264, height: 252 }, [66, 37, 29, 255]);
+  assert.equal(check().length, 1);
+});
+
 test('prioritizes a hole and blocked grid over cosmetic or uncertain findings', () => {
   const plate = image('plate-1');
   const hole = { x: 90, y: 20, width: 3, height: 4 };

@@ -55,6 +55,51 @@ function contours(original: Uint8Array, plate: Uint8Array) {
   return { observe, report };
 }
 
+// Look for a broad rectangular loss of detail, even when the fill is
+// offset from its mask or continues into the opening. Work on small tiles
+// so gentle illumination gradients and isolated noisy pixels can survive.
+function smoothPatches(plate: Image, regions: Region[]) {
+  const { dimensions: { width, height }, rgba } = plate;
+  const step = Math.max(4, Math.ceil(Math.min(width, height) / 96));
+  const cols = Math.floor(width / step), rows = Math.floor(height / step);
+  const smooth = new Uint8Array(cols * rows);
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      let detail = 0;
+      for (let y = row * step; y < (row + 1) * step; y++) {
+        for (let x = col * step; x < (col + 1) * step; x++) {
+          const i = 4 * (y * width + x);
+          if ((x && colorDelta(rgba, i, rgba, i - 4) >= 12)
+            || (y && colorDelta(rgba, i, rgba, i - width * 4) >= 12)) detail++;
+        }
+      }
+      if (detail < step * step * 0.1) smooth[row * cols + col] = 1;
+    }
+  }
+  const findings: Finding[] = [];
+  function textured(start: number, stride: number, count: number) {
+    let tiles = 0;
+    for (let i = 0; i < count; i++) if (smooth[start + i * stride] === 0) tiles++;
+    return tiles >= count / 2;
+  }
+  components(smooth, { width: cols, height: rows }, ({ x, y, width: w, height: h }, tiles) => {
+    if (w < 5 || h < 5 || tiles.length < w * h * 0.85 || findings.length >= regionLimit) return;
+    // Require detail beyond the immediate edge on all sides. A flat sky,
+    // a horizon or a solid contrasting panel alone is insufficient.
+    if (x < 2 || y < 2 || x + w + 1 >= cols || y + h + 1 >= rows) return;
+    if (!textured((y - 2) * cols + x, 1, w) || !textured((y + h + 1) * cols + x, 1, w)
+      || !textured(y * cols + x - 2, cols, h) || !textured(y * cols + x + w + 1, cols, h)) return;
+    const patch = { x: x * step, y: y * step, width: w * step, height: h * step };
+    const inside = regions.some(r => {
+      const overlapX = Math.min(r.x + r.width, patch.x + patch.width) - Math.max(r.x, patch.x);
+      const overlapY = Math.min(r.y + r.height, patch.y + patch.height) - Math.max(r.y, patch.y);
+      return overlapX > 0 && overlapY > 0 && overlapX * overlapY >= patch.width * patch.height / 2;
+    });
+    if (inside) findings.push(review('smooth-patch', patch, tiles.length * step * step));
+  });
+  return findings;
+}
+
 export function assessPlate(input: Pair & {
   plate: Image | null; occluded: Region[]; frame?: { region: Region; opening: Region };
 }): Finding[] {
@@ -128,6 +173,7 @@ export function assessPlate(input: Pair & {
     matches.report(findings, region);
     if (gap && interior) interior.report(findings, gap, true);
   }
+  if (!holeCount && regions.length) findings.push(...smoothPatches(plate, regions));
   return prioritize(findings);
 }
 

@@ -9,8 +9,9 @@ async function signIn(page: Page, username: string) {
   await button(page, 'Sign in').click();
 }
 
-async function withProject(page: Page, check: (server: ReturnType<typeof fork>, url: string) => Promise<void>) {
-  const server = fork('tests/live-preview.ts', [], { execArgv: ['--import', 'tsx'] });
+async function withProject(page: Page, check: (server: ReturnType<typeof fork>, url: string) => Promise<void>,
+  args: string[] = []) {
+  const server = fork('tests/live-preview.ts', args, { execArgv: ['--import', 'tsx'] });
   try {
     const [url] = await Promise.race([once(server, 'message'), once(server, 'exit').then(() => { throw new Error('Preview failed'); })]);
     await page.goto(url);
@@ -463,7 +464,9 @@ test('a lost Apply reply replays exactly once and the retained candidate can be 
     await expect(variant).toHaveValue(/^(?!left-1$).+/, { timeout: 12000 });
     const chosen = await variant.inputValue();
     const pivot = page.getByLabel('Pivot X');
-    const inferred = Number(await pivot.inputValue());
+    // Re-extraction keeps the original's pivot in this unchanged crop.
+    // Reset later selects the candidate's independently inferred default.
+    expect(Number(await pivot.inputValue())).toBeCloseTo(20);
     expect(requests).toEqual([requests[0], requests[0]]);
     await button(page, 'Undo').click();
     await expect(variant).toHaveValue('left-1');
@@ -491,8 +494,10 @@ test('a lost Apply reply replays exactly once and the retained candidate can be 
       await expect(variant).toHaveValue(chosen);
       expect(Number(await pivot.inputValue())).toBeCloseTo(expected);
       await expect.poll(async () => (await pixels()).equals(before)).toBe(true);
+      return artwork.variant.pivot.x as number;
     }
-    await compareAndApply(13);
+    const inferred = await compareAndApply(13);
+    expect(inferred).not.toBe(20);
     expect(requests).toHaveLength(3);
     expect(requests[2]).not.toBe(requests[0]);
     // Undo removes the artist's adjustment, so the next comparison remaps.
@@ -513,6 +518,26 @@ test('a lost Apply reply replays exactly once and the retained candidate can be 
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();
     await compareAndApply(22, inferred);
   });
+});
+
+test('a missing rail can regenerate the frame for comparison without replacing it', async ({ page }) => {
+  await withProject(page, async server => {
+    await button(page, 'Inspect Gilded frame').click();
+    const method = page.getByLabel('Retry method');
+    await expect(method).toHaveValue('');
+    await method.selectOption({ label: 'Regenerate frame' });
+    const submitted = page.waitForResponse(r => r.url().endsWith('/control'));
+    await button(page, 'Retry element').click();
+    const response = await submitted;
+    expect(response.ok()).toBe(true);
+    expect(response.request().postDataJSON()).toMatchObject({ strategy: 'regenerate', elementId: 'frame' });
+    server.send('finish');
+    await expect(button(page, 'Compare candidate 1')).toBeVisible({ timeout: 8000 });
+    await button(page, 'Compare candidate 1').click();
+    await expect(button(page, 'Apply candidate')).toBeEnabled();
+    await button(page, 'Done reviewing').click();
+    await expect(page.getByLabel('Artwork variant')).toHaveValue('frame-1');
+  }, ['0', '--missing-rail']);
 });
 
 test('a lock applied while retrying survives both declined and confirmed overrides', async ({ page }) => {
