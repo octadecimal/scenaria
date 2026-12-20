@@ -183,7 +183,9 @@ export function buildHandler(db: Database, root: string, guard: Guard,
       if (job.checkpoint === null) return { local: async () => {
         if (!validGeometry(approval)) return { kind: 'blocked' };
         return advance({ workflows: { inpaint: selectLayerWorkflow('inpaint'), extract: selectLayerWorkflow('extract'),
-          regenerate: selectLayerWorkflow('regenerate') }, previews: [], issues: [], repairs: [] }, 0.01);
+          // Automatic repairs preserve the original palette. Keep the
+          // stronger redesign conditioning for artist-requested variants.
+          regenerate: { id: 'flux-variant', version: 'v1' } }, previews: [], issues: [], repairs: [] }, 0.01);
       } };
       const state = State.parse(job.checkpoint);
       if (state.previews.length < subjects(approval).length || state.repairs.length) {

@@ -114,20 +114,30 @@ For the other three operations, v1 remains available for replay.
 
 - Extraction v1 (`cutout-v1`) only clears the opening in the returned
   matte. For frames, v2 (`cutout-v3`) also looks for connected material
-  continuing a confident fragment along the opening. It compares shades
-  with the surrounding scenery before restoring low coverage, records
-  `restoredRailPixels` in settings and clears the opening last. Similar
-  wall colors and fragmented ornament can still confuse this heuristic.
-  Prop masks and manual corrections bypass rail recovery.
+  continuing an opaque run along the opening. It samples scenery outside
+  the crop, since symbols in the opening can share the rail color.
+  Growth is limited by the observed rail depth. Long, faint sections can
+  recover while fractional edges and small gaps stay intact. Settings
+  record `restoredRailPixels`. The opening is cleared last. Similar wall
+  colors and fragmented ornament can still confuse this heuristic. Prop
+  masks, manual corrections and regenerated frames bypass recovery.
+  A generated crop lacks independent exterior context. Its new silhouette
+  can differ from the source, so inspect the returned mask directly.
 - Full generation v1 (`plate-v2`) interpolates colors along each row.
   V2 (`plate-v4`) mirrors texture from both sides of each missing span,
-  then fills fully hidden rows vertically. A completely hidden canvas
-  still has only a neutral guide. If a generated rectangle has a sustained
-  edge step and loses texture, v2 fills it from generated scenery alone.
-  Settings list zero-based removal indices in `repairedRegions`.
+  then fills fully hidden rows vertically. Spans with only narrow strips
+  of context (up to eight pixels) also prefer vertical donors. A completely
+  hidden canvas still has only a neutral guide. For smooth generated
+  regions, v2 checks the exposed perimeter of each connected group.
+  A sustained step against detailed surroundings triggers a repair from
+  generated scenery. All suspect regions are excluded as donors.
+  Settings list zero-based indices into the operation's removal regions
+  in `repairedRegions`, with an empty array when no repair was made.
   Check for repeated detail and changed perspective.
-- Variants v1 (`cutout-v1`) keep full reference color, guidance 3.5 and
-  denoise 0.68. V2 (`cutout-v4`) records `referenceSaturation` of 0.25
+- Automatic Build Scene repairs pin variants v1 (`cutout-v1`) to keep
+  full reference color, guidance 3.5 and denoise 0.68. Saved checkpoints
+  keep their workflow version. New redesigns default to v2 (`cutout-v4`),
+  which records `referenceSaturation` of 0.25
   alongside the sampler settings. The prompt is verbatim. Less reference
   color and stronger conditioning can also change the silhouette.
   Check the base, contact point, colors and materials before applying.

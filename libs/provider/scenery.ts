@@ -2,7 +2,7 @@ import type { Dimensions, Region } from '../contracts/index.ts';
 
 // Continue visible texture into a gap from both edges. Mirror entire runs
 // so a wide gap cannot pull a removed subject back into the guide.
-function extend(image: Uint8Array, lines: number, length: number, stride: number, step: number) {
+function extend(image: Uint8Array, lines: number, length: number, stride: number, step: number, minimum = 1) {
   for (let line = 0; line < lines; line++) {
     const offset = (x: number) => (line * stride + x * step) * 4;
     const known = (x: number) => image[offset(x) + 3] === 255;
@@ -13,8 +13,10 @@ function extend(image: Uint8Array, lines: number, length: number, stride: number
       while (x < length && !known(x)) x++;
       const hi = x;
       while (x < length && known(x)) x++;
-      const before = lo - start, after = x - hi;
-      if (before + after === 0) break;
+      const before = lo - start >= minimum ? lo - start : 0;
+      const after = x - hi >= minimum ? x - hi : 0;
+      start = hi;
+      if (!before && !after) continue;
       for (let i = lo; i < hi; i++) {
         const a = before ? offset(lo - 1 - reflect(i - lo, before)) : offset(hi);
         const b = after ? offset(hi + reflect(hi - 1 - i, after)) : a;
@@ -26,7 +28,6 @@ function extend(image: Uint8Array, lines: number, length: number, stride: number
         }
         image[at + 3] = 255;
       }
-      start = hi;
     }
   }
 }
@@ -43,10 +44,11 @@ export function sceneryGuide(source: Uint8Array, { width, height }: Dimensions, 
       guide.fill(0, (y * width + r.x) * 4, (y * width + r.x + r.width) * 4);
     }
   }
-  // Preserve the horizon first. For fully hidden rows, use the completed
-  // rows above and below. Only a completely hidden canvas has no donors.
-  extend(guide, height, width, width, 1);
+  // Don't tile a sliver across an entire wall. Prefer vertical texture
+  // over a short horizontal run. Use short runs only as a last resort.
+  extend(guide, height, width, width, 1, 9);
   extend(guide, width, height, 1, width);
+  extend(guide, height, width, width, 1);
   if (!guide[3]) {
     guide.fill(128);
     for (let i = 3; i < guide.length; i += 4) guide[i] = 255;
@@ -57,36 +59,17 @@ export function sceneryGuide(source: Uint8Array, { width, height }: Dimensions, 
 // A sampler can echo the removal box as an unnaturally smooth patch.
 // Require both a sustained perimeter step and texture loss. Look only at
 // the generated image, never at the original frame or props.
-export function flatRegions(generated: Uint8Array, size: Dimensions, regions: Region[]) {
+export function repairFlatRegions(generated: Uint8Array, size: Dimensions, regions: Region[]) {
+  const unchanged = { pixels: generated, repairedRegions: [] as number[] };
   // Leave damaged results intact for the worker's hole checks.
-  if (generated.some((v, i) => i % 4 === 3 && v !== 255)) return [];
+  if (generated.some((v, i) => i % 4 === 3 && v !== 255)) return unchanged;
   const { width, height } = size;
   const difference = (a: number, b: number) => Math.max(
     Math.abs(generated[a]! - generated[b]!), Math.abs(generated[a + 1]! - generated[b + 1]!),
     Math.abs(generated[a + 2]! - generated[b + 2]!));
-  return regions.map((_, index) => index).filter(index => {
+  const suspects = regions.map((_, index) => index).filter(index => {
     const r = regions[index]!;
     if (Math.min(r.width, r.height) < 16) return false;
-    let samples = 0, steps = 0, inside = 0, outside = 0;
-    function edge(x: number, y: number, dx: number, dy: number) {
-      if (x + 5 * dx < 0 || y + 5 * dy < 0 || x + 5 * dx >= width || y + 5 * dy >= height) return;
-      const i = (y * width + x) * 4, d = (dy * width + dx) * 4;
-      if (difference(i, i + d) >= 32) steps++;
-      for (let j = 1; j <= 4; j++) {
-        inside += difference(i - j * d, i - (j + 1) * d);
-        outside += difference(i + j * d, i + (j + 1) * d);
-      }
-      samples++;
-    }
-    for (let y = r.y; y < r.y + r.height; y++) {
-      edge(r.x, y, -1, 0);
-      edge(r.x + r.width - 1, y, 1, 0);
-    }
-    for (let x = r.x; x < r.x + r.width; x++) {
-      edge(x, r.y, 0, -1);
-      edge(x, r.y + r.height - 1, 0, 1);
-    }
-    if (steps < 0.7 * samples || outside <= 16 * samples || inside >= outside * 0.25) return false;
     // A smooth border around detailed artwork is not a flat patch.
     let detail = 0, pairs = 0;
     for (let y = 1; y < r.height; y += Math.ceil(r.height / 64)) {
@@ -98,4 +81,65 @@ export function flatRegions(generated: Uint8Array, size: Dimensions, regions: Re
     }
     return detail < 3 * pairs;
   });
+  if (!suspects.length) return unchanged;
+
+  // Score connected rectangles together, counting each exposed edge
+  // once. The provider accepts at most 64 rectangles per operation.
+  const group = regions.map((_, i) => i + 1);
+  for (const i of suspects) {
+    const a = regions[i]!;
+    for (const j of suspects) {
+      if (j >= i) break;
+      const b = regions[j]!;
+      const dx = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+      const dy = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+      if (dx < 0 || dy < 0 || !(dx || dy)) continue;
+      const old = group[i]!;
+      for (const k of suspects) if (group[k] === old) group[k] = group[j]!;
+    }
+  }
+  const labels = new Uint8Array(width * height);
+  for (const i of suspects) {
+    const r = regions[i]!;
+    for (let y = r.y; y < r.y + r.height; y++) {
+      labels.fill(group[i]!, y * width + r.x, y * width + r.x + r.width);
+    }
+  }
+  const scores = Array.from({ length: regions.length + 1 }, () => ({ samples: 0, steps: 0, inside: 0, outside: 0 }));
+  function edge(p: number, stride: number) {
+    for (let n = 1; n <= 5; n++) if (labels[p + n * stride]) return;
+    const score = scores[labels[p]!]!;
+    const i = p * 4, d = stride * 4;
+    if (difference(i, i + d) >= 32) score.steps++;
+    for (let j = 1; j <= 4; j++) {
+      score.inside += difference(i - j * d, i - (j + 1) * d);
+      score.outside += difference(i + j * d, i + (j + 1) * d);
+    }
+    score.samples++;
+  }
+  for (let p = 0; p < labels.length; p++) {
+    if (!labels[p]) continue;
+    const x = p % width, y = Math.floor(p / width);
+    if (x >= 5 && !labels[p - 1]) edge(p, -1);
+    if (x + 5 < width && !labels[p + 1]) edge(p, 1);
+    if (y >= 5 && !labels[p - width]) edge(p, -width);
+    if (y + 5 < height && !labels[p + width]) edge(p, width);
+  }
+  const repairedRegions = suspects.filter(i => {
+    const { steps, samples, outside, inside } = scores[group[i]!]!;
+    return steps >= 0.7 * samples && outside > 16 * samples && inside < outside * 0.25;
+  });
+  if (!repairedRegions.length) return unchanged;
+  // Exclude even unconfirmed neighbors as donors, but only publish
+  // repairs inside the confirmed groups.
+  const pixels = sceneryGuide(generated, size, suspects.map(i => regions[i]!));
+  for (const i of suspects) {
+    if (repairedRegions.includes(i)) continue;
+    const r = regions[i]!;
+    for (let y = r.y; y < r.y + r.height; y++) {
+      const start = (y * width + r.x) * 4;
+      pixels.set(generated.subarray(start, start + r.width * 4), start);
+    }
+  }
+  return { pixels, repairedRegions };
 }

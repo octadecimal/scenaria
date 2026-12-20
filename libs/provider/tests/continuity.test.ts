@@ -4,6 +4,7 @@ import sharp from 'sharp';
 import type { Region } from '../../contracts/index.ts';
 import { prepareLayer } from '../layers.ts';
 import { selectLayerWorkflow } from '../workflows.ts';
+import { recoverRails } from '../rails.ts';
 
 const dimensions = { width: 160, height: 96 };
 const { width, height } = dimensions;
@@ -68,6 +69,65 @@ test('fragmentary segmentation recovers connected rails without attached backgro
   }
 });
 
+const local = (x: number, y: number) => (y - frame.y) * frame.width + x - frame.x;
+const rail = (x: number, y: number) => inside(rim, x, y) && !inside(aperture, x, y);
+const gold = [220, 156, 49];
+function fragment() {
+  const alpha = new Uint8Array(frame.width * frame.height);
+  alpha.fill(255, local(65, 18), local(92, 18));
+  return alpha;
+}
+
+for (const [name, inset] of [['blue spill', [35, 65, 160]], ['sandstone', [176, 144, 112]]] as const) {
+  test('does not propagate ' + name + ' from the surrounding wall', () => {
+    const source = pixels((x, y) => rail(x, y) ? gold.map(v => v - (x + y) % 24)
+      : inside(frame, x, y) && !inside(rim, x, y) && y < 80 ? [...inset] : pattern(x, y));
+    const alpha = fragment();
+    alpha.fill(255, local(65, 16), local(68, 16));
+    const prior = alpha.slice();
+    recoverRails(alpha, source, dimensions, frame, aperture);
+    let spill = 0;
+    for (let i = 0; i < alpha.length; i++) {
+      if (prior[i] === 0 && alpha[i] && !rail(frame.x + i % frame.width, frame.y + Math.floor(i / frame.width))) spill++;
+    }
+    assert.equal(spill, 0);
+    assert.equal(alpha[local(57, 45)], 255);
+  });
+}
+
+test('matching pixels cannot grow far beyond the thickness supported by the fragment', () => {
+  const source = pixels((x, y) => inside(frame, x, y) && !inside(aperture, x, y) ? gold : pattern(x, y));
+  const alpha = fragment();
+  recoverRails(alpha, source, dimensions, frame, aperture);
+  assert.equal(alpha[local(57, 45)], 255);
+  assert.equal(alpha[local(43, 45)], 0);
+});
+
+test('a painted symbol in the center cannot veto the segmented frame palette', () => {
+  const source = pixels((x, y) => inside(rim, x, y) ? gold : pattern(x, y));
+  const alpha = fragment();
+  recoverRails(alpha, source, dimensions, frame, aperture);
+  assert.equal(alpha[local(57, 45)], 255);
+  assert.equal(alpha[local(78, 45)], 0);
+});
+
+test('restores long translucent runs and retains edge ramps and small enclosed details', () => {
+  const source = pixels((x, y) => rail(x, y) ? gold : pattern(x, y));
+  const alpha = fragment();
+  for (let y = 17; y < 85; y++) {
+    for (let x = 55; x < 105; x++) {
+      if (rail(x, y)) alpha[local(x, y)] = x === 55 ? 42 : x < 61 ? 40 : 255;
+    }
+  }
+  alpha[local(77, 21)] = 0;
+  alpha[local(79, 21)] = 40;
+  alpha[local(81, 21)] = 170;
+  recoverRails(alpha, source, dimensions, frame, aperture);
+  assert.equal(alpha[local(58, 43)], 255);
+  assert.equal(alpha[local(55, 43)], 42);
+  assert.deepEqual([77, 79, 81].map(x => alpha[local(x, 21)]), [0, 40, 170]);
+});
+
 test('a patterned wall with no rail evidence is never converted to a rectangular frame', async () => {
   const source = pixels((x, y) => inside(frame, x, y) && !inside(aperture, x, y)
     ? pattern(x, y).toReversed() : pattern(x, y));
@@ -80,6 +140,28 @@ test('a patterned wall with no rail evidence is never converted to a rectangular
   assert.ok(variant!.alpha.subarray(1).every(a => !a));
 });
 
+test('a regenerated crop has no exterior context and cannot borrow the original frame silhouette', async () => {
+  const source = pixels((x, y) => rail(x, y) ? gold : pattern(x, y));
+  for (const version of ['v1', 'v2']) {
+    const job = await prepareLayer({ requestId: 'repair', workflow: { id: 'flux-variant', version },
+      operation: { ...common, kind: 'regenerate', region: frame, prompt: 'Complete border' } },
+      'proof', async () => ({ source, opening: aperture }), signal);
+    const decoded = new Uint8Array(job.size.width * job.size.height * 4);
+    for (let y = 0; y < job.size.height; y++) {
+      for (let x = 0; x < job.size.width; x++) {
+        const v = y / job.size.height;
+        decoded.set([35, 65, 160, v > 0.12 && v < 0.17 ? 255 : 0], (y * job.size.width + x) * 4);
+      }
+    }
+    const { variant, provenance } = await job.finish(decoded);
+    assert.ok(variant && provenance.settings);
+    assert.equal(variant.alpha[local(57, 45)], 0);
+    assert.equal(variant.unmasked[local(57, 45) * 4], 35);
+    assert.ok(variant.alpha[local(77, 19)]! >= 240); // resampled edge
+    assert.equal('restoredRailPixels' in provenance.settings, false);
+  }
+});
+
 async function plate(regions: Region[], version: string, removed: number[]) {
   const source = pixels((x, y) => regions.some(r => inside(r, x, y)) ? removed : pattern(x, y));
   const operation = { ...common, kind: 'inpaint', regions, prompt: 'Empty courtyard' };
@@ -89,9 +171,11 @@ async function plate(regions: Region[], version: string, removed: number[]) {
   return { guide, job };
 }
 
+const overlapping = [{ x: 22, y: 9, width: 116, height: 77 },
+  { x: 0, y: 38, width: 32, height: 58 }, { x: 128, y: 38, width: 32, height: 58 }];
+
 test('overlapping removals spanning full rows preserve texture without sampling any hidden artwork', async () => {
-  const regions = [{ x: 22, y: 9, width: 116, height: 77 },
-    { x: 0, y: 38, width: 32, height: 58 }, { x: 128, y: 38, width: 32, height: 58 }];
+  const regions = overlapping;
   const at = (guide: Buffer, y: number) => new Set(Array.from({ length: 100 }, (_, x) => guide[(y * width + x + 30) * 4 + 1]));
   const old = await plate(regions, 'v1', [255, 0, 0]);
   assert.deepEqual([...at(old.guide, 64)], [128]);
@@ -99,6 +183,40 @@ test('overlapping removals spanning full rows preserve texture without sampling 
   assert.ok(guide.equals((await plate(regions.toReversed(), 'v2', [0, 255, 255])).guide));
   for (const y of [24, 45, 64, 84]) assert.ok(at(guide, y).size > 1, 'texture at row ' + y);
   assert.ok(guide.every((v, i) => i % 4 !== 3 || v === 255));
+});
+
+test('scores the exposed perimeter of a flat union and excludes every suspect neighbor as a donor', async () => {
+  const { job } = await plate(overlapping, 'v2', [255, 0, 0]);
+  const covered = (x: number, y: number) => overlapping.some(r => inside(r, x, y));
+  const scar = pixels((x, y) => covered(x, y) ? [128, 128, 128] : pattern(x, y));
+  const { result, provenance } = await job.finish(scar);
+  assert.ok(provenance.settings && 'repairedRegions' in provenance.settings);
+  assert.deepEqual(provenance.settings.repairedRegions, [0, 1, 2]);
+  assert.ok(result.rgba.every((v, i) => i % 4 !== 0 || v === 20));
+});
+
+test('a separate smooth patch is excluded from donors without changing its pixels', async () => {
+  const neighbor = { x: 5, y: 20, width: 22, height: 48 };
+  const { job } = await plate([neighbor, frame], 'v2', [255, 0, 0]);
+  const scar = pixels((x, y) => inside(frame, x, y) ? [128, 128, 128]
+    : inside(neighbor, x, y) ? [38, 94, 129] : pattern(x, y));
+  const { result, provenance } = await job.finish(scar);
+  assert.ok(provenance.settings && 'repairedRegions' in provenance.settings);
+  assert.deepEqual(provenance.settings.repairedRegions, [1]);
+  assert.ok(result.rgba.every((v, i) => i % 4 !== 0
+    || v === (inside(neighbor, (i / 4) % width, Math.floor(i / 4 / width)) ? 38 : 20)));
+});
+
+test('uses vertical texture when a horizontal donor is only one to eight pixels wide', async () => {
+  for (let margin = 1; margin <= 8; margin++) {
+    const regions = overlapping.map(r => ({ ...r }));
+    regions[1]!.x = margin;
+    regions[1]!.width -= margin;
+    const { guide } = await plate(regions, 'v2', [255, 0, 0]);
+    const row = (y: number) => guide.subarray((y * width + 10) * 4, (y * width + 120) * 4);
+    assert.ok(row(38).equals(row(37)), 'vertical donor at margin ' + margin);
+    assert.ok(new Set(row(64).filter((_, i) => i % 4 === 1)).size > 1);
+  }
 });
 
 test('a flat rectangular sampler scar is repaired from generated context, preserving a good result', async () => {

@@ -4,7 +4,7 @@ import { OperationInput, OperationResult, Region, contains, type Dimensions } fr
 import { expandCrop, guidance, lighting, lightingClearance, punch, type PriorMask } from './masks.ts';
 import { lookupLayer, ProviderError, segmenter, selectLayerWorkflow } from './workflows.ts';
 import { recoverRails } from './rails.ts';
-import { flatRegions, sceneryGuide } from './scenery.ts';
+import { repairFlatRegions, sceneryGuide } from './scenery.ts';
 
 type Layer = Exclude<OperationInput['operation'], { kind: 'concept' }>;
 export type LayerResolver = (operation: Layer, signal: AbortSignal) => Promise<{
@@ -199,9 +199,8 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
           rgba[i + 3] = 255;
         }
       }
-      const repairedRegions = processing === 'plate-v4' ? flatRegions(rgba, size, operation.regions) : undefined;
-      const pixels = repairedRegions?.length
-        ? sceneryGuide(rgba, size, repairedRegions.map(i => operation.regions[i]!)) : rgba;
+      const { repairedRegions, pixels } = processing === 'plate-v4'
+        ? repairFlatRegions(rgba, size, operation.regions) : { pixels: rgba, repairedRegions: undefined };
       return {
         result: OperationResult.parse({ ...base, dimensions: size, rgba: pixels }),
         provenance: { ...base, operation, seed, settings: { ...settings, ...(repairedRegions ? { repairedRegions } : {}) }, processing },

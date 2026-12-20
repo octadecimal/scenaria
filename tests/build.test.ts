@@ -263,6 +263,9 @@ test('rejects holes, blocked cells and opaque props, stopping at six retries acr
   assert.equal(w.calls.length, 10);
   assert.equal(w.scene().state, 'unbuilt');
   assert.deepEqual(w.calls.slice(3, 6).map(c => c.operation.kind), ['extract', 'regenerate', 'regenerate']);
+  for (const call of w.calls.filter(c => c.operation.kind === 'regenerate')) {
+    assert.deepEqual(call.workflow, { id: 'flux-variant', version: 'v1' });
+  }
 });
 
 test('the API can restart between previews, pause, resume and read the same finished job', async t => {
@@ -398,6 +401,7 @@ for (const edit of ['move', 'plate changes', 'plate detail', 'neighbor detail', 
     assert.ok(result?.kind === 'build');
     assert.equal(result.revisionId, first.revisionId);
     assert.equal(w.calls[4]!.operation.kind, 'regenerate');
+    assert.deepEqual(w.calls[4]!.workflow, { id: 'flux-variant', version: 'v1' });
     assert.equal(result.previews.length, edit === 'cancel' ? 4 : 5);
     if (edit === 'move' || edit === 'lock') {
       const clipped = f.state().chat.entries.map(e => e.message)
@@ -698,6 +702,15 @@ async function damagedPair(t: TestContext) {
 
 test('successive saved alternatives stay registered to their own prop', async t => {
   const { f, w, handler } = await damagedPair(t);
+  const paused = w.read();
+  const checkpoint = structuredClone(paused.checkpoint);
+  assert.ok(checkpoint && typeof checkpoint === 'object' && 'workflows' in checkpoint);
+  const workflows = checkpoint.workflows;
+  assert.ok(workflows && typeof workflows === 'object');
+  const saved = { id: 'flux-variant', version: 'v2' };
+  const replay = handler.input({ ...paused, checkpoint: { ...checkpoint, workflows: { ...workflows, regenerate: saved } } });
+  assert.ok('workflow' in replay);
+  assert.deepEqual(replay.workflow, saved);
   await w.until(() => w.read().state === 'completed', handler);
   const result = f.state().jobs.find(j => j.id === f.id)!.result;
   assert.ok(result?.kind === 'build');

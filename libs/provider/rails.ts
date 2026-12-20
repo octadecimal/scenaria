@@ -1,81 +1,108 @@
 import type { Dimensions, Region } from '../contracts/index.ts';
 
-// Salient-object masks can find only the ornament at one end of a rail.
-// Look for continuous material around the approved aperture, never a
-// rectangular fill. Keep the sampled matte wherever the evidence is weak.
-export function recoverRails(alpha: Uint8Array, source: Uint8Array, size: Dimensions, crop: Region, opening: Region) {
-  const { width, height } = crop;
-  const left = opening.x - crop.x, right = left + opening.width;
-  const top = opening.y - crop.y, bottom = top + opening.height;
-  const bin = (x: number, y: number) => {
-    const i = ((crop.y + y) * size.width + crop.x + x) * 4;
-    return (source[i]! >> 5) * 64 + (source[i + 1]! >> 5) * 8 + (source[i + 2]! >> 5);
-  };
-  // Compare each coarse color's frequency on the surround and in known
-  // scenery. A few matching pixels outside the crop need not veto a rail.
-  const background = new Uint32Array(512);
-  const surround = new Uint32Array(512);
-  const supported = new Uint8Array(512);
-  let context = 0;
-  const pad = Math.ceil(Math.min(width, height) / 16);
-  for (let y = Math.max(-crop.y, -pad); y < Math.min(size.height - crop.y, height + pad); y++) {
-    for (let x = Math.max(-crop.x, -pad); x < Math.min(size.width - crop.x, width + pad); x++) {
-      if (x < 0 || x >= width || y < 0 || y >= height
-        || (x >= left + opening.width / 4 && x < right - opening.width / 4
-          && y >= top + opening.height / 4 && y < bottom - opening.height / 4)) {
-        const key = bin(x, y);
-        background[key] = background[key]! + 1;
-        context++;
-      } else if (x < left || x >= right || y < top || y >= bottom) {
-        const key = bin(x, y);
-        surround[key] = surround[key]! + 1;
-        if (alpha[y * width + x]! >= 128) supported[key] = 1;
-      }
-    }
-  }
-  if (!context) return 0;
-  const area = alpha.length - opening.width * opening.height;
-  // Allow neighboring shades of the segmented ornament, without growing
-  // into a differently colored wall panel that happens to touch it.
-  const palette = new Uint8Array(512);
-  for (let key = 0; key < palette.length; key++) {
-    if (surround[key]! * context <= 4 * background[key]! * area) continue;
-    for (let seed = 0; seed < supported.length; seed++) {
-      if (!supported[seed]) continue;
-      const dr = (key >> 6) - (seed >> 6);
-      const dg = ((key >> 3) & 7) - ((seed >> 3) & 7);
-      const db = (key & 7) - (seed & 7);
-      if (dr * dr + dg * dg + db * db <= 9) {
-        palette[key] = 1;
-        break;
-      }
-    }
-  }
-  const material = new Uint8Array(alpha.length);
-  for (let i = 0; i < alpha.length; i++) {
-    const x = i % width, y = Math.floor(i / width);
-    if (x >= left && x < right && y >= top && y < bottom) continue;
-    material[i] = palette[bin(x, y)]!;
-  }
-
-  // A component must run along the opening and continue a confident
-  // segment. Geometry alone cannot distinguish a panel from a real rail.
-  const queue = new Int32Array(alpha.length);
-  let restored = 0;
-  for (let start = 0; start < alpha.length; start++) {
-    if (!material[start]) continue;
-    let count = 0, seeds = 0;
-    let minX = width, maxX = -1, minY = height, maxY = -1;
+// Visit each four-connected component once. Reuse the queue for the second
+// pass over incomplete coverage, including full-size crops.
+function components(mask: Uint8Array, width: number, queue: Int32Array, inspect: (pixels: Int32Array) => void) {
+  for (let start = 0; start < mask.length; start++) {
+    if (!mask[start]) continue;
+    let count = 0;
     function visit(i: number) {
-      if (!material[i]) return;
-      material[i] = 0;
+      if (!mask[i]) return;
+      mask[i] = 0;
       queue[count++] = i;
     }
     visit(start);
     for (let head = 0; head < count; head++) {
       const i = queue[head]!;
+      if (i % width > 0) visit(i - 1);
+      if (i % width + 1 < width) visit(i + 1);
+      if (i >= width) visit(i - width);
+      if (i + width < mask.length) visit(i + width);
+    }
+    inspect(queue.subarray(0, count));
+  }
+}
+
+// Salient-object masks can find only an ornament at one end of a rail.
+// Use the surviving opaque runs to constrain both material and thickness.
+export function recoverRails(alpha: Uint8Array, source: Uint8Array, size: Dimensions, crop: Region, opening: Region) {
+  const { width, height } = crop;
+  const left = opening.x - crop.x, right = left + opening.width;
+  const top = opening.y - crop.y, bottom = top + opening.height;
+  const depth = (x: number, y: number) => Math.max(0, left - x, x - right + 1, top - y, y - bottom + 1);
+  const bin = (x: number, y: number) => {
+    const i = ((crop.y + y) * size.width + crop.x + x) * 4;
+    return (source[i]! >> 5) * 64 + (source[i + 1]! >> 5) * 8 + (source[i + 2]! >> 5);
+  };
+  // Sample only outside the crop. Painted symbols in the opening may
+  // share the frame's palette and cannot establish background color.
+  const background = new Uint32Array(512);
+  const surround = new Uint32Array(512);
+  const colors = new Uint16Array(alpha.length);
+  const pad = Math.ceil(Math.min(width, height) / 16);
+  let context = 0;
+  for (let y = Math.max(-crop.y, -pad); y < Math.min(size.height - crop.y, height + pad); y++) {
+    for (let x = Math.max(-crop.x, -pad); x < Math.min(size.width - crop.x, width + pad); x++) {
+      const key = bin(x, y);
+      if (x < 0 || x >= width || y < 0 || y >= height) {
+        background[key] = background[key]! + 1;
+        context++;
+      } else if (depth(x, y)) {
+        colors[y * width + x] = key;
+        surround[key] = surround[key]! + 1;
+      }
+    }
+  }
+  if (!context) return 0;
+  const area = alpha.length - opening.width * opening.height;
+  const distinctive = (key: number) => surround[key]! * context > 4 * background[key]! * area;
+  const similar = (a: number, b: number) => Math.abs((a >> 6) - (b >> 6)) <= 1
+    && Math.abs(((a >> 3) & 7) - ((b >> 3) & 7)) <= 1 && Math.abs((a & 7) - (b & 7)) <= 1;
+
+  // Isolated confident pixels (even an adjacent handful) are poor seeds.
+  // Require a coherent run parallel to an opening edge.
+  const seeds = new Uint8Array(alpha.length);
+  const palette = new Uint8Array(512);
+  const depths = new Uint32Array(Math.max(width, height) + 1);
+  let total = 0;
+  for (let i = 0; i < alpha.length; i++) {
+    const x = i % width, y = Math.floor(i / width);
+    const horizontal = x >= left && x < right && (y < top || y >= bottom);
+    const vertical = y >= top && y < bottom && (x < left || x >= right);
+    if (!(horizontal || vertical) || alpha[i]! < 192 || !distinctive(colors[i]!)) continue;
+    const step = horizontal ? 1 : width;
+    if (horizontal ? x + 6 > right : y + 6 > bottom) continue;
+    let run = 1;
+    while (run < 6 && alpha[i + step * run]! >= 192 && similar(colors[i]!, colors[i + step * run]!)) run++;
+    if (run < 6) continue;
+    const d = depth(x, y);
+    depths[d] = depths[d]! + 1;
+    total++;
+    for (let j = i; j < i + 6 * step; j += step) {
+      seeds[j] = 1;
+      palette[colors[j]!] = 1;
+    }
+  }
+  if (!total) return 0;
+  // Allow a one-pixel fringe beyond the 90th percentile of observed
+  // depths. A distant speck cannot extend the band to the crop boundary.
+  let limit = 0, seen = 0;
+  while (seen < total * 0.9) seen += depths[++limit]!;
+  const allowed = surround.map((_, key) =>
+    Number(distinctive(key) && palette.some((present, seed) => !!present && similar(key, seed))));
+  const material = new Uint8Array(alpha.length);
+  for (let i = 0; i < alpha.length; i++) {
+    const d = depth(i % width, Math.floor(i / width));
+    if (d && d <= limit + 1) material[i] = allowed[colors[i]!]!;
+  }
+
+  const queue = new Int32Array(alpha.length);
+  const missing = new Uint8Array(alpha.length);
+  components(material.slice(), width, queue, pixels => {
+    if (!pixels.some(i => !!seeds[i])) return;
+    let minX = width, maxX = -1, minY = height, maxY = -1;
+    for (const i of pixels) {
       const x = i % width, y = Math.floor(i / width);
-      if (alpha[i]! >= 128) seeds++;
       if (x >= left && x < right) {
         minX = Math.min(minX, x);
         maxX = Math.max(maxX, x);
@@ -84,21 +111,22 @@ export function recoverRails(alpha: Uint8Array, source: Uint8Array, size: Dimens
         minY = Math.min(minY, y);
         maxY = Math.max(maxY, y);
       }
-      if (x > 0) visit(i - 1);
-      if (x + 1 < width) visit(i + 1);
-      if (y > 0) visit(i - width);
-      if (y + 1 < height) visit(i + width);
     }
-    const across = maxX - minX + 1 >= opening.width * 0.65;
-    const down = maxY - minY + 1 >= opening.height * 0.65;
-    if (seeds < 3 || !(across || down)) continue;
-    for (let j = 0; j < count; j++) {
-      const i = queue[j]!;
-      if (alpha[i]! < 8) {
-        alpha[i] = 255;
-        restored++;
-      }
+    if (maxX - minX + 1 < opening.width * 0.65 && maxY - minY + 1 < opening.height * 0.65) return;
+    for (const i of pixels) {
+      if (alpha[i]! >= 128) continue;
+      // Preserve fractional coverage at silhouette boundaries.
+      if (alpha[i] && (!(i % width) || i % width === width - 1 || !material[i - 1] || !material[i + 1]
+        || !material[i - width] || !material[i + width])) continue;
+      missing[i] = 1;
     }
-  }
+  });
+  let restored = 0;
+  components(missing, width, queue, pixels => {
+    // Keep small enclosed details and pinholes in otherwise intact rails.
+    if (pixels.length < 12) return;
+    for (const i of pixels) alpha[i] = 255;
+    restored += pixels.length;
+  });
   return restored;
 }
