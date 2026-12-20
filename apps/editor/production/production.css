@@ -34,6 +34,8 @@
   background: repeating-conic-gradient(#383331 0 25%, #47403c 0 50%) 0 / 24px 24px;
 }
 .production .marking { cursor: none; touch-action: none; }
+/* A captured stroke can leave the canvas. Clip the ring without clipping the comparison handle. */
+.production .production-stage:has(> .brush-ring) { overflow: clip; }
 .production .brush-ring {
   position: absolute;
   pointer-events: none;

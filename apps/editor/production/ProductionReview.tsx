@@ -182,7 +182,7 @@ export function ProductionReview({ onRequest = generate, onApply }: {
           <Button aria-pressed={detail} onClick={() => setDetail(true)}>Detail</Button>
           {detail && <label>Zoom <input aria-label="Zoom" type="range" min="0.5" max="2.5" step="0.1"
             value={zoom} onChange={e => setZoom(e.target.valueAsNumber)} /> {Math.round(zoom * 100)}%</label>}
-          {!busy && <Button onClick={() => compare('concept')}>Compare concept</Button>}
+          {!busy && <Button onClick={() => { setError(''); compare('concept'); }}>Compare concept</Button>}
           {busy && <Button onClick={cancel}>Cancel</Button>}
         </>}
       </>}
@@ -247,6 +247,7 @@ export function ProductionReview({ onRequest = generate, onApply }: {
               {active[selected].issue && stage === 3 && <p className="production-warning">{active[selected].issue}</p>}
               <div className="production-row">
                 <Button tone="primary" disabled={busy} onClick={() => {
+                  setError('');
                   setBrush({ mode: 'keep', diameter: 24, marks: [], preview: 'marks' });
                   setDetail(true);
                   setZoom(1);

@@ -41,6 +41,18 @@ test('a rejected prompt keeps its original target on retry and apply', async ({ 
   expect(await log.textContent()).toBe(submitted + 'apply left replacement\n');
 });
 
+for (const action of ['Refine cutout', 'Compare concept']) {
+  test(`opening ${action} for another lantern dismisses a failed retry`, async ({ page }) => {
+    await button(page, 'Retry').click();
+    await button(page, 'Right lantern').click();
+    await button(page, 'Reject request').click();
+    await expect(page.getByRole('alert')).toContainText('Left lantern');
+    await button(page, action).click();
+    await expect(button(page, 'Cancel')).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+}
+
 test('pending correction locks the submitted marks but leaves cancellation available', async ({ page }) => {
   await button(page, 'Refine cutout').click();
   const canvas = page.locator('.workspace-canvas canvas');
