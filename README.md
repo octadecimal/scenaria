@@ -35,10 +35,12 @@ npm run test:browser
 ```
 
 For interactive inspection, run `npm run preview` after the build and open
-the printed URL. Switch between five roles, a nested group and an unbuilt
-scene. Expand **Validated JSON** to inspect the selected document. The React
-host shows synthetic source pixels and a hierarchy. It has no product routes,
-database or live image provider. Stop it with Ctrl+C.
+the printed URL. Home offers a prompt-driven synthetic concept and the
+sample Moonlit Garden project. Open the project to resize the panels and
+compare the background with the composition. At `/contracts`, switch between
+five roles, a nested group and an unbuilt scene. Expand **Validated JSON** to
+inspect the selected document. Both screens use local fixtures. Stop the
+preview with Ctrl+C.
 
 ## Shared boundaries
 

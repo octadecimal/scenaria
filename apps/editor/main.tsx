@@ -1,5 +1,12 @@
 import { createRoot } from 'react-dom/client';
-import { Harness } from './Harness.tsx';
-import './harness.css';
 
-createRoot(document.getElementById('root')!).render(<Harness />);
+const root = createRoot(document.getElementById('root')!);
+if (location.pathname === '/contracts' || location.pathname === '/contracts/') {
+  const { Harness } = await import('./Harness.tsx');
+  await import('./harness.css');
+  document.title = 'Scenerra · Component harness';
+  root.render(<main><Harness /></main>);
+} else {
+  const { EmberApp } = await import('./EmberApp.tsx');
+  root.render(<EmberApp />);
+}
