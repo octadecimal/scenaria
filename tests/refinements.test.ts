@@ -25,7 +25,7 @@ import { selectLayerWorkflow } from '../libs/provider/index.ts';
 import { refinementHandler, refinementResolver } from '../apps/worker/refinements.ts';
 import { layerProvider } from '../apps/worker/layer-provider.ts';
 import { backupPoint, restorePoint, type PrivateStore } from '../apps/hosted/recovery.ts';
-import { applyCandidate, candidate, frozen, requestRefinement } from '../libs/refinements/index.ts';
+import { applyCandidate, candidate, frozen, requestRefinement, upgradedBy } from '../libs/refinements/index.ts';
 import { artworkStore, getArtwork } from '../libs/artwork/index.ts';
 import 'tsx/esm';
 
@@ -623,6 +623,51 @@ test('a selected candidate replays without classifying itself as superseded', as
   assert.deepEqual(left.pivots?.[candidateId], pivot);
 });
 
+test('only an explicit upgrade of the same blocked mask replaces its warning across recovery', async t => {
+  const { post, get, db, mask, dir, scope } = await fixture(t);
+  const send = (body: object) => post('/refinements', body);
+  const original = (await send(mask)).json();
+  const upgrade = { ...mask, requestId: randomUUID(), workflow: 'latest', upgradeOf: original.id };
+  assert.equal((await send(upgrade)).statusCode, 409);
+  db.write(tx => {
+    const now = Date.now();
+    const job = claimNext(tx, now)!;
+    tx.run("UPDATE refinements SET spec=json_set(spec,'$.workflow.version','v1') WHERE job=?", original.id);
+    settle(tx, job, { kind: 'blocked', reason: 'unknown_workflow' }, {
+      canPublish: () => false, publish: () => undefined,
+    }, now);
+  });
+  const details = async () => (await get('/refinements/' + original.id)).json();
+  // Identical marks with an independent workflow choice are not a receipt.
+  assert.equal((await send({ ...mask, requestId: randomUUID(), workflow: 'latest' })).statusCode, 201);
+  assert.equal((await details()).canUpgrade, true);
+  assert.equal((await details()).upgradedBy, null);
+  const different = structuredClone(upgrade);
+  different.payload.change.marks[0]!.radius++;
+  assert.equal((await send(different)).statusCode, 409);
+  assert.equal((await send({ ...upgrade, upgradeOf: 'unrelated' })).statusCode, 409);
+  assert.equal((await send({ ...upgrade, workflow: undefined })).statusCode, 409);
+  const accepted = await send(upgrade);
+  assert.equal(accepted.statusCode, 201, accepted.body);
+  const id = accepted.json().id;
+  assert.equal((await send(upgrade)).json().id, id);
+  assert.equal((await send({ ...upgrade, requestId: randomUUID() })).statusCode, 409);
+  assert.equal((await details()).upgradedBy, id);
+  assert.equal((await details()).canUpgrade, false);
+  const store = memoryStore();
+  const point = await backupPoint(dir, store);
+  const destination = join(dir, 'restored');
+  await mkdir(destination);
+  await restorePoint(point, destination, store);
+  const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+  try {
+    assert.equal(restored.read(tx => upgradedBy(tx, scope.projectId, original.id)), id);
+    assert.equal(restored.read(tx => upgradedBy(tx, 'another-project', original.id)), null);
+  } finally { restored.close(); }
+  db.write(tx => tx.run("UPDATE refinements SET request=json_set(request,'$.upgradeOf','unrelated') WHERE job=?", id));
+  await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
+});
+
 test('a missing saved extraction blocks until an explicit upgrade and a prop can also regenerate', async t => {
   const { flag, get, turn, dir, stranger } = await fixture(t);
   const retry = flag('right');
@@ -640,7 +685,10 @@ test('a missing saved extraction blocks until an explicit upgrade and a prop can
   assert.equal(blocked.job.state, 'blocked');
   assert.match(blocked.warning, /workflow.*latest/);
   await backupPoint(dir, memoryStore());
-  const upgrade = (await retry({ workflow: 'latest' })).json();
+  assert.equal((await flag('left')({ workflow: 'latest', upgradeOf: old.id })).statusCode, 409);
+  const upgrade = (await retry({ workflow: 'latest', upgradeOf: old.id })).json();
+  assert.equal((await get('/refinements/' + old.id)).json().upgradedBy, upgrade.id);
+  await backupPoint(dir, memoryStore());
   await turn(matte);
   const updated = (await get('/refinements/' + upgrade.id)).json();
   assert.deepEqual(updated.workflow, selectLayerWorkflow('extract'));

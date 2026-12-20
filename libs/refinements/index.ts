@@ -60,7 +60,34 @@ export function brushFits(spec: Spec) {
   return withinBrushBudget(spec.operation, input.crop.region, entry.processing);
 }
 
+// The saved request is the receipt. Even identical work submitted separately
+// must never dismiss a blocked job without its explicit upgrade link.
+export function upgradedBy(tx: Snapshot, project: string, blocked: string) {
+  const row = tx.get(`SELECT job FROM refinements WHERE project=? AND request ->> '$.upgradeOf'=?`, project, blocked);
+  return row ? String(row.job) : null;
+}
+
+export function validateUpgrade(tx: Snapshot, project: string, job: string, request: Request | Retry, spec: Spec) {
+  if (!request.upgradeOf) return;
+  const prior = tx.get(`SELECT r.request, r.spec FROM refinements r
+    JOIN worker_jobs source ON source.id=r.job AND source.project=r.project
+    JOIN worker_jobs replacement ON replacement.project=r.project AND replacement.id=?
+    WHERE r.project=? AND r.job=? AND source.state='blocked' AND source.rowid < replacement.rowid`,
+  job, project, request.upgradeOf);
+  if (!prior || request.workflow !== 'latest') throw new InvalidTransition();
+  const original = Spec.parse(JSON.parse(String(prior.spec)));
+  const retry = RetryElement.safeParse(JSON.parse(String(prior.request)));
+  const matches = 'payload' in request ? !retry.success
+    : retry.success && retry.data.jobId === request.jobId && retry.data.issueId === request.issueId
+      && retry.data.strategy === request.strategy;
+  const replacement = upgradedBy(tx, project, request.upgradeOf);
+  if (!matches || original.elementId !== spec.elementId || !equal(original.operation, spec.operation)
+    || original.workflow.id !== spec.workflow.id || original.workflow.version === spec.workflow.version
+    || (replacement && replacement !== job)) throw new InvalidTransition();
+}
+
 function freeze(tx: Transaction, project: string, job: string, request: Request | Retry, spec: Spec) {
+  validateUpgrade(tx, project, job, request, spec);
   OperationInput.parse({ requestId: job, workflow: spec.workflow, operation: spec.operation });
   z.literal(true).parse(brushFits(spec));
   tx.run('INSERT INTO refinements(project, job, request, spec) VALUES (?, ?, ?, ?)',
@@ -116,6 +143,7 @@ export function freezeRetry(tx: Transaction, scope: Scope, job: string, request:
   if (tx.get('SELECT 1 FROM refinements WHERE project=? AND job=?', projectId, job)) return;
   const spec = retryInputs(tx, scope, request);
   if (spec) freeze(tx, projectId, job, request, spec);
+  else if (request.upgradeOf) throw new InvalidTransition();
 }
 
 function reportedArtwork(tx: Snapshot, scope: Scope, request: Retry) {

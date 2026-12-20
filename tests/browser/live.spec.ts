@@ -277,6 +277,98 @@ test('a confirmed prompt clears only the submitted draft after a selection chang
   });
 });
 
+test('a confirmed mask cannot be submitted twice after a privacy interruption', async ({ page }) => {
+  await withProject(page, async () => {
+    await button(page, 'Left lantern').click();
+    await button(page, 'Refine cutout').click();
+    await page.getByRole('img', { name: 'Mark source' }).click();
+    const held = Promise.withResolvers<void>();
+    const committed = Promise.withResolvers<void>();
+    const submit = button(page, 'Refine marked area');
+    const writes: string[] = [];
+    await page.route('**/refinements', async route => {
+      writes.push(route.request().postDataJSON().requestId);
+      const response = await route.fetch();
+      committed.resolve();
+      await held.promise;
+      await route.fulfill({ response });
+    });
+    const receipt = page.waitForResponse('**/refinements');
+    try {
+      await submit.click();
+      await committed.promise;
+      await page.evaluate(() => {
+        const channel = new BroadcastChannel('scenerra-session');
+        channel.postMessage('signing-out');
+        channel.close();
+      });
+      await expect(page.locator('canvas')).toBeHidden();
+    } finally { held.resolve(); }
+    expect((await receipt).ok()).toBe(true);
+    await button(page, 'Continue session').click({ timeout: 10000 });
+    await expect(button(page, 'Left lantern')).toHaveAttribute('aria-pressed', 'true');
+    expect(writes).toHaveLength(1);
+    await expect(page.getByRole('img', { name: 'Mark source' })).toHaveCount(0);
+  });
+});
+
+test('mask edits made while saving survive a late receipt', async ({ page }) => {
+  await withProject(page, async () => {
+    await button(page, 'Left lantern').click();
+    await button(page, 'Refine cutout').click();
+    const overlay = page.getByRole('img', { name: 'Mark source' });
+    await overlay.click();
+    const held = Promise.withResolvers<void>();
+    const saved = Promise.withResolvers<void>();
+    await page.route('**/refinements', async route => {
+      const response = await route.fetch();
+      saved.resolve();
+      await held.promise;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    const submit = button(page, 'Refine marked area');
+    try {
+      await submit.click();
+      await saved.promise;
+      await button(page, 'Remove').click();
+      await overlay.hover();
+      await page.mouse.down();
+    } finally { held.resolve(); }
+    // The receipt arrives halfway through the next stroke.
+    try {
+      await expect(submit).toHaveAttribute('aria-busy', 'false');
+      await expect(submit).toBeDisabled();
+    } finally { await page.mouse.up(); }
+    const send = page.waitForResponse('**/refinements');
+    await submit.click();
+    const result = await send;
+    expect(result.ok()).toBe(true);
+    expect(result.request().postDataJSON().payload.change.marks.map((m: { mode: string }) => m.mode))
+      .toEqual(['keep', 'remove']);
+  });
+});
+
+test('an unconfirmed mask retries the original request', async ({ page }) => {
+  await withProject(page, async () => {
+    await button(page, 'Left lantern').click();
+    await button(page, 'Refine cutout').click();
+    await page.getByRole('img', { name: 'Mark source' }).click();
+    const writes: string[] = [];
+    await page.route('**/refinements', async route => {
+      writes.push(route.request().postData()!);
+      if (writes.length > 1) return route.continue();
+      await route.fetch();
+      await route.abort();
+    });
+    const submit = button(page, 'Refine marked area');
+    await submit.click();
+    await expect(page.getByText(/Request not confirmed/)).toBeVisible();
+    await submit.click();
+    await expect(submit).toHaveCount(0);
+    expect(writes).toEqual([writes[0], writes[0]]);
+  });
+});
+
 for (const kind of ['mask', 'retry'] as const) {
   test('blocked ' + kind + ' upgrades the saved request beyond the first Chat page', async ({ page }) => {
     await withProject(page, async server => {
@@ -291,6 +383,7 @@ for (const kind of ['mask', 'retry'] as const) {
       const response = await first;
       expect(response.ok()).toBe(true);
       const original = response.request().postDataJSON();
+      const blockedId = (await response.json()).id;
       const blocked = once(server, 'message');
       server.send('block-old');
       await blocked;
@@ -312,8 +405,15 @@ for (const kind of ['mask', 'retry'] as const) {
       expect(latest.ok()).toBe(true);
       expect(writes).toEqual([response.url()]);
       const body = latest.request().postDataJSON();
+      const upgradeId = (await latest.json()).id;
       expect(body.requestId).not.toBe(original.requestId);
-      expect(body).toEqual({ ...original, workflow: 'latest', requestId: body.requestId });
+      expect(body).toEqual({ ...original, workflow: 'latest', requestId: body.requestId, upgradeOf: blockedId });
+      const details = page.waitForResponse('**/refinements/' + blockedId);
+      await page.reload();
+      expect(await (await details).json()).toMatchObject({ upgradedBy: upgradeId, canUpgrade: false });
+      await expect(button(page, 'Garden')).toBeVisible();
+      await expect(page.getByText(/saved workflow is unavailable/)).toHaveCount(0);
+      await expect(button(page, 'Use latest workflow')).toHaveCount(0);
     });
   });
 }
@@ -331,7 +431,8 @@ test('a blocked workflow upgrade requires explicit choice and uses a new request
       await route.fulfill({ json: snapshot });
     });
     await page.route('**/refinements/blocked-prompt', route => route.fulfill({ json: {
-      job, warning: 'The saved workflow is unavailable.', canUpgrade: true, blockedReason: 'unknown_workflow', retry: null,
+      job, warning: 'The saved workflow is unavailable.', canUpgrade: true, blockedReason: 'unknown_workflow',
+      retry: null, upgradedBy: null,
       workflow: { id: 'regenerate', version: 'old' }, elementId: 'left', operation: {
         kind: 'regenerate', prompt: 'Amber', sourceId: 'painting', dimensions: { width: 320, height: 180 },
         region: { x: 6, y: 84, width: 40, height: 80 },
@@ -350,7 +451,7 @@ test('a blocked workflow upgrade requires explicit choice and uses a new request
     page.once('dialog', d => d.accept());
     await button(page, 'Use latest workflow').click();
     await expect.poll(() => submissions.length).toBe(1);
-    expect(submissions[0]).toMatchObject({ workflow: 'latest', payload: {
+    expect(submissions[0]).toMatchObject({ workflow: 'latest', upgradeOf: job.id, payload: {
       kind: 'refine', elementId: 'left', variantId: 'left-1', change: { kind: 'prompt', prompt: 'Amber' },
     } });
     expect(submissions[0]!.requestId).not.toBe('old');

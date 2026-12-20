@@ -9,16 +9,17 @@ import { resource } from './session.ts';
 const Details = z.object({
   warning: z.string().nullable(), canUpgrade: z.boolean(), elementId: Id, workflow: Workflow,
   operation: OperationInput.shape.operation, blockedReason: z.string().nullable(),
-  retry: RetryElement.nullable(),
+  retry: RetryElement.nullable(), upgradedBy: Id.nullable(),
 });
 
-export function Blocked({ path, signal, expire, jobId, scene, ready, send }: {
-  path: string; signal: AbortSignal; expire: () => void; jobId: string;
+export function Blocked({ path, signal, expire, jobId, jobCount, scene, ready, send }: {
+  path: string; signal: AbortSignal; expire: () => void; jobId: string; jobCount: number;
   scene: BuiltScene; ready: boolean; send: (path: string, body: object) => Promise<boolean | undefined>;
 }) {
   const [details, show] = useState<z.infer<typeof Details>>();
   const [failed, fail] = useState(false);
   const [submitted, submit] = useState(false);
+  // A new job in another tab may have upgraded this exact request.
   useEffect(() => {
     const scope = new AbortController();
     const active = AbortSignal.any([signal, scope.signal]);
@@ -30,8 +31,9 @@ export function Blocked({ path, signal, expire, jobId, scene, ready, send }: {
       else fail(true);
     });
     return () => scope.abort();
-  }, [jobId, path, signal, expire]);
+  }, [jobId, jobCount, path, signal, expire]);
   if (!details) return failed ? <p role="alert">Could not load the saved workflow.</p> : null;
+  if (submitted || details.upgradedBy) return null;
   const { operation, elementId, workflow, retry } = details;
   const element = scene.hierarchy.elements.find(e => e.id === elementId);
   if (!element || !('variantId' in element)) return null;
@@ -54,9 +56,9 @@ export function Blocked({ path, signal, expire, jobId, scene, ready, send }: {
   return <div className="live-issue">
     <strong>{element.name} · {workflow.id} {workflow.version}</strong>
     <p>{details.warning ?? 'Workflow blocked.'}</p>
-    {next && !submitted && <Button disabled={!ready} onClick={async () => {
+    {next && <Button disabled={!ready} onClick={async () => {
       if (!window.confirm('Run this request again with the latest workflow for ' + element.name + '?')) return;
-      if (await send(next.path, next.body)) submit(true);
+      if (await send(next.path, { ...next.body, upgradeOf: jobId })) submit(true);
     }}>Use latest workflow</Button>}
   </div>;
 }

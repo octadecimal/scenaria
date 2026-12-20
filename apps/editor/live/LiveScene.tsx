@@ -16,7 +16,14 @@ type Props = Access & {
   offline: boolean; refresh: () => Promise<void>;
 };
 type Mode = { kind: 'concept'; id: string; region?: Region } | { kind: 'candidate'; item: Candidate }
-  | { kind: 'alternative'; item: Comparison } | { kind: 'mask'; id: string };
+  | { kind: 'alternative'; item: Comparison }
+  | { kind: 'mask'; id: string; marks: Mark[]; stroke?: 'drawing' | 'confirmed' };
+
+function cancelStroke(current: Mode | undefined): Mode | undefined {
+  if (current?.kind !== 'mask' || !current.stroke) return current;
+  if (current.stroke === 'confirmed') return;
+  return { kind: 'mask', id: current.id, marks: current.marks };
+}
 
 export function LiveScene({ controller, document, project, snapshot, status, info, client, conceptId,
   signal, account, expire, offline, refresh }: Props) {
@@ -25,7 +32,6 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const [mode, review] = useState<Mode>();
   const [zoom, scale] = useState(2);
   const [isolated, isolate] = useState(false);
-  const [marks, paint] = useState<Mark[]>([]);
   const [tool, choose] = useState<Mark['mode']>('keep');
   const [radius, resize] = useState(4);
   const [prompts, write] = useState(new Map<string, { text: string }>());
@@ -52,14 +58,27 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const alternatives = snapshot.jobs.flatMap(({ result }) => result?.kind === 'build'
     ? (result.alternatives ?? []).filter(a => a.elementId === selected && a.variant.assetId === variant?.assetId)
     : []);
-  const brush = { marks, mode: tool, radius, commit: (mark: Mark) => paint(list => [...list, mark]) };
+  const marks = mode?.kind === 'mask' ? mode.marks : [];
+  function paint(edit: (list: Mark[]) => Mark[]) {
+    review(current => current?.kind === 'mask' ? { kind: 'mask', id: current.id, marks: edit(current.marks) } : current);
+  }
+  const brush = { marks, mode: tool, radius,
+    begin: () => review(current => current?.kind === 'mask' ? { ...current, stroke: 'drawing' } : current),
+    cancel: () => review(cancelStroke),
+    commit: (mark: Mark) => paint(list => [...list, mark]),
+  };
   const inspection = mode?.kind === 'mask'
     ? variant && mode.id === variant.id ? inspect(scene, selected, zoom, false, { kind: 'mask', variant, brush }) : undefined
     : mode && inspect(scene, selected, zoom, isolated, mode);
 
+  // An automatic replacement can remove the overlay before pointer-up.
+  useEffect(() => {
+    if (!inspection && mode?.kind === 'mask' && mode.stroke) review(cancelStroke);
+  }, [inspection, mode]);
   useEffect(() => () => {
     generation.current++;
     setPending(false);
+    review(cancelStroke);
   }, []);
   function select(id: string) {
     generation.current++;
@@ -67,7 +86,6 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     setSelected(id);
     review(undefined);
     fail('');
-    paint([]);
     isolate(false);
   }
   async function show(id: string, load: () => Promise<Mode>, magnification = 2) {
@@ -146,7 +164,16 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       sourceId: variant.sourceId, maskId: variant.maskId,
     }) });
     if (done) {
-      if (change.kind === 'prompt') write(previous => {
+      if (change.kind === 'mask') {
+        // Clear the exact submitted draft even if a privacy check interrupted
+        // its preview. A stroke in progress can still commit a newer draft.
+        review(current => {
+          if (current?.kind !== 'mask' || current.marks !== change.marks) return current;
+          return current.stroke ? { ...current, stroke: 'confirmed' } : undefined;
+        });
+        return;
+      }
+      write(previous => {
         // Selection can change while submitting. Clear only the exact draft
         // we sent, even if a new draft happens to have the same words.
         if (previous.get(selected) !== draft) return previous;
@@ -190,8 +217,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         <label>Radius · {radius} source px<input type="range" min="1" max="36" value={radius}
           onChange={e => resize(Number(e.target.value))} /></label>
         <div className="scene-row">
-          <Button disabled={!marks.length} onClick={() => paint(marks.slice(0, -1))}>Undo mark</Button>
-          <Button disabled={!ready || !marks.length} tone="primary"
+          <Button disabled={!marks.length || !!mode.stroke} onClick={() => paint(list => list.slice(0, -1))}>Undo mark</Button>
+          <Button aria-busy={busy} disabled={!ready || !marks.length || !!mode.stroke} tone="primary"
             onClick={() => refine({ kind: 'mask', marks })}>Refine marked area</Button>
         </div>
       </>}
@@ -233,7 +260,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       {element?.kind === 'prop' && variant.maskId && <Button disabled={pending} onClick={() =>
         show(selected, async () => {
           await document.image(variant.sourceId, variant.crop.source);
-          return { kind: 'mask', id: variant.id };
+          return { kind: 'mask', id: variant.id, marks: [] };
         })}>Refine cutout</Button>}
       {alternatives.map(({ elementId, variant }, i) => <Button key={variant.id} disabled={pending}
         onClick={() => show(selected, async () => {
@@ -261,7 +288,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     }} chat={(_, canGenerate) => <>
       <GenerationReady value={ready && canGenerate}>{info}</GenerationReady>
       {snapshot.jobs.filter(j => j.state === 'blocked').map(job =>
-        <Blocked key={job.id} path={document.path} jobId={job.id}
+        <Blocked key={job.id} path={document.path} jobId={job.id} jobCount={snapshot.jobs.length}
           {...{ scene, signal, expire, send }} ready={ready && canGenerate} />)}
       {element?.kind === 'prop' && variant && !inspection && <>
         <label>Refine {element.name}<textarea className="live-prompt" aria-label="Refinement prompt" rows={2}

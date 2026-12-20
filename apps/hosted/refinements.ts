@@ -5,7 +5,7 @@ import { readJob } from '../../libs/jobs/index.ts';
 import type { Snapshot } from '../../libs/persistence/src/index.ts';
 import { lookupLayer } from '../../libs/provider/workflows.ts';
 import { getJob, type Job } from '../../libs/queue/index.ts';
-import { frozen, refinementInputs, retryInputs } from '../../libs/refinements/index.ts';
+import { frozen, refinementInputs, retryInputs, validateUpgrade } from '../../libs/refinements/index.ts';
 import { openRevision } from '../../libs/revisions/index.ts';
 import { RecoveryError } from './links.ts';
 
@@ -18,6 +18,7 @@ function invalid(): never {
 // evidence in that case. Only layer retries produce refinement specs.
 function requiresSpec(tx: Snapshot, job: Job, payload: JobPayload) {
   const { projectId } = job;
+  if (payload.kind === 'retryElement' && payload.upgradeOf) return true;
   if (payload.kind === 'retryElement' && (payload.strategy || payload.workflow)) {
     const source = readJob(tx, projectId, payload.jobId).result;
     if (source?.kind === 'build' || source?.kind === 'candidate') return true;
@@ -48,6 +49,7 @@ export function validateRefinements(tx: Snapshot) {
       const scene = openRevision(tx, scope, spec.revisionId);
       const raw = JSON.parse(String(row.request));
       const request = payload.kind === 'refine' ? SubmitRefinement.parse(raw) : RetryElement.parse(raw);
+      validateUpgrade(tx, projectId, job.id, request, spec);
       if ('payload' in request ? request.requestId !== job.requestId || !equal(request.payload, payload)
         : !equal(request, payload)) invalid();
       const expected = 'payload' in request ? refinementInputs(tx, scene, request)

@@ -223,7 +223,11 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   even if the original issue is on an earlier Chat page. Show
   the warning if blocked. Only offer upgrades when `canUpgrade` is true. With
   explicit consent only, submit a fresh request ID with `workflow` set to
-  `latest`. Without that choice the same operation keeps its saved version.
+  `latest` and `upgradeOf` set to the blocked job ID. Preserve its operation
+  and, for a retry, the exact issue, source job and strategy. Reuse the same
+  request ID if the response is lost. A non-null `upgradedBy` identifies the
+  accepted replacement and retires the warning. An independent request,
+  even one with the same inputs, leaves the blocked job unchanged.
 - GET `/candidates/:variantId` with the job result's variant ID returns
   `artwork.variant`, the effective comparison `pivot`, the base target,
   `currentRevision` and `current` variant ID. Read the cutout and effects via the private
