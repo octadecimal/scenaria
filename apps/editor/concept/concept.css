@@ -1,13 +1,19 @@
 .concept-review {
   & .workspace-canvas { padding: 0; grid-template-rows: minmax(0, 1fr) auto; grid-template-columns: 100%; }
   & .workspace-tools { gap: 10px; }
+  @media (max-width: 760px) {
+    & .workspace { grid-template-rows: auto minmax(0, 1fr); }
+    & .workspace-toolbar { gap: 6px; padding: 6px 8px; }
+    & .workspace-toolbar > :last-child { grid-column: 3; grid-row: 1; }
+    & .workspace-tools { grid-column: 1 / -1; flex-wrap: wrap; gap: 6px; }
+  }
   & button:disabled { opacity: .55; cursor: default; }
   & .workspace-inspector { overflow: auto; }
   & .workspace-inspector > * { flex-shrink: 0; }
   & .panel-hint { left: 0; right: auto; }
   & .workspace-toolbar > :last-child .panel-hint { left: auto; right: 0; }
   & .layer-list button { min-width: 0; overflow-wrap: anywhere; }
-  & .layer-mark { flex: none; }
+  & .layer-mark, & .layer-list small { flex: none; }
   & small { margin-left: auto; color: var(--muted); font-weight: normal; }
   & textarea, & input:not([type="checkbox"]) {
     display: block;
@@ -81,4 +87,5 @@
 .cr-confirm { padding: 24px; background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: 12px; }
 .cr-confirm::backdrop { background: #0009; }
 .cr-confirm h2 { margin-bottom: 12px; font-size: 17px; }
+.cr-confirm #cr-build-guide { max-width: 42ch; margin-top: 12px; }
 .cr-confirm .cr-row { margin-top: 18px; justify-content: end; }

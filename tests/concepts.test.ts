@@ -8,7 +8,7 @@ import { runTurn, type Handler } from '../apps/worker/runner.ts';
 import { artworkStore, getArtwork } from '../libs/artwork/index.ts';
 import { currentApproval } from '../libs/concepts/index.ts';
 import {
-  ConceptApproval, ConceptDraft, ConceptState, StartedConcept, type ImageOperations,
+  ConceptApproval, ConceptDraft, ConceptState, frameOpeningFits, StartedConcept, type ImageOperations,
 } from '../libs/contracts/index.ts';
 import { claimNext, settle } from '../libs/queue/index.ts';
 import { replay } from '../libs/jobs/index.ts';
@@ -81,8 +81,8 @@ const provider: ImageOperations = {
   },
 };
 
-async function generate(f: Awaited<ReturnType<typeof setup>>, requestId = 'new') {
-  const started = StartedConcept.parse((await f.request('/concepts', { requestId, payload })).json());
+async function generate(f: Awaited<ReturnType<typeof setup>>, requestId = 'new', dimensions = payload.dimensions) {
+  const started = StartedConcept.parse((await f.request('/concepts', { requestId, payload: { ...payload, dimensions } })).json());
   const { projectId } = started.project;
   const base = '/projects/' + projectId;
   const route = base + '/concepts';
@@ -273,6 +273,40 @@ test('approval waits for a build handler and starts once on explicit reconfirmat
   assert.deepEqual(resumed.frozen, saved.frozen);
   assert.deepEqual((await confirm()).json(), resumed);
 });
+
+test('the smallest supported concept has rail clearance and can be approved without edits', async t => {
+  const f = await setup(t);
+  const { draft, route } = await generate(f, 'small', { width: 16, height: 16 });
+  assert.deepEqual(draft.plan.source, { width: 16, height: 16 });
+  assert.ok(frameOpeningFits(draft.plan, 1));
+  const response = await f.request(route + '/confirm', confirmation(draft));
+  assert.equal(response.statusCode, 201);
+  assert.equal(ConceptApproval.parse(response.json()).job?.state, 'queued');
+});
+
+for (const launch of ['initial', 'reconfirmation'] as const) {
+  test(`${launch} approval with no room for a frame rail fails before creating a build job`, async t => {
+    const f = await setup(t, launch === 'initial');
+    const { draft, route, base, read } = await generate(f);
+    const frame = draft.plan.elements.find(item => item.kind === 'frame');
+    assert.ok(frame?.kind === 'frame');
+    draft.plan.grid.opening.x = frame.region.x;
+    const update = await f.request(route + '/draft', draft);
+    const revised = ConceptDraft.parse(update.json());
+    const confirm = () => f.request(route + '/confirm', confirmation(revised));
+    if (launch === 'reconfirmation') {
+      assert.equal(ConceptApproval.parse((await confirm()).json()).job, null);
+      await (await f.disconnect())(true);
+    }
+    const rejected = await confirm();
+    assert.equal(rejected.statusCode, 400);
+    assert.match(rejected.json().message, /room for frame rails on all four sides/i);
+    assert.equal((await f.request(base + '/jobs')).json().jobs.length, 1);
+    const { current } = await read();
+    if (launch === 'initial') assert.equal(current, null);
+    else assert.ok(current?.job === null && current.canEdit);
+  });
+}
 
 test('a disabled approval reserves its request and cannot be displaced by another operation', async t => {
   const f = await setup(t, false);

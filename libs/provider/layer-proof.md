@@ -14,7 +14,7 @@ the recorded requests, crops, masks and processing with synthetic pixels.
 Add `--latest` to exercise pixel-center guidance, masked sampling, frame
 recovery, texture guides and the revised variant conditioning. Neither
 dry run contacts ComfyUI. With `--latest`, broad and tight rectangles
-use Local fill (`flux-plate/v5`, the new build default). The empty
+use Local fill (`flux-plate/v6`, the new build default). The empty
 comparison uses Regenerate entire background (`flux-empty/v2`), which
 can change scenery outside the rectangles. The observations below refer
 to the original engineering runs.
@@ -172,9 +172,11 @@ A final `flux-plate/v1` run per theme used the same plate prompts and seeds,
 the narrower linear seam blend (`plate-v2`), and the rectangles below.
 This kept more of each horizon than the earlier broad interpolations
 (`plate-v1`), but both skies still show a faint frame outline and the deck
-and tiles have discontinuities. These v1 findings originally favored the
-independent background. New builds now use registered Local fill. The
-independent background remains an explicit retry option.
+and tiles have discontinuities. These historical v1 findings favored the
+reference-guided whole-background candidate. Later builds used registered
+Local fill. New builds generate their clean plate independently from written
+art direction (`flux-scenery/v1`). Local fill and reference-guided background
+generation remain explicit repair methods.
 
 - Harbor (127,354,180,116), (0,457,240,21), (309,111,348,34),
   (308,140,30,295), (623,140,35,295), (306,425,354,39),
@@ -182,6 +184,47 @@ independent background remains an explicit retry option.
 - Desert (75,291,136,138), (0,414,168,29), (339,114,290,32),
   (338,141,32,253), (594,140,34,257), (337,386,294,42),
   (804,188,100,255), (691,433,193,22).
+
+## Local fill v6
+
+Run `node --test libs/provider/tests/streaks.test.ts` with
+`SCENERRA_PLATE_PROOF` pointing to an existing scratch directory for
+synthetic inputs, guides, samples, plates and CPU background renders.
+The frame and two corner masks overlap across the full width of a
+1152 × 672 landscape. The same clean synthetic sample drives both fills.
+Compare RGB values 60 pixels apart vertically in the two side strips.
+A pair counts as repeated when the mean absolute channel difference is
+at most three levels.
+
+The synthetic source repeats 1.10% and 1.57% of pairs. The clean sample
+repeats 3.62% and 3.63%. The v5 guide repeats 100% on both sides before
+sampling, then the plate repeats 72.39% and 69.06%. The corresponding
+v6 guide repeats 2.86% and 3.03%, the plate 4.58% and 4.33%. The longest
+run of identical 15-pixel strips falls from 320 to 10 rows in the guide
+and from 309 to 8 in the plate. The isolated CPU render matches the
+plate byte for byte.
+
+The horizon stays visible on both sides of the opening even with a
+solid white sampler result. The central 512 × 268 pixels match the
+concept exactly. Separate controls exclude props, painted symbols and
+intrusive rails. They keep horizontal trim beside a 12-pixel donor
+and a sustained vertical molding while rejecting a short stub.
+
+The shoreline control adds a second horizontal transition 59 rows below
+the horizon. With a leaf tip entering at the top right, the guide masks
+the tip and retains both transitions. A central obstruction or third
+strong band still triggers a full fill. With the proof directory set,
+compare `coast.png` with `retained.png` for the solid-white sample.
+
+In `both-edges.png`, a coastline also reaches the left of the inset.
+Trimming 36 pixels on each side retains a 482 × 288 center starting
+at (335, 192). The guide and the result with a white sample both match
+the source there byte for byte. A narrow rail spanning half of just
+that smaller center still triggers a full fill.
+
+These checks isolate stretching. A smooth guide can still mute texture,
+change colors or soften a cut object where no opposite edge is visible.
+Inspect the marked areas. This test uses no live generation or artist data.
 
 ## Local fill v5
 

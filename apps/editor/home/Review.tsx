@@ -226,7 +226,7 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
   return <ConceptReview key={current?.frozen.approval.approvalId ?? 'draft'}
     directions={[selected, ...choices.filter(choice => choice !== selected)]}
     project={info} prompt={original} chat={chat} status={status} busy={busy} frozen={!!current}
-    canReconfirm={current?.job === null}
+    newBuild={!current || current.job === null} canReconfirm={current?.job === null}
     onExplore={explore} onChange={plan => {
       const saved = directions.find(item => item.plan.conceptId === plan.conceptId)!;
       setEdits(previous => {

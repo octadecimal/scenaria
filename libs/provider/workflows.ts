@@ -57,20 +57,25 @@ const fluxNodes = ['CheckpointLoaderSimple', 'CLIPTextEncode', 'FluxGuidance', '
 export const segmenter = 'BiRefNet-general';
 const layerIds = { extract: 'biref-cut', refine: 'guided-mask', regenerate: 'flux-variant',
   inpaint: 'flux-empty', reconstruct: 'flux-plate' } as const;
+const sceneryId = 'flux-scenery';
+const artworkId = 'flux-artwork';
 
 export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Workflow, choice?: 'latest'): Workflow {
   const parsed = Workflow.optional().safeParse(recorded);
   if (!Object.hasOwn(layerIds, kind) || !parsed.success || (choice !== undefined && choice !== 'latest')) {
     throw new ProviderError('failed', 'Invalid layer workflow or upgrade choice');
   }
-  const id = kind === 'inpaint' && parsed.data?.id === layerIds.reconstruct
-    ? layerIds.reconstruct : layerIds[kind];
+  const recordedId = parsed.data?.id;
+  let id: string = layerIds[kind];
+  if (kind === 'inpaint' && (recordedId === layerIds.reconstruct || recordedId === sceneryId)) id = recordedId;
+  if (kind === 'regenerate' && recordedId === artworkId) id = recordedId;
   if (parsed.data && parsed.data.id !== id) {
     throw new ProviderError('failed', 'Mismatched layer workflow');
   }
   if (parsed.data && choice !== 'latest') return parsed.data;
+  if (id === sceneryId || id === artworkId) return { id, version: 'v1' };
   if (id === 'biref-cut' || id === 'flux-variant') return { id, version: 'v4' };
-  const version = id === 'flux-plate' ? 'v5' : 'v2';
+  const version = id === 'flux-plate' ? 'v6' : 'v2';
   return { id, version };
 }
 
@@ -87,9 +92,9 @@ type Entry = {
   graph: (input: FluxInputs, prefix: string) => Graph;
 };
 export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v3' | 'cutout-v4' | 'cutout-v5' | 'cutout-v6'
-  | 'design-v1' | 'design-v2';
+  | 'design-v1' | 'design-v2' | 'artwork-v1';
 type LocalProcessing =
-  | { processing: 'plate-v2' | 'plate-v3' | 'plate-v4' | 'plate-v5' | 'plate-v6' | 'plate-v7' }
+  | { processing: 'plate-v2' | 'plate-v3' | 'plate-v4' | 'plate-v5' | 'plate-v6' | 'plate-v7' | 'plate-v8' | 'scenery-v1' }
   | { processing: CutoutProcessing; lighting: 'silhouette-v1' };
 
 const reconstruct: Entry = {
@@ -110,9 +115,10 @@ const extract: Entry = {
   model: segmenter, settings, nodes: ['LoadImage', 'BiRefNetRMBG', 'MaskToImage', 'SaveImage'],
   graph: (_, prefix) => maskGraph(prefix, false),
 };
+const segmentNodes = ['BiRefNetRMBG', 'InvertMask', 'JoinImageWithAlpha'];
 const variant: Entry = {
   model, settings: { ...settings, denoise: 0.68 }, graph: variantGraph,
-  nodes: [...fluxNodes, 'LoadImage', 'VAEEncode', 'BiRefNetRMBG', 'InvertMask', 'JoinImageWithAlpha'],
+  nodes: [...fluxNodes, 'LoadImage', 'VAEEncode', ...segmentNodes],
 };
 const guidedVariant = { ...variant, settings: { ...settings, guidance: 4, denoise: 0.74 } };
 
@@ -128,11 +134,16 @@ const localFill: Entry = {
 
 // Workflow versions pin both the remote graph and the local pixel algorithms.
 const layers = new Map<string, Entry & LocalProcessing>([
+  [sceneryId + '/v1', { ...concept, processing: 'scenery-v1' }],
+  [artworkId + '/v1', { ...concept, processing: 'artwork-v1', lighting: 'silhouette-v1',
+    nodes: [...concept.nodes, ...segmentNodes],
+    graph: (record, prefix) => segmentOutput(fluxV1(record, prefix)) }],
   ['flux-plate/v1', { ...reconstruct, processing: 'plate-v2' }],
   ['flux-plate/v2', { ...reconstruct, processing: 'plate-v3' }],
   ['flux-plate/v3', { ...reconstruct, settings: { ...settings, denoise: 0.52 }, processing: 'plate-v5' }],
   ['flux-plate/v4', { ...localFill, processing: 'plate-v6' }],
   ['flux-plate/v5', { ...localFill, processing: 'plate-v7' }],
+  ['flux-plate/v6', { ...localFill, processing: 'plate-v8' }],
   ['flux-empty/v1', { ...empty, processing: 'plate-v2' }],
   ['flux-empty/v2', { ...empty, processing: 'plate-v4' }],
   ['biref-cut/v1', { ...extract, processing: 'cutout-v1', lighting: 'silhouette-v1' }],
@@ -172,7 +183,10 @@ function maskGraph(prefix: string, refine: boolean): Graph {
 }
 
 function variantGraph(record: FluxInputs, prefix: string) {
-  const graph = referenceGraph(record, prefix, false);
+  return segmentOutput(referenceGraph(record, prefix, false));
+}
+
+function segmentOutput(graph: Graph) {
   graph['10'] = segment('7');
   graph['11'] = { class_type: 'InvertMask', inputs: { mask: ['10', 1] } };
   graph['12'] = { class_type: 'JoinImageWithAlpha', inputs: { image: ['7', 0], alpha: ['11', 0] } };

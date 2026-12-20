@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import sharp from 'sharp';
 import { prepareLayer } from '../layers.ts';
+import { prepareUploadedLayer } from './upload.ts';
 import { selectLayerWorkflow } from '../index.ts';
 
 const dimensions = { width: 128, height: 128 };
@@ -68,9 +69,11 @@ test('v1 reference graphs pin the mask connection, sampler and output alpha', as
 
 test('full generation remains independent while recorded reconstruction stays pinned', () => {
   assert.deepEqual(selectLayerWorkflow('inpaint'), { id: 'flux-empty', version: 'v2' });
-  const recorded = { id: 'flux-plate', version: 'v0' };
-  assert.deepEqual(selectLayerWorkflow('inpaint', recorded), recorded);
-  assert.deepEqual(selectLayerWorkflow('inpaint', recorded, 'latest'), { id: 'flux-plate', version: 'v5' });
+  for (const version of ['v0', 'v5']) {
+    const recorded = { id: 'flux-plate', version };
+    assert.deepEqual(selectLayerWorkflow('inpaint', recorded), recorded);
+    assert.deepEqual(selectLayerWorkflow('inpaint', recorded, 'latest'), { id: 'flux-plate', version: 'v6' });
+  }
   assert.equal(selectLayerWorkflow('reconstruct').id, 'flux-plate');
 });
 
@@ -115,7 +118,7 @@ test('v1 and v2 variant replays keep their original input colors, prompts and sa
   const painting = source.slice();
   for (let i = 0; i < painting.length; i += 4) painting.set([230, 80, 45], i);
   for (const workflow of [old, current]) {
-    const job = await prepareLayer({ requestId: 'sample', workflow, operation, seed: 29 }, 'proof',
+    const job = await prepareUploadedLayer({ requestId: 'sample', workflow, operation, seed: 29 }, 'proof',
       async () => ({ source: painting }), new AbortController().signal);
     const rgb = await sharp(job.upload.bytes).removeAlpha().raw().toBuffer();
     const legacy = workflow === old;

@@ -147,7 +147,8 @@ export function requestMessage(input: JobPayload, requestId: string): ChatMessag
 }
 
 // Domain handlers validate their own current scene/draft before submitting a frozen input.
-export function submitJob(tx: Transaction, project: string, requestId: string, input: JobPayload) {
+export function submitJob(tx: Transaction, project: string, requestId: string, input: JobPayload,
+  checkpoint: Job['checkpoint'] = null) {
   const payload = JobPayload.parse(input);
   const prior = jobByRequest(tx, project, requestId);
   if (prior) {
@@ -199,7 +200,7 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
       break;
     }
   }
-  const job = enqueue(tx, project, requestId, z.json().parse(payload));
+  const job = enqueue(tx, project, requestId, z.json().parse(payload), checkpoint);
   if (payload.kind === 'retryElement') {
     // Only the pointer changes. Old request IDs still resolve to their original jobs.
     tx.run(`INSERT INTO issue_retries(project, issue, job) VALUES (?, ?, ?)

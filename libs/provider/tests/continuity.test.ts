@@ -3,6 +3,7 @@ import test from 'node:test';
 import sharp from 'sharp';
 import type { Region } from '../../contracts/index.ts';
 import { prepareLayer } from '../layers.ts';
+import { prepareUploadedLayer } from './upload.ts';
 import { selectLayerWorkflow } from '../workflows.ts';
 import { recoverRails } from '../rails.ts';
 
@@ -197,7 +198,7 @@ test('a regenerated crop has no exterior context and cannot borrow the original 
 async function plate(regions: Region[], version: string, removed: number[]) {
   const source = pixels((x, y) => regions.some(r => inside(r, x, y)) ? removed : pattern(x, y));
   const operation = { ...common, kind: 'inpaint', regions, prompt: 'Empty courtyard' };
-  const job = await prepareLayer({ requestId: 'plate', workflow: { id: 'flux-empty', version }, operation,
+  const job = await prepareUploadedLayer({ requestId: 'plate', workflow: { id: 'flux-empty', version }, operation,
     seed: 42 }, 'proof', async () => ({ source }), signal);
   const guide = await sharp(job.upload.bytes).ensureAlpha().raw().toBuffer();
   return { guide, job };

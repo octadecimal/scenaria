@@ -9,16 +9,23 @@ export const StartedConcept = z.strictObject({
 });
 export type StartedConcept = z.infer<typeof StartedConcept>;
 
+export const frameRailClearanceMessage = 'Leave room for frame rails on all four sides of the reel opening.';
+
+export function frameOpeningFits(plan: ApprovedBreakdown, clearance = 0) {
+  const frame = plan.elements.find(item => item.kind === 'frame');
+  if (frame?.kind !== 'frame') return false;
+  const { opening } = plan.grid;
+  const box = frame.region;
+  return opening.x >= box.x + clearance && opening.y >= box.y + clearance
+    && opening.x + opening.width <= box.x + box.width - clearance
+    && opening.y + opening.height <= box.y + box.height - clearance;
+}
+
 export const ConceptDraft = z.strictObject({
   jobId: Id, plan: ApprovedBreakdown, references: ConceptRequest.shape.references, uncertain: z.array(Id),
 }).refine(({ plan, uncertain }) => {
-  const frame = plan.elements.find(item => item.kind === 'frame');
-  if (frame?.kind !== 'frame') return false;
   const { opening, columns, rows, symbols } = plan.grid;
-  const box = frame.region;
-  return opening.x >= box.x && opening.y >= box.y
-    && opening.x + opening.width <= box.x + box.width
-    && opening.y + opening.height <= box.y + box.height
+  return frameOpeningFits(plan)
     && columns <= opening.width && rows <= opening.height
     && symbols.every(id => provisionalSymbols.includes(id))
     && uncertain.every(id => plan.elements.some(item => item.id === id));

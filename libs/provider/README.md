@@ -84,10 +84,11 @@ validation. Unknown recorded versions remain blocked by the worker probe.
 Use `selectLayerWorkflow(kind, recorded?, 'latest'?)` with an operation kind,
 or `'reconstruct'` to select localized inpainting. Omit the last argument
 unless the artist explicitly chooses an upgrade. Probe the saved version.
-Fresh builds select `reconstruct` (Local fill). For an independent
-reference-guided candidate choose `inpaint` (Regenerate entire background).
-Both have operation kind `inpaint`. The saved workflow identifies the
-strategy. A rerun retains its recorded strategy and version.
+A plate-first build explicitly records `flux-scenery/v1` for `inpaint` and
+`flux-artwork/v1` for `regenerate`. Pass each recorded workflow to the
+selector. Without a recorded workflow the selector keeps the reference-guided
+defaults, including Local fill under `reconstruct`. A rerun retains its
+recorded strategy and version.
 
 Dispatch once with the worker's `runOperation`. Its validated `result.layer`
 contains the original provider PNG, operation, processing versions, any
@@ -101,11 +102,75 @@ rejections fail. Never automatically resubmit an interrupted prompt.
 | --- | --- | --- |
 | extract | biref-cut/v4 | BiRefNet-general on the source crop, with recovery for interrupted ornament and molded frames |
 | refine | guided-mask/v2 | Sample Keep and Remove strokes at pixel centers over prior coverage |
-| reconstruct | flux-plate/v5 | Masked sampling with a guide for parallel edges under varying light, denoise 0.48 |
+| reconstruct | flux-plate/v6 | Masked sampling with supported lines and smooth lighting across open gaps, denoise 0.48 |
 | inpaint | flux-empty/v2 | Full reference-guided generation, denoise 0.78, can change exterior scenery |
 | regenerate | flux-variant/v4 | Isolated prop at 768 long side, guidance 4, denoise 0.74, then BiRefNet-general and support recovery |
+| inpaint (explicit) | flux-scenery/v1 | Empty latent at scene dimensions, opaque output from written scenery direction |
+| regenerate (explicit) | flux-artwork/v1 | Empty latent at 768 long side, then BiRefNet-general and resize to the approved crop |
 
 The workflow version pins local processing as well as the ComfyUI graph.
+
+Both plate-first workflows still require resolver validation of the approved
+source. They send the worker's final prompt verbatim and use full denoise
+with an empty latent. The worker's frame and prop prompts describe a single
+isolated subject against a plain background. The provider uploads no raster.
+Scenery preserves the approved removal regions in the operation record and
+returns the whole generated plate without compositing or repair.
+
+Artwork segments the generated image and resizes its RGB and coverage
+separately. The output matches the approved source-space crop and retains
+unmasked generated RGB for later Keep strokes. Frames measure the generated
+silhouette and the four inner rail contours. Both RGB and matte use the same
+piecewise fit to the approved crop and opening. The matte clears the measured
+backing between the rails before the final opening punch. Neighboring traces
+filter isolated contour changes. Clearance for continuous ornament can move
+the straight rails by up to one twentieth of the shorter opening side,
+rounded and bounded to 2–12 output pixels. The opening clips any remaining
+protrusions. Frames with unmeasurable geometry or rails that would stretch
+more than four times their whole-frame scale return a failed artwork result
+so the worker can request a fresh seed.
+Props receive separate shadow and glow masks. The original
+PNG, actual sampling dimensions, model, segmenter, seed and settings are
+available in layer evidence for artwork. Both workflows use existing installed
+nodes and weights.
+
+Local fill v6 (`plate-v8`) can retain scenery visible through the approved
+reel opening. The worker supplies the opening separately. Inset all four
+sides by one seventh of the shorter side, rounded up, with an eight-pixel
+minimum. Always mask every prop. Reject a remaining area smaller than
+16 × 16 or less than half visible. A strong contour spanning six rows
+can indicate a painted symbol. If the only obstruction is a small
+contour touching an edge, trim one eighth of the inset's shorter side
+from that edge and check the smaller area once more. If both left and
+right edges have small intrusions, bound their vertical spans separately
+by the same margin. Trim both sides once and repeat every check on the
+remaining center. Allow two broad
+horizontal transitions, such as a horizon and a shoreline, if separated
+by more than 16 rows and more than one eighth of the inset height.
+Closely spaced or repeated bands suggest rails. When these checks fail,
+fill the whole opening and flag it for inspection. The checks can miss
+faint symbols or mistake complex scenery for artwork.
+
+Record `approvedOpening` and `preservedInterior` in processing settings
+when the worker supplied the opening. A null interior indicates fallback.
+Split only the temporary mask. The request and both inspection lists
+keep the original frame and prop ordering. Use the retained span's mean
+lighting by row to carry horizons across open gaps, and borrow only
+bounded fine detail from the clear part of that row. Flat scenery gets
+no artificial grain.
+
+V6 also changes how v5 handles a fallback rectangle
+that spans a fully masked row or column or reaches a corner of the canvas.
+A single remaining donor can otherwise stretch a cut edge across the
+whole gap. Keep the earlier seam treatment on runs with retained strips
+under eight pixels wide. On the other runs, solve the light
+field across the union of affected gaps, keeping exterior pixels fixed.
+Anchor adjacent rows or columns where a brightness step of at least
+16 levels has the same sign in every donor strip at the ends of the
+actual masked run. Two-sided gaps need at least eight pixels per side.
+One-sided gaps still need the full v5 strip length. Mark the remaining
+diffused areas uncertain and exclude their unsupported projections from
+the sampler check. The sample blend, graph and saved versions are unchanged.
 
 Local fill v5 (`plate-v7`) starts from the saved v4 guide. For each
 rectangle, compare adjacent rows and columns in the nearest 8 to 20
@@ -162,7 +227,7 @@ to trigger inspection. Distant edges never supply color.
 `repairedRegions` flags rectangles where more than 5% of pixels changed
 by at least 24 levels in a channel from the decoded sample. Compare
 perspective lines, lighting, texture and the revealed prop sites in Solo.
-See the [comparisons and limits](layer-proof.md#local-fill-v5).
+See the [comparisons and limits](layer-proof.md#local-fill-v6).
 
 Saved Local fill v3 (`plate-v5`, denoise 0.52) clears every subject before extending
 visible texture along rows and columns. Where the side strips lack detail,
