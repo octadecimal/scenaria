@@ -33,6 +33,11 @@ belongs in the first batch. It includes hybrid scene assembly (D15) and
 guided correction (D16). The broader design decisions guide future work.
 Defer dynamic text, including runtime text bindings, to a later batch (D39).
 
+**D40 · One orientation first.** Complete the first creative loop in one
+orientation. Keep shared artwork separate from layout-specific placement
+in the scene document so a second layout can reuse the same assets.
+Creating, switching and editing both orientations comes later (D4).
+
 ## Design references
 
 | Reference | What to carry forward |
@@ -356,8 +361,8 @@ technique for each source remains a recommendation.
 
 ## Where to resume
 
-1. Decide whether the first creative loop needs to demonstrate a second
-   orientation or can prove editing and persistence in one layout.
+1. Decide whether the first creative loop includes generating a new variant
+   from a follow-up prompt on a selected element.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
