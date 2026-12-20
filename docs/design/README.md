@@ -67,6 +67,10 @@ multiple projects from Home. Each has one editable scene in the first batch.
 Keep the project and its scene distinct so that adding a second scene
 later preserves the original scene and its artwork.
 
+**D46 · Provisional reel symbols.** The first batch uses the same predefined
+symbol set in concept review and on the editable canvas. Keep the exact reel
+geometry from D33. Defer symbol generation and dedicated editing tools.
+
 ## Design references
 
 | Reference | What to carry forward |
@@ -320,10 +324,8 @@ The art director maintains an editable project guide from explicit direction
 and recurring choices. Confirm significant inferred changes. A single darker
 character should not change the entire game's palette.
 
-Start symbol sets with a concept sheet, then make individual transparent
-assets. Check visual hierarchy, distinctive silhouettes and legibility at
-actual reel size. Named runtime containers preview live content. Reel previews
-support manual placement, shuffle, locked cells and saved arrangements.
+Named runtime containers preview live content. Reel previews support
+manual placement, shuffle, locked cells and saved arrangements.
 The first export format is described in D42. Keep a path to a reusable
 PixiJS renderer separate from editing controls.
 
@@ -421,8 +423,8 @@ with the preserved original for generated replacements.
 
 ## Where to resume
 
-1. Decide whether the first batch uses provisional symbols throughout
-   the editable scene or generates a themed set for the reel preview.
+1. Decide how to demonstrate that the first creative loop works beyond
+   a familiar example while keeping the five-element structure from D9.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, job tracking and the backend. The client
@@ -434,6 +436,11 @@ with the preserved original for generated replacements.
    the first merge. Decide licensing before distributing software or artwork.
 
 ## Later iterations
+
+**Themed symbol generation (D46).** Generate a small set that matches the
+scene. Start with a concept sheet, then create individual transparent
+assets. Check style consistency, visual hierarchy, distinctive silhouettes
+and legibility at actual reel size. A dedicated symbol editor can follow.
 
 **Multiple scenes per project (D45).** Let an artist add Free Spins
 alongside Base Game, switch between them and reopen each with its own
