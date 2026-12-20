@@ -52,11 +52,11 @@ same artwork, variants, hierarchy and placements. Keep scene data and
 asset references independent of the editor interface so a later batch
 can package the artwork with a versioned JSON scene definition.
 
-**D43 · Background generation.** Closing the browser leaves Build Scene
-running on the server. When the artist reopens the project, reconnect to
-the existing job and show its progress or completed scene. The first batch
-assumes the server and generation services stay running. Automatic recovery
-of interrupted jobs after a server restart or crash comes later.
+**D43 · Background generation.** Closing the browser or restarting only
+the API leaves Build Scene running on the worker. When the API is available
+and the artist reopens the project, reconnect to the existing job and show
+its progress or completed scene. Automatic recovery after the worker itself
+stops comes later.
 
 **D44 · Desktop editor first.** Keep generation progress and results in
 the desktop editor for the first batch. Revisit the phone companion in a
@@ -358,11 +358,16 @@ quiet. Separate the primary art director, optional specialist agents and
 image providers. ComfyUI is the first image provider. Allow explicit provider
 preferences and spending limits.
 
-**D52 · One modular TypeScript backend.** Start with one server process
-for the API, projects, Chat and background job coordination. Keep the job
-runner in its own module. It continues working after the browser disconnects
-and exposes progress and results when the artist returns (D43). ComfyUI
-runs separately on the Desktop behind an image provider adapter.
+**D52 · Separate API and generation worker.** Start the first batch with
+two independently running TypeScript processes. The API handles projects,
+Chat, job submission and progress updates. One worker claims queued jobs,
+coordinates generation and image processing, checks for cancellation and
+records progress and results. ComfyUI runs separately on the Desktop
+behind an image provider adapter.
+
+Use a persistent queue so the worker can continue during an API restart
+(D43). Prefer the application database for the first queue to keep local
+setup simple. The database and queue implementation remain open.
 
 ## D10 · Decomposition evidence
 
@@ -488,7 +493,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Choose the TypeScript framework for the modular backend in D52.
+1. Choose the TypeScript framework for the API and how to structure
+   the separate worker in D52.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence and job tracking. The client
@@ -504,11 +510,9 @@ workspace discovery checks during migration.
 
 ## Later iterations
 
-**Separate generation worker (D52).** A separate process would let a
-running worker finish a job during an API restart. It would also need
-a durable way to claim jobs, report progress and receive cancellation
-requests. A database-backed queue is one option. Recovery after the
-worker itself stops is a separate concern (D43).
+**Worker recovery and scaling (D43, D52).** Revisit recovery of interrupted
+jobs after a worker crash. Consider multiple worker pools and distributed
+scheduling if generation demand warrants them.
 
 **Themed symbol generation (D46).** Generate a small set that matches the
 scene. Start with a concept sheet, then create individual transparent
