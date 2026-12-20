@@ -108,7 +108,12 @@ test('retains unmasked RGB, holes and registered effects at the crop edges', asy
   assert.deepEqual([...alpha], [...mask]);
   assert.deepEqual(Array.from(unmasked.subarray(0, 4)), [27, 255, 255, 255]);
   assert.equal(job.result.rgba[3], 0);
-  const input = { crop, cutout: job.result };
+  // Independent source annotation covers the body, including its tiny hole.
+  const reference = { dimensions: cropSize, rgba: new Uint8Array(1600) };
+  for (let y = 3; y < 16; y++) {
+    for (let x = 5; x < 15; x++) reference.rgba[(y * 20 + x) * 4 + 3] = 255;
+  }
+  const input = { crop, cutout: job.result, reference };
   assert.equal(assessCutout(input).findings[0]?.category, 'silhouette');
   job.result.rgba[3] = 255;
   assert.equal(assessCutout(input).findings[0]?.category, 'clipped');
