@@ -1,0 +1,160 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
+import sharp from 'sharp';
+import { z } from 'zod';
+import { OperationResult, Workflow, type Dimensions, type ImageOperations } from '../contracts/index.ts';
+import { lookup, prepareConcept, ProviderError } from './workflows.ts';
+
+export { ConceptProvenance, ProviderError, selectConceptWorkflow } from './workflows.ts';
+
+const jsonLimit = 512 * 1024;
+const pngLimit = 8 * 1024 * 1024;
+const submission = z.object({ prompt_id: z.uuid() });
+const history = z.object({
+  prompt: z.tuple([z.number(), z.uuid(), z.unknown(), z.object({ client_id: z.string() }), z.array(z.string())]),
+  status: z.object({ completed: z.boolean(), status_str: z.string() }),
+  outputs: z.record(z.string(), z.unknown()),
+});
+const saved = z.object({
+  images: z.tuple([z.object({ type: z.literal('output'), subfolder: z.literal(''), filename: z.string() })]),
+});
+const nodeInfo = z.object({ input: z.object({ required: z.record(z.string(), z.unknown()) }) });
+const choices = z.tuple([z.array(z.string())]).rest(z.unknown());
+
+async function bounded(response: Response, format: 'png' | 'json') {
+  const limit = format === 'png' ? pngLimit : jsonLimit;
+  const tooLarge = () => new ProviderError(format === 'png' ? 'failed' : 'interrupted', 'Provider response too large');
+  if (!response.ok || !response.body) {
+    await response.body?.cancel();
+    throw new Error('Invalid provider response');
+  }
+  if (Number(response.headers.get('content-length')) > limit) {
+    await response.body.cancel();
+    throw tooLarge();
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const bytes of response.body) {
+    size += bytes.byteLength;
+    if (size > limit) throw tooLarge();
+    chunks.push(bytes);
+  }
+  return Buffer.concat(chunks, size);
+}
+
+async function readJson(url: URL, signal: AbortSignal, body?: unknown): Promise<unknown> {
+  const response = await fetch(url, {
+    signal, redirect: 'error',
+    ...(body ? { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } } : {}),
+  });
+  if (body && response.status === 400) {
+    await response.body?.cancel();
+    throw new ProviderError('failed', 'ComfyUI rejected the workflow');
+  }
+  return JSON.parse((await bounded(response, 'json')).toString('utf8'));
+}
+
+async function decode(png: Buffer, { width, height }: Dimensions) {
+  if (!png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
+    || png.readUInt32BE(16) !== width || png.readUInt32BE(20) !== height) {
+    throw new ProviderError('failed', 'Unexpected concept format or dimensions');
+  }
+  const image = sharp(png, { limitInputPixels: width * height, failOn: 'warning', ignoreIcc: true });
+  const { data, info } = await image.timeout({ seconds: 5 }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  if (info.width !== width || info.height !== height || info.channels !== 4) {
+    throw new ProviderError('failed', 'Unexpected decoded dimensions');
+  }
+  return new Uint8Array(data.buffer, data.byteOffset, data.length);
+}
+
+type Concept = ReturnType<typeof prepareConcept>;
+
+async function waitForOutput(origin: URL, id: string, client: string, concept: Concept, signal: AbortSignal) {
+  const url = new URL('/history/' + id, origin);
+  for (;;) {
+    const data = z.record(z.string(), z.unknown()).parse(await readJson(url, signal));
+    if (Object.keys(data).length === 0) {
+      await delay(500, undefined, { signal });
+      continue;
+    }
+    const { prompt, status, outputs } = history.parse(data[id]);
+    if (Object.keys(data).length !== 1 || prompt[1] !== id || prompt[3].client_id !== client
+      || !isDeepStrictEqual(prompt[2], concept.graph) || !isDeepStrictEqual(prompt[4], [concept.output])) {
+      throw new ProviderError('interrupted', 'Uncorrelated workflow reply');
+    }
+    if (status.status_str === 'error') throw new ProviderError('failed', 'Concept generation failed');
+    if (!status.completed || status.status_str !== 'success') {
+      throw new ProviderError('interrupted', 'Unconfirmed workflow completion');
+    }
+    const result = saved.safeParse(outputs[concept.output]);
+    if (!result.success || Object.keys(outputs).length !== 1
+      || !new RegExp('^scenerra_' + client + '_[0-9]{5,}_[.]png$').test(result.data.images[0].filename)) {
+      throw new ProviderError('failed', 'Unexpected concept output');
+    }
+    return result.data.images[0];
+  }
+}
+
+/** Worker configuration only. Never accept a service address from an operation. */
+export function createComfyProvider(endpoint: string, { timeoutMs = 300_000 } = {}) {
+  const origin = new URL(endpoint);
+  if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password
+    || origin.pathname !== '/' || origin.search || origin.hash) throw new Error('Expected a ComfyUI origin');
+  z.int().positive().max(900_000).parse(timeoutMs);
+
+  async function available(workflow: Workflow) {
+    const parsed = Workflow.safeParse(workflow);
+    const entry = parsed.success && lookup(parsed.data);
+    if (!entry) return false;
+    const signal = AbortSignal.timeout(Math.min(timeoutMs, 5000));
+    try {
+      for (const name of entry.nodes) {
+        const data = await readJson(new URL('/object_info/' + name, origin), signal);
+        const info = z.record(z.string(), nodeInfo).parse(data)[name];
+        if (!info) return false;
+        const { required } = info.input;
+        if (name === 'CheckpointLoaderSimple' && !choices.parse(required.ckpt_name)[0].includes(entry.model)) return false;
+        if (name === 'KSampler' && (!choices.parse(required.sampler_name)[0].includes(entry.settings.sampler)
+          || !choices.parse(required.scheduler)[0].includes(entry.settings.scheduler))) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function runWithProvenance(raw: unknown, cancellation: AbortSignal) {
+    cancellation.throwIfAborted();
+    const client = randomUUID();
+    const concept = prepareConcept(raw, 'scenerra_' + client);
+    const { provenance } = concept;
+    const signal = AbortSignal.any([cancellation, AbortSignal.timeout(timeoutMs)]);
+    let decoding = false;
+    try {
+      // A dropped acknowledgement may still mean work started. Never POST twice.
+      const reply = await readJson(new URL('/prompt', origin), signal, { client_id: client, prompt: concept.graph });
+      const { prompt_id } = submission.parse(reply);
+      const file = await waitForOutput(origin, prompt_id, client, concept, signal);
+      const view = new URL('/view', origin);
+      view.search = new URLSearchParams(file).toString();
+      const response = await fetch(view, { signal, redirect: 'error' });
+      const png = await bounded(response, 'png');
+      decoding = true;
+      const rgba = await decode(png, provenance.dimensions);
+      signal.throwIfAborted();
+      const { requestId, provider, model, workflow, dimensions } = provenance;
+      const result = OperationResult.parse({ requestId, provider, model, workflow, dimensions, rgba });
+      return { result, provenance, png };
+    } catch (error) {
+      cancellation.throwIfAborted();
+      if (signal.aborted) throw new ProviderError('interrupted', 'Concept request timed out');
+      if (error instanceof ProviderError) throw error;
+      if (decoding) throw new ProviderError('failed', 'Invalid concept image');
+      throw new ProviderError('interrupted', 'Lost or invalid ComfyUI reply');
+    }
+  }
+
+  const run: ImageOperations['run'] = async (input, signal) => (await runWithProvenance(input, signal)).result;
+  return { available, run, runWithProvenance };
+}
