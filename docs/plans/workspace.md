@@ -571,39 +571,23 @@ Rules:
 
 ### Slice 19: Guided correction and prompted variants
 
-- **Status:** in progress
+- **Status:** merged in #46
 - **Depends on:** Slice 10, Slice 11, Slice 13
 - **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The [refinement API](../../apps/api/README.md#guided-correction-and-prompted-variants)
+queues full-source mask corrections, prompted prop designs and flagged
+layer retries. The [worker](../../apps/worker/refinements.ts) preserves
+registered artwork for comparison until the artist chooses Apply.
 
-**Outcome** A selected prop can acquire a corrected cutout and a genuinely
-new prompted variant (D2, D16, D19–20, D41, D49, D70).
+Rules:
 
-Own refinement jobs and candidate endpoints. Use 13's authenticated
-requests and 10's operations. Bind source, mask, strokes, target instance,
-prompt and workflow to a base revision. Validate full source coordinates,
-including strokes outside the old crop. Reject foreign or mismatched marks.
-Estimate the new registration with 5. Map a manual pivot through shared
-source coordinates when possible. For regenerated art, show the inferred
-pivot for adjustment. Align to the latest world anchor. Switch the prop
-and registered effect masks together, preserving manual effect settings.
-Keep candidate and current separate until explicit Apply through
-11's commands. Preserve original, mask lineage, placement and effect links.
-Warn on old workflow unavailability. Retain a superseded result without
-choosing it and recheck locks on Apply.
-
-Handle 13's flagged-element retry using the recorded inputs. Offer a new
-fill or reference-guided empty background for a plate, enforce opening
-clearance for a new frame and support re-extraction or regeneration for
-a prop. Compare before replacing just that element.
-
-**Verify** Correct an edge and request a different design on a fixture.
-Check actual output changes inside the target, unchanged unrelated fields,
-new movement during generation, conflicting art, cancellation and missing
-workflow. Switch different crops after adjusting a pivot. Check world
-coordinates, effect masks and offsets. Retry each role separately and
-reject a frame that clips cells. Reopen and recover all three prop variants.
+- Freeze the target revision, source, mask and operation at submission.
+  Reuse recorded workflow versions unless the artist chooses latest.
+- Compare at the current placement. Use the candidate's pivot and both
+  effect masks together. Inspect tight edges and check the design itself.
+- Apply through the candidate endpoint with the base IDs. A conflict
+  keeps the candidate available. Switch registered variants by ID.
 
 ### Slice 20: Live production and refinement
 
