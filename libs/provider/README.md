@@ -71,7 +71,7 @@ graph, URL or model from a job. Supply these extra fields as applicable.
   matching IDs, original source rectangle and one coverage byte per pixel
   in that rectangle. Keep the full unmasked source for later expansion.
   Brush coordinates are continuous source pixels. Later strokes win.
-- For prop redesign with `flux-variant/v3`, supply the same `prior` structure
+- For prop redesign with `flux-variant/v3` or `flux-variant/v4`, supply the same `prior` structure
   from the frozen design input. Its region must equal the requested crop.
   Missing, empty or mismatched coverage fails before upload.
 
@@ -103,7 +103,7 @@ rejections fail. Never automatically resubmit an interrupted prompt.
 | refine | guided-mask/v2 | Sample Keep and Remove strokes at pixel centers over prior coverage |
 | reconstruct | flux-plate/v5 | Masked sampling with a guide for parallel edges under varying light, denoise 0.48 |
 | inpaint | flux-empty/v2 | Full reference-guided generation, denoise 0.78, can change exterior scenery |
-| regenerate | flux-variant/v3 | Isolated prop at 768 long side, guidance 4, denoise 0.74, then BiRefNet-general |
+| regenerate | flux-variant/v4 | Isolated prop at 768 long side, guidance 4, denoise 0.74, then BiRefNet-general and support recovery |
 
 The workflow version pins local processing as well as the ComfyUI graph.
 
@@ -273,6 +273,12 @@ For the other three operations, v1 remains available for replay.
   `positivePrompt`, `referenceMaskId`, `backdrop` and `referenceSaturation`.
   The returned artwork gets its own segmentation and contact point.
   Check details, angle, contact, colors and materials before applying.
+- Prop redesign v4 (`design-v2`) keeps the v3 graph. It can restore bright,
+  continuously attached support below the generated cutout when the new side
+  edges are distinct against the backdrop and the prior mask overlaps the
+  support. Recovered coverage and regenerated lighting use the generated
+  pixels. Settings record `restoredSupportPixels`, including zero when the
+  evidence is weak. Keep still edits the generated source.
 
 The v3 workflows have synthetic coverage only. No live quality or
 artist acceptance has been established for them.

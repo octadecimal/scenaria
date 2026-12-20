@@ -3,6 +3,7 @@ import test from 'node:test';
 import sharp from 'sharp';
 import { designGuide } from '../design.ts';
 import { prepareLayer } from '../layers.ts';
+import { lighting } from '../masks.ts';
 import { selectLayerWorkflow } from '../workflows.ts';
 
 const region = { x: 7, y: 11, width: 128, height: 96 };
@@ -45,7 +46,7 @@ test('selected coverage isolates the raised instrument and foot from scenery at 
   assert.ok(before > oldA.size.width * oldA.size.height * .75);
   assert.equal(after, 0);
   assert.deepEqual(first.size, { width: 768, height: 576 });
-  assert.deepEqual(first.workflow, { id: 'flux-variant', version: 'v3' });
+  assert.deepEqual(first.workflow, { id: 'flux-variant', version: 'v4' });
   const dark = (x: number, y: number) => pixels[(y * 6 + 3) * 768 + x * 6 + 3]! < 120;
   const center = (x: number) => {
     const rows = Array.from({length: 96}, (_, y) => y).filter(y => dark(x, y));
@@ -82,7 +83,7 @@ test('soft edges blend once against a contrasting neutral without modifying the 
   assert.equal(source[8], 0);
 });
 
-test('v3 requires matching nonempty registered coverage', async () => {
+test('prop redesign requires matching nonempty registered coverage', async () => {
   const source = scene(100);
   for (const bad of [{ sourceId: 'other' }, { region: { ...region, x: 4 } },
     { alpha: Buffer.alloc(prior.alpha.length) }, { alpha: Buffer.of(255) }]) {
@@ -91,3 +92,74 @@ test('v3 requires matching nonempty registered coverage', async () => {
   await assert.rejects(prepareLayer({ requestId: 'bad', workflow: selectLayerWorkflow('regenerate'), operation },
     'bad', async () => ({ source }), signal), { kind: 'failed' });
 });
+
+type SupportFixture = 'steps' | 'shadow' | 'seam' | 'detached' | 'tripod' | 'removed' | 'faint';
+
+async function supportFixture(kind: SupportFixture, workflow = selectLayerWorkflow('regenerate')) {
+  const source = Buffer.alloc(dimensions.width * dimensions.height * 4);
+  for (let i = 0; i < source.length; i += 4) source.set([88, 49, 26, 255], i);
+  const oldMask = new Uint8Array(region.width * region.height);
+  for (let y = 18; y < 83; y++) for (let x = 24; x < 106; x++) {
+    // A broad old foot with holes and scallops along its lower edge.
+    if (y < 67 || y < 83 - x % 13 || x < 29) oldMask[y * region.width + x] = 255;
+  }
+  const job = await prepare(source, workflow, { ...reference, alpha: oldMask });
+  const decoded = Buffer.alloc(job.size.width * job.size.height * 4);
+  for (let j = 0; j < job.size.height; j++) for (let i = 0; i < job.size.width; i++) {
+    const x = i * region.width / job.size.width;
+    const y = j * region.height / job.size.height;
+    const body = y >= 18 && y < (kind === 'tripod' ? 44 : 54) && x >= 32 && x < 99;
+    const legs = kind === 'tripod' && y >= 44 && y < 71 && (x >= 28 && x < 34
+      || x >= 58 && x < 64 || x >= 94 && x < 100);
+    const top = y >= 54 && y < 63 && x >= 28 && x < 103;
+    const lower = y >= 63 && y < 79 && x >= 34 && x < 96;
+    const background = [167, 166, 163, 0];
+    let pixel = background;
+    if (body || legs) pixel = [38, 52, 71, 255];
+    else if (kind === 'seam' && y >= 54 && y < 56) pixel = [222, 216, 203, 0];
+    else if (kind === 'shadow' && (top || lower)) pixel = [120, 118, 116, 0];
+    else if (kind === 'detached' && lower) pixel = [222, 216, 203, 0];
+    else if (kind === 'faint' && (top || lower)) pixel = [175, 174, 171, 0];
+    else if (kind === 'steps' && top) pixel = [235, 228, 207, 0];
+    else if (kind === 'steps' && lower) pixel = [221, 211, 186, 0];
+    decoded.set(pixel, (j * job.size.width + i) * 4);
+  }
+  return { ...(await job.finish(decoded)), oldMask };
+}
+
+test('generated steps extend coverage and move the lighting contact to the new foot', async () => {
+  const current = await supportFixture('steps');
+  const historical = await supportFixture('steps', { id: 'flux-variant', version: 'v3' });
+  const { variant, provenance, result, oldMask } = current;
+  assert.ok(variant && historical.variant);
+  const at = (x: number, y: number) => y * region.width + x;
+  assert.equal(oldMask[at(64, 74)], 0, 'the new support crosses a scallop in the old foot');
+  assert.equal(variant.alpha[at(64, 74)], 255, 'generated lower step is visible');
+  assert.equal(historical.variant.alpha[at(64, 74)], 0);
+  assert.equal(variant.alpha[at(30, 58)], 255, 'generated upper step is wider than the lower step');
+  assert.equal(variant.alpha[at(30, 74)], 0, 'old support does not leak beside the new contour');
+  assert.equal(variant.alpha[at(60, 82)], 0, 'old support does not extend the new foot');
+  assert.equal(variant.alpha[at(60, 53)], historical.variant.alpha[at(60, 53)], 'body coverage is preserved');
+  assert.deepEqual([...result.rgba.subarray(4 * at(64, 72), 4 * at(64, 72) + 4)], [221, 211, 186, 255]);
+  assert.deepEqual(variant.unmasked, historical.variant.unmasked, 'generated RGB is preserved everywhere for Keep');
+  assert.ok(variant.effects && historical.variant.effects);
+  assert.ok(variant.effects.shadow[4 * at(64, 79) + 3]! > 0);
+  assert.equal(historical.variant.effects.shadow[4 * at(64, 79) + 3], 0);
+  assert.deepEqual(variant.effects, await lighting(variant.alpha, region));
+  assert.equal(provenance.processing, 'design-v2');
+  assert.equal(historical.provenance.processing, 'design-v1');
+  assert.deepEqual(provenance.workflow, { id: 'flux-variant', version: 'v4' });
+  assert.deepEqual(provenance.settings && 'referenceMaskId' in provenance.settings && provenance.settings.referenceMaskId,
+    reference.maskId);
+  assert.equal(provenance.settings && 'restoredSupportPixels' in provenance.settings && provenance.settings.restoredSupportPixels,
+    variant.alpha.reduce((n, alpha, i) => n + Number(alpha > historical.variant!.alpha[i]!), 0));
+});
+
+for (const kind of ['shadow', 'seam', 'detached', 'tripod', 'removed', 'faint'] as const) {
+  test(`weak or absent support (${kind}) retains the segmentation and lighting`, async () => {
+    const current = await supportFixture(kind);
+    const historical = await supportFixture(kind, { id: 'flux-variant', version: 'v3' });
+    assert.deepEqual(current.result.rgba, historical.result.rgba);
+    assert.deepEqual(current.variant, historical.variant);
+  });
+}

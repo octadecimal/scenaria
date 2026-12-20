@@ -1,7 +1,7 @@
 import { isDeepStrictEqual as equal } from 'node:util';
-import { Id, type Region } from '../contracts/index.ts';
+import { Id, type Region, type Workflow } from '../contracts/index.ts';
 import type { PriorMask } from './masks.ts';
-import { ProviderError } from './workflows.ts';
+import { lookupLayer, ProviderError } from './workflows.ts';
 import { z } from 'zod';
 
 export function designPrompt(prompt: string) {
@@ -10,11 +10,18 @@ export function designPrompt(prompt: string) {
     'relative size and full base at the same ground contact unless the request changes them.';
 }
 
-export function matchesDesign(evidence: unknown, prompt: string, maskId: string) {
+export function isDesignProcessing(processing: string | undefined) {
+  return processing === 'design-v1' || processing === 'design-v2';
+}
+
+export function matchesDesign(evidence: unknown, workflow: Workflow, prompt: string, maskId: string) {
+  const processing = lookupLayer(workflow)?.processing;
+  if (!isDesignProcessing(processing)) return false;
   return z.object({
-    processing: z.literal('design-v1'),
+    processing: z.literal(processing),
     settings: z.object({ referenceMaskId: z.literal(maskId), positivePrompt: z.literal(designPrompt(prompt)),
-      referenceSaturation: z.literal(0.25), backdrop: z.union([z.literal(64), z.literal(192)]) }),
+      referenceSaturation: z.literal(0.25), backdrop: z.union([z.literal(64), z.literal(192)]),
+      ...(processing === 'design-v2' ? { restoredSupportPixels: z.int().nonnegative() } : {}) }),
   }).safeParse(evidence).success;
 }
 

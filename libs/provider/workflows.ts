@@ -69,8 +69,8 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
     throw new ProviderError('failed', 'Mismatched layer workflow');
   }
   if (parsed.data && choice !== 'latest') return parsed.data;
-  if (id === 'biref-cut') return { id, version: 'v4' };
-  const version = id === 'flux-plate' ? 'v5' : id === 'flux-variant' ? 'v3' : 'v2';
+  if (id === 'biref-cut' || id === 'flux-variant') return { id, version: 'v4' };
+  const version = id === 'flux-plate' ? 'v5' : 'v2';
   return { id, version };
 }
 
@@ -86,7 +86,8 @@ type Entry = {
   nodes: string[];
   graph: (input: FluxInputs, prefix: string) => Graph;
 };
-export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v3' | 'cutout-v4' | 'cutout-v5' | 'cutout-v6' | 'design-v1';
+export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v3' | 'cutout-v4' | 'cutout-v5' | 'cutout-v6'
+  | 'design-v1' | 'design-v2';
 type LocalProcessing =
   | { processing: 'plate-v2' | 'plate-v3' | 'plate-v4' | 'plate-v5' | 'plate-v6' | 'plate-v7' }
   | { processing: CutoutProcessing; lighting: 'silhouette-v1' };
@@ -113,6 +114,7 @@ const variant: Entry = {
   model, settings: { ...settings, denoise: 0.68 }, graph: variantGraph,
   nodes: [...fluxNodes, 'LoadImage', 'VAEEncode', 'BiRefNetRMBG', 'InvertMask', 'JoinImageWithAlpha'],
 };
+const guidedVariant = { ...variant, settings: { ...settings, guidance: 4, denoise: 0.74 } };
 
 const localFill: Entry = {
   ...reconstruct,
@@ -140,14 +142,9 @@ const layers = new Map<string, Entry & LocalProcessing>([
   ['guided-mask/v1', { ...refine, processing: 'cutout-v1', lighting: 'silhouette-v1' }],
   ['guided-mask/v2', { ...refine, processing: 'cutout-v2', lighting: 'silhouette-v1' }],
   ['flux-variant/v1', { ...variant, processing: 'cutout-v1', lighting: 'silhouette-v1' }],
-  ['flux-variant/v2', {
-    ...variant, settings: { ...settings, guidance: 4, denoise: 0.74 },
-    processing: 'cutout-v4', lighting: 'silhouette-v1',
-  }],
-  ['flux-variant/v3', {
-    ...variant, settings: { ...settings, guidance: 4, denoise: 0.74 },
-    processing: 'design-v1', lighting: 'silhouette-v1',
-  }],
+  ['flux-variant/v2', { ...guidedVariant, processing: 'cutout-v4', lighting: 'silhouette-v1' }],
+  ['flux-variant/v3', { ...guidedVariant, processing: 'design-v1', lighting: 'silhouette-v1' }],
+  ['flux-variant/v4', { ...guidedVariant, processing: 'design-v2', lighting: 'silhouette-v1' }],
 ]);
 
 export function lookupLayer(workflow: Workflow) {

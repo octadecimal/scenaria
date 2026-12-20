@@ -1,6 +1,8 @@
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { expect, test, type Frame, type Page } from '@playwright/test';
+import sharp from 'sharp';
+import { steppedBasePrompt } from '../live-provider.ts';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 async function signIn(page: Page, username: string) {
@@ -759,6 +761,41 @@ test('whole-prop color keeps the same pivot across comparison, Apply and reopeni
     await expect(x).toHaveValue('13');
     await variant.selectOption('left-1');
     await expect(x).toHaveValue('13');
+  });
+});
+
+test('a prompted candidate retains its generated base through comparison, Apply and reopening', async ({ page }) => {
+  await withProject(page, async (server, url) => {
+    await button(page, 'Left lantern').click();
+    await page.getByLabel('Refinement prompt').fill(steppedBasePrompt);
+    await button(page, 'Generate variant').click();
+    await expect(page.getByLabel('Refinement prompt')).toHaveValue('');
+    server.send('finish');
+    const compare = button(page, 'Compare candidate 1');
+    await expect(compare).toBeVisible({ timeout: 8000 });
+    const comparison = page.waitForResponse(r => r.url().includes('/candidates/') && r.request().method() === 'GET');
+    await compare.click();
+    const { artwork } = await (await comparison).json();
+    expect(artwork.workflow).toEqual({ id: 'flux-variant', version: 'v4' });
+    expect(artwork.settings.settings.restoredSupportPixels).toBeGreaterThan(0);
+
+    const variant = page.getByLabel('Artwork variant');
+    await expect(variant).toHaveValue('left-1');
+    await button(page, 'Isolated').click();
+    await button(page, 'In scene').click();
+    await button(page, 'Apply candidate').click();
+    await expect(variant).toHaveValue(artwork.variant.id);
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    await expect(variant).toHaveValue(artwork.variant.id);
+    const project = new URL(page.url()).pathname.split('/').at(-1);
+    const file = await page.request.get(new URL(`projects/${project}/files/${artwork.variant.id}`, url).href);
+    expect(file.ok()).toBe(true);
+    const pixels = await sharp(await file.body()).ensureAlpha().raw().toBuffer();
+    expect([...pixels.subarray(4 * (78 * 40 + 20), 4 * (78 * 40 + 20) + 4)]).toEqual([218, 211, 192, 255]);
+    expect(pixels[4 * (78 * 40 + 4) + 3]).toBe(0);
+    await button(page, 'Refine cutout').click();
+    await expect(button(page, 'Keep')).toBeVisible();
   });
 });
 
