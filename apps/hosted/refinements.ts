@@ -60,7 +60,11 @@ export function validateRefinements(tx: Snapshot) {
       // The default version may have advanced since submission. A saved
       // workflow of the same kind stays pinned unless explicitly upgraded.
       const source = getArtwork(tx, projectId, (expected.prior ?? expected.parent).id);
-      const inherited = !request.workflow && source.workflow.id === spec.workflow.id;
+      // Direct designs can either inherit the previous graph (old writer)
+      // or start a registered design. Unupgraded retries still inherit.
+      const freshDesign = 'payload' in request && expected.operation.kind === 'regenerate'
+        && lookupLayer(spec.workflow)?.processing === 'design-v1';
+      const inherited = !freshDesign && !request.workflow && source.workflow.id === spec.workflow.id;
       if (inherited ? !equal(source.workflow, spec.workflow)
         : spec.color ? !equal(spec.workflow, colorWorkflow) : !lookupLayer(spec.workflow)) invalid();
       const inputId = (expected.prior ?? expected.parent).id;

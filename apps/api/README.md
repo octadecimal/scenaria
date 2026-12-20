@@ -226,7 +226,10 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   shape and color can vary.
 - Fresh generated prop designs with registered masks use `flux-variant/v3`.
   The frozen `designInput` identifies the variant and mask used to isolate
-  the reference. A repeat reuses this input even after Apply. The candidate
+  the reference. A new prompt on an applied v1 or v2 design uses that
+  selection as its v3 reference. A repeat keeps its saved workflow and
+  inputs even after Apply. An explicit upgrade follows earlier repeats of
+  the same operation back to the registered mask when available. The candidate
   records `settings.designVariantId` and the exact conditioning text in
   `settings.settings.positivePrompt`. Existing jobs keep their saved versions.
   The new guidance does not guarantee matching details, angle or contact.

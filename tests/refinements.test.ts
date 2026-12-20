@@ -544,6 +544,99 @@ test('offline generation waits while local color runs, and a part-specific reque
   await backupPoint(dir, memoryStore());
 });
 
+async function legacyDesign(t: TestContext, version: 'v1' | 'v2') {
+  const session = await colorSession(t);
+  const { db, scope, turn, result, flag, submit } = session;
+  const saved = (id: string) => db.read(tx => frozen(tx, scope.projectId, id));
+  const pin = (id: string) => db.write(tx => tx.run(`UPDATE refinements SET spec=json_set(
+    json_remove(spec,'$.designInput'),'$.workflow.version',?) WHERE job=?`, version, id));
+  const job = version === 'v1' ? (await flag('left')({ strategy: 'regenerate' })).json()
+    : await submit('Add a metal handle');
+  if (version === 'v2') pin(job.id);
+  assert.equal(saved(job.id).workflow.version, version);
+  const png = await white(256, 512);
+  await turn(png);
+  const original = await result(job.id);
+  return { ...session, saved, pin, original, png };
+}
+
+for (const version of ['v1', 'v2'] as const) {
+  test('new design after applying ' + version + ' uses selected coverage while historical requests stay pinned', async t => {
+    const { apply, submit, dir, saved, original, pin, scope, turn, result, png } = await legacyDesign(t, version);
+    await apply(original);
+    const older = await submit('Add a wooden grip');
+    pin(older.id); // The previous writer inherited the selected artwork's graph.
+    await turn(png);
+    assert.equal((await result(older.id)).artwork.workflow.version, version);
+    const fresh = await submit('Add two wheels');
+    assert.equal(saved(fresh.id).workflow.version, 'v3');
+    assert.deepEqual(saved(fresh.id).designInput, original.artwork.variant);
+    await turn(await designPng());
+    const generated = await result(fresh.id);
+    assert.equal(generated.artwork.settings.designVariantId, original.artwork.variant.id);
+    await checkRestoredDesign(dir, scope.projectId, saved, [original.jobId, older.id, fresh.id]);
+  });
+
+  test('explicit upgrade through repeated ' + version + ' generations recovers the original mask', async t => {
+    const { retry, turn, png, saved, get, result, db, dir, scope, original, first } = await legacyDesign(t, version);
+    const repeat = await retry(original.jobId);
+    assert.equal(saved(repeat.id).workflow.version, version);
+    await turn(png);
+    const repeated = await result(repeat.id);
+    const blocked = await retry(repeated.jobId);
+    db.write(tx => {
+      const now = Date.now();
+      settle(tx, claimNext(tx, now)!, { kind: 'blocked', reason: 'missing_dependency' },
+        { canPublish: () => false, publish: () => undefined }, now);
+    });
+    const details = async () => (await get('/refinements/' + blocked.id)).json();
+    assert.equal((await details()).canUpgrade, true);
+    const upgrade = await retry(repeated.jobId, { workflow: 'latest', upgradeOf: blocked.id });
+    assert.equal(saved(upgrade.id).workflow.version, 'v3');
+    assert.deepEqual(saved(upgrade.id).operation, saved(original.jobId).operation);
+    assert.deepEqual(saved(upgrade.id).designInput, first.variants.find(v => v.id === 'left-1'));
+    assert.equal((await details()).upgradedBy, upgrade.id);
+    await turn(await designPng());
+    assert.equal((await result(upgrade.id)).artwork.settings.designVariantId, 'left-1');
+    await checkRestoredDesign(dir, scope.projectId, saved, [blocked.id, upgrade.id]);
+  });
+}
+
+test('design upgrades stop at unrelated operations and reject cyclic or cross-asset input links', async t => {
+  const { original, turn, retry, png, db, result, get } = await legacyDesign(t, 'v2');
+  const repeat = await retry(original.jobId);
+  await turn(png);
+  const repeated = await result(repeat.id);
+  const job = await retry(repeated.jobId);
+  const details = () => get('/refinements/' + job.id);
+  const replace = (record: typeof original.artwork) => db.write(tx => tx.run(
+    'UPDATE artwork_variants SET record=? WHERE id=?', JSON.stringify(record), original.artwork.variant.id));
+  db.write(tx => tx.run(`UPDATE artwork_variants SET record=json_set(record,
+    '$.settings.operation.prompt','A different operation') WHERE id=?`, original.artwork.variant.id));
+  assert.equal((await details()).json().canUpgrade, false);
+  for (const id of [repeated.artwork.variant.id, 'right-1']) {
+    const invalid = structuredClone(original.artwork);
+    invalid.settings.inputVariantId = id;
+    invalid.references.push(id);
+    replace(invalid);
+    assert.equal((await details()).statusCode, 404);
+  }
+
+});
+
+async function checkRestoredDesign(dir: string, project: string, saved: (id: string) => ReturnType<typeof frozen>,
+  ids: string[]) {
+  const store = memoryStore();
+  const point = await backupPoint(dir, store);
+  const destination = join(dir, 'design');
+  await mkdir(destination);
+  await restorePoint(point, destination, store);
+  const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+  try {
+    for (const id of ids) assert.deepEqual(restored.read(tx => frozen(tx, project, id)), saved(id));
+  } finally { restored.close(); }
+}
+
 test('generated design pins selected coverage across Apply, issue retry and recovery', async t => {
   const { db, scope, dir, color, apply, submit, result, retry, turn } = await colorSession(t);
   const blue = await color('blue');
@@ -571,15 +664,7 @@ test('generated design pins selected coverage across Apply, issue retry and reco
   await apply(item);
   const repeat = await retry(job.id);
   assert.deepEqual(saved(repeat.id).designInput, input);
-  const store = memoryStore();
-  const point = await backupPoint(dir, store);
-  const destination = join(dir, 'design');
-  await mkdir(destination);
-  await restorePoint(point, destination, store);
-  const restored = openDatabase(join(destination, 'scenerra.sqlite'));
-  try {
-    assert.deepEqual(restored.read(tx => frozen(tx, scope.projectId, repeat.id)), saved(repeat.id));
-  } finally { restored.close(); }
+  await checkRestoredDesign(dir, scope.projectId, saved, [repeat.id]);
   const again = await turn(png);
   await result(repeat.id);
   assert.deepEqual(await again.uploads[0]!.arrayBuffer(), await server.uploads[0]!.arrayBuffer());

@@ -161,24 +161,30 @@ export function bindDesign(tx: Snapshot, project: string, spec: Spec): Spec {
   const { operation, workflow, parent, prior } = spec;
   if (lookupLayer(workflow)?.processing !== 'design-v1') return spec;
   if (operation.kind !== 'regenerate') throw new MissingReference();
+  const unmasked = { ...spec, workflow: { id: workflow.id, version: 'v2' } };
+  if (spec.role !== 'prop') return unmasked;
+  const registered = (variant: VariantRef) => variant.sourceId === operation.sourceId
+    && equal(variant.crop.region, operation.region) && equal(variant.crop.source, operation.dimensions);
   let input = prior ?? parent;
-  let repeating = false;
-  if (spec.role === 'prop' && prior && prior.sourceId !== operation.sourceId) {
-    const record = getArtwork(tx, project, prior.id);
-    repeating = lookupLayer(record.workflow)?.processing === 'design-v1';
-    const id = repeating ? record.settings.designVariantId : record.settings.inputVariantId;
-    if (id) input = getArtwork(tx, project, Id.parse(id)).variant;
-    if (repeating && (!id || !input.maskId || !matchesDesign(record.settings, operation.prompt, input.maskId))) {
-      throw new MissingReference();
-    }
+  const seen = new Set<string>();
+  for (;;) {
+    if (seen.has(input.id) || input.assetId !== parent.assetId) throw new MissingReference();
+    seen.add(input.id);
+    if (input.maskId && registered(input)) return { ...spec, designInput: input };
+    // Older repeats recorded the previous output, not the original mask.
+    // Walk only the same generation. Build repairs may lack an input link.
+    if (!prior || input.sourceId === operation.sourceId) return unmasked;
+    const record = getArtwork(tx, project, input.id);
+    if (record.workflow.id !== workflow.id || !equal(record.settings.operation, operation)) return unmasked;
+    const masked = lookupLayer(record.workflow)?.processing === 'design-v1';
+    if (!masked && record.settings.inputVariantId === undefined) return unmasked;
+    const id = Id.safeParse(masked ? record.settings.designVariantId : record.settings.inputVariantId);
+    if (!id.success || !record.references.includes(id.data)) throw new MissingReference();
+    input = getArtwork(tx, project, id.data).variant;
+    if (input.id !== id.data) throw new MissingReference();
+    if (masked && (!input.maskId || !registered(input)
+      || !matchesDesign(record.settings, operation.prompt, input.maskId))) throw new MissingReference();
   }
-  if (spec.role !== 'prop' || !input.maskId || input.sourceId !== operation.sourceId
-    || input.assetId !== parent.assetId || !equal(input.crop.region, operation.region)
-    || !equal(input.crop.source, operation.dimensions)) {
-    if (repeating) throw new MissingReference();
-    return { ...spec, workflow: { id: workflow.id, version: 'v2' } };
-  }
-  return { ...spec, designInput: input };
 }
 
 function freeze(tx: Transaction, project: string, job: string, request: Request | Retry, inputs: Spec) {
@@ -240,7 +246,11 @@ export function refinementInputs(tx: Snapshot, scene: BuiltScene, request: Reque
     if (hex) return { ...base, operation, workflow: selected,
       color: { variantId: id, hex, toneSourceId: toneSource(tx, scene.projectId, record) } };
   }
-  return { ...base, operation, workflow: workflow(operation.kind, record, request.workflow) };
+  // A new prompt describes a new design, even on an older generated prop.
+  // Existing request IDs replay above and issue retries use retryInputs.
+  const selected = operation.kind === 'regenerate' && maskId
+    ? selectLayerWorkflow(operation.kind) : workflow(operation.kind, record, request.workflow);
+  return { ...base, operation, workflow: selected };
 }
 
 // Called in the same transaction as the authenticated issue retry. An old
