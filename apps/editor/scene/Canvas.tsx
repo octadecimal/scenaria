@@ -80,10 +80,11 @@ export function Canvas({ scene, artwork, selected, select, edit, solo, before, e
   const [drag, setDrag] = useState<Drag>();
   const [cancelled, setCancelled] = useState(false);
   const layout = scene.layouts.landscape;
+  useLayoutEffect(() => { setCancelled(false); }, [scene.revisionId, selected]);
   useLayoutEffect(() => {
     if (drag && (!editable || !samePlacement(drag, scene))) {
       setDrag(undefined);
-      setCancelled(true);
+      setCancelled(!!drag.change);
     }
   }, [drag, editable, scene]);
   const display = drag?.change ? {

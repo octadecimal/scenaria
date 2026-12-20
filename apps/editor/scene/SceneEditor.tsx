@@ -91,6 +91,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     </header>
     {!owner ? <p className="panel-copy">Return to the original account to resume this scene.</p> : <>
       {error && <FieldError id="save-error">{error}</FieldError>}
+      {controller.snapshotError && <FieldError id="snapshot-error">{controller.snapshotError}</FieldError>}
       <Workspace
         toolbar={<>
           <Button disabled={!controller.canUndo || !editable} onClick={() => controller.step('undo')}>Undo</Button>
