@@ -22,8 +22,9 @@ There is no alternate provider. The adapter supports the shared
 3. Handle `ProviderError.kind` in the worker. An unavailable workflow
    was never dispatched. A failed operation was rejected, reported an
    execution failure, refused the output download or returned invalid
-   pixels. A lost reply or timeout is interrupted. An interrupted
-   operation may still be running. Never automatically resubmit it.
+   pixels. A lost reply, timeout or transient download error (HTTP 408,
+   429 or 5xx) interrupts the attempt. Generation may still be running
+   or already complete. Never automatically resubmit it.
    Cancellation stops polling and discards late output. It leaves the
    shared ComfyUI queue alone.
 

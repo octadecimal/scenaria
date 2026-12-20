@@ -17,6 +17,8 @@ export const EventEnvelope = z.strictObject({
 export type EventEnvelope = z.infer<typeof EventEnvelope>;
 
 const prompt = z.string().regex(/\S/);
+// JSON serializes -0 as 0. Correlate against the same value on the wire.
+const seed = z.int().nonnegative().transform(value => value === 0 ? 0 : value);
 const source = { sourceId: Id, dimensions: Dimensions };
 const mark = z.strictObject({
   mode: z.enum(['keep', 'remove']),
@@ -30,7 +32,7 @@ export type Workflow = z.infer<typeof Workflow>;
 export const OperationInput = z.strictObject({
   requestId: Id,
   workflow: Workflow,
-  seed: z.int().nonnegative().optional(),
+  seed: seed.optional(),
   operation: z.discriminatedUnion('kind', [
     z.strictObject({
       kind: z.literal('concept'), prompt, dimensions: Dimensions,
@@ -64,7 +66,7 @@ const identity = {
 
 export const GenerationProvenance = z.strictObject({
   ...identity,
-  seed: z.int().nonnegative(),
+  seed,
   prompt,
   instructions: z.string().optional(),
   references: z.array(Id),

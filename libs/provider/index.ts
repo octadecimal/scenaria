@@ -27,7 +27,12 @@ async function bounded(response: Response, format: 'png' | 'json') {
   const tooLarge = () => new ProviderError(format === 'png' ? 'failed' : 'interrupted', 'Provider response too large');
   if (!response.ok || !response.body) {
     await response.body?.cancel();
-    if (format === 'png') throw new ProviderError('failed', 'ComfyUI refused the concept output');
+    if (format === 'png') {
+      // A transient download failure must not spend another generation.
+      const transient = response.status === 408 || response.status === 429 || response.status >= 500;
+      if (transient) throw new ProviderError('interrupted', 'Concept download interrupted');
+      throw new ProviderError('failed', 'ComfyUI refused the concept output');
+    }
     throw new Error('Invalid provider response');
   }
   if (Number(response.headers.get('content-length')) > limit) {
@@ -113,13 +118,9 @@ export function createComfyProvider(endpoint: string, { timeoutMs = 300_000 } = 
     const signal = cancellation ? AbortSignal.any([deadline, cancellation]) : deadline;
     try {
       for (const name of entry.nodes) {
-        const response = await fetch(new URL('/object_info/' + name, origin), { signal, redirect: 'error' });
-        if (response.status === 404) {
-          await response.body?.cancel();
-          return 'missing_dependency';
-        }
-        const data = JSON.parse((await bounded(response, 'json')).toString('utf8'));
-        const info = nodeInfo.safeParse(data?.[name]);
+        const data = await readJson(new URL('/object_info/' + name, origin), signal);
+        const nodes = z.record(z.string(), z.unknown()).parse(data);
+        const info = nodeInfo.safeParse(nodes[name]);
         if (!info.success) return 'missing_dependency';
         const { required } = info.data.input;
         const supports = (key: string, value: string) => choices.safeParse(required[key]).data?.[0].includes(value);

@@ -12,9 +12,12 @@ export async function runOperation(provider: ImageOperations, raw: unknown, sign
   }
   const { operation, seed } = input;
   const { provenance } = result;
+  if (provenance && ((seed !== undefined && seed !== provenance.seed)
+    || ('prompt' in operation && provenance.prompt !== operation.prompt))) {
+    throw new Error('Operation evidence mismatch');
+  }
   if (operation.kind === 'concept' && (!provenance
-    || (seed !== undefined && seed !== provenance.seed)
-    || provenance.prompt !== operation.prompt || provenance.instructions !== operation.instructions
+    || provenance.instructions !== operation.instructions
     || !isDeepStrictEqual(provenance.references, operation.references)
     || !isDeepStrictEqual(result.dimensions, operation.dimensions))) {
     throw new Error('Concept evidence mismatch');

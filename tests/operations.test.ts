@@ -71,4 +71,18 @@ test('the fake concept carries matching provenance and its original through the 
     await assert.rejects(runOperation({ ...fakeOperations, run: async () => result }, { ...request, ...patch }, signal),
       /mismatch/);
   }
+  const regenerate = {
+    ...request,
+    operation: {
+      kind: 'regenerate', prompt: request.operation.prompt, dimensions: approval.source,
+      sourceId: 'painting', region: { x: 0, y: 0, ...approval.source },
+    },
+  };
+  const withEvidence = { ...fakeOperations, run: async () => result };
+  await runOperation(withEvidence, regenerate, signal);
+  await runOperation(fakeOperations, regenerate, signal);
+  await assert.rejects(runOperation(withEvidence, { ...regenerate, seed: 73 }, signal), /mismatch/);
+  await assert.rejects(runOperation(withEvidence, {
+    ...regenerate, operation: { ...regenerate.operation, prompt: 'other' },
+  }, signal), /mismatch/);
 });

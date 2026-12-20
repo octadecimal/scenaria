@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { mkdtempDisposableSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { json } from 'node:stream/consumers';
 import test, { type TestContext } from 'node:test';
 import sharp from 'sharp';
 import { runOperation } from '../../../apps/worker/index.ts';
+import { runTurn, type Handler } from '../../../apps/worker/runner.ts';
 import { OperationInput } from '../../contracts/index.ts';
+import { openDatabase } from '../../persistence/src/index.ts';
+import { enqueue, getJob, queueMigrations } from '../../queue/index.ts';
 import { syntheticImages } from '../../testing/index.ts';
 import { createComfyProvider, selectConceptWorkflow } from '../index.ts';
 
@@ -31,7 +37,7 @@ async function endpoint(t: TestContext) {
   const fake = {
     models: [model], image: png, status: 'success', missing: '', drop: false, redirect: false,
     pending: false, output: {}, otherClient: false, otherGraph: false, otherId: false,
-    rejection: 0, chunked: false, wrongPromptId: false, offline: false, viewStatus: 200, dropView: false,
+    rejection: 0, chunked: false, wrongPromptId: false, offline: false, probeStatus: 200, viewStatus: 200, dropView: false,
   };
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://localhost');
@@ -39,6 +45,7 @@ async function endpoint(t: TestContext) {
     res.setHeader('Content-Type', 'application/json');
     if (url.pathname.startsWith('/object_info/')) {
       if (fake.offline) return req.socket.destroy();
+      res.statusCode = fake.probeStatus;
       const name = url.pathname.split('/').at(-1)!;
       const required = { ckpt_name: [fake.models], sampler_name: [['euler']], scheduler: [['simple']] };
       res.end(JSON.stringify(name === fake.missing ? {} : { [name]: { input: { required } } }));
@@ -92,6 +99,9 @@ test('probes the pinned graph and model without dispatching work', async t => {
   fake.missing = 'FluxGuidance';
   assert.equal(await provider.probe(workflow), 'missing_dependency');
   assert.equal(await provider.available(workflow), false);
+  fake.probeStatus = 404;
+  assert.equal(await provider.probe(workflow), 'offline');
+  fake.probeStatus = 200;
   fake.offline = true;
   assert.equal(await provider.probe(workflow), 'offline');
   assert.equal(await provider.available(workflow), false);
@@ -160,6 +170,13 @@ test('the worker receives the generated seed, settings and original PNG from a s
   assert.equal(requests.filter(url => url.pathname === '/prompt').length, 1);
 });
 
+test('negative zero is recorded as the same zero seed sent over JSON', async t => {
+  const { provider, submitted } = await endpoint(t);
+  const result = await runOperation(provider, { ...input, seed: -0 }, signal);
+  assert.equal((await submitted).prompt['6']!.inputs.seed, 0);
+  assert.equal(result.provenance?.seed, 0);
+});
+
 test('rejects graph, path and address injection, unsupported references and invalid sizes locally', async t => {
   const { provider, requests } = await endpoint(t);
   for (const extra of [{ graph: {} }, { endpoint: 'https://example.org' }, { filename: 'private.png' },
@@ -183,7 +200,7 @@ test('never fetches a different job, graph, client, file or failed result', asyn
 });
 
 test('rejects redirects, oversized bodies, malformed data, wrong formats and different dimensions', async t => {
-  for (const change of [{ redirect: true }, { viewStatus: 404 }, { viewStatus: 503 },
+  for (const change of [{ redirect: true }, { viewStatus: 404 },
     { image: Buffer.alloc(9 * 1024 * 1024) },
     { image: Buffer.alloc(9 * 1024 * 1024), chunked: true },
     { image: png.subarray(0, 80) }, { image: await sharp(png).jpeg().toBuffer() },
@@ -193,6 +210,38 @@ test('rejects redirects, oversized bodies, malformed data, wrong formats and dif
     await assert.rejects(provider.run(input, signal), { kind: 'failed' });
     assert.equal(requests.at(-1)?.pathname, '/view');
   }
+});
+
+test('a transient output download error interrupts the attempt', async t => {
+  for (const viewStatus of [408, 429, 500, 503, 504]) {
+    const { provider, fake, requests } = await endpoint(t);
+    fake.viewStatus = viewStatus;
+    await assert.rejects(provider.run(input, signal), { kind: 'interrupted' });
+    assert.equal(requests.at(-1)?.pathname, '/view');
+  }
+});
+
+test('the queue never resubmits a completed generation after a gateway timeout fetching its PNG', async t => {
+  const { provider, fake, requests } = await endpoint(t);
+  fake.viewStatus = 504;
+  const root = mkdtempDisposableSync(join(tmpdir(), 'scenerra-download-'));
+  const db = openDatabase(join(root.path, 'queue.sqlite'));
+  t.after(() => { db.close(); root.remove(); });
+  db.migrate(queueMigrations);
+  const job = db.write(tx => enqueue(tx, 'project', 'concept', {}));
+  const handler: Handler = {
+    input: () => ({ workflow, operation: input.operation }),
+    async prepare() { throw new Error('Unexpected result'); },
+    canPublish: () => false,
+    publish() { throw new Error('Unexpected publication'); },
+  };
+  assert.equal(await runTurn(db, provider, handler), true);
+  assert.equal(await runTurn(db, provider, handler), false);
+  assert.equal(requests.filter(url => url.pathname === '/prompt').length, 1);
+  assert.equal(requests.at(-1)?.pathname, '/view');
+  const saved = db.read(tx => getJob(tx, 'project', job.id));
+  assert.equal(saved?.state, 'interrupted');
+  assert.equal(saved.retries, 0);
 });
 
 test('a lost view reply remains interrupted even after the workflow completed', async t => {
