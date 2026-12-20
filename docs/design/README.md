@@ -160,6 +160,13 @@ area is the region guaranteed to remain visible. Dim the surrounding bleed
 and allow editing beyond it. Accept layout constraints through prompts and
 direct manipulation.
 
+**D26 · Additions across layouts.** When both layouts exist and the artist
+adds an element to one, the art director prepares a suggested placement for
+the other in the background. Keep that composition unchanged until the
+artist accepts the suggestion. A subtle indicator on the orientation toggle
+can signal a pending suggestion. If the artist explicitly requests both
+layouts, apply the addition to both without a separate review.
+
 **D13 · Responsive positioning.** Position elements and groups relative to
 the safe area by default. Allow individual elements or groups to follow
 viewport anchors with configurable offsets and constraints. For example,
@@ -247,8 +254,8 @@ Generating a faithful one from a flat concept remains an open challenge.
 
 ## Where to resume
 
-1. Decide what happens in an existing Portrait layout when an artist
-   adds a new element in Landscape, and vice versa.
+1. Decide what Delete does when the selected element appears in both
+   Landscape and Portrait.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
