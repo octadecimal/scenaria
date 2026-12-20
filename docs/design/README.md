@@ -71,6 +71,14 @@ later preserves the original scene and its artwork.
 symbol set in concept review and on the editable canvas. Keep the exact reel
 geometry from D33. Defer symbol generation and dedicated editing tools.
 
+**D47 · Validate two independent themes.** Run the complete creative loop
+with a familiar reference theme, then repeat it with a fresh prompt the
+owner chooses during testing. Use the same five-element structure (D9)
+and allow guided corrections in both runs. For each theme, approve a
+concept, build the scene, move one prop, hide the other and refine a
+selected prop by prompt. Save and reopen to check placement, visibility,
+draw order and access to both the original and the new variant.
+
 ## Design references
 
 | Reference | What to carry forward |
@@ -423,8 +431,8 @@ with the preserved original for generated replacements.
 
 ## Where to resume
 
-1. Decide how to demonstrate that the first creative loop works beyond
-   a familiar example while keeping the five-element structure from D9.
+1. Decide whether both validation runs must be completed through Scenerra
+   or can include disclosed manual repairs outside the editor.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, job tracking and the backend. The client
