@@ -7,13 +7,15 @@ import test from 'node:test';
 import { ZodError } from 'zod';
 import { backupPoint, RecoveryError, restorePoint, type PrivateStore } from '../apps/hosted/recovery.ts';
 import { recoveryFailure } from '../apps/hosted/r2.ts';
-import { concepts, confirm, editPlan, publishDirection, startConcept } from '../libs/concepts/index.ts';
+import { concepts, confirm, editPlan, publishDirection, startConcept, submitConcept } from '../libs/concepts/index.ts';
 import { changeJob, publishResult, reportIssue, submitJob } from '../libs/jobs/index.ts';
 import { appMigrations } from '../libs/migrations/index.ts';
 import { openDatabase, type Transaction } from '../libs/persistence/src/index.ts';
 import { createProject, insertAccount } from '../libs/projects/index.ts';
-import { claimNext, enqueue, getJob, settle } from '../libs/queue/index.ts';
-import { history, initialize, restore, RevisionMissing, snapshot } from '../libs/revisions/index.ts';
+import { selectLayerWorkflow } from '../libs/provider/workflows.ts';
+import { claimNext, enqueue, getJob, InvalidTransition, settle } from '../libs/queue/index.ts';
+import { freezeRetry, requestRefinement } from '../libs/refinements/index.ts';
+import { editScene, history, initialize, restore, RevisionMissing, snapshot } from '../libs/revisions/index.ts';
 import { seedArtwork } from './revision-fixture.ts';
 
 function memoryStore(objects = new Map<string, Buffer>()): PrivateStore {
@@ -54,7 +56,12 @@ async function seed(root: string, path: string, initialBuild: boolean) {
       payload: { kind: 'concept', prompt: 'Garden', dimensions: art.plan.source, references: [] } }));
     const { projectId, sceneId } = project;
     const scope = { ownerId, projectId };
-    const { plan, command } = await seedArtwork(db, root, projectId, sceneId);
+    const { plan, command } = await seedArtwork(db, root, projectId, sceneId, 'left-2', undefined, record => {
+      if (record.variant.id !== 'left-1') return;
+      const { sourceId, crop } = record.variant;
+      record.workflow = selectLayerWorkflow('extract');
+      record.settings.operation = { kind: 'extract', sourceId, dimensions: crop.source, region: crop.region };
+    });
     const conceptId = 'plate-1';
     const draft = { plan: { ...plan, conceptId }, jobId: job.id, references: ['painting'], uncertain: [] };
     db.write(tx => {
@@ -94,6 +101,75 @@ for (const reconfirm of [false, true]) {
   });
 }
 
+test('a superseded unsubmitted approval needs a newer draft with a different approval ID', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'scenerra-superseded-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { db, project, replacement } = await seed(root, join(root, 'scenerra.sqlite'), false);
+  try {
+    const draft = db.read(tx => concepts(tx, project.projectId)).directions[0]!;
+    const setPlan = (plan: typeof draft.plan) => db.write(tx => tx.run('UPDATE concept_drafts SET draft=?',
+      JSON.stringify({ ...draft, plan })));
+    setPlan({ ...draft.plan, planRevision: 1 });
+    await assert.rejects(backupPoint(root, memoryStore()), /approval history/);
+    setPlan(draft.plan);
+    db.write(tx => confirm(tx, project, replacement, false));
+    db.write(tx => tx.run('UPDATE concept_approvals SET superseded=1'));
+    await assert.rejects(backupPoint(root, memoryStore()), /approval history/);
+    setPlan({ ...draft.plan, planRevision: 3 });
+    await assert.rejects(backupPoint(root, memoryStore()), /approval history/);
+  } finally { db.close(); }
+});
+
+for (const kind of ['retryElement', 'refine'] as const) {
+  test(`${kind} respects reserved approval IDs and replays existing collisions after recovery`, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'scenerra-reserved-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const { db, scope, project, replacement, command } = await seed(root, join(root, 'scenerra.sqlite'), false);
+    const { projectId } = project;
+    const requestId = 'initial';
+    let original: string;
+    let submit: (tx: Transaction) => { id: string };
+    try {
+      const { frozen, job } = db.write(tx => confirm(tx, project, replacement, true));
+      assert.ok(job);
+      const { approval } = frozen;
+      const { revisionId, issueId } = db.write(tx => {
+        const { scene } = initialize(tx, scope, approval, { ...command, approvalId: approval.approvalId,
+          planRevision: approval.planRevision }, 'prompt');
+        const revisionId = scene.revisionId;
+        publishResult(tx, projectId, job.id, { kind: 'build', revisionId, previews: ['left-1'] });
+        const issueId = reportIssue(tx, projectId, job.id, { elementId: 'left', text: 'Edge' });
+        completeNext(tx, job.id);
+        return { revisionId, issueId };
+      });
+      submit = tx => {
+        if (kind === 'refine') return requestRefinement(tx, scope, { requestId, payload: { kind, revisionId, elementId: 'left',
+          variantId: 'left-1', change: { kind: 'prompt', prompt: 'Paint blue' } } });
+        const retry = { kind, elementId: 'left', issueId };
+        const created = changeJob(tx, projectId, job.id, { ...retry, requestId });
+        freezeRetry(tx, scope, created.id, { ...retry, jobId: job.id });
+        return created;
+      };
+      await t.test('reject a new submission', () => {
+        assert.throws(() => db.write(submit), InvalidTransition);
+      });
+      // Reproduce a pre-guard collision without changing the job or its journal.
+      original = db.write(tx => {
+        tx.run("UPDATE concept_approvals SET request='temporary' WHERE superseded=1");
+        const job = submit(tx);
+        tx.run('UPDATE concept_approvals SET request=? WHERE superseded=1', requestId);
+        return job.id;
+      });
+      assert.equal(db.write(submit).id, original);
+    } finally { db.close(); }
+    const { restored } = await roundTrip(root);
+    try {
+      assert.equal(restored.write(submit).id, original);
+      assert.equal(restored.read(tx => getJob(tx, projectId, original))?.state, 'paused');
+    } finally { restored.close(); }
+  });
+}
+
 test('recover a completed concept job from before concept requests were recorded', async t => {
   const root = await mkdtemp(join(tmpdir(), 'scenerra-legacy-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -116,8 +192,9 @@ test('recover a completed concept job from before concept requests were recorded
 });
 
 function removeOpening(tx: Transaction, request: string) {
-  const row = tx.get(`DELETE FROM project_chat WHERE entry->>'$.requestId'=?
-    AND entry->>'$.message.action.kind'='retryElement' RETURNING project,sequence`, request)!;
+  const row = tx.get(`DELETE FROM project_chat WHERE rowid=(
+    SELECT rowid FROM project_chat WHERE entry->>'$.requestId'=? ORDER BY sequence LIMIT 1)
+    RETURNING project,sequence`, request)!;
   return tx.run('DELETE FROM event_journal WHERE project=? AND sequence=?', String(row.project), Number(row.sequence));
 }
 
@@ -131,6 +208,9 @@ test('recovery checks history, event, retry and concept ownership on both paths'
   const store = memoryStore(objects);
   let build: string;
   let revision: string;
+  const move = (expectedRevision: string) => ({ commandId: 'manual', target: 'left', expectedRevision,
+    edit: { type: 'MoveElement' as const, position: { x: 10, y: 12 } } });
+  let applied: ReturnType<typeof editScene>;
   try {
     // An approval awaiting a handler has no build job. Superseded approvals
     // retain their old plan and job even when the current draft changes.
@@ -141,28 +221,63 @@ test('recovery checks history, event, retry and concept ownership on both paths'
     const plan = approved.frozen.approval;
     revision = db.write(tx => initialize(tx, scope, plan, { ...command, approvalId: plan.approvalId,
       planRevision: plan.planRevision }, 'prompt')).scene.revisionId;
-    db.write(tx => {
+    applied = db.write(tx => {
       snapshot(tx, scope, { commandId: 'named', name: 'Saved', expectedRevision: revision });
-      restore(tx, scope, { commandId: 'restore', revisionId: revision, expectedRevision: revision });
+      editScene(tx, scope, { commandId: 'directed', target: 'right', expectedRevision: revision,
+        edit: { type: 'SetVisibility', visible: false } }, { actor: 'director', promptId: 'hide' });
+      const rebased = editScene(tx, scope, move(revision));
+      assert.equal(rebased.rebased, true);
+      const current = restore(tx, scope, { commandId: 'restore', revisionId: revision, expectedRevision: rebased.scene.revisionId });
       publishResult(tx, projectId, build, { kind: 'buildPreview', previews: ['plate-1'] });
       publishResult(tx, projectId, build, { kind: 'build', revisionId: revision, previews: ['left-1'] });
       const issueId = reportIssue(tx, projectId, build, { elementId: 'left', text: 'Edge' });
+      reportIssue(tx, projectId, build, { elementId: 'right', text: 'Other' });
       changeJob(tx, projectId, build, { kind: 'cancel' });
       const retry = (requestId: string) =>
         changeJob(tx, projectId, build, { kind: 'retryElement', elementId: 'left', issueId, requestId });
       changeJob(tx, projectId, retry('cancelled').id, { kind: 'cancel' });
       completeNext(tx, retry('completed').id);
       retry('latest');
+      // The last opening in each journal leaves no gap if both copies disappear.
+      requestRefinement(tx, scope, { requestId: 'redesign', payload: { kind: 'refine',
+        revisionId: current.scene.revisionId, elementId: 'left', variantId: 'left-1',
+        change: { kind: 'prompt', prompt: 'Paint blue' } } });
+      submitConcept(tx, foreign.projectId, { requestId: 'another', payload: {
+        kind: 'concept', prompt: 'Forest', dimensions: plan.source, references: [],
+      } });
       // Scheduling order can change independently of creation order.
       tx.run("UPDATE worker_jobs SET turn=(SELECT MAX(turn)+1 FROM worker_jobs) WHERE request='cancelled'");
+      return rebased;
     });
   } finally { db.close(); }
   const { id, restored } = await roundTrip(root, store);
   try {
-    assert.deepEqual(restored.read(tx => history(tx, scope)).map(p => p.kind), ['restore', 'named', 'prompt']);
+    assert.deepEqual(restored.read(tx => history(tx, scope)).map(p => p.kind),
+      ['restore', 'manual', 'prompt', 'named', 'prompt']);
+    assert.deepEqual(restored.write(tx => editScene(tx, scope, move(revision))), applied);
   } finally { restored.close(); }
 
   const cases: Record<string, (tx: Transaction) => { changes: number | bigint }> = {
+    'missing manual inverse': tx => tx.run("UPDATE scene_receipts SET inverse=NULL WHERE command='manual'"),
+    'invalid manual inverse': tx => tx.run("UPDATE scene_receipts SET inverse='{}' WHERE command='manual'"),
+    'wrong inverse target': tx => tx.run("UPDATE scene_receipts SET inverse=json_set(inverse,'$.target','right') WHERE command='manual'"),
+    'unexpected director inverse': tx => tx.run("UPDATE scene_receipts SET inverse=(SELECT inverse FROM scene_receipts WHERE command='manual') WHERE command='directed'"),
+    'invalid edit request': tx => tx.run("UPDATE scene_receipts SET request='{}' WHERE command='manual'"),
+    'invalid initialization request': tx => tx.run("UPDATE scene_receipts SET request='{}' WHERE command='build'"),
+    'wrong edit command': tx => tx.run("UPDATE scene_receipts SET request=json_set(request,'$.command.commandId','other') WHERE command='directed'"),
+    'wrong snapshot command': tx => tx.run("UPDATE scene_receipts SET request=json_set(request,'$.commandId','other') WHERE command='named'"),
+    'wrong restore source': tx => tx.run("UPDATE scene_receipts SET request=json_set(request,'$.revisionId',?) WHERE command='restore'", foreignRevision),
+    'missing first event': tx => tx.run('DELETE FROM event_journal WHERE project=? AND sequence=1', projectId),
+    'missing revision events': tx => tx.run("DELETE FROM event_journal WHERE payload->>'$.type'='revision'"),
+    'missing concept opening': tx => removeOpening(tx, 'start'),
+    'missing final concept opening': tx => removeOpening(tx, 'another'),
+    'missing build opening': tx => removeOpening(tx, 'replacement'),
+    'missing refinement opening': tx => removeOpening(tx, 'redesign'),
+    'missing unretried report': tx => {
+      const row = tx.get("DELETE FROM project_chat WHERE issue IS NOT NULL AND entry->>'$.message.elementId'='right' RETURNING sequence")!;
+      return tx.run('DELETE FROM event_journal WHERE project=? AND sequence=?', projectId, Number(row.sequence));
+    },
+    'current approval marked superseded': tx => tx.run('UPDATE concept_approvals SET superseded=1 WHERE superseded=0'),
     'no receipts': tx => tx.run('DELETE FROM scene_receipts'),
     'missing restore receipt': tx => tx.run("DELETE FROM scene_receipts WHERE command='restore'"),
     'only a named snapshot remains': tx => tx.run("DELETE FROM scene_receipts WHERE command='build' AND scene=?", project.sceneId),
@@ -194,7 +309,7 @@ test('recovery checks history, event, retry and concept ownership on both paths'
     'missing event preview': tx => tx.run("UPDATE event_journal SET payload=json_set(payload,'$.result.previews[0]','gone') WHERE payload->>'$.result.kind'='build'"),
     'missing intermediate preview': tx => tx.run("UPDATE event_journal SET payload=json_set(payload,'$.result.previews[0]','gone') WHERE payload->>'$.result.kind'='buildPreview'"),
     'missing concept event': tx => tx.run("UPDATE event_journal SET payload=json_set(payload,'$.conceptId','gone') WHERE payload->>'$.type'='concept'"),
-    'foreign concept request': tx => tx.run('UPDATE concept_requests SET initial_project=?', foreign.projectId),
+    'foreign concept request': tx => tx.run('UPDATE concept_requests SET initial_project=? WHERE initial_project IS NOT NULL', foreign.projectId),
     'foreign draft job': tx => tx.run("UPDATE concept_drafts SET draft=json_set(draft,'$.jobId',?)", foreignJob),
     'unknown draft job': tx => tx.run("UPDATE concept_drafts SET draft=json_set(draft,'$.jobId','gone')"),
     'foreign draft scene': tx => tx.run("UPDATE concept_drafts SET draft=json_set(draft,'$.plan.sceneId',?)", foreign.sceneId),

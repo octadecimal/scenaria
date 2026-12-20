@@ -3,6 +3,7 @@ import { hasFile } from '../../libs/artwork/index.ts';
 import { conceptWorkflow } from '../../libs/concepts/index.ts';
 import { ConceptDraft } from '../../libs/contracts/concepts.ts';
 import { ConceptRequest, FrozenApproval, JobPayload, ProjectEvent, type JobResult } from '../../libs/contracts/jobs.ts';
+import { requestMessage } from '../../libs/jobs/index.ts';
 import type { Snapshot } from '../../libs/persistence/src/index.ts';
 import { getJob, jobByRequest } from '../../libs/queue/index.ts';
 
@@ -22,8 +23,16 @@ export function validateResult(tx: Snapshot, project: string, result: JobResult,
 }
 
 export function validateJournal(tx: Snapshot, projects: Index, revisions: Index) {
-  const unopened = new Set(tx.all("SELECT id FROM worker_jobs WHERE job ->> '$.payload.kind'='retryElement'")
-    .map(row => String(row.id)));
+  const missingRevisions = new Set(revisions.keys());
+  const cursors = new Map<string, number>();
+  // A missing last event leaves no sequence gap. Require openings for recorded
+  // submissions, but allow legacy queue entries created without Chat.
+  const unopened = new Set(tx.all(`
+    SELECT job FROM concept_requests
+    UNION ALL SELECT job FROM concept_approvals WHERE job IS NOT NULL
+    UNION ALL SELECT job FROM refinements
+    UNION ALL SELECT id FROM worker_jobs WHERE job ->> '$.payload.kind'='retryElement'
+  `).map(row => String(row.job)));
   const latest = new Map<string, string>();
   // project_chat references (project, sequence). Compare its original entry with
   // the typed event so neither copy can silently redirect a retry or selection.
@@ -32,14 +41,17 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
     ORDER BY e.project,e.sequence`)) {
     const project = String(row.project);
     if (!projects.has(project)) throw new RecoveryError('Event has no owning project');
-    const { event } = ProjectEvent.parse({
+    const { event, sequence } = ProjectEvent.parse({
       projectId: project, sequence: row.sequence, event: JSON.parse(String(row.payload)),
     });
+    if (sequence !== (cursors.get(project) ?? 0) + 1) throw new RecoveryError('Gap in project journal');
+    cursors.set(project, sequence);
     if ((event.type === 'chat') !== (row.entry !== null)) throw new RecoveryError('Missing or misplaced chat record');
     if (event.type === 'revision') {
       if (event.sceneId !== projects.get(project) || revisions.get(event.revisionId) !== project) {
         throw new RecoveryError('Revision event outside its scene');
       }
+      missingRevisions.delete(event.revisionId);
     } else if (event.type === 'concept') {
       if (!tx.get(`SELECT 1 FROM concept_drafts WHERE project=? AND concept=?
         AND draft ->> '$.plan.planRevision' >= ?`, project, event.conceptId, event.planRevision)) {
@@ -55,6 +67,11 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
         || !isDeepStrictEqual(JSON.parse(String(row.entry)), entry)) {
         throw new RecoveryError('Chat record does not match its job and event');
       }
+      const opening = unopened.delete(job.id);
+      if (opening && (entry.attempt !== 1
+        || !isDeepStrictEqual(entry.message, requestMessage(JobPayload.parse(job.payload), job.requestId)))) {
+        throw new RecoveryError('Invalid opening chat record');
+      }
       if (event.message.kind !== 'action') continue;
       const action = event.message.action;
       if ((action.kind === 'refine' || action.kind === 'select')
@@ -62,25 +79,21 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
           || (action.kind === 'select' && !hasFile(tx, project, action.candidateId)))) {
         throw new RecoveryError('Chat artwork action outside its project');
       }
-      if (action.kind === 'build' || action.kind === 'retryElement') {
+      if (action.kind === 'build' && !opening) {
         const payload = JobPayload.parse(job.payload);
-        if (action.kind === 'build'
-          ? payload.kind !== 'build' || payload.approval.approvalId !== action.approvalId
-          : payload.kind !== 'retryElement' || action.requestId !== job.requestId
-            || action.issueId !== payload.issueId || action.elementId !== payload.elementId) {
+        if (payload.kind !== 'build' || payload.approval.approvalId !== action.approvalId) {
           throw new RecoveryError('Chat action does not match its job');
         }
-        if (action.kind === 'retryElement') {
-          if (entry.attempt !== 1 || !unopened.delete(job.id)) {
-            throw new RecoveryError('Invalid retry opening');
-          }
-          // The journal records creation order. Queue turns change on every transition.
-          latest.set(`${project}:${action.issueId}`, job.id);
-        }
+      }
+      if (action.kind === 'retryElement') {
+        if (!opening) throw new RecoveryError('Invalid retry opening');
+        // The journal records creation order. Queue turns change on every transition.
+        latest.set(`${project}:${action.issueId}`, job.id);
       }
     }
   }
-  if (unopened.size) throw new RecoveryError('Retry job missing opening chat record');
+  if (missingRevisions.size) throw new RecoveryError('Missing revision event');
+  if (unopened.size) throw new RecoveryError('Job missing opening chat record');
   for (const row of tx.all('SELECT project,issue,job FROM issue_retries')) {
     const key = `${row.project}:${row.issue}`;
     if (latest.get(key) !== row.job) throw new RecoveryError('Issue retry does not match latest job');
@@ -117,7 +130,13 @@ export function validateConcepts(tx: Snapshot, projects: Index) {
     const project = String(row.project);
     const frozen = FrozenApproval.parse(JSON.parse(String(row.frozen)));
     const { approval, references } = frozen;
-    const job = jobByRequest(tx, project, String(row.request));
+    const requested = jobByRequest(tx, project, String(row.request));
+    // Before request IDs were reserved for all job types, a later retry or
+    // refinement could reuse an unsubmitted approval's ID. Never disregard
+    // an actual build, a recorded job link or a current approval.
+    const kind = requested && JobPayload.safeParse(requested.payload).data?.kind;
+    const legacyReuse = row.superseded === 1 && row.job === null && (kind === 'retryElement' || kind === 'refine');
+    const job = legacyReuse ? undefined : requested;
     if (approval.projectId !== project || approval.sceneId !== projects.get(project)
       || approval.conceptId !== row.concept || approval.approvalId !== row.id
       || references.some(id => !hasFile(tx, project, id))
@@ -131,7 +150,8 @@ export function validateConcepts(tx: Snapshot, projects: Index) {
       if (!isDeepStrictEqual(draft.plan, approval) || !isDeepStrictEqual(draft.references, references)) {
         throw new RecoveryError('Current approval differs from concept draft');
       }
-    } else if (row.superseded !== 1) {
+    } else if (row.superseded !== 1 || draft.plan.approvalId === approval.approvalId
+      || draft.plan.planRevision <= approval.planRevision) {
       throw new RecoveryError('Inconsistent concept approval history');
     }
   }
