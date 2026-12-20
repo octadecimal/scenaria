@@ -417,26 +417,23 @@ cannot starve another and interleaved review never overwrites a newer edit.
 
 ### Slice 9: Prompt to concept image
 
-- **Status:** in progress
+- **Status:** merged in #8
 - **Depends on:** Slice 4
-- **Merge:** after testing
+- **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The [worker provider](../../libs/provider/README.md) generates a concept
+from text with the tested ComfyUI workflow `flux-concept/v1`. It validates
+the returned image and records the prompt, composition instructions and
+actual settings separately.
 
-**Outcome** A provider adapter takes a new prompt and returns real concept
-art plus validated provenance through 4's operation interface (D6, D69–70).
+Rules:
 
-Own the ComfyUI client, availability checks and versioned workflow registry.
-Map only declared inputs into an allowlisted graph. Bound time and output
-size, correlate results to requests and reject unexpected sources. Never
-take graphs, provider addresses or file paths from browser input. Preserve
-the prompt and record any separate composition instructions. Require an
-explicit choice before using a newer workflow when rerunning old work.
-
-**Verify** Use a fake endpoint for malformed output, missing workflow,
-explicit upgrade, cancellation and timeout. In a trusted test run verify a
-real concept and its recorded settings from the curated graph. Keep model
-files and private test output outside the repository.
+- Configure the origin in the worker. Probe the recorded workflow before
+  dispatch and require an explicit choice to upgrade it.
+- Use `runWithProvenance` once to obtain the result, original PNG and
+  generation record together. Keep the PNG and its metadata private.
+- Treat uncertain replies as interrupted. Never resubmit automatically
+  or interrupt the shared ComfyUI queue on cancellation.
 
 ### Slice 10: Layer and revision workflows
 
