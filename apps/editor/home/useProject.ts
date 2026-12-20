@@ -10,49 +10,63 @@ export function useProject(id: string, csrf: string, signal: AbortSignal, expire
   const client = useMemo(() => jobClient(id, csrf, signal), [id, csrf, signal]);
   const [state, setState] = useState<State>();
   const [offline, setOffline] = useState(false);
-  const generation = useRef(0);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-
-  // All events invalidate the view, including changes to a draft or frozen approval.
-  // A slower read must never replace a later snapshot or a command's response.
-  const refresh = useCallback(async function load(known?: JobSnapshot) {
-    const current = ++generation.current;
-    clearTimeout(timer.current);
-    try {
-      const [project, snapshot, concepts] = await Promise.all([
-        read(path, Project, signal),
-        known ?? read(path + '/jobs', JobSnapshot, signal),
-        read(path + '/concepts', Concepts, signal),
-      ]);
-      if (current !== generation.current || signal.aborted) return;
-      const plans = concepts.directions.map(draft => draft.plan);
-      if (concepts.current) plans.push(concepts.current.frozen.approval);
-      if (project.projectId !== id || snapshot.projectId !== id ||
-        plans.some(plan => plan.projectId !== id || plan.sceneId !== project.sceneId)) return expire();
-      setOffline(false);
-      setState({ project, snapshot, concepts });
-    } catch (error) {
-      if (signal.aborted || current !== generation.current) return;
-      if (denied(error)) return expire();
-      setOffline(true);
-      timer.current = setTimeout(load, 1500);
-    }
-  }, [id, path, signal, expire]);
+  const requestRefresh = useRef<(known?: JobSnapshot) => Promise<void>>(async () => {});
+  const refresh = useCallback((known?: JobSnapshot) => requestRefresh.current(known), []);
 
   useEffect(() => {
     const scope = new AbortController();
     const active = AbortSignal.any([signal, scope.signal]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let running: Promise<void> | undefined;
+    let queued: Promise<void> | undefined;
+
+    async function load(known?: JobSnapshot) {
+      clearTimeout(timer);
+      try {
+        const [project, snapshot, concepts] = await Promise.all([
+          read(path, Project, active),
+          known ?? read(path + '/jobs', JobSnapshot, active),
+          read(path + '/concepts', Concepts, active),
+        ]);
+        if (active.aborted) return;
+        const plans = concepts.directions.map(draft => draft.plan);
+        if (concepts.current) plans.push(concepts.current.frozen.approval);
+        if (project.projectId !== id || snapshot.projectId !== id ||
+          plans.some(plan => plan.projectId !== id || plan.sceneId !== project.sceneId)) return expire();
+        setOffline(false);
+        setState({ project, snapshot, concepts });
+      } catch (error) {
+        if (active.aborted) return;
+        if (denied(error)) return expire();
+        setOffline(true);
+        timer = setTimeout(schedule, 1500);
+      }
+    }
+
+    // Let every read publish. Events during that read share one subsequent fresh
+    // snapshot, so a steady stream cannot starve rendering or start parallel reads.
+    function schedule(known?: JobSnapshot): Promise<void> {
+      if (active.aborted) return Promise.resolve();
+      if (!running) {
+        running = load(known).finally(() => { running = undefined; });
+        return running;
+      }
+      return queued ??= running.then(() => {
+        queued = undefined;
+        return schedule();
+      });
+    }
+    requestRefresh.current = schedule;
     jobClient(id, csrf, active).follow({
-      snapshot: refresh,
-      event: () => { void refresh(); },
+      snapshot: schedule,
+      event: () => { void schedule(); },
       denied: expire,
     });
     return () => {
       scope.abort();
-      ++generation.current;
-      clearTimeout(timer.current);
+      clearTimeout(timer);
     };
-  }, [id, csrf, refresh, signal, expire]);
+  }, [id, path, csrf, signal, expire]);
 
   return { state, offline, client, refresh, path };
 }

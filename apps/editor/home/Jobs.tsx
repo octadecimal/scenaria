@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ChatMessage, JobControl, JobSnapshot, JobView } from '../../../libs/contracts/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
 import { denied } from './http.ts';
@@ -19,22 +19,59 @@ function messageText(message: ChatMessage) {
 }
 
 export function Chat({ snapshot, client, expire }: { snapshot: JobSnapshot; client: Client; expire: () => void }) {
-  const [older, setOlder] = useState<JobSnapshot['chat']>();
+  const [history, setHistory] = useState(snapshot.chat);
+  const [earlierFailed, setEarlierFailed] = useState(false);
+  const [batch, setBatch] = useState<JobSnapshot['chat']>();
   const [failed, fail] = useState(false);
-  const before = older ? older.before : snapshot.chat.before;
-  const entries = [...(older?.entries ?? []), ...snapshot.chat.entries];
+  const { before, entries } = history;
+  const last = entries.at(-1)?.sequence ?? 0;
+
+  // Finish bridging the current gap even when a newer snapshot arrives.
+  useEffect(() => {
+    if (!batch && !failed && (snapshot.chat.entries.at(-1)?.sequence ?? 0) > last) setBatch(snapshot.chat);
+  }, [snapshot.chat, last, batch, failed]);
+
+  useEffect(() => {
+    if (!batch) return;
+    let active = true;
+    async function append(page: JobSnapshot['chat']) {
+      let incoming = page.entries;
+      // Chat shares the project's event sequence. Pages must overlap to
+      // establish continuity, since skipped numbers can also be job events.
+      while (active && page.before && page.before > last) {
+        page = await client.history(page.before);
+        incoming = [...page.entries, ...incoming];
+      }
+      if (!active) return;
+      const added = incoming.filter(entry => entry.sequence > last);
+      setHistory(previous => ({ ...previous, entries: [...previous.entries, ...added] }));
+      setBatch(undefined);
+    }
+    void append(batch).catch(error => {
+      if (!active) return;
+      setBatch(undefined);
+      if (denied(error)) expire();
+      else fail(true);
+    });
+    return () => { active = false; };
+  }, [batch, last, client, expire]);
+
   return <>
     {before && <Button onClick={async () => {
       try {
         const page = await client.history(before);
-        setOlder({ before: page.before, entries: [...page.entries, ...older?.entries ?? []] });
-        fail(false);
+        setHistory(previous => previous.before !== before ? previous
+          : { before: page.before, entries: [...page.entries, ...previous.entries] });
+        setEarlierFailed(false);
       } catch (error) {
         if (denied(error)) expire();
-        else fail(true);
+        else setEarlierFailed(true);
       }
     }}>Earlier messages</Button>}
-    {failed && <p role="alert">Could not load earlier messages.</p>}
+    {earlierFailed && <p role="alert">Could not load earlier messages. Try Earlier messages again.</p>}
+    {failed && <p role="alert">Could not load new messages.
+      <Button onClick={() => fail(false)}>Retry Chat</Button>
+    </p>}
     {entries.map(entry => <p key={entry.sequence} className={entry.message.kind === 'prompt' ? 'chat-prompt' : ''}>
       {messageText(entry.message)}
     </p>)}

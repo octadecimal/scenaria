@@ -7,7 +7,7 @@ import { Regions } from './Regions.tsx';
 import '../workspace.css';
 import './concept.css';
 
-export type Direction = { title: string; image: ReactNode; plan: Plan };
+export type Direction = { title: string; image: ReactNode; plan: Plan; conflict?: boolean };
 type Props = {
   directions: [Direction, ...Direction[]];
   project: ReactNode;
@@ -20,6 +20,7 @@ type Props = {
   status?: ReactNode;
   chat?: ReactNode;
   frozen?: boolean;
+  canReconfirm?: boolean;
   busy?: boolean;
 };
 
@@ -48,7 +49,7 @@ function Confirmation({ plan, title, cancel, approve }: {
 }
 
 export function ConceptReview({ directions, project, prompt, onExplore, onChange, onApprove,
-  exactPreview, status, chat, frozen = false, busy = false }: Props) {
+  exactPreview, status, chat, frozen = false, canReconfirm = false, busy = false }: Props) {
   const [choice, choose] = useState(directions[0].plan.conceptId);
   const current = directions.find(d => d.plan.conceptId === choice) ?? directions[0];
   const { plan, image, title } = current;
@@ -65,11 +66,12 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
   const [pending, setPending] = useState(false);
   const [submitted, setSent] = useState(false);
   const sent = frozen || submitted;
+  const complete = sent && !canReconfirm;
   const locked = useRef(false);
   const [gridInput, setGridInput] = useState<{ base: Plan; draft: Plan } | null>(null);
-  const staged = gridInput?.base === plan ? gridInput.draft : null;
+  const staged = gridInput && stillCurrent(gridInput.base, plan) ? gridInput.draft : null;
   const valid = validated(staged ?? plan);
-  const stale = confirmation && (sent || busy || !stillCurrent(confirmation, valid));
+  const stale = confirmation && (complete || busy || current.conflict || !stillCurrent(confirmation, valid));
   useEffect(() => {
     if (stale) confirm(null);
   }, [stale]);
@@ -103,7 +105,8 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
     confirm(null);
     try {
       await onApprove(confirmation);
-      setSent(true);
+      if (canReconfirm) locked.current = false;
+      else setSent(true);
     } catch {
       locked.current = false;
       setError(true);
@@ -113,8 +116,8 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
   }
 
   const build = (primary: boolean) => <Button {...(primary && { tone: 'primary' })}
-    disabled={!valid || busy || pending || sent} onClick={() => { commitGrid(); confirm(valid); }}>
-    {pending ? 'Submitting…' : sent ? 'Scene approved' : 'Build Scene'}
+    disabled={!valid || busy || pending || complete || current.conflict} onClick={() => { commitGrid(); confirm(valid); }}>
+    {pending ? 'Submitting…' : complete ? 'Scene approved' : 'Build Scene'}
   </Button>;
   const active = selected || plan.elements.find(item => item.kind === 'reels')?.id || '';
   async function explore() {
@@ -147,7 +150,8 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
       chat={<div className="chat-content">
         {chat ?? <p className="chat-prompt">{prompt}</p>}
         <strong>Art director</strong>
-        <p>Review the opening and subjects, or describe a variation. Only Build Scene opens confirmation.</p>
+        <p>{canReconfirm ? 'Choose Build Scene to confirm the saved plan again when builds are available.'
+          : 'Review the opening and subjects, or describe a variation. Only Build Scene opens confirmation.'}</p>
         {build(false)}
         {error && <FieldError id="cr-submit-error">Could not submit the plan. Review it and try again.</FieldError>}
         <textarea aria-label="Variation request" maxLength={8192} disabled={sent || busy || pending} value={text} onChange={event => setText(event.target.value)}

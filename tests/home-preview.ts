@@ -11,6 +11,7 @@ import type { Concepts, Project } from '../apps/editor/home/http.ts';
 
 type Example = {
   owner: string; project: Project; snapshot: JobSnapshot; concepts: Concepts;
+  buildEnabled: boolean;
   streams: Set<ServerResponse>;
 };
 
@@ -93,7 +94,7 @@ export async function homePreview(port: number) {
       const project = { projectId: randomUUID(), sceneId: randomUUID(), name: body.payload.prompt.slice(0, 60) };
       const example = mine.find(row => row.snapshot.jobs[0]?.requestId === body.requestId) ?? {
         owner, project, snapshot: { projectId: project.projectId, jobs: [], chat: { entries: [], before: null }, cursor: 0 },
-        concepts: { directions: [], current: null }, streams: new Set<ServerResponse>(),
+        concepts: { directions: [], current: null }, streams: new Set<ServerResponse>(), buildEnabled: false,
       };
       examples.set(example.project.projectId, example);
       return send({ project: example.project, job: generate(example, body) });
@@ -118,7 +119,7 @@ export async function homePreview(port: number) {
       return res.end(variants[Number(item?.split('-')[1]) % variants.length]);
     }
     if (resource === 'jobs') {
-      if (!item) return send(post ? generate(example, body) : snapshot);
+      if (!item) return send(post ? generate(example, body) : { ...snapshot, chat: chatPage(snapshot) });
       const job = snapshot.jobs.find(job => job.id === item)!;
       if (action === 'control') {
         const command = JobControl.parse(body);
@@ -129,16 +130,26 @@ export async function homePreview(port: number) {
       }
       return send(job);
     }
+    if (resource === 'chat') {
+      const before = new URL(req.url!, 'http://localhost').searchParams.get('before');
+      return send(chatPage(snapshot, Number(before)));
+    }
     if (!post) return send(concepts);
     const draft = concepts.directions.find(row => row.plan.conceptId === (body.conceptId ?? body.plan?.conceptId));
-    if (!draft || concepts.current) return send({}, 409);
+    if (!draft || (concepts.current && (item !== 'confirm'
+      || concepts.current.frozen.approval.conceptId !== draft.plan.conceptId))) return send({}, 409);
     if (item === 'draft' && body.plan.planRevision === draft.plan.planRevision) {
       draft.plan = { ...body.plan, planRevision: draft.plan.planRevision + 1 };
       return send(draft);
     }
     if (item === 'confirm' && ConfirmPlan.parse(body).planRevision === draft.plan.planRevision) {
-      concepts.current = { frozen: { kind: 'build', approval: { ...draft.plan, approvalId: randomUUID() }, references: [] },
+      concepts.current ??= { frozen: { kind: 'build', approval: draft.plan, references: [] },
         job: null, canEdit: false };
+      if (example.buildEnabled && !concepts.current.job) {
+        concepts.current.job = { id: randomUUID(), requestId: body.requestId, state: 'queued', progress: 0,
+          attempt: 1, pauseRequested: false, result: null, warning: null };
+        snapshot.jobs.push(concepts.current.job);
+      }
       return send(concepts.current);
     }
     return send({}, 409);
@@ -154,6 +165,12 @@ export async function homePreview(port: number) {
     } }],
   });
   return { server, examples, publish, retryWarning };
+}
+
+function chatPage(snapshot: JobSnapshot, before = Infinity) {
+  const entries = snapshot.chat.entries.filter(entry => entry.sequence < before);
+  const page = entries.slice(-50);
+  return { entries: page, before: entries.length > page.length ? page[0]!.sequence : null };
 }
 
 if (import.meta.main) {

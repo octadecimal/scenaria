@@ -1,19 +1,31 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Plan } from '../concept/plan.ts';
 import type { createSceneRenderer } from '../../../libs/renderer/index.ts';
-import { denied, request } from './http.ts';
+import { JobHttpError } from '../../../libs/job-client/index.ts';
+import { denied, Project, read, request } from './http.ts';
 
-type Source = { url: string; signal: AbortSignal; expire: () => void };
+type Source = { url: string; projectPath: string; signal: AbortSignal; expire: () => void };
+
+async function artwork(url: string, projectPath: string, signal: AbortSignal) {
+  try {
+    return await request(url, signal);
+  } catch (error) {
+    if (!(error instanceof JobHttpError) || error.status !== 404) throw error;
+    // The files endpoint conceals both absent images and private projects behind a 404.
+    await read(projectPath, Project, signal);
+    throw new Error('Missing artwork');
+  }
+}
 
 export function Painting({ source, name }: { source: Source; name: string }) {
   const [url, setUrl] = useState('');
   const [failed, fail] = useState(false);
-  const { url: file, signal, expire } = source;
+  const { url: file, projectPath, signal, expire } = source;
   useEffect(() => {
     const scope = new AbortController();
     const active = AbortSignal.any([signal, scope.signal]);
     let objectUrl = '';
-    void request(file, active).then(response => response.blob()).then(blob => {
+    void artwork(file, projectPath, active).then(response => response.blob()).then(blob => {
       if (!active.aborted) {
         objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);
@@ -28,7 +40,7 @@ export function Painting({ source, name }: { source: Source; name: string }) {
       scope.abort();
       URL.revokeObjectURL(objectUrl);
     };
-  }, [file, signal, expire]);
+  }, [file, projectPath, signal, expire]);
   if (failed) return <span role="alert">Artwork unavailable</span>;
   return url ? <img src={url} alt={name} onError={() => fail(true)} /> : <span>Loading artwork…</span>;
 }
@@ -39,7 +51,7 @@ export function ExactPainting({ plan, source }: { plan: Plan; source: Source }) 
   const host = useRef<HTMLDivElement>(null);
   const [draw, setDraw] = useState<(plan: Plan) => void>();
   const [failed, fail] = useState(false);
-  const { url, signal, expire } = source;
+  const { url, projectPath, signal, expire } = source;
   const { width, height } = plan.source;
 
   useEffect(() => {
@@ -49,7 +61,7 @@ export function ExactPainting({ plan, source }: { plan: Plan; source: Source }) 
     let renderer: Renderer | undefined;
     async function start() {
       const { conceptView, createSceneRenderer } = await import('../../../libs/renderer/index.ts');
-      const response = await request(url, active);
+      const response = await artwork(url, projectPath, active);
       const bitmap = await createImageBitmap(await response.blob());
       const scratch = document.createElement('canvas');
       try {
@@ -82,7 +94,7 @@ export function ExactPainting({ plan, source }: { plan: Plan; source: Source }) 
       renderer?.destroy();
       canvas.remove();
     };
-  }, [url, signal, expire, width, height]);
+  }, [url, projectPath, signal, expire, width, height]);
 
   useEffect(() => {
     try { draw?.(plan); } catch { fail(true); }

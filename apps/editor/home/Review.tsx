@@ -1,8 +1,8 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ConfirmPlan } from '../../../libs/contracts/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
 import { ConceptReview, type Direction } from '../concept/ConceptReview.tsx';
-import { stillCurrent, type Plan } from '../concept/plan.ts';
+import { stillCurrent, validated, type Plan } from '../concept/plan.ts';
 import { ExactPainting, Painting } from './Artwork.tsx';
 import { Frame } from './Editor.tsx';
 import { Chat, controlJob, JobStatus } from './Jobs.tsx';
@@ -21,6 +21,19 @@ export default function Review({ id, session, signal, expire, status }: Props) {
   const pending = useRef(false);
   const variation = useRef<{ key: string; requestId: string }>(undefined);
   const confirmation = useRef<{ key: string; requestId: string }>(undefined);
+
+  // A committed save can arrive through the journal even if its HTTP reply was lost.
+  useEffect(() => {
+    if (!state) return;
+    setEdits(previous => {
+      const next = new Map(previous);
+      for (const { plan } of state.concepts.directions) {
+        const edit = previous.get(plan.conceptId);
+        if (edit && stillCurrent(plan, validated(edit.plan))) next.delete(plan.conceptId);
+      }
+      return next.size === previous.size ? previous : next;
+    });
+  }, [state]);
 
   async function run(operation: () => Promise<void>) {
     if (pending.current || signal.aborted) return false;
@@ -48,7 +61,7 @@ export default function Review({ id, session, signal, expire, status }: Props) {
   const prompt = snapshot.chat.entries.find(entry => entry.message.kind === 'prompt')?.message;
   const original = prompt?.kind === 'prompt' ? prompt.prompt : '';
   const chat = <Chat snapshot={snapshot} client={client} expire={expire} />;
-  const source = (concept: string) => ({ url: client.file(concept), signal, expire });
+  const source = (concept: string) => ({ url: client.file(concept), projectPath: path, signal, expire });
 
   async function explore(concept: string, text: string) {
     return run(async () => {
@@ -68,23 +81,23 @@ export default function Review({ id, session, signal, expire, status }: Props) {
     });
   }
 
-  const stale = directions.filter(({ plan }) => {
+  function conflict(plan: Plan) {
     const edit = edits.get(plan.conceptId);
-    return edit && edit.base !== plan.planRevision;
-  });
+    return !!edit && edit.base !== plan.planRevision && !stillCurrent(plan, validated(edit.plan));
+  }
   const info = <div className="project-info">
     <strong>{project.name}</strong>
     {offline && <p role="status">Reconnecting…</p>}
     {error && <p role="alert">{error}</p>}
-    {current && <p>Scene approved{!current.job && ' · Build unavailable'}</p>}
+    {current && <p role="status">{current.job ? 'Scene approved' : 'Build unavailable · Approval saved. No job started.'}</p>}
     {current?.canEdit && <Button disabled={busy} onClick={() => run(async () => {
       await read(base + '/edit', Draft, signal, csrf, { approvalId: current.frozen.approval.approvalId });
       setEdits(new Map());
     })}>Edit plan</Button>}
     {!current && directions.some(draft => draft.uncertain.length) &&
       <p>Check the proposed opening and subject positions before building.</p>}
-    {stale.map(({ plan }) => <div key={plan.conceptId}>
-      <p role="alert">This plan changed elsewhere. Your local edits are still visible.</p>
+    {directions.map(({ plan }, index) => !current && conflict(plan) && <div key={plan.conceptId}>
+      <p role="alert">Concept {index + 1} plan changed elsewhere. Your local edits are still visible.</p>
       <Button onClick={() => {
         const next = new Map(edits);
         next.delete(plan.conceptId);
@@ -100,7 +113,8 @@ export default function Review({ id, session, signal, expire, status }: Props) {
     const title = 'Concept ' + (index + 1);
     const { conceptId } = plan;
     return {
-      title, image: <Painting key={conceptId} source={source(conceptId)} name={title} />,
+      title, conflict: !current && conflict(plan),
+      image: <Painting key={conceptId} source={source(conceptId)} name={title} />,
       plan: current?.frozen.approval.conceptId === conceptId
         ? current.frozen.approval : edits.get(conceptId)?.plan ?? plan,
     };
@@ -120,9 +134,11 @@ export default function Review({ id, session, signal, expire, status }: Props) {
     const done = await run(async () => {
       const { conceptId, source } = plan;
       const draft = directions.find(item => item.plan.conceptId === conceptId);
-      if (!draft || current || stale.length) throw new Error('Stale plan');
-      let saved = draft.plan;
-      if (edits.has(conceptId)) {
+      if (!draft || current?.job || (current ? !stillCurrent(plan, current.frozen.approval) : conflict(draft.plan))) {
+        throw new Error('Stale plan');
+      }
+      let saved = current?.frozen.approval ?? draft.plan;
+      if (!current && edits.has(conceptId)) {
         const updated = await read(base + '/draft', Draft, signal, csrf, {
           ...draft, plan: { ...plan, planRevision: saved.planRevision },
         });
@@ -145,7 +161,8 @@ export default function Review({ id, session, signal, expire, status }: Props) {
 
   return <ConceptReview key={current?.frozen.approval.approvalId ?? 'draft'}
     directions={[selected, ...choices.filter(choice => choice !== selected)]}
-    project={info} prompt={original} chat={chat} status={status} busy={busy || stale.length > 0} frozen={!!current}
+    project={info} prompt={original} chat={chat} status={status} busy={busy} frozen={!!current}
+    canReconfirm={current?.job === null}
     onExplore={explore} onChange={plan => {
       const saved = directions.find(item => item.plan.conceptId === plan.conceptId)!;
       const revision = edits.get(plan.conceptId)?.base ?? saved.plan.planRevision;
