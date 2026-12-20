@@ -276,11 +276,13 @@ For the other three operations, v1 remains available for replay.
 - Prop redesign v4 (`design-v2`) keeps the v3 graph. It can restore bright,
   continuously attached support below the generated cutout when the new side
   edges are distinct against the backdrop and the prior mask overlaps the
-  support. The generated pixels must join the body and each recovered step
-  across any thin contact transition or crease. A connected base can taper
-  into a centered rounded foot. Recovered coverage and lighting use the
-  generated pixels. Settings record `restoredSupportPixels`, including zero
-  when the evidence is weak. Keep still edits the generated source.
+  support. The provider raster before resizing supplies color and continuous
+  body coverage at thin contacts and creases. This preserves evidence that
+  resampling can blend into the backdrop. Distinct shoulders can continue
+  beside the body, and sustained, centered contours can taper into a rounded
+  foot. Missing side edges and backdrop gaps limit what can be recovered.
+  Settings record `restoredSupportPixels`, including zero when the evidence
+  is weak. Keep still edits the generated source.
 
 Prop redesign v3 and v4 have synthetic test coverage. Live quality and
 artist acceptance are pending.

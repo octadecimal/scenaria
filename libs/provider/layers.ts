@@ -152,7 +152,8 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
           if (processing === 'cutout-v6') restoredRailPixels += recoverMolding(alpha, source, size, region, opening);
         }
         const restoredSupportPixels = processing === 'design-v2'
-          ? recoverSupport(alpha, unmasked, prior!.alpha, output) : undefined;
+          ? recoverSupport(alpha, unmasked, prior!.alpha, output, { ...render, rgba: decoded, alpha: coverage })
+          : undefined;
         if (opening) punch(alpha, region, opening);
         const rgba = new Uint8Array(unmasked);
         for (let i = 0; i < alpha.length; i++) rgba[i * 4 + 3] = alpha[i]!;

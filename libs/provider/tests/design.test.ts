@@ -94,7 +94,10 @@ test('prop redesign requires matching nonempty registered coverage', async () =>
 });
 
 type SupportFixture = 'steps' | 'soft' | 'sloped' | 'fractional' | 'contact-shadow' | 'crease' | 'rounded'
-  | 'shadow' | 'seam' | 'detached' | 'detached-near' | 'detached-lower' | 'tripod' | 'removed' | 'faint';
+  | 'iron' | 'midtone' | 'same-tint' | 'same-tint-gap' | 'off-grid' | 'fractional-shadow' | 'fractional-crease'
+  | 'shoulder' | 'shoulder-gap'
+  | 'shadow' | 'seam' | 'detached' | 'detached-near' | 'detached-lower' | 'fractional-gap'
+  | 'tripod' | 'removed' | 'faint';
 
 async function supportFixture(kind: SupportFixture, workflow = selectLayerWorkflow('regenerate')) {
   const source = Buffer.alloc(dimensions.width * dimensions.height * 4);
@@ -106,22 +109,32 @@ async function supportFixture(kind: SupportFixture, workflow = selectLayerWorkfl
   }
   const job = await prepare(source, workflow, { ...reference, alpha: oldMask });
   const decoded = Buffer.alloc(job.size.width * job.size.height * 4);
-  const attached = ['steps', 'soft', 'sloped', 'fractional', 'contact-shadow', 'crease', 'rounded'].includes(kind);
+  const attached = ['steps', 'soft', 'sloped', 'fractional', 'contact-shadow', 'crease', 'rounded',
+    'iron', 'midtone', 'same-tint', 'same-tint-gap', 'off-grid', 'fractional-shadow', 'fractional-crease',
+    'shoulder', 'shoulder-gap', 'fractional-gap'].includes(kind);
   for (let j = 0; j < job.size.height; j++) for (let i = 0; i < job.size.width; i++) {
     const x = i * region.width / job.size.width;
     const y = j * region.height / job.size.height;
     const contact = kind === 'sloped' ? 54 + Math.max(0, Math.min(2, (x - 32) / 33))
-      : kind === 'fractional' ? 54 + 1 / 3 : kind === 'tripod' ? 44 : 54;
+      : kind === 'off-grid' ? 54 + 1 / 3 + Math.max(0, Math.min(2.3, (x - 32) / 29))
+      : kind === 'fractional' || kind === 'iron' ? 54 + 1 / 3 : kind === 'tripod' ? 44 : 54;
     const body = y >= 18 && y < contact && x >= 32 && x < 99;
     const legs = kind === 'tripod' && y >= 44 && y < 71 && (x >= 28 && x < 34
       || x >= 58 && x < 64 || x >= 94 && x < 100);
-    const top = y >= contact && y < 63 && x >= 28 && x < 103;
+    const shoulder = (kind === 'shoulder' || kind === 'shoulder-gap') && y >= 51
+      && y < (kind === 'shoulder-gap' ? 53 : 54) && (x >= 28 && x < 32 || x >= 99 && x < 103);
+    const top = (y >= contact && y < 63 && x >= 28 && x < 103) || shoulder;
     const lower = y >= 63 && (kind === 'rounded'
       ? y < 77 && Math.abs(x - 65) < Math.min(31, 5 + (77 - y) * 3.5)
       : y < 79 && x >= 34 && x < 96);
-    const background = [167, 166, 163, 0];
+    const background = kind === 'midtone' ? [150, 150, 150, 0] : [167, 166, 163, 0];
     let pixel = background;
-    if (body || legs) pixel = [38, 52, 71, kind === 'soft' && y >= 53 ? 140 : 255];
+    if (body || legs) {
+      const sameTint = kind === 'same-tint' || kind === 'same-tint-gap';
+      const tint = sameTint ? background.slice(0, 3)
+        : kind === 'midtone' ? [40, 175, 255] : kind === 'iron' ? [48, 47, 46] : [38, 52, 71];
+      pixel = [...tint, (sameTint || kind === 'soft' || kind === 'midtone') && y >= 53 ? 140 : 255];
+    }
     else if (kind === 'seam' && y >= 54 && y < 56) pixel = [222, 216, 203, 0];
     else if (kind === 'shadow' && (top || lower)) pixel = [120, 118, 116, 0];
     else if (kind === 'detached' && lower) pixel = [222, 216, 203, 0];
@@ -129,10 +142,14 @@ async function supportFixture(kind: SupportFixture, workflow = selectLayerWorkfl
     else if (kind === 'detached-lower' && top) pixel = [235, 228, 207, 0];
     else if (kind === 'detached-lower' && lower && y >= 64) pixel = [221, 211, 186, 0];
     else if (kind === 'faint' && (top || lower)) pixel = [175, 174, 171, 0];
-    else if (kind === 'crease' && lower && y < 64 || kind === 'contact-shadow' && top && y < 55) {
+    else if (kind === 'same-tint-gap' && y >= 54 && y < 54.5) pixel = background;
+    else if (kind === 'fractional-gap' && y >= 63 + 1 / 3 && y < 64 + 1 / 3) pixel = background;
+    else if (kind === 'crease' && lower && y < 64 || kind === 'contact-shadow' && top && y < 55
+      || kind === 'fractional-crease' && lower && y >= 63 + 1 / 3 && y < 64 + 1 / 3
+      || kind === 'fractional-shadow' && top && y >= 54 + 1 / 3 && y < 55 + 1 / 3) {
       pixel = [105, 96, 80, 0];
     } else if (attached) {
-      if (top) pixel = [235, 228, 207, 0];
+      if (top) pixel = kind === 'iron' ? [226, 224, 220, 0] : [235, 228, 207, 0];
       if (lower) pixel = [221, 211, 186, 0];
     }
     decoded.set(pixel, (j * job.size.width + i) * 4);
@@ -168,7 +185,8 @@ test('generated steps extend coverage and move the lighting contact to the new f
     variant.alpha.reduce((n, alpha, i) => n + Number(alpha > historical.variant!.alpha[i]!), 0));
 });
 
-for (const kind of ['soft', 'sloped', 'fractional', 'contact-shadow'] as const) {
+for (const kind of ['soft', 'sloped', 'fractional', 'contact-shadow', 'iron', 'midtone', 'same-tint', 'off-grid',
+  'fractional-shadow'] as const) {
   test(`${kind} contact has continuous coverage between generated body and recovered steps`, async () => {
     const { variant } = await supportFixture(kind);
     assert.ok(variant);
@@ -180,11 +198,27 @@ for (const kind of ['soft', 'sloped', 'fractional', 'contact-shadow'] as const) 
   });
 }
 
-test('an aligned lower step joins the upper step across a narrow dark crease', async () => {
-  const { variant } = await supportFixture('crease');
+for (const kind of ['crease', 'fractional-crease'] as const) test(`an aligned lower step joins across a ${kind}`, async () => {
+  const { variant } = await supportFixture(kind);
   assert.ok(variant);
   for (let y = 60; y <= 74; y++) assert.equal(variant.alpha[y * region.width + 64], 255, `coverage at row ${y}`);
   assert.equal(variant.alpha[63 * region.width + 30], 0);
+});
+
+test('bright shoulders of the attached top step are visible beside the body', async () => {
+  const { variant } = await supportFixture('shoulder');
+  assert.ok(variant);
+  assert.equal(variant.alpha[52 * region.width + 30], 255);
+  assert.equal(variant.alpha[52 * region.width + 100], 255);
+  assert.equal(variant.alpha[52 * region.width + 25], 0);
+});
+
+test('floating shoulder patches do not join across a backdrop gap', async () => {
+  const { variant } = await supportFixture('shoulder-gap');
+  assert.ok(variant);
+  assert.equal(variant.alpha[52 * region.width + 30], 0);
+  assert.equal(variant.alpha[52 * region.width + 100], 0);
+  assert.equal(variant.alpha[58 * region.width + 30], 255);
 });
 
 test('a centered curved foot can taper below half the contact width', async () => {
@@ -195,6 +229,30 @@ test('a centered curved foot can taper below half the contact width', async () =
   assert.equal(variant.alpha[80 * region.width + 65], 0);
 });
 
+test('a broad shallow ellipse retains its centered lowest row', async () => {
+  const size = { width: 480, height: 128 };
+  const crop = { x: 0, y: 0, ...size };
+  const source = Buffer.alloc(crop.width * crop.height * 4, 255);
+  const old = new Uint8Array(crop.width * crop.height);
+  for (let y = 12; y < 110; y++) old.fill(255, y * crop.width + 35, y * crop.width + 445);
+  const job = await prepareLayer({ requestId: 'ellipse', workflow: selectLayerWorkflow('regenerate'),
+    operation: { ...operation, dimensions: size, region: crop } }, 'ellipse',
+  async () => ({ source, prior: { ...reference, region: crop, alpha: old } }), signal);
+  const decoded = Buffer.alloc(job.size.width * job.size.height * 4);
+  for (let j = 0; j < job.size.height; j++) for (let i = 0; i < job.size.width; i++) {
+    const x = i * crop.width / job.size.width, y = j * crop.height / job.size.height;
+    const body = y >= 20 && y < 68 && x >= 58 && x < 422;
+    const base = y >= 68 && y < 104 && Math.abs(x - 240) < 200 * Math.sqrt(1 - (Math.max(0, y - 89) / 15) ** 2);
+    decoded.set(body ? [48, 47, 46, 255] : base ? [226, 224, 220, 0] : [167, 166, 163, 0],
+      4 * (j * job.size.width + i));
+  }
+  const { variant } = await job.finish(decoded);
+  assert.ok(variant);
+  assert.equal(variant.alpha[103 * crop.width + 240], 255);
+  assert.equal(variant.alpha[103 * crop.width + 140], 0);
+  assert.equal(variant.alpha[108 * crop.width + 240], 0);
+});
+
 test('a narrow backdrop gap still excludes a detached lower slab', async () => {
   const { variant } = await supportFixture('detached-lower');
   assert.ok(variant);
@@ -203,7 +261,14 @@ test('a narrow backdrop gap still excludes a detached lower slab', async () => {
   assert.equal(variant.alpha[69 * region.width + 64], 0);
 });
 
-for (const kind of ['shadow', 'seam', 'detached', 'detached-near', 'tripod', 'removed', 'faint'] as const) {
+test('resampling a fractional backdrop gap does not join the detached lower slab', async () => {
+  const { variant } = await supportFixture('fractional-gap');
+  assert.ok(variant);
+  assert.equal(variant.alpha[61 * region.width + 64], 255);
+  assert.equal(variant.alpha[69 * region.width + 64], 0);
+});
+
+for (const kind of ['shadow', 'seam', 'detached', 'detached-near', 'same-tint-gap', 'tripod', 'removed', 'faint'] as const) {
   test(`weak or absent support (${kind}) retains the segmentation and lighting`, async () => {
     const current = await supportFixture(kind);
     const historical = await supportFixture(kind, { id: 'flux-variant', version: 'v3' });
