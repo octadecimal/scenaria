@@ -11,16 +11,14 @@ import { JobPayload, JobResult } from '../../libs/contracts/jobs.ts';
 import { appMigrations } from '../../libs/migrations/index.ts';
 import { openDatabase } from '../../libs/persistence/src/index.ts';
 import { controlJob, getJob, settle } from '../../libs/queue/index.ts';
-import { openRevision } from '../../libs/revisions/index.ts';
+import { openRevision, validateHistory } from '../../libs/revisions/index.ts';
+import { RecoveryError, validateConcepts, validateJournal, validateResult } from './links.ts';
+export { RecoveryError } from './links.ts';
 
 export interface PrivateStore {
   put(key: string, source: string): Promise<void>;
   get(key: string, destination: string): Promise<void>;
 }
-
-// Only fixed operator-facing messages belong here. Never include object keys,
-// IDs, paths, validation input or subprocess output.
-export class RecoveryError extends Error {}
 
 const database = 'scenerra.sqlite';
 const jobKinds = new Set<string>(JobPayload.options.map(option => option.shape.kind.value));
@@ -56,6 +54,7 @@ function inventory(db: ReturnType<typeof openDatabase>) {
       if (scene.revisionId !== row.id) throw new RecoveryError('Revision mismatch');
       revisions.set(scene.revisionId, scope.projectId);
     }
+    validateHistory(tx, revisions);
     const files = File.array().parse(tx.all('SELECT project,id,batch,slot FROM artwork_files'));
     if (files.some(file => !projects.has(file.project))) {
       throw new RecoveryError('Artwork file has no owning project');
@@ -86,8 +85,13 @@ function inventory(db: ReturnType<typeof openDatabase>) {
         || payload.approval.sceneId !== projects.get(project))) {
         throw new RecoveryError('Build approval does not belong to job project');
       }
-      if (payload?.kind === 'retryElement' && !getJob(tx, project, payload.jobId)) {
-        throw new RecoveryError('Retry source job missing from project');
+      if (payload?.kind === 'retryElement') {
+        if (!getJob(tx, project, payload.jobId)) throw new RecoveryError('Retry source job missing from project');
+        if (!tx.get(`SELECT 1 FROM project_chat WHERE project=? AND issue=?
+          AND entry ->> '$.jobId'=? AND entry ->> '$.message.elementId'=?`,
+        project, payload.issueId, payload.jobId, payload.elementId)) {
+          throw new RecoveryError('Retry job has no matching issue report');
+        }
       }
       const links = payload?.kind === 'concept' ? payload.references
         : payload?.kind === 'build' ? [payload.approval.conceptId, ...payload.references]
@@ -98,13 +102,10 @@ function inventory(db: ReturnType<typeof openDatabase>) {
       const project = String(row.project);
       if (!getJob(tx, project, String(row.job))) throw new RecoveryError('Result has no job in its project');
       const result = JobResult.parse(JSON.parse(String(row.result)));
-      if (result.kind === 'build' && revisions.get(result.revisionId) !== project) {
-        throw new RecoveryError('Build result revision missing from job project');
-      }
-      const links = result.kind === 'concept' ? [result.conceptId, result.thumbnailId]
-        : result.kind === 'candidate' ? [result.variantId] : result.previews;
-      if (links.some(id => id && !hasFile(tx, project, id))) throw new RecoveryError('Missing job output');
+      validateResult(tx, project, result, revisions);
     }
+    validateConcepts(tx, projects);
+    validateJournal(tx, projects, revisions);
     return files;
   });
 }

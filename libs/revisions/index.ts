@@ -85,6 +85,21 @@ function parsePoint(raw: unknown) {
   return point.parse(JSON.parse(String(raw)));
 }
 
+// Recovery must inspect every receipt, including manual edits hidden or
+// grouped by history(). The composite foreign key only covers the column.
+export function validateHistory(tx: Snapshot, revisionProjects: ReadonlyMap<string, string>) {
+  for (const row of tx.all(`SELECT r.point,r.revision,r.command,r.account,p.id,p.owner_id
+    FROM scene_receipts r JOIN scenes s ON s.id=r.scene JOIN projects p ON p.id=s.project_id`)) {
+    const entry = parsePoint(row.point);
+    if (entry.commandId !== row.command || entry.revisionId !== row.revision || row.account !== row.owner_id
+      || revisionProjects.get(entry.revisionId) !== row.id
+      || (entry.kind === 'restore') !== (entry.restoredFrom !== undefined)
+      || (entry.restoredFrom && revisionProjects.get(entry.restoredFrom) !== row.id)) {
+      throw new RevisionMissing();
+    }
+  }
+}
+
 // Validated worker inputs may contain -0 or optional keys set to undefined.
 // Apply and compare the same JSON values that a receipt can store.
 function asJson<T>(value: T): T {

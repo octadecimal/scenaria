@@ -11,6 +11,8 @@ export interface Migration {
   readonly sql: string;
 }
 
+export class MigrationHistoryMismatch extends Error {}
+
 type Row = Record<string, SQLOutputValue>;
 
 export interface Snapshot {
@@ -44,7 +46,7 @@ function migrate(db: DatabaseSync, migrations: readonly Migration[]) {
   for (const [index, row] of applied.entries()) {
     const migration = ordered[index];
     if (!migration || migration.id !== row.id || migration.sql !== row.sql) {
-      throw new Error(`Migration history differs at ID ${row.id}`);
+      throw new MigrationHistoryMismatch(`Migration history differs at ID ${row.id}`);
     }
   }
   const record = db.prepare("INSERT INTO schema_migrations(id, sql) VALUES (?, ?)");
