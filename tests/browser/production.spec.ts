@@ -1,5 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 
+// A captured brush can otherwise overflow without changing headless layout.
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
+
 function button(page: Page, name: string) {
   return page.getByRole('button', { name, exact: true });
 }
@@ -78,6 +81,33 @@ test('a single stroke reaches the source edge and resumes after re-entry', async
   await button(page, 'Undo').click();
   await expect(button(page, 'Apply cutout')).toBeDisabled();
 });
+
+for (const [width, height] of [[1280, 800], [1440, 900]] as const) {
+  test(`captured brush keeps the canvas fixed with classic scrollbars at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await button(page, 'Refine cutout').click();
+    await page.getByRole('slider', { name: 'Brush size' }).fill('40');
+    const canvas = page.locator('.workspace-canvas canvas');
+    const box = (await canvas.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, height - 1);
+    expect.soft(await canvas.boundingBox()).toEqual(box);
+    await page.mouse.move(x, y);
+    await page.mouse.move(width - 1, y);
+    expect.soft(await canvas.boundingBox()).toEqual(box);
+    await page.mouse.move(x, y);
+    await page.mouse.up();
+    await button(page, 'Isolated').click();
+    // Both excursions must still paint through to the last in-source pixels.
+    expect((await pixel(page, 360, 650))[3]).toBe(255);
+    expect((await pixel(page, 710, 360))[3]).toBe(255);
+    await button(page, 'Undo').click();
+    await expect(button(page, 'Apply cutout')).toBeDisabled();
+  });
+}
 
 test('focused concept follows the moved and resized roof while Scene stays fixed', async ({ page }) => {
   await page.getByLabel('Position X').fill('160');
