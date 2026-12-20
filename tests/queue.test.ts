@@ -658,6 +658,59 @@ test('expired reservations cannot start or settle over a new claim and running j
   assert.deepEqual(events().map(e => e.type === 'job' && e.state), ['queued', 'running']);
 });
 
+test('worker startup retries migration while another process holds a four-second write lock', async t => {
+  const { db, path, submit, read, published } = fixture(t);
+  const { id } = submit();
+  const stop = new AbortController();
+  const migrations = t.mock.method(db, 'migrate');
+  const writer = fork(new URL('./queue-startup-writer.ts', import.meta.url), [path], { execArgv: [] });
+  const exit = once(writer, 'exit');
+  try {
+    await once(writer, 'message', { signal: AbortSignal.timeout(10000) });
+    await runWorker(db, fakeOperations, {
+      ...handler,
+      publish(...args) {
+        handler.publish(...args);
+        stop.abort();
+      },
+    }, AbortSignal.any([stop.signal, AbortSignal.timeout(15000)]));
+    assert.ok(migrations.mock.callCount() >= 2);
+    assert.equal(read(id).state, 'completed');
+    assert.deepEqual(published(), ['build']);
+  } finally {
+    assert.deepEqual(await exit, [0, null]);
+  }
+});
+
+test('worker startup stops during busy backoff without reserving work', async t => {
+  const { db, submit, read } = fixture(t);
+  const job = submit();
+  const stop = new AbortController();
+  const writes = t.mock.method(db, 'write');
+  let attempts = 0;
+  await runWorker({
+    ...db,
+    migrate() {
+      if (++attempts === 6) queueMicrotask(() => stop.abort());
+      throw busy();
+    },
+  }, fakeOperations, handler, AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]));
+  assert.equal(attempts, 6);
+  assert.equal(writes.mock.callCount(), 0);
+  assert.deepEqual(read(job.id), job);
+});
+
+test('worker startup skips migration after shutdown and propagates non-busy failures', async t => {
+  const { db } = fixture(t);
+  const failure = Object.assign(new Error('locked table'), { errcode: 6 });
+  let attempts = 0;
+  const broken = { ...db, migrate() { attempts++; throw failure; } };
+  await runWorker(broken, fakeOperations, handler, AbortSignal.abort());
+  assert.equal(attempts, 0);
+  await assert.rejects(runWorker(broken, fakeOperations, handler, AbortSignal.timeout(1000)), failure);
+  assert.equal(attempts, 1);
+});
+
 test('worker polls past reserve contention and drains a pending result on shutdown', async t => {
   const { db, submit, read, published } = fixture(t);
   const first = submit();
