@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { JobSnapshot } from '../../../libs/contracts/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
 import { Workspace } from '../Workspace.tsx';
 import { Painting } from '../home/Artwork.tsx';
-import { Frame } from '../home/Editor.tsx';
+import { Frame, OpenScene } from '../home/Editor.tsx';
 import { denied, type Concepts } from '../home/http.ts';
 import { SceneController } from '../scene/controller.ts';
 import { LiveScene } from './LiveScene.tsx';
@@ -21,19 +21,31 @@ export function Live(props: Props) {
   const document = useMemo(() => openProject({ project: { projectId, sceneId, name: project.name },
     account, client, signal, expire }), [projectId, sceneId, project.name, account, client, signal, expire]);
   const [controller, setController] = useState<SceneController>();
+  const opened = useContext(OpenScene);
+  useLayoutEffect(() => {
+    if (!opened || !controller) return;
+    opened.current = controller;
+    return () => { opened.current = null; };
+  }, [controller, opened]);
   const [error, fail] = useState(false);
   const [attempt, retry] = useState(0);
   const [preview, inspect] = useState('');
+  const opening = useRef<Promise<Awaited<ReturnType<typeof document.initial>>>>(undefined);
   useEffect(() => {
     if (controller) {
-      document.invalidate();
+      if (navigator.onLine) document.invalidate();
       return;
     }
     let active = true;
-    void document.initial().then(scene => {
+    // Keep one initial read in flight across progress bursts. A stale unbuilt
+    // response still needs one fresh read if the first revision arrived meanwhile.
+    const shared = !!opening.current;
+    const read = opening.current ??= document.initial().finally(() => { opening.current = undefined; });
+    void read.then(scene => {
       if (!active || signal.aborted) return;
       fail(false);
       if (scene) setController(new SceneController(scene, document.session, question => window.confirm(question)));
+      else if (shared) retry(n => n + 1);
     }, error => {
       if (signal.aborted || !active) return;
       if (denied(error)) expire();

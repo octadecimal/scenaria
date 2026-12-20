@@ -154,7 +154,8 @@ function ProjectReview({ session, signal, expire, status, state, offline, client
       }}>Use saved plan</Button>
     </div>)}
     {snapshot.jobs.filter((job, index) => job.state !== 'completed' || index === snapshot.jobs.length - 1)
-      .map(job => <JobStatus key={job.id} job={job} busy={busy || offline} production={job.id === current?.job?.id}
+      .map(job => <JobStatus key={job.id} job={job} busy={busy || offline}
+        production={!!current?.job || snapshot.jobs.some(j => j.result?.kind === 'build')}
         control={(job, action) => run(() => controlJob(client, job, action))} />)}
   </div>;
 

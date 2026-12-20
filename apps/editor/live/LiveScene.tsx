@@ -5,6 +5,7 @@ import { denied, read } from '../home/http.ts';
 import type { SceneController } from '../scene/controller.ts';
 import { SceneEditor } from '../scene/SceneEditor.tsx';
 import { Candidate, inspect, type Mark } from './inspection.tsx';
+import { Blocked } from './Blocked.tsx';
 import type { Access, DocumentSession } from './session.ts';
 
 type Props = Access & {
@@ -29,6 +30,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const [error, fail] = useState('');
   const [busy, wait] = useState(false);
   const [pending, setPending] = useState(false);
+  const [strategies, setStrategies] = useState(new Map<string, string>());
   const requests = useRef(new Map<string, string>());
   const generation = useRef(0);
   const { scene } = controller;
@@ -168,11 +170,24 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       </>}
       <Button onClick={() => select(selected)}>Done reviewing</Button>
     </>}
-    {mode?.kind !== 'mask' && variant && <>
+    {mode?.kind === 'mask' && !inspection && <p role="alert">
+      Artwork changed. Select {mode.id} to resume these marks, or start a new correction.
+    </p>}
+    {(!inspection || mode?.kind !== 'mask') && variant && <>
       {flags.map(flag => <div key={flag.issueId} className="live-issue">
         <p>{flag.text}</p>
+        {element && (element.kind === 'prop' || element.kind === 'background') &&
+          <label>Retry method<select value={strategies.get(flag.issueId) ?? ''}
+            onChange={e => setStrategies(new Map(strategies).set(flag.issueId, e.target.value))}>
+            <option value="">Saved method</option>
+            {element.kind === 'prop' ? <>
+              <option value="extract">Extract again</option><option value="regenerate">Regenerate</option>
+            </> : <>
+              <option value="reconstruct">Local fill</option><option value="inpaint">New background</option>
+            </>}
+          </select></label>}
         <Button disabled={!ready} onClick={() => send('/jobs/' + flag.jobId + '/control', {
-          kind: 'retryElement', issueId: flag.issueId, elementId: selected,
+          kind: 'retryElement', issueId: flag.issueId, elementId: selected, strategy: strategies.get(flag.issueId) || undefined,
         })}>Retry element</Button>
       </div>)}
       {element?.kind === 'prop' && variant.maskId && <Button disabled={pending} onClick={() =>
@@ -189,13 +204,20 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       selected, select, inspection, inspector,
       toolbar: <Button disabled={!concept} onClick={() => compare('')}>Compare concept</Button>,
       flag: id => {
-        const issue = issues.find(issue => issue.elementId === id);
+        const issue = issues.findLast(issue => issue.elementId === id);
         const name = scene.hierarchy.elements.find(e => e.id === id)?.name;
         return issue && <Button className="live-flag" aria-label={'Inspect ' + name} title={issue.text}
           onClick={() => compare(id, issue.region)}>!</Button>;
       },
     }} chat={(_, canGenerate) => <>
       {info}
+      {snapshot.jobs.filter(j => j.state === 'blocked').map(job => {
+        const entry = snapshot.chat.entries.find(e => e.jobId === job.id && (
+          (e.message.kind === 'prompt' && e.message.elementId) || (e.message.kind === 'action' &&
+          ['refine', 'retryElement'].includes(e.message.action.kind))));
+        return entry && <Blocked key={job.id} path={document.path} entries={snapshot.chat.entries}
+          {...{ entry, scene, signal, expire, send }} ready={ready && canGenerate} />;
+      })}
       {element?.kind === 'prop' && variant && !inspection && <>
         <label>Refine {element.name}<textarea className="live-prompt" aria-label="Refinement prompt" rows={2}
           value={prompt} maxLength={8192} disabled={busy} onChange={e => write(new Map(prompts).set(selected, e.target.value))} /></label>

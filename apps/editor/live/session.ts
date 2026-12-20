@@ -86,8 +86,13 @@ export function openProject({ account, signal, expire, project, client }: Access
         return review;
       },
       save: async change => {
-        const saved = await api.save(change);
-        if (saved) return prepare(saved);
+        try {
+          const saved = await api.save(change);
+          if (saved) return prepare(saved);
+        } catch (error) {
+          if (error instanceof Rejected && error.saved) await prepare(error.saved);
+          throw error;
+        }
       },
     },
   };

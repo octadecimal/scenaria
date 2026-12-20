@@ -30,13 +30,18 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   const current = review?.current.revisionId === scene.revisionId ? review : undefined;
   const inspection = !current && !conflict ? production?.inspection : undefined;
   const editable = controller.editable && !current && !inspection;
-  useEffect(() => { if (inspection) show(false); }, [inspection]);
+  useEffect(() => {
+    if (production?.inspection && !conflict) {
+      show(false);
+      compare(undefined);
+    }
+  }, [production?.inspection, conflict]);
   const status = conflict ? 'Conflict' : offline ? (dirty ? 'Offline · unsaved' : 'Offline') : dirty ? 'Saving…' : 'Saved';
 
   useEffect(() => {
     const disconnect = controller.connect();
     const warn = (event: BeforeUnloadEvent) => {
-      if (controller.dirty) { event.preventDefault(); event.returnValue = true; }
+      if (controller.owner && controller.dirty) { event.preventDefault(); event.returnValue = true; }
     };
     window.addEventListener('beforeunload', warn);
     window.addEventListener('offline', controller.disconnect);
