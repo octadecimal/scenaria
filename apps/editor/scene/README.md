@@ -21,6 +21,9 @@ identity and hides the workspace until the original account returns.
   uncertain delivery and return the HTTP response for definite outcomes.
   Return 401, 403 and 404 responses intact so the controller can pause
   and retry the original request when access returns.
+- A refresh in an open editor has a 30-second deadline including artwork
+  preparation. If it expires, the editor goes offline and retains queued
+  edits for retry. Late refresh results cannot replace those edits.
 - Pass that same session to `SceneEditor`. Read the current stable account
   synchronously and notify subscribers on identity changes and automatic
   revisions. Keep immutable RGBA buffers available for the current and

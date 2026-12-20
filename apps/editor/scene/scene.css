@@ -1,5 +1,14 @@
 .scene-editor .ember-button:disabled { opacity: .5; cursor: default; }
 .scene-editor .workspace-tools { gap: 6px; }
+/* Reuse the header and artboard label so alerts never move the canvas. */
+.scene-editor .app-location, .scene-editor .artboard-label strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scene-notices { max-height: 40px; overflow: auto; }
+.scene-notices .ember-error { padding: 2px 8px; font-size: 12px; line-height: 16px; }
+.scene-editor .artboard-label .ember-error { padding: 0 8px; white-space: nowrap; }
 .scene-layer, .scene-row { display: flex; gap: 4px; }
 .scene-layer .ember-button { padding: 0 6px; overflow-wrap: anywhere; }
 .scene-layer .ember-button:last-child { flex: none; white-space: nowrap; width: auto; color: var(--muted); font-size: 12px; }

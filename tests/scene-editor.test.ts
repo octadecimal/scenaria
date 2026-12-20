@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SceneController, type Session } from '../apps/editor/scene/controller.ts';
 import { revisions, type Write } from '../apps/editor/scene/revisions.ts';
-import { applyEdit } from '../libs/scene/index.ts';
+import { applyEdit, EditCommand } from '../libs/scene/index.ts';
 import { scene } from '../libs/testing/scenes.ts';
 
 const move = { target: 'left', edit: { type: 'MoveElement', position: { x: 78, y: 164 } } } as const;
@@ -84,6 +84,57 @@ function connected(request: Parameters<typeof revisions>[0]) {
   const close = controller.connect();
   return { controller, close };
 }
+
+test('a stalled initial refresh releases the writer and retries the original queued commands', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const stalled = Promise.withResolvers<Response>();
+  let saved = scene(true);
+  const writes: object[] = [];
+  let reads = 0;
+  const { controller, close } = connected(async (path, body) => {
+    if (!path && ++reads === 1) return stalled.promise;
+    if (path === '/commands') {
+      writes.push(body!);
+      assert.ok(body && 'command' in body);
+      if (writes.length !== 2) {
+        saved = applyEdit(saved, EditCommand.parse(body.command),
+          { actor: 'artist', revisionId: writes.length === 1 ? 'v2' : 'v3' }).scene;
+      }
+      if (writes.length === 1) throw new Error('lost acknowledgment');
+    }
+    return Response.json({ scene: saved });
+  });
+  t.after(close);
+  controller.edit(move);
+  const firstId = controller.scene.revisionId.slice('local-'.length);
+  controller.edit(hide);
+  const secondId = controller.scene.revisionId.slice('local-'.length);
+  controller.retry();
+  t.mock.timers.tick(30_000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(controller.offline, true);
+  assert.deepEqual(controller.pending, [move, hide]);
+  assert.equal(writes.length, 0);
+  controller.retry();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(controller.offline, true);
+  assert.equal(writes.length, 1);
+  controller.retry();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(controller.ready);
+  assert.equal(writes.length, 3);
+  assert.deepEqual(writes[0], writes[1]);
+  assert.partialDeepStrictEqual(writes, [
+    { command: { commandId: firstId, expectedRevision: 'v1' } },
+    { command: { commandId: firstId, expectedRevision: 'v1' } },
+    { command: { commandId: secondId, expectedRevision: 'v2' } },
+  ]);
+  stalled.resolve(Response.json({ scene: scene(true) }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(controller.scene.revisionId, 'v3');
+  assert.equal(controller.scene.layouts.landscape.placements.left!.position.x, 78);
+  assert.equal(controller.scene.layouts.landscape.placements.right!.visible, false);
+});
 
 test('a rejected restore drains the refresh queued during the write', async t => {
   const response = Promise.withResolvers<Response>();

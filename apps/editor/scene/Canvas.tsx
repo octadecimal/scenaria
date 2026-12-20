@@ -192,7 +192,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   const box = layout.placements[selected] && !before && !error && bounds(display, selected);
   return <div className="artboard">
     <div className="artboard-label"><strong>{before ? comparison : isolate ? 'Solo' : 'Landscape'}</strong>
-      {layout.size.width} × {layout.size.height}</div>
+      {cancelled ? <FieldError id={id + '-drag'}>Drag cancelled. Try again.</FieldError>
+        : <span>{layout.size.width} × {layout.size.height}</span>}</div>
     <div className="artboard-image scene-board" style={{ '--split': split + '%' } as CSSProperties}
       onPointerDownCapture={prepareSelection} onPointerDown={start}
       onDoubleClick={event => {
@@ -232,6 +233,5 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
         onChange={setSplit} />}
     </div>
     {error && <FieldError id={id + '-error'}>{error}</FieldError>}
-    {cancelled && <FieldError id={id + '-drag'}>Drag cancelled because the scene changed. Try again.</FieldError>}
   </div>;
 }
