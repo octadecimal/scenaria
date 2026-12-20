@@ -175,6 +175,17 @@ completed before updating the API independently. The API already running
 on 1900 can keep writing its original retry format during this interval.
 Migration 1902 identifies those writes so the new worker and recovery
 reader can resolve both the reported artwork and the original mask.
+On correction retries the worker keeps the mask source in `inputVariantId`
+for that API and saves the report target in `reportedVariantId`. Recovery
+also accepts earlier records with the mask source in `maskVariantId` and
+the report target in `inputVariantId`. For a plate submitted and applied
+through the older API, the worker preserves the pivot at submission.
+Use the updated API to follow adjustments made after submission.
+
+Scene receipts do not distinguish Undo from a manual command that exactly
+matches the preceding adjustment's guarded inverse. Both cancel that
+adjustment. An ordinary pivot reset or an unguarded edit back to the same
+coordinates counts as an explicit choice.
 
 API-first upgrades are unsupported. A 1900 worker cannot parse the new
 mask retry inputs. After migration, older binaries also reject the newer

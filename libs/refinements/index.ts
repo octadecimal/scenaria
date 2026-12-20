@@ -130,6 +130,9 @@ function reportedArtwork(tx: Snapshot, scope: Scope, request: Retry) {
 export function publicationInputs(tx: Snapshot, job: Job) {
   const { projectId } = job;
   const spec = frozen(tx, projectId, job.id);
+  // A 1900 API cannot map between a built plate and the concept source.
+  // Capture its submission-time fallback before supplying the missing report.
+  const legacyPlatePivot = spec.role === 'background' && !spec.prior ? spec.manual : undefined;
   const retry = RetryElement.safeParse(job.payload);
   if (retry.success && (!spec.prior || (spec.operation.kind === 'refine' && !spec.maskInput))) {
     const owner = tx.get('SELECT owner_id FROM projects WHERE id=?', projectId);
@@ -138,7 +141,7 @@ export function publicationInputs(tx: Snapshot, job: Job) {
     spec.maskInput = spec.prior;
     spec.prior = report.variant;
   }
-  return spec;
+  return { ...spec, legacyPlatePivot };
 }
 
 export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision?: BuiltScene): Spec | undefined {
@@ -169,7 +172,9 @@ export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision
       : { kind: strategy, ...source, prompt: record.prompt || 'Redesign this prop using the reference' };
     selected = workflow(strategy, record, choice);
   }
-  // A repeat of a correction must paint over its input mask, not its output.
+  // A repeat uses the original mask input. Earlier split-lineage records
+  // named it maskVariantId. Both the 1900 writer and current writer read
+  // inputVariantId when that field is absent.
   const maskInput = operation.kind === 'refine'
     ? getArtwork(tx, projectId, Id.parse(record.settings.maskVariantId ?? record.settings.inputVariantId)).variant
     : undefined;
@@ -181,7 +186,9 @@ export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision
 // from an automatic mapping, even if the two coordinates happen to match.
 function artistPivot(tx: Snapshot, scene: BuiltScene, elementId: string, variantId: string) {
   let through = Number.MAX_SAFE_INTEGER;
-  for (const row of tx.all(`SELECT v.seq, origin.seq AS restored, r.request ->> '$.command.edit.type' AS edit
+  const changes = [];
+  for (const row of tx.all(`SELECT v.seq, origin.seq AS restored, r.inverse,
+      CASE WHEN r.request ->> '$.command.edit.type'='SetPivot' THEN r.request -> '$.command' END AS pivot
     FROM scene_receipts r JOIN scene_revisions v ON v.id=r.revision
     LEFT JOIN scene_revisions origin ON origin.id=r.point ->> '$.restoredFrom' AND origin.scene=r.scene
     WHERE r.scene=? AND (r.point ->> '$.kind'='restore' OR
@@ -189,10 +196,22 @@ function artistPivot(tx: Snapshot, scene: BuiltScene, elementId: string, variant
        (r.request ->> '$.command.edit.type'='SetPivot' OR json_type(r.request,'$.command.edit.initialPivot') IS NOT NULL)))
     ORDER BY v.seq DESC`, scene.sceneId, elementId, variantId)) {
     if (Number(row.seq) > through) continue;
-    if (row.restored === null) return row.edit === 'SetPivot';
-    through = Number(row.restored);
+    if (row.restored !== null) {
+      through = Number(row.restored);
+      continue;
+    }
+    if (!row.pivot) break; // The most recent automatic registration.
+    changes.push(row);
   }
-  return true;
+  // Receipts don't label Undo. Only an exact guarded inverse cancels the
+  // preceding effective adjustment. An unguarded reset is an artist choice.
+  const inverses: unknown[] = [];
+  for (const row of changes.reverse()) {
+    const { target, edit, expected } = EditCommand.parse(JSON.parse(String(row.pivot)));
+    if (expected && equal(inverses.at(-1), { target, edit, expected })) inverses.pop();
+    else inverses.push(row.inverse && JSON.parse(String(row.inverse)));
+  }
+  return inverses.length > 0;
 }
 
 function registrationEdit(tx: Snapshot, scene: BuiltScene, elementId: string, variant: VariantRef) {
@@ -201,7 +220,7 @@ function registrationEdit(tx: Snapshot, scene: BuiltScene, elementId: string, va
   if (!scene.variants.some(v => v.id === variant.id)) return { variant, initialPivot: mapped };
   const pivots = target(scene, elementId).pivots;
   const existing = pivots && Object.hasOwn(pivots, variant.id) ? pivots[variant.id] : undefined;
-  if (equal(existing, mapped) || (existing && artistPivot(tx, scene, elementId, variant.id))) return {};
+  if (equal(existing, mapped) || artistPivot(tx, scene, elementId, variant.id)) return {};
   return { initialPivot: mapped ?? null };
 }
 

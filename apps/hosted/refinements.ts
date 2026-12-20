@@ -79,12 +79,15 @@ export function validateRefinements(tx: Snapshot) {
       if (result?.kind !== 'candidate' || result.variantId !== row.candidate || result.elementId !== elementId
         || !row.original || !equal(job.checkpoint, { candidate: result.variantId })) invalid();
       const art = getArtwork(tx, projectId, result.variantId);
-      // A 1900 job can finish on either worker. The older worker recorded
-      // the mask input (or selected parent) as its only lineage ID.
-      const { inputVariantId, maskVariantId } = art.settings;
+      // A 1900 job can finish on either worker. Validate each complete
+      // lineage format, including the previous split of report and mask.
+      const { inputVariantId, maskVariantId, reportedVariantId } = art.settings;
       const legacy = row.version === 1900 && inputVariantId === (spec.prior ?? parent).id
-        && maskVariantId === undefined;
-      if (!legacy && (inputVariantId !== inputId || maskVariantId !== maskInputId)) invalid();
+        && maskVariantId === undefined && reportedVariantId === undefined;
+      const previous = inputVariantId === inputId && maskVariantId === maskInputId && reportedVariantId === undefined;
+      const correction = maskInputId !== undefined && inputVariantId === maskInputId
+        && reportedVariantId === inputId && maskVariantId === undefined;
+      if (!legacy && !previous && !correction) invalid();
       if (art.variant.assetId !== parent.assetId || art.settings.originalId !== row.original
         || !art.derivatives.includes(String(row.original)) || !equal(art.workflow, workflow)
         || !equal(art.settings.operation, operation)) invalid();

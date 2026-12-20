@@ -65,9 +65,11 @@ export function refinementResolver(db: Database, artworkRoot: string): JobLayerR
   };
 }
 
-function pivotFor(spec: Spec, crop: CropTransform, result: OperationResult) {
+type Publication = ReturnType<typeof publicationInputs>;
+
+function pivotFor(spec: Publication, crop: CropTransform, result: OperationResult) {
   if (spec.role === 'frame') return framePivot(crop, spec.grid.opening);
-  if (spec.role === 'background') return spec.parent.pivot;
+  if (spec.role === 'background') return spec.legacyPlatePivot ?? spec.parent.pivot;
   return propPivot(result.dimensions, result.rgba);
 }
 
@@ -75,7 +77,7 @@ function png(pixels: Uint8Array, size: Dimensions, channels: 1 | 4 = 4) {
   return sharp(pixels, { raw: { ...size, channels } }).png().toBuffer();
 }
 
-async function stage(store: Store, project: string, spec: Spec, record: Artwork, result: OperationResult) {
+async function stage(store: Store, project: string, spec: Publication, record: Artwork, result: OperationResult) {
   const { operation, parent, role } = spec;
   const { dimensions, rgba, layer, provider, model, workflow } = result;
   if (!layer || operation.kind === 'concept' || !equal(layer.operation, operation)
@@ -126,8 +128,10 @@ async function stage(store: Store, project: string, spec: Spec, record: Artwork,
     }
   }
   const input = spec.prior ?? parent;
-  const settings = JSON.parse(JSON.stringify({ ...evidence, originalId, inputVariantId: input.id,
-    maskVariantId: spec.maskInput?.id }));
+  // A 1900 API still reads inputVariantId to replay the original brush
+  // strokes. Keep the corrected artwork that raised the issue separate.
+  const settings = JSON.parse(JSON.stringify({ ...evidence, originalId,
+    inputVariantId: (spec.maskInput ?? input).id, reportedVariantId: spec.maskInput && input.id }));
   const insert = await store.stagePublication(project, {
     variant, workflow, provider, model, settings, prompt: 'prompt' in operation ? operation.prompt : record.prompt,
     references: [...new Set([input.id, operation.sourceId, ...input.maskId ? [input.maskId] : [],
