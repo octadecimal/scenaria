@@ -277,11 +277,12 @@ For the other three operations, v1 remains available for replay.
   continuously attached support below the generated cutout when the new side
   edges are distinct against the backdrop and the prior mask overlaps the
   support. The provider raster before resizing supplies color and continuous
-  body coverage at thin contacts and creases. This preserves evidence that
-  resampling can blend into the backdrop. A single near-neutral sample can
-  belong to an antialiased contact or a thin vein when neighboring pixels
-  support that interpretation. A continuous backdrop gap still separates
-  the surfaces. Shoulders above contact need visible side edges on both
+  body coverage at thin contacts and creases. Recovery measures attachment
+  across the source pixels contributing to each output pixel, so a
+  partially covered edge can still connect. Weak runs need support from
+  surrounding material or a short color ramp. Sustained backdrop gaps
+  separate the surfaces, including gaps with faint matte coverage.
+  Shoulders above contact need visible side edges on both
   sides, and sustained, centered contours can taper into a rounded foot.
   Keep is available for a shoulder whose opposite edge is ambiguous.
   Settings record `restoredSupportPixels`, including zero when the evidence
