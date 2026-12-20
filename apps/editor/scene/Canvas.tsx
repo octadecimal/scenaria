@@ -9,8 +9,26 @@ type Renderer = Awaited<ReturnType<typeof createSceneRenderer>>;
 export type Artwork = (scene: BuiltScene) => ReadonlyMap<string, Uint8Array>;
 type Drag = {
   id: number; base: BuiltScene; target: string; start: Point; resize: boolean;
+  clientX: number; clientY: number;
   pose: Placement; change?: Change;
 };
+
+function samePlacement(drag: Drag, scene: BuiltScene) {
+  if (drag.base === scene) return true;
+  const before = drag.base.layouts.landscape;
+  const after = scene.layouts.landscape;
+  if (JSON.stringify(before.safeArea) !== JSON.stringify(after.safeArea)) return false;
+  const parent = (s: BuiltScene, id: string) =>
+    s.hierarchy.elements.find(e => 'children' in e && e.children.includes(id))?.id;
+  let id: string | undefined = drag.target;
+  while (id) {
+    if (JSON.stringify(before.placements[id]) !== JSON.stringify(after.placements[id])) return false;
+    const previous = parent(drag.base, id);
+    if (previous !== parent(scene, id)) return false;
+    id = previous;
+  }
+  return true;
+}
 
 function bounds(scene: BuiltScene, target: string) {
   const corners = sceneView(scene, target).sprites.flatMap(({ transform, size }) =>
@@ -60,8 +78,15 @@ export function Canvas({ scene, artwork, selected, select, edit, solo, before, e
   const hit = useRef<ReturnType<Renderer['render']> | undefined>(undefined);
   const [split, setSplit] = useState(50);
   const [drag, setDrag] = useState<Drag>();
+  const [cancelled, setCancelled] = useState(false);
   const layout = scene.layouts.landscape;
-  const display = drag?.change && drag.base === scene ? {
+  useLayoutEffect(() => {
+    if (drag && (!editable || !samePlacement(drag, scene))) {
+      setDrag(undefined);
+      setCancelled(true);
+    }
+  }, [drag, editable, scene]);
+  const display = drag?.change ? {
     ...scene, layouts: { landscape: { ...layout, placements: { ...layout.placements, [drag.target]: drag.pose } } },
   } : scene;
   const isolate = solo && !before && selected ? selected : undefined;
@@ -104,12 +129,14 @@ export function Canvas({ scene, artwork, selected, select, edit, solo, before, e
     if (!editable || before || !hit.current || event.button !== 0 || drag) return;
     const resize = event.target instanceof HTMLButtonElement;
     const origin = point(event);
+    setCancelled(false);
     const path = hit.current.hitTest(origin);
     const target = resize ? selected : event.ctrlKey ? path.at(-1) : path.includes(selected) ? selected : path[0];
     select(target ?? '');
     if (!target) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    setDrag({ start: origin, resize, id: event.pointerId, base: scene, target, pose: layout.placements[target]! });
+    setDrag({ start: origin, resize, id: event.pointerId, base: scene, target, pose: layout.placements[target]!,
+      clientX: event.clientX, clientY: event.clientY });
   }
   const box = selected && !before && !error && bounds(display, selected);
   return <div className="artboard">
@@ -122,15 +149,15 @@ export function Canvas({ scene, artwork, selected, select, edit, solo, before, e
         select(path[path.indexOf(selected) + 1] ?? selected);
       }}
       onPointerMove={event => {
-        if (drag?.id === event.pointerId && drag.base === scene && (event.movementX || event.movementY)) {
-          setDrag(adjust(drag, point(event)));
-        }
+        if (drag?.id !== event.pointerId) return;
+        if (!drag.change && Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) < 4) return;
+        setDrag(adjust(drag, point(event)));
       }}
       onPointerCancel={() => setDrag(undefined)}
       onPointerUp={event => {
         if (drag?.id !== event.pointerId) return;
         setDrag(undefined);
-        if (drag.change && drag.base === scene && editable) edit(drag.change);
+        if (drag.change && editable) edit(drag.change);
       }}>
       <div id={id} ref={host} hidden={!!error} />
       {box && <div className="scene-box" style={box}><button aria-label="Resize selection" disabled={!editable}
@@ -147,5 +174,6 @@ export function Canvas({ scene, artwork, selected, select, edit, solo, before, e
         onChange={setSplit} />}
     </div>
     {error && <FieldError id={id + '-error'}>{error}</FieldError>}
+    {cancelled && <FieldError id={id + '-drag'}>Drag cancelled because the scene changed. Try again.</FieldError>}
   </div>;
 }

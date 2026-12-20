@@ -235,7 +235,7 @@ export function compareRevision(tx: Snapshot, scope: Scope, revisionId: string) 
   const project = owned(tx, scope);
   const current = load(tx, project);
   const target = load(tx, project, Id.parse(revisionId));
-  return { current, target, changes: checked(current, () => changesBetween(current, target)) };
+  return { current, target, changes: checked(current, () => changesBetween(current, target, isDeepStrictEqual)) };
 }
 
 export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof RestoreCommand>) {
@@ -247,7 +247,7 @@ export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof Res
   const current = load(tx, project);
   if (current.revisionId !== expectedRevision) throw new RevisionConflict(current);
   const target = load(tx, project, revisionId);
-  const changes = checked(current, () => changesBetween(current, target));
+  const changes = checked(current, () => changesBetween(current, target, isDeepStrictEqual));
   let scene = current;
   for (const change of changes) {
     scene = checked(current, () => applyEdit(scene, { ...change, commandId, expectedRevision: scene.revisionId },

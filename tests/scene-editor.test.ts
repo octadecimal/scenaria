@@ -76,3 +76,173 @@ test('one-time lock approval remains bound to the acknowledged predecessor while
   assert.equal(saved.layouts.landscape.placements.left!.position.x, 78);
   assert.equal(saved.hierarchy.elements.find(e => e.id === 'pair')?.lock, 'all');
 });
+
+function connected(request: Parameters<typeof revisions>[0]) {
+  const controller = new SceneController(scene(true), {
+    api: revisions(request), ownerId: 'owner', current: () => 'owner', subscribe: () => () => {},
+  }, () => true);
+  const close = controller.connect();
+  return { controller, close };
+}
+
+test('a rejected restore drains the refresh queued during the write', async t => {
+  const response = Promise.withResolvers<Response>();
+  let saved = scene(true);
+  const { controller, close } = connected(async path => {
+    if (path === '/restore') return response.promise;
+    return Response.json({ scene: saved });
+  });
+  t.after(close);
+  await t.waitFor(() => assert.ok(controller.ready));
+  controller.restore({ current: controller.scene, target: scene(true), changes: [] });
+  assert.equal(controller.dirty, true);
+  controller.retry();
+  response.resolve(Response.json({ code: 'conflict', saved: { ...saved, revisionId: 'v2' } }, { status: 409 }));
+  saved = { ...saved, revisionId: 'v3' };
+  await t.waitFor(() => assert.equal(controller.scene.revisionId, 'v3'));
+  assert.ok(controller.ready);
+});
+
+for (const status of [401, 403, 404]) {
+  test('a background read pauses on ' + status + ' and clears the access error after recovery', async t => {
+    let denied = true;
+    const { controller, close } = connected(async () => denied
+      ? new Response(null, { status }) : Response.json({ scene: scene(true) }));
+    t.after(close);
+    await t.waitFor(() => assert.ok(controller.error));
+    assert.equal(controller.offline, true);
+    assert.equal(controller.ready, false);
+    denied = false;
+    controller.retry();
+    await t.waitFor(() => assert.ok(controller.ready));
+    assert.equal(controller.error, '');
+  });
+}
+
+test('a lost restore receipt survives an access failure and clears manual undo on recovery', async t => {
+  let saved = scene(true);
+  const restores: object[] = [];
+  const { controller, close } = connected(async (path, body) => {
+    if (path === '/commands') {
+      saved = applyEdit(saved, { ...move, expectedRevision: 'v1', commandId: 'move' },
+        { actor: 'artist', revisionId: 'v2' }).scene;
+    }
+    if (path === '/restore') {
+      restores.push(body!);
+      if (restores.length === 1) {
+        saved = { ...scene(true), revisionId: 'v3' };
+        throw new Error('lost receipt');
+      }
+      if (restores.length === 2) return new Response(null, { status: 401 });
+    }
+    return Response.json({ scene: saved });
+  });
+  t.after(close);
+  controller.edit(move);
+  await t.waitFor(() => assert.ok(controller.ready));
+  assert.ok(controller.canUndo);
+  controller.restore({ current: controller.scene, target: scene(true), changes: [] });
+  await t.waitFor(() => assert.ok(controller.offline));
+  assert.equal(controller.editable, false);
+  controller.retry();
+  await t.waitFor(() => assert.ok(controller.error));
+  assert.ok(controller.dirty);
+  controller.retry();
+  await t.waitFor(() => assert.ok(controller.ready));
+  assert.deepEqual(restores, [restores[0], restores[0], restores[0]]);
+  assert.equal(controller.scene.revisionId, 'v3');
+  assert.equal(controller.canUndo, false);
+  assert.equal(controller.canRedo, false);
+});
+
+for (const status of [201, 400, 409]) {
+  test('edits queue behind an interrupted snapshot and survive its ' + status + ' response', async t => {
+    const snapshots: object[] = [];
+    let saved = scene(true);
+    const { controller, close } = connected(async (path, body) => {
+      if (path === '/history') {
+        snapshots.push(body!);
+        if (snapshots.length === 1) return new Response(null, { status: 403 });
+        if (status === 409) {
+          saved = { ...saved, revisionId: 'v2' };
+          return Response.json({ code: 'conflict', saved }, { status });
+        }
+        return Response.json({ ...body, commandId: 'name', revisionId: 'v1', kind: 'named', at: 1, changes: [] }, { status });
+      }
+      if (path === '/commands') {
+        saved = applyEdit(saved, { ...move, expectedRevision: 'v1', commandId: 'move' },
+          { actor: 'artist', revisionId: 'v3' }).scene;
+      }
+      return Response.json({ scene: saved });
+    });
+    t.after(close);
+    await t.waitFor(() => assert.ok(controller.ready));
+    controller.name('Twilight');
+    await t.waitFor(() => assert.ok(controller.error));
+    assert.ok(controller.dirty);
+    controller.edit(move);
+    assert.deepEqual(controller.pending, [move]);
+    controller.retry();
+    if (status === 409) {
+      await t.waitFor(() => assert.ok(controller.conflict));
+      assert.deepEqual(controller.pending, [move]);
+      assert.equal(controller.scene.layouts.landscape.placements.left!.position.x, 78);
+    } else {
+      await t.waitFor(() => assert.ok(controller.ready));
+      assert.equal(saved.layouts.landscape.placements.left!.position.x, 78);
+    }
+    assert.deepEqual(snapshots, [snapshots[0], snapshots[0]]);
+  });
+}
+
+test('transport loss while naming a snapshot still permits loaded-scene editing', async t => {
+  const { controller, close } = connected(async path => {
+    if (path === '/history') throw new Error('offline');
+    return Response.json({ scene: scene(true) });
+  });
+  t.after(close);
+  await t.waitFor(() => assert.ok(controller.ready));
+  controller.name('Garden');
+  await t.waitFor(() => assert.ok(controller.offline));
+  controller.edit(hide);
+  assert.deepEqual(controller.pending, [hide]);
+  assert.equal(controller.scene.layouts.landscape.placements.right!.visible, false);
+});
+
+test('replaying one scale axis preserves the other axis and manual undo', async t => {
+  let head = scene(true);
+  const writes: Write[] = [];
+  const { controller, close } = setup(async request => {
+    if (request.path !== '/commands') throw new Error('Expected edit');
+    writes.push(request);
+    if (writes.length === 1) head.layouts.landscape.placements.left!.scaleY = 2;
+    head = applyEdit(head, request.body.command, { actor: 'artist', revisionId: 'saved-' + writes.length }).scene;
+    return head;
+  });
+  t.after(close);
+  controller.edit(move);
+  controller.edit({ target: 'left', edit: { type: 'ResizeElement', scaleX: 1.25 } });
+  await t.waitFor(() => assert.ok(controller.ready));
+  assert.equal(head.layouts.landscape.placements.left!.scaleX, 1.25);
+  controller.step('undo');
+  await t.waitFor(() => assert.ok(controller.ready));
+  assert.equal(head.layouts.landscape.placements.left!.scaleX, 1);
+  assert.equal(head.layouts.landscape.placements.left!.scaleY, 2);
+});
+
+test('a changed ancestor lock stops replay before the next buffered edit', async t => {
+  let count = 0;
+  const { controller, close } = setup(async request => {
+    if (request.path !== '/commands') throw new Error('Expected edit');
+    count++;
+    const saved = applyEdit(scene(true), request.body.command, { actor: 'artist', revisionId: 'saved' }).scene;
+    saved.hierarchy.elements.find(e => e.id === 'pair')!.lock = 'layout';
+    return saved;
+  });
+  t.after(close);
+  controller.edit(move);
+  controller.edit(hide);
+  await t.waitFor(() => assert.ok(controller.conflict));
+  assert.equal(count, 1);
+  assert.deepEqual(controller.pending, [hide]);
+});

@@ -1,4 +1,3 @@
-import { isDeepStrictEqual as equal } from 'node:util';
 import type { BuiltScene } from '../contracts/index.ts';
 import { SceneConflict, type Edit, type EditCommand } from '../scene/index.ts';
 
@@ -38,7 +37,7 @@ function incompatible(): never {
 
 // Comparison and restore preserve the artist's current locks. Only an
 // explicit SetLock command can change them. applyEdit checks each edit.
-export function changesBetween(current: BuiltScene, target: BuiltScene): Change[] {
+export function changesBetween(current: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean): Change[] {
   const changes: Change[] = [];
   const before = current.layouts.landscape;
   const after = target.layouts.landscape;
@@ -64,7 +63,8 @@ export function changesBetween(current: BuiltScene, target: BuiltScene): Change[
     if (a.rotation !== b.rotation) incompatible();
     if (!equal(a.position, b.position)) add({ type: 'MoveElement', position: b.position });
     if (a.scaleX !== b.scaleX || a.scaleY !== b.scaleY) {
-      add({ type: 'ResizeElement', scaleX: b.scaleX, scaleY: b.scaleY });
+      add({ type: 'ResizeElement', ...(a.scaleX !== b.scaleX && { scaleX: b.scaleX }),
+        ...(a.scaleY !== b.scaleY && { scaleY: b.scaleY }) });
     }
     if (a.visible !== b.visible) add({ type: 'SetVisibility', visible: b.visible });
     if ('tint' in old && 'tint' in next) {

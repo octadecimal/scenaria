@@ -19,6 +19,8 @@ identity and hides the workspace until the original account returns.
   Bind `revisions(request)` to the authenticated owner and project scene URL.
   The adapter supplies CSRF, JSON and a bounded request timeout. Reject on
   uncertain delivery and return the HTTP response for definite outcomes.
+  Return 401, 403 and 404 responses intact so the controller can pause
+  and retry the original request when access returns.
 - Pass that same session to `SceneEditor`. Read the current stable account
   synchronously and notify subscribers on identity changes and automatic
   revisions. Keep immutable RGBA buffers available for the current and
@@ -28,6 +30,9 @@ identity and hides the workspace until the original account returns.
   Closing or reloading loses unsaved work. The editor warns on browser exit.
 - Local revision IDs represent optimistic edits only. Each queued request
   waits for its predecessor's real revision. Retry the identical request
-  after a lost response. Conflicts keep local edits visible until review.
+  after a lost response. Edits may queue behind a named snapshot, while a
+  restore blocks edits until its outcome is known. When the server rebases
+  an edit, revalidate remaining independent edits against the receipt.
+  Conflicts keep local edits visible until review.
   Restore preserves locks, and a confirmed restore or conflict resolution
   resets the manual stacks before any selected edits are applied.
