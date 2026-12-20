@@ -107,13 +107,20 @@ rejections fail. Never automatically resubmit an interrupted prompt.
 
 The workflow version pins local processing as well as the ComfyUI graph.
 
-Local fill v5 (`plate-v7`) starts from the saved v4 guide. When two or more
-parallel edges cross a gap, estimate the common change between adjacent
-rows and columns from visible pairs. Subtract these profiles, smooth the
-remaining light across the hole at several scales, then restore the lines.
-Each qualifying step needs at least half of the available pairs to change
-in the same direction by 16 brightness levels or more. Keep the v4 guide
-if there is insufficient evidence or a retained strip under eight pixels.
+Local fill v5 (`plate-v7`) starts from the saved v4 guide. For each
+rectangle, compare adjacent rows and columns in the nearest 8 to 20
+retained pixels on each side. At a canvas edge, compare the nearest
+eight pixels with the next 8 to 20. Trim the outer fifth of each
+channel's differences at each end. Look for brightness steps of at
+least 16 levels on one strip, rejecting strong channel changes that
+reverse or fade below eight levels on the other.
+
+Continue lines only with matching steps at least four pixels apart and
+at least two matches per conflict on that axis. Subtract the local
+profiles, smooth the remaining light within the rectangle at several
+scales, then restore the lines. Use this same evidence when evaluating
+sampler bands. Where an adjacent removal or narrow strip blocks the
+comparison, or neither axis qualifies, keep the v4 guide for that gap.
 Saved v4 jobs always use the original guide.
 
 Both v5 and v4 (`plate-v6`) use the same mask nodes as v3. The graph replaces
@@ -145,7 +152,9 @@ Both inspection lists use zero-based removal indices. `uncertainRegions`
 flags unsupported bands, pixels without a direct row or column anchor,
 a lone strip of fewer than eight pixels, opposing strips differing by
 at least 24 levels when one is under eight pixels,
-or local mean drift of at least 48 levels in any channel.
+or local mean drift of at least 48 levels in any channel. V5 also flags
+conflicting local steps, blocked continuations and repeated distant
+edges lacking local support. Distant edges can trigger inspection only.
 `repairedRegions` flags rectangles where more than 5% of pixels changed
 by at least 24 levels in a channel from the decoded sample. Compare
 perspective lines, lighting, texture and the revealed prop sites in Solo.

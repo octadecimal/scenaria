@@ -4,6 +4,8 @@ import test from 'node:test';
 import sharp from 'sharp';
 import type { Region } from '../../contracts/index.ts';
 import { prepareLayer } from '../layers.ts';
+import { boundaryGuide, boundaryPlate } from '../boundary-plate.ts';
+import { lightingGuide } from '../lighting-plate.ts';
 
 const dimensions = { width: 576, height: 336 };
 const { width, height } = dimensions;
@@ -83,6 +85,7 @@ test('overlapping removals keep exact exterior, hide all source RGB and preserve
   }
   const job = await prepare(source, 'v5', boxes);
   assert.deepEqual(job.upload.bytes, (await prepare(other, 'v5', boxes.toReversed())).upload.bytes);
+  assert.deepEqual(job.upload.bytes, (await prepare(other, 'v5', [...boxes, regions[2]!])).upload.bytes);
   assert.notDeepEqual(job.upload.bytes, (await prepare(source, 'v4', boxes)).upload.bytes);
   const guide = await sharp(job.upload.bytes).raw().toBuffer();
   const sample = new Uint8Array(source.length).fill(255);
@@ -102,4 +105,79 @@ test('parallel lines cannot pull a narrow donor into the interior', async () => 
   const boxes = [regions[0]!, { ...regions[1]!, width: 180 }];
   for (let y = 0; y < height; y++) source.fill(255, offset(180, y), offset(182, y));
   assert.deepEqual((await prepare(source, 'v5', boxes)).upload.bytes, (await prepare(source, 'v4', boxes)).upload.bytes);
+});
+
+const wall = { width: 1152, height: 256 };
+const at = (x: number, y: number) => 4 * (y * wall.width + x);
+function shelves(boxes: Region[], period = 32) {
+  const pixels = new Uint8Array(wall.width * wall.height * 4);
+  for (let y = 0; y < wall.height; y++) {
+    for (let x = 0; x < wall.width; x++) {
+      const value = x < wall.width / 2 && y % period < period / 2 ? 160 : 100;
+      pixels.set([value, value, value, 255], at(x, y));
+    }
+  }
+  const input = lightingGuide(pixels, wall, boxes);
+  const echo = Uint8Array.from(input.guide, (v, i) => i % 4 === 3 ? 255 : v);
+  return { pixels, input, output: boundaryPlate(input, echo, wall, boxes) };
+}
+
+const gap = { x: 800, y: 32, width: 150, height: 192 };
+test('a shelf on the left cannot imprint a plain wall on the right', () => {
+  const { pixels, input, output } = shelves([gap]);
+  assert.equal(input.guide[at(875, 132)], 100);
+  assert.deepEqual(input.guide, boundaryGuide(pixels, wall, [gap]).guide);
+  assert.deepEqual(output.uncertainRegions, [0]);
+  assert.deepEqual(output.repairedRegions, []);
+});
+
+test('local shelf support survives a plain majority, conflicting ends keep v4 and warn', () => {
+  const boxes = [{ ...gap, x: 160 }, { ...gap, x: 500 }];
+  const { pixels, input, output } = shelves(boxes);
+  const old = boundaryGuide(pixels, wall, boxes);
+  for (let y = 64; y < 192; y++) {
+    assert.ok(Math.abs(output.pixels[at(230, y)]! - pixels[at(230, y)]!) <= 2);
+    assert.equal(input.guide[at(580, y)], old.guide[at(580, y)]);
+  }
+  assert.deepEqual(output.uncertainRegions, [1]);
+});
+
+test('an edge slat echo needs neither a repair nor a warning when locally supported', () => {
+  const { output, pixels } = shelves([{ ...gap, x: 0 }], 4);
+  assert.deepEqual(output.uncertainRegions, []);
+  assert.deepEqual(output.repairedRegions, []);
+  for (let y = 64; y < 192; y++) assert.ok(Math.abs(output.pixels[at(4, y)]! - pixels[at(4, y)]!) <= 2);
+});
+
+test('a two-pixel donor at a separate gap leaves the supported shelf alone', () => {
+  const boxes = [{ ...gap, x: 0 }, gap, { ...gap, x: 952 }];
+  const { output, pixels } = shelves(boxes);
+  assert.deepEqual(output.uncertainRegions, [1, 2]);
+  assert.ok(Math.abs(output.pixels[at(40, 132)]! - pixels[at(40, 132)]!) <= 2);
+});
+
+test('opposed strips near the canvas edge cannot drive a continuation', () => {
+  const boxes = [{ ...gap, x: 0, width: wall.width / 2 - 8 }];
+  const { input, output, pixels } = shelves(boxes);
+  assert.deepEqual(input.guide, boundaryGuide(pixels, wall, boxes).guide);
+  assert.deepEqual(output.uncertainRegions, [0]);
+});
+
+test('vertical slats also need local evidence, independent of region order', () => {
+  const boxes = [{ ...gap, x: 160 }, gap];
+  const { pixels } = shelves(boxes);
+  const rotated = new Uint8Array(pixels.length);
+  for (let y = 0; y < wall.height; y++) {
+    for (let x = 0; x < wall.width; x++) {
+      rotated.set(pixels.subarray(at(x, y), at(x, y) + 4), 4 * (x * wall.height + y));
+    }
+  }
+  const size = { width: wall.height, height: wall.width };
+  const regions = boxes.map(({ x, y, width, height }) => ({ x: y, y: x, width: height, height: width }));
+  const input = lightingGuide(rotated, size, regions);
+  assert.deepEqual(input.guide, lightingGuide(rotated, size, regions.toReversed()).guide);
+  const echo = Uint8Array.from(input.guide, (v, i) => i % 4 === 3 ? 255 : v);
+  const result = boundaryPlate(input, echo, size, regions);
+  assert.deepEqual(result.uncertainRegions, [1]);
+  assert.deepEqual(result.pixels, rotated);
 });

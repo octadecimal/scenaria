@@ -192,14 +192,22 @@ comparison sheets. The wall has a lighting gradient, a baseboard and a
 floor step. A frame and two props hide parts of all three, with the left
 prop reaching the edge. Even an echo of the v4 guide breaks the baseboard.
 Mean contrast at the left crop falls to 5.88 levels against a target of 18.
-With v5 it reaches 18. The largest vertical step error across the three
+With v5 it reaches 17.99. The largest vertical step error across the three
 repairs in the measured band falls within two levels.
 
 Using the seam measure below, courtyard echo error falls from 3.47 to
-2.56 and greenhouse from 3.30 to 2.62. The checks also compare the adverse
+2.66 and greenhouse from 3.30 to 2.65. The checks also compare the adverse
 sample and intact reference. The sloping estuary retains byte-identical
 v4 results in all three cases. A separate test holds back a two-pixel
 strip on the lit wall to verify the narrow-donor fallback.
+
+A 1152-pixel wall puts 60-level shelf bands on its left half. The first
+v5 prototype raised a plain-wall pixel inside a right-hand removal from
+100 to 119. The local check keeps that gap byte-identical to v4 and flags
+the disagreement even when the sampler echoes the guide. A gap crossing
+the shelves retains their contrast. The tests also cover conflicting
+ends, vertical slats, and a separate two-pixel strip. At the canvas edge,
+supported four-pixel slats survive without a repair or warning.
 
 ### Offline engineering comparison
 
@@ -220,15 +228,16 @@ pixels lie outside the estimated original union. Lower is better.
 
 | Scene | 8 pixels, v4 → v5 | 12 pixels, v4 → v5 | 20 pixels, v4 → v5 |
 | --- | ---: | ---: | ---: |
-| Temple | 4.12 → 3.52 | 4.11 → 3.84 | 4.54 → 3.77 |
-| Arctic | 2.32 → 1.91 | 2.30 → 2.04 | 2.32 → 2.32 |
+| Temple | 4.12 → 3.98 | 4.11 → 4.11 | 4.54 → 4.54 |
+| Arctic | 2.32 → 2.09 | 2.30 → 2.18 | 2.32 → 2.32 |
 
-The widest Arctic mask leaves a narrow donor and keeps v4. Mean seam
-error can hide individual defects. At 12 pixels on Temple, peak step
-error rose from 110 to 121 and mean channel error from 8.76 to 8.85.
+The more conservative guide keeps the v4 results in three comparisons.
+Mean seam error can hide individual defects. At eight pixels on Arctic,
+peak step error rose from 42 to 44 even as mean channel error fell from
+5.51 to 4.81.
 Exterior shadows remain fixed. The guide can still misread perspective
-and smooth texture. These measurements test visible strips, not the
-unknown scenery under the subjects. No new live generation or artist
+and smooth texture. These measurements cover only the visible strips.
+The scenery behind the subjects is unknown. No new live generation or artist
 acceptance was performed. Inspect the background in Solo before applying.
 
 ## Local fill v4
