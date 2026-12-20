@@ -1,5 +1,4 @@
 import type { Dimensions, Region } from '../contracts/index.ts';
-import { sceneryGuide } from './scenery.ts';
 
 // Local means from summed rows and columns. A sliding window avoids tile
 // boundaries in both the guide and the final blend.
@@ -33,24 +32,16 @@ function average({ width, height }: Dimensions, sample: (i: number) => number, s
 
 // A row repeated across a wall has high contrast in only one direction.
 // Clip large steps so one strong edge cannot stand in for texture.
-function texture(pixels: Uint8Array, size: Dimensions, support?: Support) {
+function texture(pixels: Uint8Array, size: Dimensions, support: Support) {
   function difference(i: number, j: number) {
-    if (support && !support.distance[j / 4]) return 0;
+    if (!support.distance[j / 4]) return 0;
     return Math.min(40, Math.max(Math.abs(pixels[i]! - pixels[j]!),
       Math.abs(pixels[i + 1]! - pixels[j + 1]!), Math.abs(pixels[i + 2]! - pixels[j + 2]!)));
   }
   const across = average(size, i => i % size.width ? difference(i * 4, (i - 1) * 4) : 0, support);
   const down = average(size, i => i >= size.width ? difference(i * 4, (i - size.width) * 4) : 0, support);
-  for (let i = 0; i < across.length; i++) {
-    const a = across[i]!, b = down[i]!;
-    across[i] = Math.min(a, b);
-    down[i] = Math.max(a, b);
-  }
-  return { weak: across, strong: down };
+  return across.map((a, i) => Math.min(a, down[i]!));
 }
-
-const clamp = (value: number) => Math.max(0, Math.min(1, value));
-const blend = (a: number, b: number, t: number) => Math.round(a + t * (b - a));
 
 // Look for repeated peaks and troughs, so a single horizon or a smooth
 // gradient doesn't count as banding. The sign records the changing axis.
@@ -78,12 +69,12 @@ function bands(pixels: Uint8Array, size: Dimensions, support: Support, wide = fa
   }, support).map(n => n - 40);
 }
 
-// Check each v4 projection separately. Averaging competing directions
+// Check each projection separately. Averaging competing directions
 // first could hide a row of real mullions behind a horizontal course.
 export function directionalSupport(rows: Uint8Array, columns: Uint8Array, sample: Uint8Array,
   size: Dimensions, distance: Uint8Array) {
   const support = { distance, fraction: average(size, i => distance[i] ? 1 : 0) };
-  const weak = texture(sample, size, support).weak;
+  const weak = texture(sample, size, support);
   const axis = new Int8Array(distance.length), rejected = new Uint8Array(distance.length);
   for (const wide of [false, true]) {
     const observed = bands(sample, size, support, wide);
@@ -100,22 +91,6 @@ export function directionalSupport(rows: Uint8Array, columns: Uint8Array, sample
     }
   }
   return { axis, rejected };
-}
-
-// Compare local mean colors instead of scoring a shifted texture as a
-// color change. A loss of chroma can also leave a visibly tinted panel.
-function colorChange(guide: Uint8Array, sample: Uint8Array, size: Dimensions, support: Support) {
-  const difference = new Float32Array(support.distance.length);
-  for (const channel of [0, 1, 2]) {
-    const delta = average(size, i => 255 + guide[4 * i + channel]! - sample[4 * i + channel]!, support);
-    for (let i = 0; i < delta.length; i++) difference[i] = Math.max(difference[i]!, Math.abs(delta[i]! - 255));
-  }
-  function chroma(data: Uint8Array, i: number) {
-    const r = data[i]!, g = data[i + 1]!, b = data[i + 2]!;
-    return Math.max(r, g, b) - Math.min(r, g, b);
-  }
-  const loss = average(size, i => 255 + chroma(guide, i * 4) - chroma(sample, i * 4), support);
-  return difference.map((d, i) => Math.max(d, loss[i]! - 255));
 }
 
 // Distance to retained artwork, capped at the seam radius. Neither the
@@ -138,92 +113,4 @@ export function propagate(distance: Uint8Array, width: number) {
     if (i + width < distance.length) distance[i] = Math.min(distance[i]!, distance[i + width]! + 1);
   }
   return distance;
-}
-
-export function registeredGuide(source: Uint8Array, size: Dimensions, regions: Region[]) {
-  const distance = distances(size, regions);
-  const guide = sceneryGuide(source, size, regions);
-  const vertical = sceneryGuide(source, size, regions, true);
-  const rowDetail = texture(guide, size).weak, columnDetail = texture(vertical, size).weak;
-  for (let i = 0; i < distance.length; i++) {
-    if (!distance[i]) continue;
-    // Retain the horizon unless extending the side strips loses detail.
-    const weight = clamp((columnDetail[i]! - rowDetail[i]!) / 3) * clamp((3 - rowDetail[i]!) / 2);
-    for (let j = 4 * i; j < 4 * i + 3; j++) guide[j] = blend(guide[j]!, vertical[j]!, weight);
-    guide[4 * i + 3] = 0; // LoadImage selects transparent pixels for sampling.
-  }
-  return { guide, vertical, distance };
-}
-
-export function registeredPlate(input: ReturnType<typeof registeredGuide>, generated: Uint8Array,
-  size: Dimensions, regions: Region[]) {
-  const { guide, vertical, distance } = input;
-  const repairedRegions: number[] = [];
-  const uncertainRegions: number[] = [];
-  if (!distance.includes(0)) return { pixels: generated, repairedRegions, uncertainRegions: regions.map((_, i) => i) };
-  // Surrounding glass and the panel edge can hide a gray rim in a window
-  // straddling the seam. Compare only samples inside the removal union.
-  const support = { distance, fraction: average(size, i => distance[i] ? 1 : 0) };
-  const pixels = new Uint8Array(guide);
-  const reference = texture(guide, size, support), detail = texture(generated, size, support);
-  const verticalDetail = texture(vertical, size, support).weak;
-  const change = colorChange(guide, generated, size, support);
-  let verticalChange: Float32Array | undefined;
-  const sampleBands = bands(generated, size, support);
-  const guideBands = bands(guide, size, support), alternateBands = bands(vertical, size, support);
-  // A broad stripe can be a real architectural feature. Compare the
-  // wider peaks with both extensions for inspection only, never repair.
-  const wide = bands(generated, size, support, true);
-  let wideGuide: Float32Array | undefined, wideVertical: Float32Array | undefined;
-  function unsupportedBand(i: number) {
-    const magnitude = Math.abs(wide[i]!);
-    if (magnitude < 16 || detail.weak[i]! >= 1.5) return false;
-    const axis = Math.sign(wide[i]!);
-    wideGuide ??= bands(guide, size, support, true);
-    if (reference.weak[i]! < 1.5 && axis * wideGuide[i]! >= magnitude * 0.7) return false;
-    wideVertical ??= bands(vertical, size, support, true);
-    return verticalDetail[i]! >= 1.5 || axis * wideVertical[i]! < magnitude * 0.7;
-  }
-  const findings = new Uint8Array(distance.length);
-  for (let i = 0; i < distance.length; i++) {
-    if (!distance[i]) continue;
-    // Only substitute detail the visible scene actually supplies. A smooth
-    // sky alone is insufficient evidence. Preserve holes for assessment.
-    const strength = reference.weak[i]!;
-    const flat = strength > 2 ? clamp((strength - 2) / 2) * clamp(2 - 6 * detail.weak[i]! / strength) : 0;
-    const panel = clamp((change[i]! - 24) / 24) * clamp(3 - detail.strong[i]!);
-    const axis = Math.sign(sampleBands[i]!);
-    const magnitude = Math.abs(sampleBands[i]!);
-    const streak = clamp((magnitude - 8) / 5) * clamp(1.5 - detail.weak[i]!);
-    // A two-dimensional grid can share the band's direction without
-    // justifying a striped result. Require comparable one-axis contrast.
-    // A broad pattern can register weakly on both shorter probes.
-    const threshold = magnitude * 0.7;
-    const supported = streak > 0 && strength < 1.5 && axis * guideBands[i]! >= threshold;
-    const alternate = !supported && streak > 0 && verticalDetail[i]! < 1.5 && axis * alternateBands[i]! >= threshold;
-    const suspect = supported || alternate ? 0 : Math.max(panel, flat, streak);
-    const unreliable = strength < 1.5 && Math.abs(guideBands[i]!) >= 12;
-    const repair = unreliable ? 0 : suspect;
-    // A supported direction says nothing about the color of the fill.
-    if (alternate) verticalChange ??= colorChange(vertical, generated, size, support);
-    const drift = alternate ? verticalChange![i]! : change[i]!;
-    if (!repair && (suspect > 0 || drift >= 48 || unsupportedBand(i))) findings[i] = 2;
-    const t = (distance[i]! - 1) / 8;
-    const seam = t * t * (3 - 2 * t);
-    const donor = alternate ? vertical : guide;
-    for (let j = 4 * i; j < 4 * i + 3; j++) {
-      pixels[j] = blend(donor[j]!, generated[j]!, (1 - repair) * seam);
-      if (repair && pixels[j] !== blend(donor[j]!, generated[j]!, seam)) findings[i] = 1;
-    }
-    pixels[i * 4 + 3] = generated[i * 4 + 3]!;
-  }
-  for (const [index, r] of regions.entries()) {
-    let flags = 0;
-    for (let y = r.y; y < r.y + r.height; y++) {
-      for (let x = r.x; x < r.x + r.width; x++) flags |= findings[y * size.width + x]!;
-    }
-    if (flags & 1) repairedRegions.push(index);
-    if (flags & 2) uncertainRegions.push(index);
-  }
-  return { pixels, repairedRegions, uncertainRegions };
 }

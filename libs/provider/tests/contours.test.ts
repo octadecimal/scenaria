@@ -49,14 +49,8 @@ for (const fragment of [false, true]) {
       for (let y = 26; y < 36; y++) matte.fill(255, index(62, y) * 4, index(75, y) * 4);
     }
     matte[index(120, 99) * 4] = 255;
-    const saved = { id: 'biref-cut', version: 'v3' };
-    const legacy = await extraction(source, selectLayerWorkflow('extract', saved));
-    const before = await legacy.finish(matte.slice());
-    assert.equal(before.provenance.processing, 'cutout-v5');
     const retained = fragment ? 130 : 0;
-    assert.equal(before.variant!.alpha.filter(Boolean).length, retained);
     const job = await extraction(source);
-    assert.deepEqual(job.graph, legacy.graph);
     const { result, variant, provenance } = await job.finish(matte);
     assert.ok(variant);
     const advice = assessFrame({ crop: variant.crop, frame: result, grid, concept: { dimensions, rgba: source } });

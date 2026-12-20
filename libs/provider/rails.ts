@@ -25,8 +25,7 @@ function components(mask: Uint8Array, width: number, queue: Int32Array, inspect:
 
 // Salient-object masks can find only an ornament at one end of a rail.
 // Use the surviving opaque runs to constrain both material and thickness.
-export function recoverRails(alpha: Uint8Array, source: Uint8Array, size: Dimensions, crop: Region, opening: Region,
-  ornamented = false) {
+export function recoverRails(alpha: Uint8Array, source: Uint8Array, size: Dimensions, crop: Region, opening: Region) {
   const { width, height } = crop;
   const left = opening.x - crop.x, right = left + opening.width;
   const top = opening.y - crop.y, bottom = top + opening.height;
@@ -80,7 +79,7 @@ export function recoverRails(alpha: Uint8Array, source: Uint8Array, size: Dimens
     let j = i;
     while (j < end && matches(j) && matches(j + inward)) j += step;
     if (j !== end) {
-      if (!ornamented || !matches(i) || (horizontal ? right - x : bottom - y) < 24) continue;
+      if (!matches(i) || (horizontal ? right - x : bottom - y) < 24) continue;
       // Carving, highlights and matte gaps can interrupt every solid run.
       // Count support for this shade independently on both rows, without
       // promoting the intervening pixels or reaching beyond this edge.
@@ -149,7 +148,7 @@ export function recoverRails(alpha: Uint8Array, source: Uint8Array, size: Dimens
     // A small fragment cannot justify borrowing across corners. Only
     // complete its own short cross-sections where the source shows a
     // distinct inner edge, never a uniform panel spanning the opening.
-    const sparse = ornamented && pixels.length > observed * 12;
+    const sparse = pixels.length > observed * 12;
     function supportedSection(i: number) {
       const x = i % width, y = Math.floor(i / width);
       const row = y >= top && y < bottom;
@@ -181,7 +180,7 @@ export function recoverRails(alpha: Uint8Array, source: Uint8Array, size: Dimens
     // Keep small enclosed details and pinholes in otherwise intact rails.
     if (pixels.length < 12) {
       // A narrow slit can cross an entire rail. Keep compact pinholes.
-      if (!ornamented || pixels.length < 6) return;
+      if (pixels.length < 6) return;
       const columns = new Set(pixels.map(i => i % width));
       const rows = new Set(pixels.map(i => Math.floor(i / width)));
       if (Math.max(columns.size, rows.size) < 6) return;

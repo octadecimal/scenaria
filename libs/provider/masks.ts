@@ -43,15 +43,14 @@ function expandedRegion(op: Refine, region: Region, bounds: Region = { x: 0, y: 
 // Submission visits the same clipped bounds as rendering without allocating
 // a pixel buffer or painting. Costs include the first point of each stroke.
 export function withinBrushBudget(op: Refine, region: Region, processing: Processing, bounds?: Region) {
-  return brush(op, expandedRegion(op, region, bounds), processing);
+  return processing === 'cutout-v2' && brush(op, expandedRegion(op, region, bounds));
 }
 
-function brush(op: Refine, crop: Region, processing: Processing, data?: Uint8Array) {
-  // Shift the path, not the source rectangle. Retain legacy corner sampling.
-  const offsetToCenter = processing === 'cutout-v2' ? 0.5 : 0;
+function brush(op: Refine, crop: Region, data?: Uint8Array) {
+  // Shift the path to sample pixel centers.
   let budget = 32_000_000;
   for (const { mode, points, radius } of op.marks) {
-    const path = points.map(({ x, y }) => ({ x: x - offsetToCenter, y: y - offsetToCenter }));
+    const path = points.map(({ x, y }) => ({ x: x - 0.5, y: y - 0.5 }));
     let a = path[0]!;
     for (const b of path) {
       const dx = b.x - a.x, dy = b.y - a.y;
@@ -80,14 +79,14 @@ function brush(op: Refine, crop: Region, processing: Processing, data?: Uint8Arr
 
 // RGB carries prior, Keep and Remove respectively. Painting in order makes
 // overlapping strokes deterministic. All coordinates are source pixels.
-export function guidance(op: Refine, prior: PriorMask, crop: Region, processing: Processing) {
+export function guidance(op: Refine, prior: PriorMask, crop: Region) {
   const data = new Uint8Array(crop.width * crop.height * 3);
   const r = prior.region;
   for (let i = 0; i < prior.alpha.length; i++) {
     const x = r.x + i % r.width, y = r.y + Math.floor(i / r.width);
     data[((y - crop.y) * crop.width + x - crop.x) * 3] = prior.alpha[i]!;
   }
-  if (!brush(op, crop, processing, data)) throw new ProviderError('failed', 'Brush coverage too large');
+  if (!brush(op, crop, data)) throw new ProviderError('failed', 'Brush coverage too large');
   return data;
 }
 

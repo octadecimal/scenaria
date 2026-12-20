@@ -3,7 +3,7 @@ import test from 'node:test';
 import sharp from 'sharp';
 import { prepareLayer } from '../layers.ts';
 import { prepareUploadedLayer } from './upload.ts';
-import { selectLayerWorkflow } from '../index.ts';
+import { selectLayerWorkflow, selectRepairWorkflow } from '../index.ts';
 
 const dimensions = { width: 128, height: 128 };
 const region = { x: 0, y: 0, ...dimensions };
@@ -19,17 +19,17 @@ const segment = (id: string) => node('BiRefNetRMBG', {
   invert_output: false, refine_foreground: false, background: 'Alpha',
 });
 
-async function graph(id: string, operation: object) {
-  const input = { requestId: 'sample', seed: 29, workflow: { id, version: 'v1' }, operation };
+async function graph(workflow: ReturnType<typeof selectLayerWorkflow>, operation: object) {
+  const input = { requestId: 'sample', seed: 29, workflow, operation };
   return (await prepareLayer(input, 'proof', resolve, new AbortController().signal)).graph;
 }
 
-test('v1 segmentation and refinement preserve coverage polarity throughout the graph', async () => {
-  assert.deepEqual(await graph('biref-cut', { ...common, kind: 'extract', region }), {
+test('segmentation and refinement preserve coverage polarity throughout the graph', async () => {
+  assert.deepEqual(await graph(selectLayerWorkflow('extract'), { ...common, kind: 'extract', region }), {
     1: load, 2: segment('1'), 7: node('MaskToImage', { mask: ['2', 1] }), 8: save('7'),
   });
   const marks = [{ mode: 'keep', radius: 2, points: [{ x: 6, y: 7 }] }];
-  assert.deepEqual(await graph('guided-mask', { ...common, kind: 'refine', maskId: 'old', marks }), {
+  assert.deepEqual(await graph(selectLayerWorkflow('refine'), { ...common, kind: 'refine', maskId: 'old', marks }), {
     1: load,
     2: node('ImageToMask', { image: ['1', 0], channel: 'red' }),
     3: node('ImageToMask', { image: ['1', 0], channel: 'green' }),
@@ -40,7 +40,7 @@ test('v1 segmentation and refinement preserve coverage polarity throughout the g
   });
 });
 
-test('v1 reference graphs pin the mask connection, sampler and output alpha', async () => {
+test('reference graphs pin the mask connection, sampler and output alpha', async () => {
   const flux = {
     1: node('CheckpointLoaderSimple', { ckpt_name: 'flux1-dev-fp8.safetensors' }),
     2: node('CLIPTextEncode', { clip: ['1', 1], text: 'sunrise' }),
@@ -55,59 +55,20 @@ test('v1 reference graphs pin the mask connection, sampler and output alpha', as
     seed: 29, steps: 20, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise,
   });
   const plate = { ...common, kind: 'inpaint', regions: [region], prompt: 'sunrise' };
-  assert.deepEqual(await graph('flux-plate', plate), {
-    ...flux, 6: sampler('10', 0.48), 8: save('7'),
+  assert.deepEqual(await graph(selectLayerWorkflow('reconstruct'), plate), {
+    ...flux, 2: node('CLIPTextEncode', { clip: ['1', 1], text: 'Continuous empty background scenery. Extend the surrounding surfaces, lighting, horizon and fine texture. sunrise' }),
+    6: sampler('10', 0.48), 8: save('7'),
     10: node('SetLatentNoiseMask', { samples: ['5', 0], mask: ['9', 1] }),
   });
-  assert.deepEqual(await graph('flux-empty', plate), { ...flux, 6: sampler('5', 0.78), 8: save('7') });
-  assert.deepEqual(await graph('flux-variant', { ...common, region, kind: 'regenerate', prompt: 'sunrise' }), {
+  assert.deepEqual(await graph(selectLayerWorkflow('inpaint'), plate), { ...flux, 6: sampler('5', 0.78), 8: save('7') });
+  assert.deepEqual(await graph(selectRepairWorkflow(), { ...common, region, kind: 'regenerate', prompt: 'sunrise' }), {
     ...flux, 6: sampler('5', 0.68), 8: save('12'), 10: segment('7'),
     11: node('InvertMask', { mask: ['10', 1] }),
     12: node('JoinImageWithAlpha', { image: ['7', 0], alpha: ['11', 0] }),
   });
 });
 
-test('full generation remains independent while recorded reconstruction stays pinned', () => {
-  assert.deepEqual(selectLayerWorkflow('inpaint'), { id: 'flux-empty', version: 'v2' });
-  for (const version of ['v0', 'v5']) {
-    const recorded = { id: 'flux-plate', version };
-    assert.deepEqual(selectLayerWorkflow('inpaint', recorded), recorded);
-    assert.deepEqual(selectLayerWorkflow('inpaint', recorded, 'latest'), { id: 'flux-plate', version: 'v6' });
-  }
-  assert.equal(selectLayerWorkflow('reconstruct').id, 'flux-plate');
-});
-
-test('v1 and v2 keep their original graph wiring and local processing', async () => {
-  const cases = [
-    { kind: 'inpaint', id: 'flux-empty', versions: ['plate-v2', 'plate-v4'],
-      operation: { ...common, kind: 'inpaint', prompt: 'deck', regions: [region] } },
-    { kind: 'extract', id: 'biref-cut', versions: ['cutout-v1', 'cutout-v3'],
-      operation: { ...common, kind: 'extract', region } },
-    { kind: 'reconstruct', id: 'flux-plate', versions: ['plate-v2', 'plate-v3'],
-      operation: { ...common, kind: 'inpaint', prompt: 'deck', regions: [region] } },
-    { kind: 'refine', id: 'guided-mask', versions: ['cutout-v1', 'cutout-v2'],
-      operation: { ...common, kind: 'refine', maskId: 'old',
-        marks: [{ mode: 'keep', radius: 0.4, points: [{ x: 10.5, y: 10.5 }] }] } },
-  ] as const;
-  for (const { kind, id, versions, operation } of cases) {
-    const v1 = { id, version: 'v1' };
-    const v2 = { id, version: 'v2' };
-    assert.deepEqual(selectLayerWorkflow(kind, v1), v1);
-    assert.deepEqual(selectLayerWorkflow(kind, v2), v2);
-    if (kind === 'refine') assert.deepEqual(selectLayerWorkflow(kind, v1, 'latest'), v2);
-    for (const [i, workflow] of [v1, v2].entries()) {
-      const job = await prepareLayer({ requestId: 'sample', workflow, operation, seed: 29 }, 'proof',
-        resolve, new AbortController().signal);
-      assert.deepEqual(job.graph, await graph(id, operation));
-      const { result, provenance } = await job.finish(source.slice());
-      assert.deepEqual(result.workflow, workflow);
-      assert.equal(provenance.processing, versions[i]);
-      if ('lighting' in provenance) assert.equal(provenance.lighting, 'silhouette-v1');
-    }
-  }
-});
-
-test('v1 and v2 variant replays keep their original input colors, prompts and samplers', async () => {
+test('full-color and desaturated repairs select their intended input colors, prompts and samplers', async () => {
   const old = { id: 'flux-variant', version: 'v1' };
   const current = { ...old, version: 'v2' };
   assert.deepEqual(selectLayerWorkflow('regenerate', old), old);
@@ -122,7 +83,7 @@ test('v1 and v2 variant replays keep their original input colors, prompts and sa
       async () => ({ source: painting }), new AbortController().signal);
     const rgb = await sharp(job.upload.bytes).removeAlpha().raw().toBuffer();
     const legacy = workflow === old;
-    const reference = await graph(old.id, operation);
+    const reference = await graph(old, operation);
     if (!legacy) {
       reference['3']!.inputs.guidance = 4;
       reference['6']!.inputs.denoise = 0.74;

@@ -10,34 +10,24 @@ files. The node API did not report a package revision. See the
 ## Reproducing the checks
 
 After `npm ci`, run `node libs/provider/layer-smoke.ts --dry-run` to validate
-the recorded requests, crops, masks and processing with synthetic pixels.
-Add `--latest` to exercise pixel-center guidance, masked sampling, frame
-recovery, texture guides and the revised variant conditioning. Neither
-dry run contacts ComfyUI. With `--latest`, broad and tight rectangles
-use Local fill (`flux-plate/v6`, the new build default). The empty
-comparison uses Regenerate entire background (`flux-empty/v2`), which
-can change scenery outside the rectangles. The observations below refer
-to the original engineering runs.
+the study prompts, crops and masks on the current workflows with synthetic
+pixels. This does not contact ComfyUI. The broad and tight rectangles use
+Local fill (`flux-plate/v6`), and the empty comparison uses Regenerate
+entire background (`flux-empty/v2`). The observations below record historical
+engineering runs. Those versions are no longer available for execution unless
+listed in the current registry.
 
-Run `node --test libs/provider/tests/registered.test.ts` for v3 synthetic
-comparisons. The glasshouse fixture spans entire rows with three overlapping
-removals. Reversing their order and changing the hidden RGB leaves the
-uploaded guide and output unchanged. The checks cover exterior pixel
-identity, seam coverage, tinted panels, wide and narrow streaks, supported
-directional features and a detailed control. The saved v1 and v2 graphs
-retain their earlier processing. Interrupted gold and silver frames recover without
-inventing the absent bottom rail. These tests use synthetic samples.
-They cannot establish how well the model continues a real horizon,
-whether fine ornaments survive, or whether the artist accepts a result.
+Run `node --test libs/provider/tests/registered.test.ts` for local fill and
+frame extraction checks. The glasshouse fixture spans entire rows with
+overlapping removals. The tests cover exterior identity, seam coverage,
+tinted panels, streaks, visible detail and connected frame recovery. Synthetic
+samples cannot establish artistic quality.
 
 For a deliberate live run on an authorized machine outside CI, provision
-the [listed dependencies](README.md#layers-and-revisions) separately.
-Set `SCENERRA_COMFY_ORIGIN` to the trusted loopback origin for the process
-and run `node libs/provider/layer-smoke.ts --live`. This submits up to
-23 jobs one at a time, checking for an idle queue before each submission.
-It stops on failure without retrying. The default replays the shipped v1
-workflows with both broad and tight rectangles. It does not reproduce
-discarded pre-release experiments. Add `--latest` only to request upgrades.
+the [listed dependencies](README.md#layers-and-revisions) separately. Set
+`SCENERRA_COMFY_ORIGIN` to the trusted loopback origin and run
+`node libs/provider/layer-smoke.ts --live`. The runner checks for an idle
+queue before every submission and stops on failure.
 
 The live runner saves each `<id>-request.json` before preflight and writes
 `<id>.json` with the outcome or error. A request alone means the outcome

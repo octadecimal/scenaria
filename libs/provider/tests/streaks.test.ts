@@ -85,28 +85,24 @@ function measure(data: Uint8Array) {
 test('short edges cannot streak into overlapping frame and corner removals on either axis', async () => {
   const { source, sample } = landscape();
   const proof = process.env.SCENERRA_PLATE_PROOF;
-  async function run(version: string) {
-    const job = await prepareUploadedLayer({ requestId: 'corners', seed: 37, workflow: { id: 'flux-plate', version },
+  async function run() {
+    const workflow = selectLayerWorkflow('reconstruct');
+    const job = await prepareUploadedLayer({ requestId: 'corners', seed: 37, workflow,
       operation: { kind: 'inpaint', sourceId: 'source', dimensions, regions, prompt: 'Open landscape' } },
     'test', async () => ({ source, opening }), new AbortController().signal);
     const guide = await sharp(job.upload.bytes).raw().toBuffer();
-    if (version === 'v5') assert.equal(guide[at(500, 403) + 3], 0);
-    else {
-      assert.equal(guide[at(500, 403) + 3], 255, 'leave the horizon out of the sampling mask');
-      assert.equal(guide[at(500, 152) + 3], 0, 'keep the inner rim masked');
-    }
+    assert.equal(guide[at(500, 403) + 3], 255, 'leave the horizon out of the sampling mask');
+    assert.equal(guide[at(500, 152) + 3], 0, 'keep the inner rim masked');
     const { result, provenance } = await job.finish(sample.slice());
     const plate = result.rgba;
-    if (version !== 'v5') {
-      const flat = (await job.finish(new Uint8Array(source.length).fill(255))).result.rgba;
-      for (const data of [guide, plate, flat]) {
-        for (const x of [70, 570, 1050]) {
-          assert.ok(data[at(x, 392)]! - data[at(x, 420)]! >= 45, 'horizon continues at ' + x);
-        }
-        for (let y = 202; y < 470; y++) {
-          const row = data.subarray(at(320, y), at(832, y));
-          assert.ok(Buffer.from(row).equals(source.subarray(at(320, y), at(832, y))), 'scenery at row ' + y);
-        }
+    const flat = (await job.finish(new Uint8Array(source.length).fill(255))).result.rgba;
+    for (const data of [guide, plate, flat]) {
+      for (const x of [70, 570, 1050]) {
+        assert.ok(data[at(x, 392)]! - data[at(x, 420)]! >= 45, 'horizon continues at ' + x);
+      }
+      for (let y = 202; y < 470; y++) {
+        const row = data.subarray(at(320, y), at(832, y));
+        assert.ok(Buffer.from(row).equals(source.subarray(at(320, y), at(832, y))), 'scenery at row ' + y);
       }
     }
     for (let i = 0; i < guide.length; i += 4) {
@@ -121,23 +117,17 @@ test('short edges cannot streak into overlapping frame and corner removals on ei
     assert.ok(Buffer.from(plate).equals(rendered));
     if (proof) {
       for (const [name, data] of Object.entries({ source, guide, sample, plate, rendered })) {
-        console.log(version, name, measure(data));
-        await sharp(data, { raw: { ...dimensions, channels: 4 } }).png().toFile(join(proof, version + '-' + name + '.png'));
+        console.log(workflow.version, name, measure(data));
+        await sharp(data, { raw: { ...dimensions, channels: 4 } }).png().toFile(join(proof, workflow.version + '-' + name + '.png'));
       }
     }
     return { guide: measure(guide), plate: measure(plate), provenance };
   }
-  const old = await run('v5');
   for (const data of [source, sample]) {
     const stats = measure(data);
     assert.ok(stats.left < 0.05 && stats.right < 0.05, JSON.stringify(stats));
   }
-  assert.equal(old.provenance.processing, 'plate-v7');
-  assert.ok(old.guide.left > 0.95 && old.guide.right > 0.95);
-  assert.ok(old.plate.left > 0.65 && old.plate.right > 0.65);
-  assert.ok(old.guide.longest > 300 && old.plate.longest > 300);
-  assert.ok(old.plate.horizontal > 40 && old.plate.vertical > 40, JSON.stringify(old.plate));
-  const current = await run(selectLayerWorkflow('reconstruct').version);
+  const current = await run();
   for (const stats of [current.guide, current.plate]) {
     assert.ok(stats.left < 0.05 && stats.right < 0.05, JSON.stringify(stats));
     assert.ok(stats.horizontal < 20 && stats.vertical < 20, JSON.stringify(stats));
@@ -261,7 +251,7 @@ test('a twelve-pixel donor keeps horizontal trim across a full-height gap', () =
       source.fill(y === 82 || y === 87 ? 180 : 80, index(x, y), index(x, y) + 3);
     }
   }
-  const { guide } = lightingGuide(source, size, boxes, true);
+  const { guide } = lightingGuide(source, size, boxes);
   for (const y of [82, 87]) assert.equal(guide[index(120, y)]! - guide[index(120, y + 1)]!, 100);
 });
 
@@ -278,7 +268,7 @@ test('a short strip beside part of an open gap cannot enable unrelated streaks',
       source.fill(y === 42 && x >= 36 && x < 40 ? 180 : 80, index(x, y), index(x, y) + 3);
     }
   }
-  const { guide } = lightingGuide(source, size, boxes, true);
+  const { guide } = lightingGuide(source, size, boxes);
   assert.ok(Math.abs(guide[index(120, 42)]! - guide[index(120, 43)]!) < 4);
 });
 
@@ -334,12 +324,12 @@ test('an open union keeps supported trim, rejects a short lookalike and ignores 
       source.fill(trim ? 160 : 80, index(x, y), index(x, y) + 3);
     }
   }
-  const input = lightingGuide(source, size, boxes, true);
+  const input = lightingGuide(source, size, boxes);
   const other = source.slice();
   for (const r of boxes) {
     for (let y = r.y; y < r.y + r.height; y++) other.fill(0, index(r.x, y), index(r.x + r.width, y));
   }
-  const reversed = lightingGuide(other, size, boxes.toReversed(), true);
+  const reversed = lightingGuide(other, size, boxes.toReversed());
   assert.ok(Buffer.from(input.guide).equals(reversed.guide));
   const echo = Uint8Array.from(input.guide, (v, i) => i % 4 === 3 ? 255 : v);
   const output = boundaryPlate(input, echo, size, boxes);

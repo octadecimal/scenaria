@@ -4,16 +4,15 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OperationInput, type LayerEvidence, type Region, type Workflow } from '../contracts/index.ts';
-import { createComfyProvider, selectConceptWorkflow, selectLayerWorkflow } from './index.ts';
+import { createComfyProvider, selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow } from './index.ts';
 import { prepareLayer, type LayerResolver } from './layers.ts';
 import { prepareConcept } from './workflows.ts';
 import { recordSmoke } from './smoke-record.ts';
 
-const [mode, version, ...extra] = process.argv.slice(2);
+const [mode, ...extra] = process.argv.slice(2);
 const live = mode === '--live';
-const latest = version === '--latest';
 const origin = process.env.SCENERRA_COMFY_ORIGIN ?? '';
-if ((!live && mode !== '--dry-run') || (version !== undefined && !latest) || extra.length
+if ((!live && mode !== '--dry-run') || extra.length
   || (live && (process.env.CI || !origin || !['127.0.0.1', '[::1]', 'localhost'].includes(new URL(origin).hostname)))) {
   throw Error('Use --dry-run or opt into an explicit local smoke with --live and SCENERRA_COMFY_ORIGIN outside CI');
 }
@@ -84,11 +83,6 @@ async function run(requestId: string, workflow: Workflow, operation: unknown, se
   });
 }
 
-function pinned(kind: Parameters<typeof selectLayerWorkflow>[0]) {
-  const workflow = selectLayerWorkflow(kind);
-  return latest ? workflow : { ...workflow, version: 'v1' };
-}
-
 for (const theme of themes) {
   const { id, seed, left, right, frame, opening } = theme;
   const { rgba: source } = await run(id, selectConceptWorkflow(), {
@@ -96,11 +90,11 @@ for (const theme of themes) {
   }, seed);
   const base = { dimensions, sourceId: id };
   for (const strategy of ['broad', 'tight', 'empty'] as const) {
-    await run(id + '-' + strategy, pinned(strategy === 'empty' ? 'inpaint' : 'reconstruct'), {
+    await run(id + '-' + strategy, selectLayerWorkflow(strategy === 'empty' ? 'inpaint' : 'reconstruct'), {
       ...base, kind: 'inpaint', prompt: theme.plate, regions: strategy === 'tight' ? theme.tight : theme.broad,
     }, seed + 2, { source });
   }
-  const extract = (name: string, region: Region) => run(id + '-' + name, pinned('extract'),
+  const extract = (name: string, region: Region) => run(id + '-' + name, selectLayerWorkflow('extract'),
     { ...base, kind: 'extract', region }, undefined, region === frame ? { source, opening } : { source });
   const first = await extract('left', left);
   await extract('right', right);
@@ -111,7 +105,7 @@ for (const theme of themes) {
     const maskId = name + '-mask';
     const sourceId = original === source ? id : id + '-regenerated';
     const prior = { maskId, sourceId, region: variant.crop.region, alpha: variant.alpha };
-    return run(id + '-' + name, pinned('refine'), { dimensions, sourceId, kind: 'refine', maskId, marks },
+    return run(id + '-' + name, selectLayerWorkflow('refine'), { dimensions, sourceId, kind: 'refine', maskId, marks },
       undefined, { source: original, prior, ...(previous === first ? {} : { opening }) });
   }
   await correct('polarity', first, source, [
@@ -120,9 +114,9 @@ for (const theme of themes) {
   ]);
   await correct('corrected', border, source, theme.marks);
   assert.ok(first.variant);
-  await run(id + '-variant', pinned('regenerate'), { ...base, kind: 'regenerate', region: left, prompt: theme.prop },
+  await run(id + '-variant', selectLayerWorkflow('regenerate'), { ...base, kind: 'regenerate', region: left, prompt: theme.prop },
     seed + 4, { source, prior: { maskId: id + '-left-mask', sourceId: id, region: left, alpha: first.variant.alpha } });
-  const replacement = await run(id + '-frame-variant', { id: 'flux-variant', version: latest ? 'v2' : 'v1' },
+  const replacement = await run(id + '-frame-variant', selectRepairWorkflow(),
     { ...base, kind: 'regenerate', region: frame, prompt: framePrompt }, seed + 6, { source, opening });
   if (id === 'harbor') {
     const unmasked = replacement.variant?.unmasked;

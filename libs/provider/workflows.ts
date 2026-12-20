@@ -91,10 +91,9 @@ type Entry = {
   nodes: string[];
   graph: (input: FluxInputs, prefix: string) => Graph;
 };
-export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v3' | 'cutout-v4' | 'cutout-v5' | 'cutout-v6'
-  | 'design-v1' | 'design-v2' | 'artwork-v1' | 'artwork-v2';
+export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v4' | 'cutout-v6' | 'design-v2' | 'artwork-v2';
 type LocalProcessing =
-  | { processing: 'plate-v2' | 'plate-v3' | 'plate-v4' | 'plate-v5' | 'plate-v6' | 'plate-v7' | 'plate-v8' | 'scenery-v1' }
+  | { processing: 'plate-v4' | 'plate-v8' | 'scenery-v1' }
   | { processing: CutoutProcessing; lighting: 'silhouette-v1' };
 
 const reconstruct: Entry = {
@@ -139,25 +138,13 @@ const localFill: Entry = {
 // Workflow versions pin both the remote graph and the local pixel algorithms.
 const layers = new Map<string, Entry & LocalProcessing>([
   [sceneryId + '/v1', { ...concept, processing: 'scenery-v1' }],
-  [artworkId + '/v1', { ...isolatedArtwork, processing: 'artwork-v1', lighting: 'silhouette-v1' }],
   [artworkId + '/v2', { ...isolatedArtwork, processing: 'artwork-v2', lighting: 'silhouette-v1' }],
-  ['flux-plate/v1', { ...reconstruct, processing: 'plate-v2' }],
-  ['flux-plate/v2', { ...reconstruct, processing: 'plate-v3' }],
-  ['flux-plate/v3', { ...reconstruct, settings: { ...settings, denoise: 0.52 }, processing: 'plate-v5' }],
-  ['flux-plate/v4', { ...localFill, processing: 'plate-v6' }],
-  ['flux-plate/v5', { ...localFill, processing: 'plate-v7' }],
   ['flux-plate/v6', { ...localFill, processing: 'plate-v8' }],
-  ['flux-empty/v1', { ...empty, processing: 'plate-v2' }],
   ['flux-empty/v2', { ...empty, processing: 'plate-v4' }],
-  ['biref-cut/v1', { ...extract, processing: 'cutout-v1', lighting: 'silhouette-v1' }],
-  ['biref-cut/v2', { ...extract, processing: 'cutout-v3', lighting: 'silhouette-v1' }],
-  ['biref-cut/v3', { ...extract, processing: 'cutout-v5', lighting: 'silhouette-v1' }],
   ['biref-cut/v4', { ...extract, processing: 'cutout-v6', lighting: 'silhouette-v1' }],
-  ['guided-mask/v1', { ...refine, processing: 'cutout-v1', lighting: 'silhouette-v1' }],
   ['guided-mask/v2', { ...refine, processing: 'cutout-v2', lighting: 'silhouette-v1' }],
   ['flux-variant/v1', { ...variant, processing: 'cutout-v1', lighting: 'silhouette-v1' }],
   ['flux-variant/v2', { ...guidedVariant, processing: 'cutout-v4', lighting: 'silhouette-v1' }],
-  ['flux-variant/v3', { ...guidedVariant, processing: 'design-v1', lighting: 'silhouette-v1' }],
   ['flux-variant/v4', { ...guidedVariant, processing: 'design-v2', lighting: 'silhouette-v1' }],
 ]);
 

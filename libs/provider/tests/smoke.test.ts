@@ -11,7 +11,7 @@ import { endpoint } from './endpoint.ts';
 
 const size = { width: 32, height: 32 };
 const input = {
-  requestId: 'prop', workflow: { id: 'biref-cut', version: 'v1' },
+  requestId: 'prop', workflow: { id: 'biref-cut', version: 'v4' },
   operation: { kind: 'extract' as const, dimensions: size, sourceId: 'painting', region: { x: 0, y: 0, ...size } },
 };
 
@@ -82,26 +82,24 @@ test('layer smoke refuses live CI and missing opt-in before dispatch', () => {
   }
 });
 
-test('offline smoke validates both documented prompt sets and recorded versus current workflows', () => {
+test('offline smoke validates both documented prompt sets and current workflows', () => {
   const proof = readFileSync(new URL('../layer-proof.md', import.meta.url), 'utf8');
-  for (const latest of [false, true]) {
-    const run = smoke(latest ? ['--dry-run', '--latest'] : ['--dry-run'], 'true');
-    assert.equal(run.status, 0, run.stderr);
-    for (const line of proof.split(/\r?\n/)) {
-      if (line.startsWith('> ')) assert.ok(run.stdout.includes(line.slice(2)), line);
+  const run = smoke(['--dry-run'], 'true');
+  assert.equal(run.status, 0, run.stderr);
+  for (const line of proof.split(/\r?\n/)) {
+    if (line.startsWith('> ')) assert.ok(run.stdout.includes(line.slice(2)), line);
+  }
+  for (const theme of ['harbor', 'desert']) {
+    for (const [operation, workflow, version] of [
+      ['corrected', 'guided-mask', 'v2'], ['tight', 'flux-plate', 'v6'],
+      ['left', 'biref-cut', 'v4'], ['empty', 'flux-empty', 'v2'],
+      ['variant', 'flux-variant', 'v4'], ['frame-variant', 'flux-variant', 'v1'],
+    ] as const) {
+      const expected = theme + '-' + operation + ' ' + workflow + '/' + version;
+      assert.ok(run.stdout.includes(expected + ' '), expected);
     }
-    for (const theme of ['harbor', 'desert']) {
-      for (const [operation, workflow, version] of [
-        ['corrected', 'guided-mask', 'v2'], ['tight', 'flux-plate', 'v6'],
-        ['left', 'biref-cut', 'v4'], ['empty', 'flux-empty', 'v2'],
-        ['variant', 'flux-variant', 'v4'], ['frame-variant', 'flux-variant', 'v2'],
-      ] as const) {
-        const expected = theme + '-' + operation + ' ' + workflow + '/' + (latest ? version : 'v1');
-        assert.ok(run.stdout.includes(expected + ' '), expected);
-      }
-    }
-    for (const seed of [718203, 718204, 718205, 718206, 718207, 718208, 718209, 718210]) {
-      assert.ok(run.stdout.includes(String(seed)));
-    }
+  }
+  for (const seed of [718203, 718204, 718205, 718206, 718207, 718208, 718209, 718210]) {
+    assert.ok(run.stdout.includes(String(seed)));
   }
 });

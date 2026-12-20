@@ -11,7 +11,7 @@ export function designPrompt(prompt: string) {
 }
 
 export function isDesignProcessing(processing: string | undefined) {
-  return processing === 'design-v1' || processing === 'design-v2';
+  return processing === 'design-v2';
 }
 
 export function matchesDesign(evidence: unknown, workflow: Workflow, prompt: string, maskId: string) {
@@ -21,7 +21,7 @@ export function matchesDesign(evidence: unknown, workflow: Workflow, prompt: str
     processing: z.literal(processing),
     settings: z.object({ referenceMaskId: z.literal(maskId), positivePrompt: z.literal(designPrompt(prompt)),
       referenceSaturation: z.literal(0.25), backdrop: z.union([z.literal(64), z.literal(192)]),
-      ...(processing === 'design-v2' ? { restoredSupportPixels: z.int().nonnegative() } : {}) }),
+      restoredSupportPixels: z.int().nonnegative() }),
   }).safeParse(evidence).success;
 }
 

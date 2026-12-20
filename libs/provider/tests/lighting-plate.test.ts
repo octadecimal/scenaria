@@ -28,8 +28,8 @@ function surface() {
   return pixels;
 }
 
-function prepare(source: Uint8Array, version: string, boxes: Region[] = regions) {
-  return prepareUploadedLayer({ requestId: 'fill', seed: 37, workflow: { id: 'flux-plate', version },
+function prepare(source: Uint8Array, boxes: Region[] = regions) {
+  return prepareUploadedLayer({ requestId: 'fill', seed: 37, workflow: { id: 'flux-plate', version: 'v6' },
     operation: { kind: 'inpaint', sourceId: 'source', dimensions, regions: boxes, prompt: 'Empty room' } },
   'test', async () => ({ source }), new AbortController().signal);
 }
@@ -41,25 +41,22 @@ test('a side crop reaching the canvas edge keeps the baseboard and the floor und
     for (let y = r.y; y < r.y + r.height; y++) source.fill(218, offset(r.x, y), offset(r.x + r.width, y));
   }
   for (let i = 3; i < source.length; i += 4) source[i] = 255;
-  async function echo(version: string) {
-    const job = await prepare(source, version);
+  async function echo() {
+    const job = await prepare(source);
     const sample = await sharp(job.upload.bytes).raw().toBuffer();
     for (let i = 3; i < sample.length; i += 4) sample[i] = 255;
     return (await job.finish(sample)).result.rgba;
   }
-  const old = await echo('v4');
-  const current = await echo('v5');
-  assert.ok(Buffer.from(current).equals(await echo('v6')));
+  const current = await echo();
   const proof = process.env.SCENERRA_PLATE_PROOF;
   if (proof) {
-    for (const [name, data] of Object.entries({ truth, source, old, current })) {
+    for (const [name, data] of Object.entries({ truth, source, current })) {
       await sharp(data, { raw: { ...dimensions, channels: 4 } }).png().toFile(join(proof, name + '.png'));
     }
   }
   for (const r of regions) {
-    let contrast = 0, previous = 0, peak = 0;
+    let contrast = 0, peak = 0;
     for (let x = r.x; x < r.x + r.width; x++) {
-      previous += old[offset(x, 263) + 1]! - old[offset(x, 264) + 1]!;
       contrast += current[offset(x, 263) + 1]! - current[offset(x, 264) + 1]!;
       for (let y = 250; y < 305; y++) {
         const i = offset(x, y) + 1;
@@ -67,8 +64,6 @@ test('a side crop reaching the canvas edge keeps the baseboard and the floor und
         peak = Math.max(peak, Math.abs(step - (truth[i]! - truth[i - width * 4]!)));
       }
     }
-    if (r.x === 0) assert.ok(previous / r.width < 8);
-    if (proof) console.log(r.x, previous / r.width, contrast / r.width, peak);
     assert.ok(contrast / r.width > 16 && peak < 5, JSON.stringify({ r, contrast: contrast / r.width, peak }));
   }
 });
@@ -84,15 +79,14 @@ test('overlapping removals keep exact exterior, hide all source RGB and preserve
       for (let x = r.x; x < r.x + r.width; x++) other.set([250, 14, 110, 255], offset(x, y));
     }
   }
-  const job = await prepare(source, 'v5', boxes);
-  assert.deepEqual(job.upload.bytes, (await prepare(other, 'v5', boxes.toReversed())).upload.bytes);
-  assert.deepEqual(job.upload.bytes, (await prepare(other, 'v5', [...boxes, regions[2]!])).upload.bytes);
-  assert.notDeepEqual(job.upload.bytes, (await prepare(source, 'v4', boxes)).upload.bytes);
+  const job = await prepare(source, boxes);
+  assert.deepEqual(job.upload.bytes, (await prepare(other, boxes.toReversed())).upload.bytes);
+  assert.deepEqual(job.upload.bytes, (await prepare(other, [...boxes, regions[2]!])).upload.bytes);
   const guide = await sharp(job.upload.bytes).raw().toBuffer();
   const sample = new Uint8Array(source.length).fill(255);
   sample[offset(134, 194) + 3] = 0;
   const { result, provenance } = await job.finish(sample);
-  assert.equal(provenance.processing, 'plate-v7');
+  assert.equal(provenance.processing, 'plate-v8');
   assert.equal(result.rgba[offset(134, 194) + 3], 0);
   for (let i = 0; i < hidden.length; i++) {
     assert.equal(guide[i * 4 + 3], hidden[i] ? 0 : 255);
@@ -105,7 +99,7 @@ test('parallel lines cannot pull a narrow donor into the interior', async () => 
   const source = surface();
   const boxes = [regions[0]!, { ...regions[1]!, width: 180 }];
   for (let y = 0; y < height; y++) source.fill(255, offset(180, y), offset(182, y));
-  assert.deepEqual((await prepare(source, 'v5', boxes)).upload.bytes, (await prepare(source, 'v4', boxes)).upload.bytes);
+  assert.deepEqual((await prepare(source, boxes)).upload.bytes, (await prepare(source, boxes.toReversed())).upload.bytes);
 });
 
 const wall = { width: 1152, height: 256 };
@@ -179,7 +173,7 @@ test('a shelf on the left cannot imprint a plain wall on the right', () => {
   assert.deepEqual(output.repairedRegions, []);
 });
 
-test('local shelf support survives a plain majority, conflicting ends keep v4 and warn', () => {
+test('local shelf support survives a plain majority, conflicting ends keep the local guide and warn', () => {
   const boxes = [{ ...gap, x: 160 }, { ...gap, x: 500 }];
   const { pixels, input, output } = shelves(boxes);
   const old = boundaryGuide(pixels, wall, boxes);

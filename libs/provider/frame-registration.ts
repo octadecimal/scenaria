@@ -227,8 +227,7 @@ function clearPanelFringe(rgba: Uint8Array, coverage: Uint8Array, axis: Axis, ac
   return changed;
 }
 
-export function registerFrame(rgba: Uint8Array, coverage: Uint8Array, render: Dimensions, crop: Region, opening: Region,
-  clearFringe = false) {
+export function registerFrame(rgba: Uint8Array, coverage: Uint8Array, render: Dimensions, crop: Region, opening: Region) {
   const outer = silhouette(coverage, render);
   const measure = () => ({
     x: measureAxis(rgba, coverage, render.width, 1, outer.x, outer.y, render.width, render.height),
@@ -251,17 +250,15 @@ export function registerFrame(rgba: Uint8Array, coverage: Uint8Array, render: Di
       if (row >= y.first[col]! && row < y.last[col]!) coverage[row * render.width + col] = 0;
     }
   }
-  if (clearFringe) {
-    const adjusted = [
-      clearPanelFringe(rgba, coverage, y, x, 1, render.width, -1),
-      clearPanelFringe(rgba, coverage, y, x, 1, render.width, 1),
-      clearPanelFringe(rgba, coverage, x, y, render.width, 1, -1),
-      clearPanelFringe(rgba, coverage, x, y, render.width, 1, 1),
-    ];
-    // Both the voted rail positions and the local opening span must
-    // describe what remains after trimming the connected backing.
-    if (adjusted.some(Boolean)) placement = fit(measure());
-  }
+  const adjusted = [
+    clearPanelFringe(rgba, coverage, y, x, 1, render.width, -1),
+    clearPanelFringe(rgba, coverage, y, x, 1, render.width, 1),
+    clearPanelFringe(rgba, coverage, x, y, render.width, 1, -1),
+    clearPanelFringe(rgba, coverage, x, y, render.width, 1, 1),
+  ];
+  // Both the voted rail positions and the local opening span must
+  // describe what remains after trimming the connected backing.
+  if (adjusted.some(Boolean)) placement = fit(measure());
 
   const { columns, rows } = placement;
   const unmasked = new Uint8Array(crop.width * crop.height * 4);

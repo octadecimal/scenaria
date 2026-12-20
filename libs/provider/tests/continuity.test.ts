@@ -40,35 +40,30 @@ test('fragmentary segmentation recovers connected rails without attached backgro
       return pattern(x, y);
     });
     const matte = new Uint8Array(frame.width * frame.height * 4);
-    for (const y of [10, 11]) {
+    for (const y of [10, 11, 12, 13, 14, 15]) {
       for (let x = 24; x < 51; x++) matte[(y * frame.width + x) * 4] = 255;
     }
     matte[(22 * frame.width + 25) * 4] = 255; // painted mark inside opening
     const operation = { ...common, kind: 'extract', region: frame };
-    for (const version of ['v1', 'v2']) {
-      const job = await prepareLayer({ requestId: 'frame', workflow: { id: 'biref-cut', version }, operation },
-        'proof', async () => ({ source, opening: aperture }), signal);
-      const { variant, result, provenance } = await job.finish(matte.slice());
-      assert.ok(variant);
-      let lost = 0, spill = 0;
-      for (let i = 0; i < variant.alpha.length; i++) {
-        const x = frame.x + i % frame.width, y = frame.y + Math.floor(i / frame.width);
-        const a: number = variant.alpha[i]!;
-        if (inside(aperture, x, y)) assert.equal(a, 0);
-        if (!rail(x, y) && a) spill++;
-        if (rail(x, y) && a < 128) lost++;
-        assert.equal(result.rgba[i * 4 + 3], a);
-        assert.equal(variant.unmasked[i * 4], source[(y * width + x) * 4]);
-      }
-      assert.equal(spill, 0);
-      if (version === 'v1') assert.ok(lost > 1000);
-      else {
-        assert.equal(lost, 0);
-        assert.deepEqual(provenance.settings, {
-          restoredRailPixels: rim.width * rim.height - aperture.width * aperture.height - 54,
-        });
-      }
+    const job = await prepareLayer({ requestId: 'frame', workflow: selectLayerWorkflow('extract'), operation },
+      'proof', async () => ({ source, opening: aperture }), signal);
+    const { variant, result, provenance } = await job.finish(matte.slice());
+    assert.ok(variant);
+    let lost = 0, spill = 0;
+    for (let i = 0; i < variant.alpha.length; i++) {
+      const x = frame.x + i % frame.width, y = frame.y + Math.floor(i / frame.width);
+      const a: number = variant.alpha[i]!;
+      if (inside(aperture, x, y)) assert.equal(a, 0);
+      if (!rail(x, y) && a) spill++;
+      if (rail(x, y) && a < 128) lost++;
+      assert.equal(result.rgba[i * 4 + 3], a);
+      assert.equal(variant.unmasked[i * 4], source[(y * width + x) * 4]);
     }
+    assert.equal(spill, 0);
+    assert.equal(lost, 0);
+    assert.deepEqual(provenance.settings, {
+      restoredRailPixels: rim.width * rim.height - aperture.width * aperture.height - 162,
+    });
   }
 });
 
@@ -77,8 +72,7 @@ const rail = (x: number, y: number) => inside(rim, x, y) && !inside(aperture, x,
 const gold = [220, 156, 49];
 function fragment() {
   const alpha = new Uint8Array(frame.width * frame.height);
-  alpha.fill(255, local(65, 18), local(92, 18));
-  alpha.fill(255, local(65, 19), local(92, 19));
+  for (let y = 17; y < 25; y++) alpha.fill(255, local(61, y), local(99, y));
   return alpha;
 }
 
@@ -131,6 +125,7 @@ test('only restores the supported inner strip of wider side rails', () => {
   const wide = { ...rim, x: 43, width: 74 };
   const source = pixels((x, y) => inside(wide, x, y) && !inside(aperture, x, y) ? gold : pattern(x, y));
   const alpha = fragment();
+  alpha.fill(0, local(61, 17), local(99, 17));
   assert.ok(recoverRails(alpha, source, dimensions, frame, aperture) > 0);
   for (const x of [53, 106]) assert.equal(alpha[local(x, 45)], 255);
   for (const x of [52, 107]) assert.equal(alpha[local(x, 45)], 0);
@@ -195,10 +190,10 @@ test('a regenerated crop has no exterior context and cannot borrow the original 
   }
 });
 
-async function plate(regions: Region[], version: string, removed: number[]) {
+async function plate(regions: Region[], removed: number[]) {
   const source = pixels((x, y) => regions.some(r => inside(r, x, y)) ? removed : pattern(x, y));
   const operation = { ...common, kind: 'inpaint', regions, prompt: 'Empty courtyard' };
-  const job = await prepareUploadedLayer({ requestId: 'plate', workflow: { id: 'flux-empty', version }, operation,
+  const job = await prepareUploadedLayer({ requestId: 'plate', workflow: selectLayerWorkflow('inpaint'), operation,
     seed: 42 }, 'proof', async () => ({ source }), signal);
   const guide = await sharp(job.upload.bytes).ensureAlpha().raw().toBuffer();
   return { guide, job };
@@ -210,16 +205,14 @@ const overlapping = [{ x: 22, y: 9, width: 116, height: 77 },
 test('overlapping removals spanning full rows preserve texture without sampling any hidden artwork', async () => {
   const regions = overlapping;
   const at = (guide: Buffer, y: number) => new Set(Array.from({ length: 100 }, (_, x) => guide[(y * width + x + 30) * 4 + 1]));
-  const old = await plate(regions, 'v1', [255, 0, 0]);
-  assert.deepEqual([...at(old.guide, 64)], [128]);
-  const { guide } = await plate(regions, 'v2', [255, 0, 0]);
-  assert.ok(guide.equals((await plate(regions.toReversed(), 'v2', [0, 255, 255])).guide));
+  const { guide } = await plate(regions, [255, 0, 0]);
+  assert.ok(guide.equals((await plate(regions.toReversed(), [0, 255, 255])).guide));
   for (const y of [24, 45, 64, 84]) assert.ok(at(guide, y).size > 1, 'texture at row ' + y);
   assert.ok(guide.every((v, i) => i % 4 !== 3 || v === 255));
 });
 
 test('scores the exposed perimeter of a flat union and excludes every suspect neighbor as a donor', async () => {
-  const { job } = await plate(overlapping, 'v2', [255, 0, 0]);
+  const { job } = await plate(overlapping, [255, 0, 0]);
   const covered = (x: number, y: number) => overlapping.some(r => inside(r, x, y));
   const scar = pixels((x, y) => covered(x, y) ? [128, 128, 128] : pattern(x, y));
   const { result, provenance } = await job.finish(scar);
@@ -230,7 +223,7 @@ test('scores the exposed perimeter of a flat union and excludes every suspect ne
 
 test('a separate smooth patch is excluded from donors without changing its pixels', async () => {
   const neighbor = { x: 5, y: 20, width: 22, height: 48 };
-  const { job } = await plate([neighbor, frame], 'v2', [255, 0, 0]);
+  const { job } = await plate([neighbor, frame], [255, 0, 0]);
   const scar = pixels((x, y) => inside(frame, x, y) ? [128, 128, 128]
     : inside(neighbor, x, y) ? [38, 94, 129] : pattern(x, y));
   const { result, provenance } = await job.finish(scar);
@@ -245,7 +238,7 @@ test('uses vertical texture when a horizontal donor is only one to eight pixels 
     const regions = overlapping.map(r => ({ ...r }));
     regions[1]!.x = margin;
     regions[1]!.width -= margin;
-    const { guide } = await plate(regions, 'v2', [255, 0, 0]);
+    const { guide } = await plate(regions, [255, 0, 0]);
     const row = (y: number) => guide.subarray((y * width + 10) * 4, (y * width + 120) * 4);
     assert.ok(row(38).equals(row(37)), 'vertical donor at margin ' + margin);
     assert.ok(new Set(row(64).filter((_, i) => i % 4 === 1)).size > 1);
@@ -253,18 +246,18 @@ test('uses vertical texture when a horizontal donor is only one to eight pixels 
 });
 
 test('favors the longer donor when both axes have fewer than nine pixels of texture', async () => {
-  const { guide } = await plate([{ x: 8, y: 1, width: 144, height: 94 }], 'v2', [255, 0, 0]);
+  const { guide } = await plate([{ x: 8, y: 1, width: 144, height: 94 }], [255, 0, 0]);
   for (const y of [8, 25, 53, 80]) {
     assert.equal(guide[(y * width + 8) * 4 + 1], pattern(7, y)[1]);
   }
-  const vertical = await plate([{ x: 1, y: 8, width: 158, height: 80 }], 'v2', [255, 0, 0]);
+  const vertical = await plate([{ x: 1, y: 8, width: 158, height: 80 }], [255, 0, 0]);
   for (const x of [8, 25, 53, 80]) {
     assert.equal(vertical.guide[(8 * width + x) * 4 + 1], pattern(x, 7)[1]);
   }
 });
 
 test('a flat rectangular sampler scar is repaired from generated context, preserving a good result', async () => {
-  const { job } = await plate([frame], 'v2', [255, 0, 0]);
+  const { job } = await plate([frame], [255, 0, 0]);
   const generated = pixels((x, y) => pattern(x + 4, y).toReversed());
   const scar = pixels((x, y) => inside(frame, x, y) ? [0, 65, 90] : pattern(x + 4, y).toReversed());
   assert.ok(Buffer.from(generated).equals((await job.finish(generated.slice())).result.rgba));
