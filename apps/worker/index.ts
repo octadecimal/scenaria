@@ -12,7 +12,7 @@ export async function runOperation(provider: ImageOperations, raw: unknown, sign
   }
   const { operation, seed } = input;
   const { provenance, layer } = result;
-  if (layer && (!isDeepStrictEqual(layer.operation, operation)
+  if (operation.kind !== 'concept' && (!layer || !isDeepStrictEqual(layer.operation, operation)
     || (seed !== undefined && 'prompt' in operation && layer.seed !== seed))) {
     throw new Error('Layer evidence mismatch');
   }

@@ -223,23 +223,26 @@ export function createComfyProvider(endpoint: string, { timeoutMs = 300_000, res
       throw new ProviderError('unavailable', 'Layer workflow dependencies unavailable');
     }
     const { rgba, png } = await execute(client, job, job.size, signal, job.upload);
-    const layer = await job.finish(rgba).catch(() => {
+    try {
+      const layer = await job.finish(rgba);
       signal.throwIfAborted();
+      const { provenance, variant } = layer;
+      const evidence = {
+        original: png, variant, operation: provenance.operation, processing: provenance.processing,
+        seed: provenance.seed, settings: provenance.settings,
+        ...('crop' in provenance ? {
+          render: provenance.render, segmenter: provenance.segmenter, opening: provenance.opening,
+          lighting: provenance.lighting, lightingClearance: provenance.lightingClearance,
+        } : {}),
+      };
+      const result = OperationResult.safeParse({ ...layer.result, layer: evidence });
+      if (!result.success) throw new ProviderError('failed', 'Invalid layer evidence');
+      return { ...layer, result: result.data, png };
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof ProviderError && error.kind === 'failed') throw error;
       throw new ProviderError('failed', 'Cannot process layer output');
-    });
-    signal.throwIfAborted();
-    const { provenance, variant } = layer;
-    const evidence = {
-      original: png, variant, operation: provenance.operation, processing: provenance.processing,
-      seed: provenance.seed, settings: provenance.settings,
-      ...('crop' in provenance ? {
-        render: provenance.render, segmenter: provenance.segmenter,
-        opening: provenance.opening, lighting: provenance.lighting,
-      } : {}),
-    };
-    const result = OperationResult.safeParse({ ...layer.result, layer: evidence });
-    if (!result.success) throw new ProviderError('failed', 'Invalid layer evidence');
-    return { ...layer, result: result.data, png };
+    }
   }
 
   const run: ImageOperations['run'] = async (input, signal) => {

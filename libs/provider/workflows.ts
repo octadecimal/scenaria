@@ -66,9 +66,10 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
   const id = kind === 'inpaint' && parsed.data?.id === layerIds.reconstruct
     ? layerIds.reconstruct : layerIds[kind];
   if (parsed.data && parsed.data.id !== id) {
-    throw new ProviderError('unavailable', 'Mismatched layer workflow');
+    throw new ProviderError('failed', 'Mismatched layer workflow');
   }
-  return parsed.data && choice !== 'latest' ? parsed.data : { id, version: 'v1' };
+  const version = id === 'guided-mask' || id === 'flux-plate' ? 'v2' : 'v1';
+  return parsed.data && choice !== 'latest' ? parsed.data : { id, version };
 }
 
 type Entry = {
@@ -77,33 +78,45 @@ type Entry = {
   nodes: string[];
   graph: (input: FluxInputs, prefix: string) => Graph;
 };
-const registry = new Map<string, Entry>([
-  ['flux-concept/v1', {
-    model, settings, graph: fluxV1,
-    nodes: [...fluxNodes, 'EmptySD3LatentImage'],
-  }],
-  ['flux-plate/v1', {
-    model, settings: { ...settings, denoise: 0.48 },
-    nodes: [...fluxNodes, 'LoadImage', 'VAEEncode', 'SetLatentNoiseMask'],
-    graph: (record, prefix) => referenceGraph(record, prefix, true),
-  }],
+type LocalProcessing =
+  | { processing: 'plate-v2' | 'plate-v3' }
+  | { processing: 'cutout-v1' | 'cutout-v2'; lighting: 'silhouette-v1' };
+
+const reconstruct: Entry = {
+  model, settings: { ...settings, denoise: 0.48 },
+  nodes: [...fluxNodes, 'LoadImage', 'VAEEncode', 'SetLatentNoiseMask'],
+  graph: (record, prefix) => referenceGraph(record, prefix, true),
+};
+const refine: Entry = {
+  model: 'mask-composite', settings, nodes: ['LoadImage', 'ImageToMask', 'MaskComposite', 'MaskToImage', 'SaveImage'],
+  graph: (_, prefix) => maskGraph(prefix, true),
+};
+const concept = { model, settings, graph: fluxV1, nodes: [...fluxNodes, 'EmptySD3LatentImage'] };
+
+// Workflow versions pin both the remote graph and the local pixel algorithms.
+const layers = new Map<string, Entry & LocalProcessing>([
+  ['flux-plate/v1', { ...reconstruct, processing: 'plate-v2' }],
+  ['flux-plate/v2', { ...reconstruct, processing: 'plate-v3' }],
   ['flux-empty/v1', {
     model, settings: { ...settings, denoise: 0.78 }, nodes: [...fluxNodes, 'LoadImage', 'VAEEncode'],
-    graph: (record, prefix) => referenceGraph(record, prefix, false),
+    graph: (record, prefix) => referenceGraph(record, prefix, false), processing: 'plate-v2',
   }],
   ['biref-cut/v1', {
     model: segmenter, settings, nodes: ['LoadImage', 'BiRefNetRMBG', 'MaskToImage', 'SaveImage'],
-    graph: (_, prefix) => maskGraph(prefix, false),
+    graph: (_, prefix) => maskGraph(prefix, false), processing: 'cutout-v1', lighting: 'silhouette-v1',
   }],
-  ['guided-mask/v1', {
-    model: 'mask-composite', settings, nodes: ['LoadImage', 'ImageToMask', 'MaskComposite', 'MaskToImage', 'SaveImage'],
-    graph: (_, prefix) => maskGraph(prefix, true),
-  }],
+  ['guided-mask/v1', { ...refine, processing: 'cutout-v1', lighting: 'silhouette-v1' }],
+  ['guided-mask/v2', { ...refine, processing: 'cutout-v2', lighting: 'silhouette-v1' }],
   ['flux-variant/v1', {
     model, settings: { ...settings, denoise: 0.68 }, graph: variantGraph,
     nodes: [...fluxNodes, 'LoadImage', 'VAEEncode', 'BiRefNetRMBG', 'InvertMask', 'JoinImageWithAlpha'],
+    processing: 'cutout-v1', lighting: 'silhouette-v1',
   }],
 ]);
+
+export function lookupLayer(workflow: Workflow) {
+  return layers.get(workflow.id + '/' + workflow.version);
+}
 
 function segment(id: string) {
   return { class_type: 'BiRefNetRMBG', inputs: { image: [id, 0], model: segmenter,
@@ -146,7 +159,7 @@ function referenceGraph(record: FluxInputs, prefix: string, masked: boolean) {
 }
 
 export function lookup(workflow: Workflow) {
-  return registry.get(workflow.id + '/' + workflow.version);
+  return workflow.id === latest.id && workflow.version === latest.version ? concept : lookupLayer(workflow);
 }
 
 export function selectConceptWorkflow(recorded?: Workflow, choice?: 'latest'): Workflow {
@@ -167,7 +180,8 @@ export function prepareConcept(raw: unknown, prefix: string) {
   }
   const { requestId, workflow, operation, seed } = parsed.data;
   const entry = lookup(workflow);
-  if (!entry || workflow.id !== latest.id) {
+  if (entry && workflow.id !== latest.id) throw new ProviderError('failed', 'Mismatched concept workflow');
+  if (!entry) {
     throw new ProviderError('unavailable', 'Recorded workflow unavailable. Choose latest explicitly to upgrade.');
   }
   const record = ConceptProvenance.safeParse({

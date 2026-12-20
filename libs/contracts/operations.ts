@@ -87,6 +87,7 @@ export const LayerEvidence = z.strictObject({
   segmenter: Id.optional(),
   opening: Region.optional(),
   lighting: Id.optional(),
+  lightingClearance: z.enum(['tight', 'clear']).optional(),
   variant: z.strictObject({
     crop: CropTransform,
     unmasked: bytes,
@@ -124,7 +125,7 @@ export const OperationResult = z.strictObject({
       && variant.unmasked.length === rgba.length && variant.alpha.length * 4 === rgba.length
       && (opening ? !effects && opening.x >= crop.region.x && opening.y >= crop.region.y
         && contains(crop.region, { ...opening, x: opening.x - crop.region.x, y: opening.y - crop.region.y })
-        : effects?.shadow.length === rgba.length && effects.glow.length === rgba.length);
+        : !!layer.lighting && effects?.shadow.length === rgba.length && effects.glow.length === rgba.length);
   }, 'Layer evidence mismatch')
   .refine(({ png, provenance, requestId, dimensions, workflow, provider, model }) => {
     if (!png || !provenance) return !png && !provenance;
