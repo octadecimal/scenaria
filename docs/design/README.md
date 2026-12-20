@@ -414,6 +414,17 @@ When testing a restore, check that the recovered database and artwork
 together can reopen a project and display both current and earlier
 variants. Include artwork referenced only by saved history.
 
+**D60 · Versioned JSON scene documents.** Store each saved scene revision
+as a JSON document in SQLite. Include a schema version, stable element IDs,
+the hierarchy and sibling order, layout-specific transforms and visibility,
+and references to artwork variants by ID. Keep shared structure separate
+from layout overrides so a second orientation can reuse it (D4, D12, D40).
+
+Keep project metadata, artwork records and generation jobs in separate
+tables. A revision captures the selected variants without copying image
+files. Share the TypeScript scene schema between the editor and backend.
+Keep it independent of editor UI state for future runtime use (D42).
+
 ## D10 · Decomposition evidence
 
 **Study 1, Temple of the Sun.** One fixed 1152 × 672 FLUX.1 dev FP8 render
@@ -538,8 +549,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Choose how to persist the editable scene in SQLite, including the
-   relationship between scene revisions and artwork variants.
+1. Decide whether manual undo and redo history should survive reopening
+   a project. Preserve prompt restore points and artwork variants (D3, D23).
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle how the editor receives progress and reconnects to the worker's
