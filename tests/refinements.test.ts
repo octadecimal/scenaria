@@ -639,7 +639,8 @@ test('only an explicit upgrade of the same blocked mask replaces its warning acr
   });
   const details = async () => (await get('/refinements/' + original.id)).json();
   // Identical marks with an independent workflow choice are not a receipt.
-  assert.equal((await send({ ...mask, requestId: randomUUID(), workflow: 'latest' })).statusCode, 201);
+  const independent = await send({ ...mask, requestId: randomUUID(), workflow: 'latest' });
+  assert.equal(independent.statusCode, 201);
   assert.equal((await details()).canUpgrade, true);
   assert.equal((await details()).upgradedBy, null);
   const different = structuredClone(upgrade);
@@ -647,6 +648,27 @@ test('only an explicit upgrade of the same blocked mask replaces its warning acr
   assert.equal((await send(different)).statusCode, 409);
   assert.equal((await send({ ...upgrade, upgradeOf: 'unrelated' })).statusCode, 409);
   assert.equal((await send({ ...upgrade, workflow: undefined })).statusCode, 409);
+  const publisher = { canPublish: () => false, publish: () => undefined };
+  db.write(tx => controlJob(tx, scope.projectId, independent.json().id, { kind: 'cancel' }));
+  for (const state of ['cancelled', 'blocked', 'failed'] as const) {
+    const request = { ...upgrade, requestId: randomUUID() };
+    const attempt = (await send(request)).json();
+    assert.equal((await details()).upgradedBy, attempt.id);
+    db.write(tx => {
+      const now = Date.now();
+      if (state === 'cancelled') {
+        settle(tx, claimNext(tx, now)!, { kind: 'offline' }, publisher, now);
+        controlJob(tx, scope.projectId, attempt.id, { kind: 'cancel' });
+      } else if (state === 'blocked') {
+        settle(tx, claimNext(tx, now)!, { kind: 'blocked', reason: 'missing_dependency' }, publisher, now);
+      } else {
+        for (let i = 0; i < 3; i++) settle(tx, claimNext(tx, now)!, { kind: 'reject' }, publisher, now);
+      }
+    });
+    assert.equal((await send(request)).json().state, state);
+    assert.equal((await details()).canUpgrade, true);
+    assert.equal((await details()).upgradedBy, null);
+  }
   const accepted = await send(upgrade);
   assert.equal(accepted.statusCode, 201, accepted.body);
   const id = accepted.json().id;
@@ -664,6 +686,11 @@ test('only an explicit upgrade of the same blocked mask replaces its warning acr
     assert.equal(restored.read(tx => upgradedBy(tx, scope.projectId, original.id)), id);
     assert.equal(restored.read(tx => upgradedBy(tx, 'another-project', original.id)), null);
   } finally { restored.close(); }
+  const sibling = (await send({ ...mask, requestId: randomUUID(), workflow: 'latest' })).json();
+  db.write(tx => tx.run("UPDATE refinements SET request=json_set(request,'$.upgradeOf',?) WHERE job=?",
+    original.id, sibling.id));
+  await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
+  db.write(tx => tx.run("UPDATE refinements SET request=json_remove(request,'$.upgradeOf') WHERE job=?", sibling.id));
   db.write(tx => tx.run("UPDATE refinements SET request=json_set(request,'$.upgradeOf','unrelated') WHERE job=?", id));
   await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
 });
@@ -693,6 +720,8 @@ test('a missing saved extraction blocks until an explicit upgrade and a prop can
   const updated = (await get('/refinements/' + upgrade.id)).json();
   assert.deepEqual(updated.workflow, selectLayerWorkflow('extract'));
   assert.equal(updated.job.result.elementId, 'right');
+  assert.equal((await get('/refinements/' + old.id)).json().upgradedBy, upgrade.id);
+  assert.equal((await retry({ workflow: 'latest', upgradeOf: old.id })).statusCode, 409);
   const other = (await flag('left')({ strategy: 'regenerate' })).json();
   const png = await sharp(await designPng()).resize(256, 512, { fit: 'fill' }).png().toBuffer();
   await turn(png);

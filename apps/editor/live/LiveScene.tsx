@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { JobControl, JobView, SubmitRefinement, type JobSnapshot, type Region } from '../../../libs/contracts/index.ts';
 import { JobHttpError } from '../../../libs/job-client/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
@@ -39,7 +39,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const [busy, wait] = useState(false);
   const [pending, setPending] = useState(false);
   const [strategies, setStrategies] = useState(new Map<string, string>());
-  const requests = useRef(new Map<string, string>());
+  const requests = useRef(new Map<string, object>());
   const generation = useRef(0);
   const { scene } = controller;
   const element = scene.hierarchy.elements.find(e => e.id === selected);
@@ -64,7 +64,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   }
   const brush = { marks, mode: tool, radius,
     begin: () => review(current => current?.kind === 'mask' ? { ...current, stroke: 'drawing' } : current),
-    cancel: () => review(cancelStroke),
+    cancel: useCallback(() => review(cancelStroke), []),
     commit: (mark: Mark) => paint(list => [...list, mark]),
   };
   const inspection = mode?.kind === 'mask'
@@ -124,32 +124,31 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     });
   }
 
-  // An explicit retry of an uncertain write reuses the exact command ID.
+  // A placement edit can advance the revision while a receipt is missing.
+  // Match by intent, then replay the entire original command including its revision.
   async function send(path: string, body: object) {
     if (!ready || signal.aborted) return;
-    const key = JSON.stringify([path, body]);
-    const requestId = requests.current.get(key) ?? crypto.randomUUID();
+    const key = JSON.stringify([path, body], (field, value) => field === 'revisionId' ? undefined : value);
     const schema = path === '/refinements' ? SubmitRefinement : JobControl;
-    const command = schema.safeParse({ requestId, ...body });
+    const command = schema.safeParse(requests.current.get(key) ?? { requestId: crypto.randomUUID(), ...body });
     const invalid = 'Check your request. For a large correction, try fewer or shorter strokes.';
     if (!command.success) {
       fail(invalid);
-      return false;
+      return;
     }
-    requests.current.set(key, requestId);
+    requests.current.set(key, command.data);
     wait(true);
     fail('');
     try {
-      await resource(document.path, path, JobView, signal, account.csrfToken, command.data);
+      const job = await resource(document.path, path, JobView, signal, account.csrfToken, command.data);
       requests.current.delete(key);
-      return true;
+      return job.id;
     } catch (error) {
       if (denied(error)) expire();
       else if (error instanceof JobHttpError && [400, 409].includes(error.status)) {
         requests.current.delete(key);
         fail(error.status === 400 ? invalid : 'Check the latest artwork and active jobs before trying again.');
       } else fail('Request not confirmed. Check progress before trying again.');
-      return false;
     } finally {
       if (!signal.aborted) await refresh();
       wait(false);
@@ -168,7 +167,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         // Clear the exact submitted draft even if a privacy check interrupted
         // its preview. A stroke in progress can still commit a newer draft.
         review(current => {
-          if (current?.kind !== 'mask' || current.marks !== change.marks) return current;
+          if (current?.kind !== 'mask' || current.marks.length !== change.marks.length
+            || current.marks.some((mark, i) => mark !== change.marks[i])) return current;
           return current.stroke ? { ...current, stroke: 'confirmed' } : undefined;
         });
         return;
@@ -288,7 +288,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     }} chat={(_, canGenerate) => <>
       <GenerationReady value={ready && canGenerate}>{info}</GenerationReady>
       {snapshot.jobs.filter(j => j.state === 'blocked').map(job =>
-        <Blocked key={job.id} path={document.path} jobId={job.id} jobCount={snapshot.jobs.length}
+        <Blocked key={job.id} path={document.path} jobId={job.id} jobs={snapshot.jobs}
           {...{ scene, signal, expire, send }} ready={ready && canGenerate} />)}
       {element?.kind === 'prop' && variant && !inspection && <>
         <label>Refine {element.name}<textarea className="live-prompt" aria-label="Refinement prompt" rows={2}

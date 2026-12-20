@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
-import { Id, OperationInput, RetryElement, Workflow, type BuiltScene } from '../../../libs/contracts/index.ts';
+import { Id, OperationInput, RetryElement, Workflow, type BuiltScene, type JobView } from '../../../libs/contracts/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
 import { denied } from '../home/http.ts';
 import { Rejected } from '../scene/revisions.ts';
@@ -12,14 +12,15 @@ const Details = z.object({
   retry: RetryElement.nullable(), upgradedBy: Id.nullable(),
 });
 
-export function Blocked({ path, signal, expire, jobId, jobCount, scene, ready, send }: {
-  path: string; signal: AbortSignal; expire: () => void; jobId: string; jobCount: number;
-  scene: BuiltScene; ready: boolean; send: (path: string, body: object) => Promise<boolean | undefined>;
+export function Blocked({ path, signal, expire, jobId, jobs, scene, ready, send }: {
+  path: string; signal: AbortSignal; expire: () => void; jobId: string; jobs: JobView[];
+  scene: BuiltScene; ready: boolean; send: (path: string, body: object) => Promise<string | undefined>;
 }) {
   const [details, show] = useState<z.infer<typeof Details>>();
   const [failed, fail] = useState(false);
-  const [submitted, submit] = useState(false);
-  // A new job in another tab may have upgraded this exact request.
+  // Watch for an upgrade in another tab and for a replacement ending without a result.
+  const released = jobs.some(job => job.id === details?.upgradedBy
+    && ['failed', 'cancelled', 'blocked'].includes(job.state));
   useEffect(() => {
     const scope = new AbortController();
     const active = AbortSignal.any([signal, scope.signal]);
@@ -31,9 +32,9 @@ export function Blocked({ path, signal, expire, jobId, jobCount, scene, ready, s
       else fail(true);
     });
     return () => scope.abort();
-  }, [jobId, jobCount, path, signal, expire]);
+  }, [jobId, jobs.length, released, path, signal, expire]);
   if (!details) return failed ? <p role="alert">Could not load the saved workflow.</p> : null;
-  if (submitted || details.upgradedBy) return null;
+  if (details.upgradedBy) return null;
   const { operation, elementId, workflow, retry } = details;
   const element = scene.hierarchy.elements.find(e => e.id === elementId);
   if (!element || !('variantId' in element)) return null;
@@ -49,16 +50,23 @@ export function Blocked({ path, signal, expire, jobId, jobCount, scene, ready, s
       return { path: '/refinements', body: { workflow: 'latest', sourceId: current.sourceId, maskId: current.maskId,
         payload: { ...target, change: { kind: 'mask', marks: operation.marks } } } };
     }
-    if (operation.kind === 'regenerate') return { path: '/refinements', body: { workflow: 'latest',
-      payload: { ...target, change: { kind: 'prompt', prompt: operation.prompt } } } };
+    if (operation.kind === 'regenerate') {
+      const { x, y, width, height } = current.crop.region;
+      if (operation.region.x !== x || operation.region.y !== y ||
+        operation.region.width !== width || operation.region.height !== height) return;
+      return { path: '/refinements', body: { workflow: 'latest',
+        payload: { ...target, change: { kind: 'prompt', prompt: operation.prompt } } } };
+    }
   }
   const next = details.canUpgrade && upgrade();
   return <div className="live-issue">
     <strong>{element.name} · {workflow.id} {workflow.version}</strong>
     <p>{details.warning ?? 'Workflow blocked.'}</p>
+    {details.canUpgrade && !next && <p>Select the original artwork to upgrade this request.</p>}
     {next && <Button disabled={!ready} onClick={async () => {
       if (!window.confirm('Run this request again with the latest workflow for ' + element.name + '?')) return;
-      if (await send(next.path, { ...next.body, upgradeOf: jobId })) submit(true);
+      const upgradedBy = await send(next.path, { ...next.body, upgradeOf: jobId });
+      if (upgradedBy) show({ ...details, upgradedBy });
     }}>Use latest workflow</Button>}
   </div>;
 }

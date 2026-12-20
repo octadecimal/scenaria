@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { z } from 'zod';
 import { Id, Point, VariantRef, type BuiltScene, type Region } from '../../../libs/contracts/index.ts';
 import { conceptView, sceneView } from '../../../libs/renderer/index.ts';
@@ -25,6 +25,13 @@ function Strokes({ brush, matrix, source, crop }: {
   const [draft, draw] = useState<Mark>();
   const group = useRef<SVGGElement>(null);
   const { a, b, c, d, tx, ty } = matrix;
+  // A conflict or canvas error can remove the SVG before pointer capture is lost.
+  const { cancel } = brush;
+  useLayoutEffect(() => () => {
+    if (!pending.current) return;
+    pending.current = null;
+    cancel();
+  }, [cancel]);
 
   function pointer(e: PointerEvent<SVGSVGElement>) {
     const inverse = group.current?.getScreenCTM()?.inverse();

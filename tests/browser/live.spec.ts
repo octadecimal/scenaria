@@ -348,7 +348,66 @@ test('mask edits made while saving survive a late receipt', async ({ page }) => 
   });
 });
 
-test('an unconfirmed mask retries the original request', async ({ page }) => {
+for (const redraw of [false, true]) {
+  test('late mask receipt after undo ' + (redraw ? 'preserves a redraw' : 'clears submitted marks'), async ({ page }) => {
+    await withProject(page, async () => {
+      await button(page, 'Left lantern').click();
+      await button(page, 'Refine cutout').click();
+      const overlay = page.getByRole('img', { name: 'Mark source' });
+      await overlay.click();
+      const held = Promise.withResolvers<void>();
+      const saved = Promise.withResolvers<void>();
+      await page.route('**/refinements', async route => {
+        const response = await route.fetch();
+        saved.resolve();
+        await held.promise;
+        await route.fulfill({ response });
+      });
+      const submit = button(page, 'Refine marked area');
+      try {
+        await submit.click();
+        await saved.promise;
+        await overlay.click();
+        await button(page, 'Undo mark').click();
+        if (redraw) {
+          await button(page, 'Undo mark').click();
+          await overlay.click();
+        }
+      } finally { held.resolve(); }
+      if (redraw) await expect(submit).toBeEnabled();
+      else await expect(submit).toHaveCount(0);
+    });
+  });
+}
+
+test('a save conflict cancels only the unfinished mask stroke', async ({ page }) => {
+  await withProject(page, async () => {
+    const held = Promise.withResolvers<void>();
+    await page.route('**/scene/commands', async route => {
+      await held.promise;
+      await route.fulfill({ status: 409, json: { code: 'locked' } });
+    });
+    await button(page, 'Left lantern').click();
+    const overlay = page.getByRole('img', { name: 'Mark source' });
+    try {
+      await button(page, 'Lock Right lantern').click();
+      await button(page, 'Refine cutout').click();
+      await overlay.click();
+      await overlay.hover();
+      await page.mouse.down();
+      await expect(overlay.locator('polyline')).toHaveCount(2);
+    } finally { held.resolve(); }
+    await expect(overlay).toHaveCount(0);
+    await page.mouse.up();
+    page.once('dialog', dialog => dialog.accept());
+    await button(page, 'Discard pending edits').click();
+    await expect(overlay.locator('polyline')).toHaveCount(1);
+    await expect(button(page, 'Undo mark')).toBeEnabled();
+    await expect(button(page, 'Refine marked area')).toBeEnabled();
+  });
+});
+
+test('an unconfirmed mask retries the original request after a new revision', async ({ page }) => {
   await withProject(page, async () => {
     await button(page, 'Left lantern').click();
     await button(page, 'Refine cutout').click();
@@ -363,6 +422,12 @@ test('an unconfirmed mask retries the original request', async ({ page }) => {
     const submit = button(page, 'Refine marked area');
     await submit.click();
     await expect(page.getByText(/Request not confirmed/)).toBeVisible();
+    const tab = await page.context().newPage();
+    try {
+      await tab.goto(page.url());
+      await button(tab, 'Lock Right lantern').click();
+      await expect(button(page, 'Lock Right lantern')).toHaveAttribute('aria-pressed', 'true');
+    } finally { await tab.close(); }
     await submit.click();
     await expect(submit).toHaveCount(0);
     expect(writes).toEqual([writes[0], writes[0]]);
@@ -414,6 +479,17 @@ for (const kind of ['mask', 'retry'] as const) {
       await expect(button(page, 'Garden')).toBeVisible();
       await expect(page.getByText(/saved workflow is unavailable/)).toHaveCount(0);
       await expect(button(page, 'Use latest workflow')).toHaveCount(0);
+      await button(page, 'Cancel job').click();
+      await expect(button(page, 'Use latest workflow')).toBeEnabled();
+      const replacement = page.waitForResponse(endpoint);
+      page.once('dialog', dialog => dialog.accept());
+      await button(page, 'Use latest workflow').click();
+      const next = await replacement;
+      expect(next.ok()).toBe(true);
+      expect(next.request().postDataJSON().upgradeOf).toBe(blockedId);
+      expect((await next.json()).id).not.toBe(upgradeId);
+      await button(page, 'Cancel job').click();
+      await expect(button(page, 'Use latest workflow')).toBeEnabled();
     });
   });
 }
@@ -430,12 +506,13 @@ test('a blocked workflow upgrade requires explicit choice and uses a new request
         message: { kind: 'prompt', elementId: 'left', prompt: 'Amber' } });
       await route.fulfill({ json: snapshot });
     });
+    const region = { x: 7, y: 84, width: 39, height: 80 };
     await page.route('**/refinements/blocked-prompt', route => route.fulfill({ json: {
       job, warning: 'The saved workflow is unavailable.', canUpgrade: true, blockedReason: 'unknown_workflow',
       retry: null, upgradedBy: null,
       workflow: { id: 'regenerate', version: 'old' }, elementId: 'left', operation: {
         kind: 'regenerate', prompt: 'Amber', sourceId: 'painting', dimensions: { width: 320, height: 180 },
-        region: { x: 6, y: 84, width: 40, height: 80 },
+        region,
       },
     } }));
     const submissions: { requestId: string }[] = [];
@@ -443,6 +520,10 @@ test('a blocked workflow upgrade requires explicit choice and uses a new request
       submissions.push(route.request().postDataJSON());
       return route.fulfill({ json: { ...job, state: 'queued' } });
     });
+    await page.reload();
+    await expect(page.getByText('The saved workflow is unavailable.')).toBeVisible();
+    await expect(button(page, 'Use latest workflow')).toHaveCount(0);
+    Object.assign(region, { x: 6, width: 40 });
     await page.reload();
     await expect(page.getByText('The saved workflow is unavailable.')).toBeVisible();
     page.once('dialog', d => d.dismiss());
