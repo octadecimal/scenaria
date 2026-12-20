@@ -246,6 +246,12 @@ build plan. Artists can adjust those choices before choosing **Build Scene**.
 For example, Free Spins might reuse the reel assembly, override the logo's
 placement and introduce a new background. No separate approval is needed.
 
+**D38 · Reusable overlays.** Design a celebration such as Big Win once as
+a project component and preview it over Base Game or Free Spins. The game
+engine controls when it appears, how it animates and which live values it
+displays. Leave room for elaborate overlays to have their own scene
+documents, hierarchies and Landscape and Portrait layouts later.
+
 **D35 · Local overrides on linked groups.** Moving the linked reel assembly
 in Free Spins to make room for a multiplier overrides only its position
 there. Other shared properties stay in sync. Resetting the position uses
@@ -338,8 +344,8 @@ technique for each source remains a recommendation.
 
 ## Where to resume
 
-1. Decide how artists create and preview temporary overlays such as Big Win
-   across Base Game and Free Spins.
+1. Decide how artists style and preview dynamic text such as a win amount
+   before the game engine supplies the live value.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
