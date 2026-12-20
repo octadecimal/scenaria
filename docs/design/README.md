@@ -454,18 +454,31 @@ and 40 px rows. Studio has reusable controls and feedback states inside
 its application. Its inspector and header actions depend on Studio's own
 stage and draft models. There is no standalone suite UI package yet.
 
-**Recommendation for discussion.** Scenerra's scene model, rendering
-and editor interactions can proceed independently of the Studio redesign.
-Keep the Ember palette and workspace behavior local. When both products
-need the same controls, extract a small versioned package from a merged
-revision. Start with tokens, buttons, fields and common feedback states.
-Verify one real screen in each app before expanding the package. Check
-visual parity again after Studio's final redesign audit.
+**D50 · Shared Nx workspace.** Keep Scenerra in its current repository
+until the active Emotiona Studio redesign and related work in the batch
+finish. After that, bring both products into one Nx monorepo with room for
+future products. Share the UI and design tokens as workspace libraries.
+Keep the Ember and Emotiona themes distinct. Batch completion determines
+when the move can begin. The expected date is an estimate.
+
+**Transition recommendation.** Use a single local UI import path for
+Scenerra while the repositories are separate. Avoid introducing a temporary
+package release process. Preserve both products' histories when combining
+them. Keep app state, navigation and editor behavior with their respective
+products. Start sharing tokens, controls, dialogs and feedback states as
+both apps need them. Test shared changes against both products and keep
+deployments independent.
+
+Emotiona already uses [Nx and pnpm](https://github.com/octadecimal/emotiona/blob/a15f96b0/package.json).
+Its [workspace configuration](https://github.com/octadecimal/emotiona/blob/a15f96b0/pnpm-workspace.yaml)
+currently matches `apps/*` and `packages/*`. A nested product layout such
+as `apps/scenerra/studio` and `libs/shared/ui` would need corresponding
+workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide where the shared UI library lives and how Emotiona and Scenerra
-   consume releases. The approved studies cover the first creative loop.
+1. Decide whether to use Emotiona's existing Nx workspace as the starting
+   point for the shared repository or import both into a new workspace.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, job tracking and the backend. The client
