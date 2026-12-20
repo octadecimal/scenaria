@@ -110,16 +110,19 @@ test('alternatives retain the prompt, exact pixels follow the opening and approv
     (node as HTMLButtonElement).click();
     (node as HTMLButtonElement).click();
   });
-  await expect(button(page, 'Scene approved').first()).toBeDisabled();
+  await expect(page.getByRole('heading', { name: 'Building scene' })).toBeVisible();
+  await expect(button(page, 'Build Scene')).toHaveCount(0);
   expect(operations).toEqual(['jobs', 'draft', 'confirm']);
   const plan = row.concepts.current!.frozen.approval;
   expect(plan.conceptId).toBe('painting-1');
   expect(plan.grid.opening.x).toBe(62);
   expect(plan.planRevision).toBe(2);
   expect(row.concepts.directions[0]!.plan.grid.opening.x).toBe(60);
+  const approved = page.waitForResponse(response => response.url().endsWith('/files/painting-1'));
   await page.reload();
-  await expect(button(page, 'Concept 2')).toHaveAttribute('aria-pressed', 'true');
-  await expect(button(page, 'Scene approved').first()).toBeDisabled();
+  expect((await approved).ok()).toBe(true);
+  await expect(page.getByRole('img', { name: 'Approved concept' })).toBeVisible();
+  await expect(button(page, 'Build Scene')).toHaveCount(0);
 });
 
 test('job warnings, explicit retry, dismissal and cancellation reconcile conflicts without resubmission', async ({ page }) => {
@@ -395,7 +398,8 @@ test('only explicit reconfirmation starts an available build from the frozen pla
   expect(commands).toHaveLength(2);
   expect(row.snapshot.jobs).toHaveLength(1);
   await confirmBuild(page);
-  await expect(button(page, 'Scene approved').first()).toBeDisabled();
+  await expect(page.getByRole('heading', { name: 'Building scene' })).toBeVisible();
+  await expect(button(page, 'Build Scene')).toHaveCount(0);
   expect(row.snapshot.jobs).toHaveLength(2);
   expect(commands).toEqual(Array(3).fill({ conceptId: 'painting-0', source: { width: 320, height: 180 }, planRevision: 2 }));
   expect(row.concepts.current!.frozen.approval.grid.opening.x).toBe(62);

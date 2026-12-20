@@ -1,0 +1,133 @@
+import { z } from 'zod';
+import { SceneDocument, BuiltScene, SelectCandidate, type Dimensions, type VariantRef } from '../../../libs/contracts/index.ts';
+import type { jobClient } from '../../../libs/job-client/index.ts';
+import { denied, read, type Project, type Session } from '../home/http.ts';
+import { artwork } from '../home/Artwork.tsx';
+import { change, Rejected, revisions } from '../scene/revisions.ts';
+import type { Candidate } from './inspection.tsx';
+import type { Session as SceneSession } from '../scene/controller.ts';
+
+export type Access = {
+  account: Session; signal: AbortSignal; expire: () => void; project: Project;
+  client: ReturnType<typeof jobClient>;
+};
+
+export function openProject({ account, signal, expire, project, client }: Access) {
+  const ownerId = account.account!.id;
+  const path = '/projects/' + project.projectId;
+  const files = new Map<string, Uint8Array>();
+  const loading = new Map<string, Promise<void>>();
+  const updates = new EventTarget();
+  signal.addEventListener('abort', () => {
+    files.clear();
+    loading.clear();
+    updates.dispatchEvent(new Event('change'));
+  }, { once: true });
+
+  async function load(id: string, { width, height }: Dimensions) {
+    const active = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
+    const response = await artwork(client.file(id), path, active);
+    const image = await createImageBitmap(await response.blob());
+    try {
+      active.throwIfAborted();
+      if (image.width !== width || image.height !== height) throw new Error('Artwork dimensions changed');
+      const surface = document.createElement('canvas');
+      surface.width = width;
+      surface.height = height;
+      const ctx = surface.getContext('2d')!;
+      ctx.drawImage(image, 0, 0);
+      files.set(id, new Uint8Array(ctx.getImageData(0, 0, width, height).data.buffer));
+    } finally { image.close(); }
+  }
+  async function image(id: string, size: Dimensions) {
+    signal.throwIfAborted();
+    if (files.has(id)) return;
+    if (!loading.has(id)) loading.set(id, load(id, size).catch(error => {
+      if (denied(error)) expire();
+      throw error;
+    }).finally(() => loading.delete(id)));
+    await loading.get(id);
+  }
+  async function variant(item: VariantRef) {
+    const ids = [item.id, ...Object.values(item.effects ?? {})];
+    await Promise.all(ids.map(id => image(id, item.crop.output)));
+  }
+  async function prepare(scene: BuiltScene) {
+    if (scene.projectId !== project.projectId || scene.sceneId !== project.sceneId) {
+      expire();
+      throw new Error('Scene identity changed');
+    }
+    await Promise.all(scene.variants.map(variant));
+    signal.throwIfAborted();
+    return scene;
+  }
+  const api = revisions(async (suffix, body) => {
+    const response = await fetch(path + '/scene' + suffix, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]), cache: 'no-store', mode: 'same-origin',
+      ...(body && { method: 'POST', body: JSON.stringify(body),
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': account.csrfToken } }),
+    });
+    if ([401, 403, 404].includes(response.status)) expire();
+    signal.throwIfAborted();
+    return response;
+  });
+  const session: SceneSession = {
+    ownerId, current: () => signal.aborted ? undefined : ownerId,
+    subscribe(listener) {
+      updates.addEventListener('change', listener);
+      return () => updates.removeEventListener('change', listener);
+    },
+    api: {
+      ...api,
+      open: async () => prepare(await api.open()),
+      compare: async id => {
+        const review = await api.compare(id);
+        await prepare(review.target);
+        return review;
+      },
+      save: async change => {
+        const saved = await api.save(change);
+        if (saved) return prepare(saved);
+      },
+    },
+  };
+  function apply(item: Candidate) {
+    const body = SelectCandidate.parse({ requestId: crypto.randomUUID(), candidateId: item.artwork.variant.id,
+      revisionId: item.currentRevision, elementId: item.elementId, variantId: item.current });
+    let confirmation: string | undefined;
+    return async function send(): Promise<{ scene: BuiltScene; inverse: z.infer<typeof change> }> {
+      const response = await fetch(path + '/candidates/apply', {
+        method: 'POST', body: JSON.stringify({ ...body, confirmation }), mode: 'same-origin',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+        headers: { 'X-CSRF-Token': account.csrfToken, 'Content-Type': 'application/json' },
+      });
+      if ([401, 403, 404].includes(response.status)) expire();
+      signal.throwIfAborted();
+      if (response.status === 409) {
+        const error = await response.json();
+        if (error.code === 'locked' && !confirmation && typeof error.confirmation === 'string' &&
+          window.confirm('Override protection for this replacement only? The lock will stay on.')) {
+          confirmation = error.confirmation;
+          return send();
+        }
+        throw new Rejected('Replacement not applied. Check locks and compare the latest artwork.');
+      }
+      if (response.status === 400) throw new Rejected('Invalid selection. Compare again.');
+      if (!response.ok) throw new Error('Could not verify selection');
+      const receipt = z.object({ scene: BuiltScene, inverse: change }).parse(await response.json());
+      await prepare(receipt.scene);
+      return receipt;
+    };
+  }
+  return {
+    apply,
+    session, image, variant, artwork: () => files, path,
+    invalidate: () => updates.dispatchEvent(new Event('change')),
+    async initial() {
+      const { scene } = await read(path + '/scene', z.object({ scene: SceneDocument }),
+        AbortSignal.any([signal, AbortSignal.timeout(15000)]));
+      if (scene.state === 'built') return prepare(scene);
+    },
+  };
+}
+export type DocumentSession = ReturnType<typeof openProject>;

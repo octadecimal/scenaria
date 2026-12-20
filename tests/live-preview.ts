@@ -1,0 +1,92 @@
+// Only synthetic data. Vite proxies to an isolated Nest listener, including real SSE.
+import { randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { hash } from '@node-rs/argon2';
+import { preview } from 'vite';
+import { createApi } from '../apps/api/http.ts';
+import { lanternImages } from '../apps/editor/scene/fixture.ts';
+import { appendChat, publishResult, reportIssue, submitJob } from '../libs/jobs/index.ts';
+import { openDatabase } from '../libs/persistence/src/index.ts';
+import { createProject, insertAccount } from '../libs/projects/index.ts';
+import { claimNext, settle } from '../libs/queue/index.ts';
+import { editScene, initialize, openScene } from '../libs/revisions/index.ts';
+import { seedArtwork } from './revision-fixture.ts';
+
+const dir = mkdtempSync(join(tmpdir(), 'live-preview-'));
+const db = openDatabase(join(dir, 'demo.sqlite'));
+const origin = 'https://fixture.example';
+const app = await createApi({ db, origin, key: randomBytes(32), artworkRoot: join(dir, 'art') });
+const digest = await hash('test');
+const ownerId = db.write(tx => insertAccount(tx, 'artist', digest));
+db.write(tx => insertAccount(tx, 'other', digest));
+const { projectId, sceneId } = db.write(tx => createProject(tx, ownerId, {
+  requestId: 'demo', name: 'Lantern garden',
+}).project);
+const scope = { ownerId, projectId };
+const { plan, command, alternate } = await seedArtwork(db, dir, projectId, sceneId, 'left-2', lanternImages());
+db.write(tx => {
+  const job = submitJob(tx, projectId, 'build', { kind: 'build', approval: plan, references: [] });
+  const now = Date.now();
+  settle(tx, claimNext(tx, now)!, { kind: 'advance', progress: 1, checkpoint: null }, {
+    canPublish: () => true,
+    publish(tx) {
+      const { scene } = initialize(tx, scope, plan, command, 'Build');
+      publishResult(tx, projectId, job.id, { kind: 'build', revisionId: scene.revisionId, previews: ['painting'] });
+      reportIssue(tx, projectId, job.id, { elementId: 'left', text: 'Check the left edge.' });
+      appendChat(tx, projectId, job.id, { kind: 'summary', text: 'Both lanterns are ready. Inspect the left edge.' });
+    },
+  }, now);
+});
+process.on('message', message => {
+  if (message !== 'automatic') return;
+  db.write(tx => {
+    const { scene } = openScene(tx, scope);
+    if (scene.state !== 'built') throw new Error();
+    editScene(tx, scope, { commandId: randomUUID(), expectedRevision: scene.revisionId,
+      target: 'left', edit: { type: 'SelectVariant', variantId: alternate.id, variant: alternate } },
+    { actor: 'director', promptId: 'Blue' });
+  });
+});
+await app.listen(0, '127.0.0.1');
+const prefix = 'live' + randomBytes(6).toString('hex');
+const server = await preview({
+  configFile: false, build: { outDir: 'dist/harness' },
+  preview: { host: '127.0.0.1', port: Number(process.argv[2] ?? 0), strictPort: true, cors: false,
+    proxy: { '^/(projects|session|concepts)(/|$)': {
+      target: await app.getUrl(),
+      configure(proxy) {
+        proxy.on('proxyReq', (out, req) => {
+          out.setHeader('origin', origin);
+          const cookies = (req.headers.cookie ?? '').split('; ').filter(c => c.startsWith(prefix));
+          out.setHeader('cookie', cookies.map(c => c.replace(prefix, '__Host-scenerra')).join('; '));
+        });
+        proxy.on('proxyRes', incoming => {
+          const cookies = incoming.headers['set-cookie'];
+          if (cookies) incoming.headers['set-cookie'] = cookies.map(c => c.replace('__Host-scenerra', prefix));
+        });
+      },
+    } },
+  },
+});
+const url = server.resolvedUrls!.local[0]!;
+const stopFile = join(dir, 'stop');
+console.log({ url, stopFile, pid: process.pid });
+let closing = false;
+async function close() {
+  if (closing) return;
+  closing = true;
+  clearInterval(timer);
+  await app.close();
+  await server.close();
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+}
+const timer = setInterval(() => { if (existsSync(stopFile)) void close(); }, 500);
+process.once('SIGINT', close);
+process.once('SIGTERM', close);
+if (process.send) {
+  process.once('disconnect', close);
+  process.send(url);
+}

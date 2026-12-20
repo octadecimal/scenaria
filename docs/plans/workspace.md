@@ -593,7 +593,7 @@ Rules:
 
 - **Status:** in progress
 - **Depends on:** Slice 3, Slice 15, Slice 16
-- **Merge:** after testing
+- **Merge:** on green
 
 Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 

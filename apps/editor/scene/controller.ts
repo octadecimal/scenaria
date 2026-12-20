@@ -68,6 +68,7 @@ export class SceneController {
   private queue: Pending[] = [];
   private stacks: Record<Stack, Change[]> = { undo: [], redo: [] };
   private active: Save | undefined;
+  private candidate: (() => Promise<{ scene: BuiltScene; inverse: Change }>) | undefined;
   private running = false;
   private refresh = false;
   private reading = false;
@@ -88,8 +89,8 @@ export class SceneController {
   }
 
   get owner() { return this.session.current() === this.session.ownerId; }
-  get dirty() { return !!this.active || this.queue.length > 0; }
-  get editable() { return this.owner && !this.conflict && this.active?.request.path !== '/restore'; }
+  get dirty() { return !!this.candidate || !!this.active || this.queue.length > 0; }
+  get editable() { return this.owner && !this.conflict && !this.candidate && this.active?.request.path !== '/restore'; }
   get ready() { return this.editable && !this.dirty && !this.offline && !this.refresh && !this.reading; }
   get pending() { return this.queue.map(item => item.change); }
   get canUndo() { return !!this.stacks.undo.length && this.editable; }
@@ -149,9 +150,36 @@ export class SceneController {
     if (change) this.edit(change, direction);
   }
 
+
   draftName(name: string) {
     if (name !== this.snapshotName) this.snapshotError = '';
     this.snapshotName = name;
+    this.emit();
+  }
+  // Apply is a separate guarded endpoint. Serialize its receipt with manual
+  // writes so SSE cannot replace the reviewed base or lose the undo record.
+  applyCandidate(revision: string, send: () => Promise<{ scene: BuiltScene; inverse: Change }>) {
+    if (!this.ready || this.base.revisionId !== revision) return;
+    this.candidate = send;
+    this.emit();
+    void this.drain();
+  }
+
+  private async selectCandidate(send: () => Promise<{ scene: BuiltScene; inverse: Change }>) {
+    try {
+      const { scene, inverse } = await send();
+      if (!this.owner || !this.mounted) return;
+      this.base = this.scene = scene;
+      this.stacks.undo.push(inverse);
+      this.stacks.redo = [];
+      this.error = '';
+    } catch (error) {
+      if (!(error instanceof Rejected)) throw error;
+      this.error = error.message;
+      this.refresh = true;
+    }
+    this.candidate = undefined;
+
     this.emit();
   }
 
@@ -290,6 +318,10 @@ export class SceneController {
     this.running = true;
     try {
       while (this.mounted && this.owner && !this.offline && !this.conflict) {
+        if (this.candidate) {
+          await this.selectCandidate(this.candidate);
+          continue;
+        }
         if (!this.dirty) {
           if (!this.refresh) break;
           // Keep generation and history writes paused until the notified

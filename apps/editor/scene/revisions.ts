@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { BuiltScene, Id } from '../../../libs/contracts/index.ts';
 import { Edit, type EditCommand } from '../../../libs/scene/index.ts';
 
-const change = z.object({ target: Id, edit: Edit, expected: Edit.optional() });
+export const change = z.object({ target: Id, edit: Edit, expected: Edit.optional() });
 export type Change = z.infer<typeof change>;
 const entry = z.object({
   commandId: Id, revisionId: Id, at: z.int(), changes: change.array(),

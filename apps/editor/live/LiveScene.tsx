@@ -1,0 +1,212 @@
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { JobView, Refinement, type JobSnapshot, type Region } from '../../../libs/contracts/index.ts';
+import { Button } from '../../../libs/ui/index.tsx';
+import { denied, read } from '../home/http.ts';
+import type { SceneController } from '../scene/controller.ts';
+import { SceneEditor } from '../scene/SceneEditor.tsx';
+import { Candidate, inspect, type Mark } from './inspection.tsx';
+import type { Access, DocumentSession } from './session.ts';
+
+type Props = Access & {
+  controller: SceneController; document: DocumentSession; snapshot: JobSnapshot;
+  status: ReactNode; info: ReactNode; chat: ReactNode; conceptId: string | undefined;
+  offline: boolean; refresh: () => Promise<void>;
+};
+type Mode = { kind: 'concept'; id: string; region?: Region } | { kind: 'candidate'; item: Candidate }
+  | { kind: 'mask'; id: string };
+
+export function LiveScene({ controller, document, project, snapshot, status, info, chat, conceptId,
+  signal, account, expire, offline, refresh }: Props) {
+  useSyncExternalStore(controller.subscribe, controller.snapshot);
+  const [selected, setSelected] = useState('');
+  const [mode, review] = useState<Mode>();
+  const [zoom, scale] = useState(2);
+  const [isolated, isolate] = useState(false);
+  const [marks, paint] = useState<Mark[]>([]);
+  const [tool, choose] = useState<Mark['mode']>('keep');
+  const [radius, resize] = useState(4);
+  const [prompts, write] = useState(new Map<string, string>());
+  const [error, fail] = useState('');
+  const [busy, wait] = useState(false);
+  const [pending, setPending] = useState(false);
+  const requests = useRef(new Map<string, string>());
+  const generation = useRef(0);
+  const { scene } = controller;
+  const element = scene.hierarchy.elements.find(e => e.id === selected);
+  const variant = element && 'variantId' in element ? scene.variants.find(v => v.id === element.variantId) : undefined;
+  const prompt = prompts.get(selected) ?? '';
+  const concept = conceptId ?? scene.variants.find(v => v.assetId === variant?.assetId)?.sourceId
+    ?? scene.variants[0]?.sourceId;
+  const ready = controller.ready && !offline && !busy;
+  const issues = snapshot.chat.entries.flatMap(({ message, jobId }) => message.kind === 'issue'
+    ? [{ ...message, jobId }] : []);
+  const flags = issues.filter(issue => issue.elementId === selected);
+  const candidates = snapshot.jobs.flatMap(job => job.state === 'completed' && job.result?.kind === 'candidate'
+    && job.result.elementId === selected ? [{ ...job.result, jobId: job.id }] : []);
+  const brush = { marks, mode: tool, radius, commit: (mark: Mark) => paint(list => [...list, mark]) };
+  const inspection = mode?.kind === 'mask'
+    ? variant && mode.id === variant.id ? inspect(scene, selected, zoom, false, { kind: 'mask', variant, brush }) : undefined
+    : mode && inspect(scene, selected, zoom, isolated, mode);
+
+  useEffect(() => () => { generation.current++; }, []);
+  function select(id: string) {
+    generation.current++;
+    setPending(false);
+    setSelected(id);
+    review(undefined);
+    fail('');
+    paint([]);
+    isolate(false);
+  }
+  async function show(id: string, load: () => Promise<Mode>, magnification = 2) {
+    select(id);
+    const token = generation.current;
+    setPending(true);
+    try {
+      const next = await load();
+      if (!signal.aborted && generation.current === token) {
+        review(next);
+        scale(magnification);
+      }
+    } catch (error) {
+      if (denied(error)) expire();
+      else if (generation.current === token) fail('Preview unavailable. Check the latest artwork and try again.');
+    } finally {
+      if (generation.current === token) setPending(false);
+    }
+  }
+  function compare(id: string, region?: Region) {
+    if (!concept) return;
+    void show(id, async () => {
+      await document.image(concept, scene.layouts.landscape.size);
+      return { kind: 'concept', id: concept, ...(region && { region }) };
+    }, id ? 2 : 1);
+  }
+  function compareCandidate(id: string, jobId: string) {
+    void show(selected, async () => {
+      const item = await read(document.path + '/candidates/' + id, Candidate, signal);
+      if (item.elementId !== selected || item.artwork.variant.id !== id || item.jobId !== jobId ||
+        item.artwork.variant.assetId !== variant?.assetId) throw new Error('Candidate does not match selection');
+      await document.variant(item.artwork.variant);
+      return { kind: 'candidate', item };
+    });
+  }
+
+  // An explicit retry of an uncertain write reuses the exact command ID.
+  async function send(path: string, body: object) {
+    if (!ready || signal.aborted) return;
+    const key = JSON.stringify([path, body]);
+    const requestId = requests.current.get(key) ?? crypto.randomUUID();
+    requests.current.set(key, requestId);
+    wait(true);
+    fail('');
+    try {
+      await read(document.path + path, JobView, AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+        account.csrfToken, { requestId, ...body });
+      requests.current.delete(key);
+      return true;
+    } catch (error) {
+      if (denied(error)) expire();
+      else fail('Request not confirmed. Check progress before trying again.');
+      return false;
+    } finally {
+      if (!signal.aborted) await refresh();
+      wait(false);
+    }
+  }
+  async function refine(change: { kind: 'prompt'; prompt: string } | { kind: 'mask'; marks: Mark[] }) {
+    if (!variant) return;
+    const token = generation.current;
+    const payload = Refinement.parse({ kind: 'refine', elementId: selected, variantId: variant.id,
+      revisionId: scene.revisionId, change });
+    const done = await send('/refinements', { payload, ...(change.kind === 'mask' && {
+      sourceId: variant.sourceId, maskId: variant.maskId,
+    }) });
+    if (done && generation.current === token) {
+      if (change.kind === 'prompt') write(previous => {
+        const next = new Map(previous);
+        next.delete(selected);
+        return next;
+      });
+      select(selected);
+    }
+  }
+  const item = mode?.kind === 'candidate' ? mode.item : undefined;
+  const outdated = item && (item.currentRevision !== scene.revisionId || item.current !== variant?.id);
+  const inspector = <div className="scene-fields live-actions">
+    {pending && <p role="status">Loading preview…</p>}
+    {error && <p role="alert">{error}</p>}
+    {inspection && <>
+      <h3>{element?.name ?? 'Whole scene'}</h3>
+      <label>Zoom · {zoom}×<input type="range" min="1" max="5" step=".5" value={zoom}
+        aria-label="Zoom" onChange={e => scale(Number(e.target.value))} /></label>
+      {mode?.kind === 'mask' && <>
+        <div className="scene-row">{(['keep', 'remove'] as const).map(name =>
+          <Button key={name} aria-pressed={tool === name} onClick={() => choose(name)}>
+            {name === 'keep' ? 'Keep' : 'Remove'}
+          </Button>)}</div>
+        <label>Radius · {radius} source px<input type="range" min="1" max="36" value={radius}
+          onChange={e => resize(Number(e.target.value))} /></label>
+        <div className="scene-row">
+          <Button disabled={!marks.length} onClick={() => paint(marks.slice(0, -1))}>Undo mark</Button>
+          <Button disabled={!ready || !marks.length} tone="primary"
+            onClick={() => refine({ kind: 'mask', marks })}>Refine marked area</Button>
+        </div>
+      </>}
+      {item && <>
+        <div className="scene-row">
+          <Button aria-pressed={isolated} onClick={() => isolate(true)}>Isolated</Button>
+          <Button aria-pressed={!isolated} onClick={() => isolate(false)}>In scene</Button>
+        </div>
+        {outdated ? <Button onClick={() => compareCandidate(item.artwork.variant.id, item.jobId)}>
+          Compare latest placement</Button>
+          : item.superseded ? <p>Another version is selected. This candidate is preserved.</p>
+          : <Button tone="primary" disabled={!ready || item.current === item.artwork.variant.id} onClick={() => {
+            controller.applyCandidate(item.currentRevision, document.apply(item));
+            select(selected);
+          }}>Apply candidate</Button>}
+      </>}
+      <Button onClick={() => select(selected)}>Done reviewing</Button>
+    </>}
+    {mode?.kind !== 'mask' && variant && <>
+      {flags.map(flag => <div key={flag.issueId} className="live-issue">
+        <p>{flag.text}</p>
+        <Button disabled={!ready} onClick={() => send('/jobs/' + flag.jobId + '/control', {
+          kind: 'retryElement', issueId: flag.issueId, elementId: selected,
+        })}>Retry element</Button>
+      </div>)}
+      {element?.kind === 'prop' && variant.maskId && <Button disabled={pending} onClick={() =>
+        show(selected, async () => {
+          await document.image(variant.sourceId, variant.crop.source);
+          return { kind: 'mask', id: variant.id };
+        })}>Refine cutout</Button>}
+      {candidates.map(({ variantId, jobId }, i) => <Button key={jobId} disabled={pending}
+        onClick={() => compareCandidate(variantId, jobId)}>Compare candidate {i + 1}</Button>)}
+    </>}
+  </div>;
+  return <SceneEditor controller={controller} title={project.name} session={document.session}
+    artwork={document.artwork} controls={status} production={{
+      selected, select, inspection, inspector,
+      toolbar: <Button disabled={!concept} onClick={() => compare('')}>Compare concept</Button>,
+      flag: id => {
+        const issue = issues.find(issue => issue.elementId === id);
+        const name = scene.hierarchy.elements.find(e => e.id === id)?.name;
+        return issue && <Button className="live-flag" aria-label={'Inspect ' + name} title={issue.text}
+          onClick={() => compare(id, issue.region)}>!</Button>;
+      },
+    }} chat={(_, canGenerate) => <>
+      {info}
+      {element?.kind === 'prop' && variant && !inspection && <>
+        <label>Refine {element.name}<textarea className="live-prompt" aria-label="Refinement prompt" rows={2}
+          value={prompt} maxLength={8192} disabled={busy} onChange={e => write(new Map(prompts).set(selected, e.target.value))} /></label>
+        <Button disabled={!ready || !canGenerate || !prompt.trim()}
+          onClick={() => refine({ kind: 'prompt', prompt })}>Generate variant</Button>
+      </>}
+      {chat}
+      {issues.map(issue => <Button key={issue.issueId} disabled={!controller.editable}
+        onClick={() => compare(issue.elementId, issue.region)}>
+        Compare {scene.hierarchy.elements.find(e => e.id === issue.elementId)?.name} · {issue.text}
+      </Button>)}
+      {!selected && error && <p role="alert">{error}</p>}
+    </>} />;
+}

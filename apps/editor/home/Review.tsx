@@ -8,6 +8,7 @@ import { Frame } from './Editor.tsx';
 import { Chat, ChatHistory, controlJob, JobStatus } from './Jobs.tsx';
 import { Approval, conceptRequest, denied, Draft, read, type Session } from './http.ts';
 import { useProject } from './useProject.ts';
+import { Live } from '../live/Live.tsx';
 
 type Edit = { base: number; plan: Plan; submitted?: ReadonlySet<string> };
 type Confirmation = { plan: Plan; requestId: string; acknowledged: boolean };
@@ -153,9 +154,14 @@ function ProjectReview({ session, signal, expire, status, state, offline, client
       }}>Use saved plan</Button>
     </div>)}
     {snapshot.jobs.filter((job, index) => job.state !== 'completed' || index === snapshot.jobs.length - 1)
-      .map(job => <JobStatus key={job.id} job={job} busy={busy}
+      .map(job => <JobStatus key={job.id} job={job} busy={busy || offline} production={job.id === current?.job?.id}
         control={(job, action) => run(() => controlJob(client, job, action))} />)}
   </div>;
+
+  if (current?.job || snapshot.jobs.some(job => job.result?.kind === 'build') ||
+    (!directions.length && !snapshot.jobs.length)) {
+    return <Live account={session} {...{ project, snapshot, current, client, signal, expire, status, info, chat, refresh, offline }} />;
+  }
 
   const choices = directions.map(({ plan }, index): Direction => {
     const title = 'Concept ' + (index + 1);

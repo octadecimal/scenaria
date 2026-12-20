@@ -1,0 +1,105 @@
+import { useRef, useState, type PointerEvent } from 'react';
+import { z } from 'zod';
+import { Id, Point, VariantRef, type BuiltScene, type Region } from '../../../libs/contracts/index.ts';
+import { conceptView, sceneView } from '../../../libs/renderer/index.ts';
+import { transformPoint, type Matrix } from '../../../libs/scene/drawing.ts';
+import { sourceMatrix } from '../production/brush.ts';
+import type { Inspection } from '../scene/Canvas.tsx';
+
+export const Candidate = z.object({
+  jobId: Id, elementId: Id, variantId: Id, currentRevision: Id, current: Id,
+  superseded: z.boolean(), pivot: Point, artwork: z.object({ variant: VariantRef }),
+});
+export type Candidate = z.infer<typeof Candidate>;
+export type Mark = { mode: 'keep' | 'remove'; radius: number; points: Point[] };
+export type Brush = {
+  marks: Mark[]; mode: Mark['mode']; radius: number; commit: (mark: Mark) => void;
+};
+
+function Strokes({ brush, matrix, source, crop }: {
+  brush: Brush; matrix: Matrix; source: VariantRef['crop']['source']; crop: Region;
+}) {
+  const pending = useRef<{ pointer: number; mark: Mark } | null>(null);
+  const [draft, draw] = useState<Mark>();
+  const group = useRef<SVGGElement>(null);
+  const { a, b, c, d, tx, ty } = matrix;
+
+  function pointer(e: PointerEvent<SVGSVGElement>) {
+    const inverse = group.current?.getScreenCTM()?.inverse();
+    if (!inverse) return;
+    const { x, y } = new DOMPoint(e.clientX, e.clientY).matrixTransform(inverse);
+    if (e.type === 'pointerdown') {
+      if (pending.current || e.button !== 0) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    // Split at the source boundary. Do not join a stroke across an excursion.
+    const inside = x >= 0 && y >= 0 && x < source.width && y < source.height;
+    if (inside) {
+      const stroke = pending.current ??= { pointer: e.pointerId,
+        mark: { mode: brush.mode, radius: brush.radius, points: [] } };
+      if (stroke.pointer !== e.pointerId) return;
+      const last = stroke.mark.points.at(-1);
+      if (!last || Math.hypot(x - last.x, y - last.y) >= 0.5) stroke.mark.points.push({ x, y });
+      draw({ ...stroke.mark });
+    }
+    if ((!inside || e.type === 'pointerup') && pending.current?.pointer === e.pointerId) {
+      brush.commit(pending.current.mark);
+      pending.current = null;
+      draw(undefined);
+    }
+  }
+  return <svg className="live-marks" aria-label="Mark source" role="img"
+    viewBox={[crop.x, crop.y, crop.width, crop.height].join(' ')} preserveAspectRatio="none"
+    onPointerDown={pointer} onPointerMove={pointer} onPointerUp={pointer}
+    onLostPointerCapture={() => { pending.current = null; draw(undefined); }}>
+    <g ref={group} transform={'matrix(' + [a, b, c, d, tx, ty].join(' ') + ')'}>
+      {[...brush.marks, ...draft ? [draft] : []].map(({ mode, points, radius }, i) =>
+        <polyline key={i} fill="none" stroke={mode === 'keep' ? '#4cf7ca' : '#ff5478'}
+          strokeWidth={2 * radius} strokeLinecap="round" strokeLinejoin="round" opacity=".8"
+          points={[points[0]!, ...points].map(p => p.x + ',' + p.y).join(' ')} />)}
+    </g>
+  </svg>;
+}
+
+export function replacement(scene: BuiltScene, candidate: Candidate) {
+  const next = structuredClone(scene);
+  const element = next.hierarchy.elements.find(e => e.id === candidate.elementId);
+  const variant = candidate.artwork.variant;
+  if (!element || !('variantId' in element) || variant.assetId !== element.assetId) throw new Error('Target changed');
+  if (!next.variants.some(v => v.id === variant.id)) next.variants.push(variant);
+  element.variantId = variant.id;
+  element.pivots = { ...element.pivots, [variant.id]: candidate.pivot };
+  return next;
+}
+
+export function inspect(scene: BuiltScene, selected: string, zoom: number, isolated: boolean,
+  review: { kind: 'concept'; id: string; region?: Region } | { kind: 'candidate'; item: Candidate }
+    | { kind: 'mask'; variant: VariantRef; brush: Brush }): Inspection | undefined {
+  const focus = sceneView(scene, selected || undefined);
+  const sprite = focus.sprites.find(s => s.kind === 'artwork') ?? focus.sprites[0];
+  const region = review.kind === 'concept' && review.region;
+  const { width, height } = focus.size;
+  const center = region ? { x: region.x + region.width / 2, y: region.y + region.height / 2 }
+    : sprite && selected ? transformPoint(sprite.transform, { x: sprite.size.width / 2, y: sprite.size.height / 2 })
+    : { x: width / 2, y: height / 2 };
+  const w = Math.max(1, Math.round(width / zoom));
+  const h = Math.max(1, Math.round(height / zoom));
+  const crop = { x: Math.max(0, Math.min(width - w, Math.round(center.x - w / 2))),
+    y: Math.max(0, Math.min(height - h, Math.round(center.y - h / 2))), width: w, height: h };
+  const view = isolated ? focus : sceneView(scene);
+  if (review.kind === 'concept') return {
+    label: 'Concept / Scene', view, crop, before: conceptView(review.id, focus.size),
+  };
+  if (review.kind === 'candidate') return {
+    label: 'Current / Candidate', before: view, crop,
+    view: sceneView(replacement(scene, review.item), isolated ? selected : undefined),
+  };
+  if (!sprite || sprite.kind !== 'artwork') return;
+  const { variant, brush } = review;
+  const matrix = sourceMatrix(sprite.transform, variant.crop);
+  const source = variant.crop.source;
+  view.sprites.push({ ...sprite, imageId: variant.sourceId, transform: matrix, size: source, opacity: 0.55 });
+  return { label: 'Mark source', view, crop,
+    overlay: <Strokes key={variant.id} {...{ brush, matrix, source, crop }} /> };
+}
