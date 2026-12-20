@@ -32,9 +32,16 @@ const { projectId, sceneId } = db.write(tx => createProject(tx, ownerId, {
 const scope = { ownerId, projectId };
 const images = lanternImages();
 const missingRail = process.argv.includes('--missing-rail');
+const plateWarning = process.argv.includes('--plate-warning');
 if (missingRail) images.get('frame-1')!.fill(0, 0, 8 * 216 * 4);
 const { plan, command, alternate } = await seedArtwork(db, dir, projectId, sceneId, 'left-2', images, record => {
   const { crop, sourceId } = record.variant;
+  if (plateWarning && record.variant.assetId === 'plate') {
+    record.workflow = selectLayerWorkflow('reconstruct');
+    record.settings.operation = { kind: 'inpaint', sourceId, dimensions: crop.source,
+      regions: [{ x: 52, y: 22, width: 216, height: 136 }], prompt: 'Empty garden' };
+    return;
+  }
   record.workflow = selectLayerWorkflow('extract');
   record.settings.operation = { kind: 'extract', sourceId, dimensions: crop.source, region: crop.region };
 });
@@ -61,6 +68,8 @@ db.write(tx => {
       reportIssue(tx, projectId, job.id, { elementId: 'left', text: 'Check the left edge.' });
       if (missingRail) reportIssue(tx, projectId, job.id, { elementId: 'frame',
         text: 'Check the missing top rail.', region: { x: 60, y: 22, width: 200, height: 8 } });
+      if (plateWarning) reportIssue(tx, projectId, job.id, { elementId: 'plate',
+        text: 'Check the repaired texture.', region: { x: 52, y: 22, width: 216, height: 136 } });
       appendChat(tx, projectId, job.id, { kind: 'summary', text: 'Both lanterns are ready. Inspect the left edge.' });
     },
   }, now);

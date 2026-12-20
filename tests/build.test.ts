@@ -136,7 +136,7 @@ test('registered assembly publishes grouped artwork and exact reels before revie
   const w = worker(f);
   await w.until(() => w.calls.length === 3);
   assert.equal(w.scene().state, 'unbuilt');
-  assert.equal(w.calls[0]!.workflow.id, 'flux-empty');
+  assert.equal(w.calls[0]!.workflow.id, 'flux-plate');
   const result = f.state().jobs[0]!.result;
   assert.ok(result?.kind === 'buildPreview');
   assert.equal(result.previews.length, 3);
@@ -224,6 +224,61 @@ test('texture repairs flag all recorded removal regions on build and retry even 
   });
   await w.turn(refinementHandler(f.db, f.root));
   assert.deepEqual(reports(id).map(m => m.region), [op.regions[0], op.regions[2]]);
+  assert.equal(w.calls.length, 5);
+});
+
+test('masked builds report texture fallback even when it removes every trace of the gray panel', async t => {
+  const f = await fixture(t);
+  const w = worker(f, undefined, (rgba, width) => {
+    if (width === source.width) rgba.fill(Buffer.from([128, 128, 128, 255]));
+  });
+  await w.until(() => w.read().state === 'completed');
+  assert.deepEqual(w.calls[0]!.workflow, { id: 'flux-plate', version: 'v3' });
+  const operation = w.calls[0]!.operation;
+  assert.ok(operation.kind === 'inpaint');
+  const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
+  const flags = issues.filter(i => i.elementId === 'plate' && /texture/i.test(i.text));
+  assert.deepEqual(flags.map(i => i.region), operation.regions);
+  const next = f.db.write(tx => {
+    const action = { kind: 'retryElement', elementId: 'plate', issueId: flags[0]!.issueId, strategy: 'inpaint' } as const;
+    const job = changeJob(tx, f.scope.projectId, f.id, { ...action, requestId: 'independent' });
+    freezeRetry(tx, f.scope, job.id, { ...action, jobId: f.id });
+    return frozen(tx, f.scope.projectId, job.id);
+  });
+  assert.deepEqual(next.workflow, { id: 'flux-empty', version: 'v2' });
+  assert.deepEqual(next.operation, operation);
+  assert.equal(w.calls.length, 4);
+});
+
+test('uncertain local fill prompts inspection on build and retry without any substituted pixels', async t => {
+  const f = await fixture(t);
+  const w = worker(f, undefined, (rgba, width) => {
+    if (width !== source.width) return;
+    // Only the left lantern's removal rectangle has a grainy gray fill.
+    for (let y = 84; y < 164; y++) {
+      for (let x = 6; x < 46; x++) {
+        const i = (y * width + x) * 4;
+        rgba.fill((x + y) % 2 ? 125 : 131, i, i + 3);
+      }
+    }
+  });
+  await w.until(() => w.read().state === 'completed');
+  const op = w.calls[0]!.operation;
+  assert.ok(op.kind === 'inpaint');
+  function reports(id: string) {
+    return f.state().chat.entries.filter(e => e.jobId === id).map(e => e.message)
+      .filter(m => m.kind === 'issue').filter(m => m.elementId === 'plate' && /texture and color/.test(m.text));
+  }
+  const warnings = reports(f.id);
+  assert.deepEqual(warnings.map(w => w.region), [op.regions[1]]);
+  const id = f.db.write(tx => {
+    const retry = { kind: 'retryElement', elementId: 'plate', issueId: warnings[0]!.issueId } as const;
+    const job = changeJob(tx, f.scope.projectId, f.id, { ...retry, requestId: 'uncertain' });
+    freezeRetry(tx, f.scope, job.id, { ...retry, jobId: f.id });
+    return job.id;
+  });
+  await w.turn(refinementHandler(f.db, f.root));
+  assert.deepEqual(reports(id).map(w => w.region), [op.regions[1]]);
   assert.equal(w.calls.length, 5);
 });
 

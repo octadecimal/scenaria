@@ -66,15 +66,15 @@ test('v1 reference graphs pin the mask connection, sampler and output alpha', as
   });
 });
 
-test('new plates prefer empty backgrounds while recorded reconstruction stays pinned', () => {
-  assert.equal(selectLayerWorkflow('inpaint').id, 'flux-empty');
+test('full generation remains independent while recorded reconstruction stays pinned', () => {
+  assert.deepEqual(selectLayerWorkflow('inpaint'), { id: 'flux-empty', version: 'v2' });
   const recorded = { id: 'flux-plate', version: 'v0' };
   assert.deepEqual(selectLayerWorkflow('inpaint', recorded), recorded);
-  assert.deepEqual(selectLayerWorkflow('inpaint', recorded, 'latest'), { id: 'flux-plate', version: 'v2' });
+  assert.deepEqual(selectLayerWorkflow('inpaint', recorded, 'latest'), { id: 'flux-plate', version: 'v3' });
   assert.equal(selectLayerWorkflow('reconstruct').id, 'flux-plate');
 });
 
-test('explicit upgrades change local processing only and preserve recorded graph wiring', async () => {
+test('v1 and v2 keep their original graph wiring and local processing', async () => {
   const cases = [
     { kind: 'inpaint', id: 'flux-empty', versions: ['plate-v2', 'plate-v4'],
       operation: { ...common, kind: 'inpaint', prompt: 'deck', regions: [region] } },
@@ -90,8 +90,8 @@ test('explicit upgrades change local processing only and preserve recorded graph
     const v1 = { id, version: 'v1' };
     const v2 = { id, version: 'v2' };
     assert.deepEqual(selectLayerWorkflow(kind, v1), v1);
-    assert.deepEqual(selectLayerWorkflow(kind), v2);
-    assert.deepEqual(selectLayerWorkflow(kind, v1, 'latest'), v2);
+    assert.deepEqual(selectLayerWorkflow(kind, v2), v2);
+    if (kind === 'refine') assert.deepEqual(selectLayerWorkflow(kind, v1, 'latest'), v2);
     for (const [i, workflow] of [v1, v2].entries()) {
       const job = await prepareLayer({ requestId: 'sample', workflow, operation, seed: 29 }, 'proof',
         resolve, new AbortController().signal);
