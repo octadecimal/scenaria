@@ -276,12 +276,14 @@ For the other three operations, v1 remains available for replay.
 - Prop redesign v4 (`design-v2`) keeps the v3 graph. It can restore bright,
   continuously attached support below the generated cutout when the new side
   edges are distinct against the backdrop and the prior mask overlaps the
-  support. Recovered coverage and regenerated lighting use the generated
-  pixels. Settings record `restoredSupportPixels`, including zero when the
-  evidence is weak. Keep still edits the generated source.
+  support. The generated pixels must join the body and each recovered step
+  across any thin contact transition or crease. A connected base can taper
+  into a centered rounded foot. Recovered coverage and lighting use the
+  generated pixels. Settings record `restoredSupportPixels`, including zero
+  when the evidence is weak. Keep still edits the generated source.
 
-The v3 workflows have synthetic coverage only. No live quality or
-artist acceptance has been established for them.
+Prop redesign v3 and v4 have synthetic test coverage. Live quality and
+artist acceptance are pending.
 
 All FLUX graphs use the concept checkpoint. Use ComfyUI 0.25.0 with the existing ComfyUI-RMBG
 `BiRefNetRMBG` node and pre-provisioned BiRefNet-general weights and support

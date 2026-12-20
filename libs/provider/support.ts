@@ -1,78 +1,128 @@
 import type { Dimensions } from '../contracts/index.ts';
 
-// Recover a broad, visibly bounded support beneath the generated cutout.
-// Prior coverage supplies overlap evidence only. The new edge comes from RGB.
+type Span = { left: number; right: number };
+type Row = Span & { y: number };
+
+function overlap(a: Span, b: Span): Span {
+  return { left: Math.max(a.left, b.left), right: Math.min(a.right, b.right) };
+}
+
+// Prior coverage supplies overlap evidence. All restored pixels need a
+// generated contour or a visible connection between generated surfaces.
 export function recoverSupport(alpha: Uint8Array, rgb: Uint8Array, prior: Uint8Array, { width, height }: Dimensions) {
-  const bottom = alpha.findLastIndex(value => value >= 128);
-  const contact = Math.floor(bottom / width);
+  const contact = Math.floor(alpha.findLastIndex(value => value >= 128) / width);
   if (contact < 0 || contact === height - 1) return 0;
-  const start = contact * width;
-  const contactCoverage = Uint8Array.from(alpha.subarray(start, start + width));
-  // The last row can contain just part of a slightly uneven contact edge.
-  const band = Math.max(1, Math.round(height * 0.02));
-  for (let y = Math.max(0, contact - band); y < contact; y++) {
-    for (let x = 0; x < width; x++) contactCoverage[x] = Math.max(contactCoverage[x]!, alpha[y * width + x]!);
+  const band = Math.max(2, Math.min(12, Math.round(height * 0.02) + 1));
+  const transition = Math.max(1, Math.min(6, Math.round(height / 96)));
+  const contactTop = Math.max(0, contact - band);
+  const anchors = new Int32Array(width).fill(-1);
+  for (let y = contactTop; y <= contact; y++) for (let x = 0; x < width; x++) {
+    if (alpha[y * width + x]! >= 245) anchors[x] = y;
   }
-  let left = contactCoverage.findIndex(value => value >= 128);
-  let right = contactCoverage.findLastIndex(value => value >= 128) + 1;
-  const contactWidth = right - left;
+  const body = { left: anchors.findIndex(y => y >= 0), right: anchors.findLastIndex(y => y >= 0) + 1 };
+  const contactWidth = body.right - body.left;
   if (contactWidth < Math.max(8, width * 0.12)
-    || contactCoverage.subarray(left, right).some(value => value < 128)) return 0;
+    || anchors.subarray(body.left, body.right).some(y => y < 0)) return 0;
 
-  const runs = [];
   const margin = Math.max(2, Math.round(width / 160));
-  const edge = Math.max(1, Math.round(width / 384));
-  function light(row: number, x: number) {
-    const offset = 4 * (row + x);
-    return (54 * rgb[offset]! + 183 * rgb[offset + 1]! + 19 * rgb[offset + 2]!) / 256;
+  const edge = Math.max(2, Math.round(width / 384));
+  function light(y: number, x: number) {
+    const i = 4 * (y * width + x);
+    return (54 * rgb[i]! + 183 * rgb[i + 1]! + 19 * rgb[i + 2]!) / 256;
   }
-  for (let y = contact + 1; y < height; y++) {
-    const row = y * width;
-    const leftBackdrop = light(row, 0);
-    const rightBackdrop = light(row, width - 1);
+  function contrast(y: number, x: number) {
+    const left = light(y, 0), right = light(y, width - 1);
+    return light(y, x) - (left + (right - left) * x / (width - 1));
+  }
+  function brightSpan(y: number): Row | undefined {
+    const leftBackdrop = light(y, 0), rightBackdrop = light(y, width - 1);
     if (Math.abs(leftBackdrop - rightBackdrop) > 24
-      || Math.abs(leftBackdrop - light(row, margin - 1)) > 12
-      || Math.abs(rightBackdrop - light(row, width - margin)) > 12) return 0;
-
-    // Scan for one solid brighter span on the plain backdrop. Dark or
-    // weak changes can be cast shadows and remain available for Keep.
-    let runLeft = -1;
-    let runRight = -1;
+      || Math.abs(leftBackdrop - light(y, margin - 1)) > 12
+      || Math.abs(rightBackdrop - light(y, width - margin)) > 12) return;
+    let left = -1;
+    let right = -1;
     let priorOverlap = 0;
     for (let x = 0; x < width; x++) {
       const backdrop = leftBackdrop + (rightBackdrop - leftBackdrop) * x / (width - 1);
-      if (light(row, x) - backdrop < 24) continue;
-      if (runLeft < 0) runLeft = x;
-      else if (x !== runRight) return 0;
-      runRight = x + 1;
-      if (prior[row + x]! >= 128) priorOverlap++;
+      if (light(y, x) - backdrop < 24) continue;
+      if (left < 0) left = x;
+      else if (x !== right) return;
+      right = x + 1;
+      if (prior[y * width + x]! >= 128) priorOverlap++;
     }
-    if (runLeft < 0) break;
-    const span = runRight - runLeft;
-    const overlap = Math.min(right, runRight) - Math.max(left, runLeft);
-    if (runLeft < margin + edge || runRight > width - margin - edge
-      || span < contactWidth * 0.45 || span > contactWidth * 1.5
-      || overlap < Math.min(right - left, span) * 0.7 || priorOverlap < span * 0.4
-      || light(row, runLeft + edge - 1) - light(row, runLeft - edge) < 22
-      || light(row, runRight - edge) - light(row, runRight + edge - 1) < 22) return 0;
+    const span = right - left;
+    if (left < margin + edge || right > width - margin - edge || span < 2 * edge + 1
+      || priorOverlap < span * 0.4 || light(y, left + edge - 1) - light(y, left - edge) < 22
+      || light(y, right - edge) - light(y, right + edge - 1) < 22) return;
+    return { y, left, right };
+  }
+  function mixedContact(y: number, x: number) {
+    // A dark body and pale base can blend to the backdrop's luminance in
+    // one resampled row. Require chromatic separation and opposite edges.
+    if (alpha[y * width + x]! < 32 || contrast(y - 1, x) > -24 || contrast(y + 1, x) < 24) return false;
+    const row = 4 * y * width;
+    let least = Infinity, greatest = -Infinity;
+    for (let c = 0; c < 3; c++) {
+      const left = rgb[row + c]!, right = rgb[row + 4 * (width - 1) + c]!;
+      const delta = rgb[row + 4 * x + c]! - (left + (right - left) * x / (width - 1));
+      least = Math.min(least, delta);
+      greatest = Math.max(greatest, delta);
+    }
+    return greatest - least >= 3;
+  }
 
-    runs.push({ row, left: runLeft, right: runRight });
-    left = runLeft;
-    right = runRight;
-  }
-  // A one- or two-row transition can be a floor seam or a matte fringe.
-  if (runs.length < Math.max(3, contactWidth * 0.06)) return 0;
-  const first = runs[0]!;
-  const attached = alpha.subarray(start + first.left, start + first.right)
-    .reduce((count, value) => count + Number(value >= 128), 0);
-  if (attached < (first.right - first.left) * 0.2) return 0;
-  let restored = 0;
-  for (const { row, left, right } of runs) {
-    for (let i = row + left; i < row + right; i++) {
-      if (alpha[i] === 255) continue;
-      alpha[i] = 255;
-      restored++;
+  const runs: Row[] = [];
+  const connections: number[] = [];
+  let previous = { y: contact, ...body };
+  const minDepth = Math.max(3, Math.ceil(contactWidth * 0.06));
+  for (let y = contact + 1; y < height && y - previous.y <= transition + 1; y++) {
+    const next = brightSpan(y);
+    if (!next) continue;
+    const span = next.right - next.left;
+    const previousWidth = previous.right - previous.left;
+    const shared = overlap(previous, next);
+    const sharedWidth = shared.right - shared.left;
+    // A narrow rounded end must contract from both sides in small steps.
+    const leftInset = next.left - previous.left;
+    const rightInset = previous.right - next.right;
+    const taper = runs.length >= minDepth && y === previous.y + 1 && leftInset >= 0 && rightInset >= 0
+      && Math.max(leftInset, rightInset) <= Math.max(2, contactWidth * 0.07)
+      && Math.abs(leftInset - rightInset) <= Math.max(2, contactWidth * 0.03);
+    // Opaque body anchors can be inset by the antialiased side edges.
+    if (span > contactWidth * 1.5 + 2 * edge || (span < contactWidth * 0.45 && !taper)
+      || sharedWidth < Math.min(previousWidth, span) * 0.7) break;
+    const first = runs.length === 0;
+    if (y > previous.y + 1 && sharedWidth < Math.max(previousWidth, span) * 0.7) break;
+
+    // Verify every intervening pixel in the shared span. A true background
+    // row ends recovery even when the old mask covers the disconnected slab.
+    const joined: number[] = [];
+    let connected = true;
+    for (let x = shared.left; x < shared.right && connected; x++) {
+      const from = first ? anchors[x]! : previous.y;
+      for (let row = from + 1; row < y; row++) {
+        if (Math.abs(contrast(row, x)) < 16 && !(first && mixedContact(row, x))) {
+          connected = false;
+          break;
+        }
+        joined.push(row * width + x);
+      }
     }
+    if (!connected) break;
+    for (const i of joined) connections.push(i);
+    runs.push(next);
+    previous = next;
   }
+
+  // A short bright transition can be a floor seam or matte fringe.
+  if (runs.length < minDepth) return 0;
+  let restored = 0;
+  function cover(i: number) {
+    if (alpha[i] === 255) return;
+    alpha[i] = 255;
+    restored++;
+  }
+  for (const i of connections) cover(i);
+  for (const { y, left, right } of runs) for (let x = left; x < right; x++) cover(y * width + x);
   return restored;
 }

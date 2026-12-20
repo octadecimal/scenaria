@@ -28,7 +28,8 @@ import { lighting } from '../libs/provider/masks.ts';
 import { layerProvider } from '../apps/worker/layer-provider.ts';
 import { backupPoint, restorePoint, type PrivateStore } from '../apps/hosted/recovery.ts';
 import { applyCandidate, candidate, frozen, requestRefinement, upgradedBy } from '../libs/refinements/index.ts';
-import { artworkStore, getArtwork } from '../libs/artwork/index.ts';
+import { artworkStore, getArtwork, type Artwork } from '../libs/artwork/index.ts';
+import { steppedBasePixels, steppedBasePrompt } from './live-provider.ts';
 import 'tsx/esm';
 
 const { createApi } = await import('../apps/api/http.ts');
@@ -674,7 +675,7 @@ test('design upgrades stop at unrelated operations and reject cyclic, missing or
 });
 
 async function checkRestoredDesign(dir: string, project: string, saved: (id: string) => ReturnType<typeof frozen>,
-  ids: string[]) {
+  ids: string[], published?: Artwork) {
   const store = memoryStore();
   const point = await backupPoint(dir, store);
   const destination = join(dir, 'design');
@@ -683,6 +684,14 @@ async function checkRestoredDesign(dir: string, project: string, saved: (id: str
   const restored = openDatabase(join(destination, 'scenerra.sqlite'));
   try {
     for (const id of ids) assert.deepEqual(restored.read(tx => frozen(tx, project, id)), saved(id));
+    if (published) {
+      const { id } = published.variant;
+      assert.deepEqual(restored.read(tx => getArtwork(tx, project, id)), published);
+      const file = await artworkStore(restored, join(destination, 'art')).read(project, id);
+      const cutout = await sharp(file.bytes).ensureAlpha().raw().toBuffer();
+      const foot = 4 * (78 * 40 + 20);
+      assert.deepEqual([...cutout.subarray(foot, foot + 4)], [218, 211, 192, 255]);
+    }
   } finally { restored.close(); }
 }
 
@@ -691,7 +700,7 @@ for (const version of ['v3', 'v4']) test(`generated design ${version} pins selec
   const blue = await color('blue');
   await apply(blue);
   const input = blue.artwork.variant;
-  const prompt = 'Redesign the lantern with an arched grip and two hinges';
+  const prompt = version === 'v4' ? steppedBasePrompt : 'Redesign the lantern with an arched grip and two hinges';
   const job = await submit(prompt);
   if (version === 'v3') db.write(tx => tx.run(
     "UPDATE refinements SET spec=json_set(spec,'$.workflow.version','v3') WHERE job=?", job.id));
@@ -702,7 +711,9 @@ for (const version of ['v3', 'v4']) test(`generated design ${version} pins selec
   changeMask('right-cutout');
   await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
   changeMask(input.maskId!);
-  const png = await white(384, 768);
+  const png = version === 'v4'
+    ? await sharp(steppedBasePixels(384, 768), { raw: { width: 384, height: 768, channels: 4 } }).png().toBuffer()
+    : await white(384, 768);
   const server = await turn(png);
   const item = await result(job.id);
   const { artwork } = item;
@@ -713,13 +724,14 @@ for (const version of ['v3', 'v4']) test(`generated design ${version} pins selec
   assert.deepEqual(artwork.settings.render, { width: 384, height: 768 });
   const settings = artwork.settings.settings;
   assert.ok(settings && typeof settings === 'object' && !Array.isArray(settings));
-  assert.equal(settings.restoredSupportPixels, version === 'v4' ? 0 : undefined);
+  if (version === 'v4') assert.ok(typeof settings.restoredSupportPixels === 'number' && settings.restoredSupportPixels > 0);
+  else assert.equal(settings.restoredSupportPixels, undefined);
   assert.ok(artwork.references.includes(input.id) && artwork.references.includes(input.maskId!));
   await apply(item);
   const repeat = await retry(job.id);
   assert.deepEqual(saved(repeat.id).designInput, input);
   assert.deepEqual(saved(repeat.id).workflow, artwork.workflow);
-  await checkRestoredDesign(dir, scope.projectId, saved, [repeat.id]);
+  await checkRestoredDesign(dir, scope.projectId, saved, [job.id, repeat.id], version === 'v4' ? artwork : undefined);
   const again = await turn(png);
   await result(repeat.id);
   assert.deepEqual(await again.uploads[0]!.arrayBuffer(), await server.uploads[0]!.arrayBuffer());
