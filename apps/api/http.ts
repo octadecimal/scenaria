@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   BadRequestException, ConflictException, Controller, Delete, ForbiddenException, Get,
   HttpCode, HttpException, Module, NotFoundException, Param, Post, Req, UnauthorizedException,
@@ -48,6 +48,14 @@ function token(req: FastifyRequest) {
   return csrf;
 }
 
+function validCsrf(req: FastifyRequest) {
+  const expected = req.session.get('csrf');
+  const supplied = req.headers['x-csrf-token'];
+  if (!expected || typeof supplied !== 'string') return false;
+  return Buffer.byteLength(expected) === Buffer.byteLength(supplied)
+    && timingSafeEqual(Buffer.from(expected), Buffer.from(supplied));
+}
+
 interface ApiOptions {
   db: ReturnType<typeof openDatabase>;
   origin: string;
@@ -79,7 +87,9 @@ export async function createApi({ db, origin, key }: ApiOptions) {
   class SessionController {
     @Get('session')
     current(@Req() req: FastifyRequest) {
-      return { account: db.read(tx => account(tx, req)) ?? null, csrfToken: token(req) };
+      const current = db.read(tx => account(tx, req));
+      if (!current && req.session.get('sessionId')) req.session.regenerate();
+      return { account: current ?? null, csrfToken: token(req) };
     }
 
     @Post('session')
@@ -133,6 +143,9 @@ export async function createApi({ db, origin, key }: ApiOptions) {
 
     @Post()
     create(@Req() req: FastifyRequest) {
+      // Reject unauthenticated requests before validation or writer contention.
+      // Recheck inside the write in case the session expired or was revoked.
+      db.read(tx => requireAccount(tx, req));
       const input = CreateProject.safeParse(req.body);
       if (!input.success) throw new BadRequestException();
       try {
@@ -156,8 +169,7 @@ export async function createApi({ db, origin, key }: ApiOptions) {
     canActivate(context) {
       const req = context.switchToHttp().getRequest<FastifyRequest>();
       if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return true;
-      const csrf = req.session.get('csrf');
-      if (req.headers.origin !== origin || !csrf || req.headers['x-csrf-token'] !== csrf) {
+      if (req.headers.origin !== origin || !validCsrf(req)) {
         throw new ForbiddenException();
       }
       return true;
