@@ -330,6 +330,34 @@ test('selecting the frame on the canvas saves the focused Inspector draft', asyn
   await expect(field).toHaveValue('35');
 });
 
+test('clearing an access warning keeps the original canvas pick and drag distance', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await button(page, 'Left lantern').click();
+  await page.route('**/fixture/commands', route => route.fulfill({ status: 403 }), { times: 1 });
+  await set(page, 'X', '30');
+  await expect(page.getByRole('alert')).toContainText('Access unavailable');
+  await context.setOffline(true);
+  await page.getByLabel('X', { exact: true }).fill('35');
+  const canvas = page.locator('canvas');
+  const box = (await canvas.boundingBox())!;
+  // The top edge of the frame moves up when committing the draft hides the warning.
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height * 28 / 180;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.mouse.move(x + 40, y);
+  await page.mouse.up();
+  await expect(page.locator('.workspace-inspector h3')).toHaveText('Gilded frame');
+  await context.setOffline(false);
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  const field = page.getByLabel('X', { exact: true });
+  expect(Number(await field.inputValue())).toBeCloseTo(160 + 40 * 320 / box.width, 0);
+  await expect(page.getByLabel('Y', { exact: true })).toHaveValue('90');
+  await button(page, 'Left lantern').click();
+  await expect(field).toHaveValue('35');
+});
+
 for (const accept of [true, false]) {
   test('canvas picking follows the protected draft decision · ' + (accept ? 'accept' : 'dismiss'), async ({ page }) => {
     await button(page, 'Left lantern').click();
