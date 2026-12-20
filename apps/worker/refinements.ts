@@ -3,7 +3,8 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import sharp from 'sharp';
 import { artworkStore, DamagedFile, getArtwork, UnknownFile, type Artwork } from '../../libs/artwork/index.ts';
 import { assessPlate } from '../../libs/assessment/index.ts';
-import type { CropTransform, Dimensions, OperationResult, Region, VariantRef } from '../../libs/contracts/index.ts';
+import { ApprovedBreakdown, type CropTransform, type Dimensions, type OperationResult, type Region,
+  type VariantRef } from '../../libs/contracts/index.ts';
 import { MissingReference, publishResult, reportIssue } from '../../libs/jobs/index.ts';
 import type { openDatabase, Transaction } from '../../libs/persistence/src/index.ts';
 import { expandCrop, lightingClearance } from '../../libs/provider/masks.ts';
@@ -14,7 +15,7 @@ import { type Advance, type Decision, type Job } from '../../libs/queue/index.ts
 import { colorWorkflow, recolor } from '../../libs/refinements/color.ts';
 import { brushFits, frozen, publicationInputs, toneSource, type Spec } from '../../libs/refinements/index.ts';
 import { framePivot, propPivot } from '../../libs/scene/index.ts';
-import { inspectFrame, plateWarnings, readImage } from './build-art.ts';
+import { inspectFrame, plateWarnings, readImage, subjects } from './build-art.ts';
 import type { Handler } from './runner.ts';
 import type { JobLayerResolver } from './layer-provider.ts';
 
@@ -56,10 +57,25 @@ export function refinementResolver(db: Database, artworkRoot: string): JobLayerR
   return async (job, operation, signal) => {
     const spec = db.read(tx => frozen(tx, job.projectId, job.id));
     if (!equal(operation, spec.operation)) throw new ProviderError('failed', 'Wrong layer inputs');
+    let opening = spec.role === 'frame' ? spec.grid.opening : undefined;
+    if (spec.role === 'background' && operation.kind === 'inpaint'
+      && spec.workflow.id === 'flux-plate' && spec.workflow.version === 'v6') {
+      // A legacy retry may contain only props. Trust the opening only
+      // for the original project's concept and frame-first removal list.
+      const row = db.read(tx => tx.get(`
+        SELECT r.scene, CASE WHEN json_valid(r.request) THEN r.request -> '$.approval' END AS approval FROM scene_receipts r
+        JOIN scenes s ON s.id=r.scene WHERE s.project_id=? ORDER BY r.seq LIMIT 1`, job.projectId));
+      if (row?.approval) {
+        const plan = ApprovedBreakdown.safeParse(JSON.parse(String(row.approval))).data;
+        if (plan && plan.projectId === job.projectId && plan.sceneId === row.scene && plan.conceptId === operation.sourceId
+          && equal(plan.source, operation.dimensions)
+          && equal(subjects(plan).slice(1).map(s => s.region), operation.regions)) opening = plan.grid.opening;
+      }
+    }
     try {
       const source = await readSource(store, job.projectId, spec);
       signal.throwIfAborted();
-      return { source, ...(spec.role === 'frame' && { opening: spec.grid.opening }),
+      return { source, ...(opening && { opening }),
         ...((operation.kind === 'refine' || spec.designInput) && { prior: await readPrior(store, job.projectId, spec) }) };
     } catch (error) {
       signal.throwIfAborted();

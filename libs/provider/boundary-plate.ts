@@ -81,7 +81,7 @@ function smoothCorners(guide: Uint8Array, depth: Uint8Array, joins: Uint8Array, 
 // Estimate each run independently from its two ends. Opposing strips
 // with matching colors can carry structure across a long gap. A nearby
 // edge still controls the join even when the far end disagrees.
-export function boundaryGuide(source: Uint8Array, { width, height }: Dimensions, regions: Region[]) {
+export function boundaryGuide(source: Uint8Array, { width, height }: Dimensions, regions: Region[], openEnds?: Int8Array) {
   const guide = new Uint8Array(source);
   const area = width * height;
   const depth = distances({ width, height }, regions, ramp + 1);
@@ -112,6 +112,12 @@ export function boundaryGuide(source: Uint8Array, { width, height }: Dimensions,
           const start = lo * 2 + Number(shortLeft), end = hi * 2 + Number(shortRight);
           for (let p = lo; p < hi; p++) {
             const i = index(p);
+            // Count missing ends across both axes for the v6 guide.
+            // A short retained strip is only usable for the seam.
+            if (openEnds) {
+              if ((before && shortLeft) || (after && shortRight)) openEnds[i] = -1;
+              else if (openEnds[i]! >= 0) openEnds[i]! += Number(!before) + Number(!after);
+            }
             if (line && depth[i - stride] && (starts[p] !== start || ends[p] !== end)) joins[i] = joins[i - stride] = 0;
             starts[p] = start;
             ends[p] = end;

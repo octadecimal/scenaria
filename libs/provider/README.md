@@ -101,11 +101,49 @@ rejections fail. Never automatically resubmit an interrupted prompt.
 | --- | --- | --- |
 | extract | biref-cut/v4 | BiRefNet-general on the source crop, with recovery for interrupted ornament and molded frames |
 | refine | guided-mask/v2 | Sample Keep and Remove strokes at pixel centers over prior coverage |
-| reconstruct | flux-plate/v5 | Masked sampling with a guide for parallel edges under varying light, denoise 0.48 |
+| reconstruct | flux-plate/v6 | Masked sampling with supported lines and smooth lighting across open gaps, denoise 0.48 |
 | inpaint | flux-empty/v2 | Full reference-guided generation, denoise 0.78, can change exterior scenery |
 | regenerate | flux-variant/v4 | Isolated prop at 768 long side, guidance 4, denoise 0.74, then BiRefNet-general and support recovery |
 
 The workflow version pins local processing as well as the ComfyUI graph.
+
+Local fill v6 (`plate-v8`) can retain scenery visible through the approved
+reel opening. The worker supplies the opening separately. Inset all four
+sides by one seventh of the shorter side, rounded up, with an eight-pixel
+minimum. Always mask every prop. Reject a remaining area smaller than
+16 × 16 or less than half visible. A strong contour spanning six rows
+can indicate a painted symbol. If the only obstruction is a small
+contour touching an edge, trim one eighth of the inset's shorter side
+from that edge and check the smaller area once more. If both left and
+right edges have small intrusions, bound their vertical spans separately
+by the same margin. Trim both sides once and repeat every check on the
+remaining center. Allow two broad
+horizontal transitions, such as a horizon and a shoreline, if separated
+by more than 16 rows and more than one eighth of the inset height.
+Closely spaced or repeated bands suggest rails. When these checks fail,
+fill the whole opening and flag it for inspection. The checks can miss
+faint symbols or mistake complex scenery for artwork.
+
+Record `approvedOpening` and `preservedInterior` in processing settings
+when the worker supplied the opening. A null interior indicates fallback.
+Split only the temporary mask. The request and both inspection lists
+keep the original frame and prop ordering. Use the retained span's mean
+lighting by row to carry horizons across open gaps, and borrow only
+bounded fine detail from the clear part of that row. Flat scenery gets
+no artificial grain.
+
+V6 also changes how v5 handles a fallback rectangle
+that spans a fully masked row or column or reaches a corner of the canvas.
+A single remaining donor can otherwise stretch a cut edge across the
+whole gap. Keep the earlier seam treatment on runs with retained strips
+under eight pixels wide. On the other runs, solve the light
+field across the union of affected gaps, keeping exterior pixels fixed.
+Anchor adjacent rows or columns where a brightness step of at least
+16 levels has the same sign in every donor strip at the ends of the
+actual masked run. Two-sided gaps need at least eight pixels per side.
+One-sided gaps still need the full v5 strip length. Mark the remaining
+diffused areas uncertain and exclude their unsupported projections from
+the sampler check. The sample blend, graph and saved versions are unchanged.
 
 Local fill v5 (`plate-v7`) starts from the saved v4 guide. For each
 rectangle, compare adjacent rows and columns in the nearest 8 to 20
@@ -162,7 +200,7 @@ to trigger inspection. Distant edges never supply color.
 `repairedRegions` flags rectangles where more than 5% of pixels changed
 by at least 24 levels in a channel from the decoded sample. Compare
 perspective lines, lighting, texture and the revealed prop sites in Solo.
-See the [comparisons and limits](layer-proof.md#local-fill-v5).
+See the [comparisons and limits](layer-proof.md#local-fill-v6).
 
 Saved Local fill v3 (`plate-v5`, denoise 0.52) clears every subject before extending
 visible texture along rows and columns. Where the side strips lack detail,

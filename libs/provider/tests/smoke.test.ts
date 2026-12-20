@@ -92,7 +92,7 @@ test('offline smoke validates both documented prompt sets and recorded versus cu
     }
     for (const theme of ['harbor', 'desert']) {
       for (const [operation, workflow, version] of [
-        ['corrected', 'guided-mask', 'v2'], ['tight', 'flux-plate', 'v5'],
+        ['corrected', 'guided-mask', 'v2'], ['tight', 'flux-plate', 'v6'],
         ['left', 'biref-cut', 'v4'], ['empty', 'flux-empty', 'v2'],
         ['variant', 'flux-variant', 'v4'], ['frame-variant', 'flux-variant', 'v2'],
       ] as const) {

@@ -13,7 +13,7 @@ import { refinementHandler, refinementResolver } from '../apps/worker/refinement
 import { RecoveryError, validateResult } from '../apps/hosted/links.ts';
 import { runTurn, type Handler } from '../apps/worker/runner.ts';
 import { prepareLayer } from '../libs/provider/layers.ts';
-import { controlJob, getJob, reserveNext, runningClaim, settle } from '../libs/queue/index.ts';
+import { claimNext, controlJob, getJob, reserveNext, runningClaim, settle } from '../libs/queue/index.ts';
 import { editScene, openScene } from '../libs/revisions/index.ts';
 import 'tsx/esm';
 import { changeJob, publishResult, replay, submitJob, snapshot } from '../libs/jobs/index.ts';
@@ -90,13 +90,18 @@ function worker(f: Fixture, guardOverride?: Parameters<typeof buildHandler>[2],
   const resolve = buildResolver(db, root, guard);
   const resolveRetry = refinementResolver(db, root);
   const calls: OperationInput[] = [];
+  const plateOpenings: unknown[] = [];
   const provider: ImageOperations = {
     async available() { return true; },
     async run(input, signal) {
       calls.push(input);
       const job = db.read(tx => runningClaim(tx, input.requestId))!;
       const resolver = job.id === id ? resolve : resolveRetry;
-      const layer = await prepareLayer(input, 'fixture', (op, abort) => resolver(job, op, abort), signal);
+      const layer = await prepareLayer(input, 'fixture', async (op, abort) => {
+        const resolved = await resolver(job, op, abort);
+        if (op.kind === 'inpaint') plateOpenings.push(resolved.opening);
+        return resolved;
+      }, signal);
       const { width, height } = layer.size;
       const raw = { width, height, channels: 4 as const };
       const decoded = Buffer.alloc(width * height * 4);
@@ -127,7 +132,7 @@ function worker(f: Fixture, guardOverride?: Parameters<typeof buildHandler>[2],
     for (let i = 0; i < 24 && !done(); i++) assert.ok(await turn(active), read().state);
     assert.ok(done());
   }
-  return { calls, provider, handler, guard, turn, until, read, scene,
+  return { calls, plateOpenings, provider, handler, guard, turn, until, read, scene,
     supersede() { current = structuredClone(payload); current.approval.planRevision++; } };
 }
 
@@ -233,7 +238,7 @@ test('masked builds report texture fallback even when it removes every trace of 
     if (width === source.width) rgba.fill(Buffer.from([128, 128, 128, 255]));
   });
   await w.until(() => w.read().state === 'completed');
-  assert.deepEqual(w.calls[0]!.workflow, { id: 'flux-plate', version: 'v5' });
+  assert.deepEqual(w.calls[0]!.workflow, { id: 'flux-plate', version: 'v6' });
   const operation = w.calls[0]!.operation;
   assert.ok(operation.kind === 'inpaint');
   const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
@@ -284,6 +289,49 @@ test('uncertain and repaired local fills prompt separate inspections on build an
   assert.deepEqual(reports(id, /texture and color/).map(w => w.region), [op.regions[1]]);
   assert.deepEqual(reports(id, /repaired background texture/).map(w => w.region), [op.regions[2]]);
   assert.equal(w.calls.length, 5);
+  assert.deepEqual(w.calls[4]!.workflow, { id: 'flux-plate', version: 'v6' });
+  assert.deepEqual(w.plateOpenings, [approval.grid.opening, approval.grid.opening]);
+});
+
+test('Local fill retry ignores a mismatched or malformed initialization approval', async t => {
+  const f = await fixture(t);
+  const w = worker(f);
+  await w.until(() => w.read().state === 'completed');
+  const issue = f.state().chat.entries.map(e => e.message).find(m => m.kind === 'issue' && m.elementId === 'plate');
+  assert.ok(issue?.kind === 'issue');
+  const job = f.db.write(tx => {
+    const retry = { kind: 'retryElement', elementId: 'plate', issueId: issue.issueId } as const;
+    const next = changeJob(tx, f.scope.projectId, f.id, { ...retry, requestId: 'retry-opening' });
+    freezeRetry(tx, f.scope, next.id, { ...retry, jobId: f.id });
+    return claimNext(tx, Date.now())!;
+  });
+  const { operation } = f.db.read(tx => frozen(tx, job.projectId, job.id));
+  assert.ok(operation.kind === 'inpaint');
+  const resolve = refinementResolver(f.db, f.root);
+  const signal = new AbortController().signal;
+  const plan = f.payload.approval;
+  assert.deepEqual((await resolve(job, operation, signal)).opening, plan.grid.opening);
+  const shifted = structuredClone(plan);
+  const prop = shifted.elements.find(e => e.kind === 'prop');
+  assert.ok(prop?.kind === 'prop');
+  prop.region.x++;
+  for (const bad of [{ ...plan, conceptId: 'different' }, shifted, { ...plan, grid: {} }]) {
+    f.db.write(tx => tx.run(`UPDATE scene_receipts SET request=json_set(request,'$.approval',json(?))
+      WHERE seq=(SELECT MIN(seq) FROM scene_receipts WHERE scene=?)`, JSON.stringify(bad), plan.sceneId));
+    const input = await resolve(job, operation, signal);
+    assert.equal(input.opening, undefined);
+    assert.ok(Buffer.from(input.source).equals(concept));
+  }
+});
+
+test('a painted symbol keeps the opening masked and prompts a specific inspection', async t => {
+  const painted = Buffer.from(concept);
+  for (let y = 65; y < 98; y++) painted.fill(Buffer.from([200, 55, 70, 255]), (y * 320 + 143) * 4, (y * 320 + 177) * 4);
+  const f = await fixture(t, undefined, await sharp(painted, { raw: { ...source, channels: 4 } }).png().toBuffer());
+  const w = worker(f);
+  await w.until(() => w.read().state === 'completed');
+  const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
+  assert.ok(issues.some(m => m.elementId === 'plate' && /entire reel opening was filled/i.test(m.text)));
 });
 
 test('partial rail restoration prompts inspection on the build and its retry without automatic regeneration', async t => {

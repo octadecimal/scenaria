@@ -72,12 +72,14 @@ export function plateWarnings(layer: NonNullable<OperationResult['layer']>, find
   }));
   // A texture repair can erase the seam that would otherwise prompt
   // inspection. Use only indices into the verified operation's regions.
-  const local = ['plate-v5', 'plate-v6', 'plate-v7'].includes(layer.processing);
+  const local = ['plate-v5', 'plate-v6', 'plate-v7', 'plate-v8'].includes(layer.processing);
   if ((layer.processing === 'plate-v4' || local) && layer.operation.kind === 'inpaint') {
     const repaired = layer.settings?.repairedRegions;
     const uncertain = local ? layer.settings?.uncertainRegions : undefined;
     for (const [i, region] of layer.operation.regions.entries()) {
-      if (Array.isArray(uncertain) && uncertain.includes(i)) {
+      if (i === 0 && layer.processing === 'plate-v8' && layer.settings?.preservedInterior === null) {
+        warnings.push({ region, text: 'Check the scenery here. The entire reel opening was filled to avoid keeping frame details or painted symbols.' });
+      } else if (Array.isArray(uncertain) && uncertain.includes(i)) {
         warnings.push({ region, text: 'Check the background texture and color here. Local fill may differ from the surrounding scenery.' });
       } else if (Array.isArray(repaired) && repaired.includes(i)) {
         warnings.push({ region, text: 'Check the repaired background texture for seams or repeated details.' });

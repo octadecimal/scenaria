@@ -70,7 +70,7 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
   }
   if (parsed.data && choice !== 'latest') return parsed.data;
   if (id === 'biref-cut' || id === 'flux-variant') return { id, version: 'v4' };
-  const version = id === 'flux-plate' ? 'v5' : 'v2';
+  const version = id === 'flux-plate' ? 'v6' : 'v2';
   return { id, version };
 }
 
@@ -89,7 +89,7 @@ type Entry = {
 export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v3' | 'cutout-v4' | 'cutout-v5' | 'cutout-v6'
   | 'design-v1' | 'design-v2';
 type LocalProcessing =
-  | { processing: 'plate-v2' | 'plate-v3' | 'plate-v4' | 'plate-v5' | 'plate-v6' | 'plate-v7' }
+  | { processing: 'plate-v2' | 'plate-v3' | 'plate-v4' | 'plate-v5' | 'plate-v6' | 'plate-v7' | 'plate-v8' }
   | { processing: CutoutProcessing; lighting: 'silhouette-v1' };
 
 const reconstruct: Entry = {
@@ -133,6 +133,7 @@ const layers = new Map<string, Entry & LocalProcessing>([
   ['flux-plate/v3', { ...reconstruct, settings: { ...settings, denoise: 0.52 }, processing: 'plate-v5' }],
   ['flux-plate/v4', { ...localFill, processing: 'plate-v6' }],
   ['flux-plate/v5', { ...localFill, processing: 'plate-v7' }],
+  ['flux-plate/v6', { ...localFill, processing: 'plate-v8' }],
   ['flux-empty/v1', { ...empty, processing: 'plate-v2' }],
   ['flux-empty/v2', { ...empty, processing: 'plate-v4' }],
   ['biref-cut/v1', { ...extract, processing: 'cutout-v1', lighting: 'silhouette-v1' }],
