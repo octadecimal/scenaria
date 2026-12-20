@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   BadRequestException, ConflictException, Controller, Delete, ForbiddenException, Get,
   HttpCode, HttpException, Module, NotFoundException, Param, Post, Req, UnauthorizedException,
@@ -22,6 +22,13 @@ declare module '@fastify/secure-session' {
   interface SessionData {
     sessionId: string;
     csrf: string;
+    recoveredFrom: string;
+  }
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    guest: secureSession.Session;
   }
 }
 
@@ -40,16 +47,19 @@ export function requireAccount(tx: Snapshot, req: FastifyRequest) {
   return current;
 }
 
-function token(req: FastifyRequest) {
-  const current = req.session.get('csrf');
+function token(session: secureSession.Session) {
+  const current = session.get('csrf');
   if (current) return current;
   const csrf = randomBytes(32).toString('base64url');
-  req.session.set('csrf', csrf);
+  session.set('csrf', csrf);
   return csrf;
 }
 
 function validCsrf(req: FastifyRequest) {
-  const expected = req.session.get('csrf');
+  // A recovered guest token only supersedes the revoked session it came from.
+  const id = req.session.get('sessionId');
+  const session = id && req.guest.get('recoveredFrom') !== id ? req.session : req.guest;
+  const expected = session.get('csrf');
   const supplied = req.headers['x-csrf-token'];
   if (!expected || typeof supplied !== 'string') return false;
   return Buffer.byteLength(expected) === Buffer.byteLength(supplied)
@@ -70,10 +80,13 @@ export async function createApi({ db, origin, key }: ApiOptions) {
   db.migrate(projectMigrations);
   const adapter = new FastifyAdapter({ bodyLimit: 16 * 1024 });
   const server = adapter.getInstance();
-  await server.register(secureSession, {
-    key, cookieName: '__Host-scenerra', expiry: lifetime,
-    cookie: { path: '/', secure: true, httpOnly: true, sameSite: 'strict', maxAge: lifetime },
-  });
+  // A late guest response must never overwrite the cookie issued by a newer login.
+  const cookie = { path: '/', secure: true, httpOnly: true, sameSite: 'strict', maxAge: lifetime } as const;
+  const guestKey = Buffer.from(hkdfSync('sha256', key, '', 'scenerra-guest', 32));
+  await server.register(secureSession, [
+    { sessionName: 'session', key, cookieName: '__Host-scenerra', expiry: lifetime, cookie },
+    { sessionName: 'guest', key: guestKey, cookieName: '__Host-scenerra-guest', expiry: lifetime, cookie },
+  ]);
   await server.register(rateLimit, { global: false });
   const byIp = server.createRateLimit({ max: 30, timeWindow: '1 minute' });
   const byName = server.createRateLimit({
@@ -88,8 +101,13 @@ export async function createApi({ db, origin, key }: ApiOptions) {
     @Get('session')
     current(@Req() req: FastifyRequest) {
       const current = db.read(tx => account(tx, req));
-      if (!current && req.session.get('sessionId')) req.session.regenerate();
-      return { account: current ?? null, csrfToken: token(req) };
+      if (current) return { account: current, csrfToken: token(req.session) };
+      const stale = req.session.get('sessionId');
+      if (stale && req.guest.get('recoveredFrom') !== stale) {
+        req.guest.regenerate();
+        req.guest.set('recoveredFrom', stale);
+      }
+      return { account: null, csrfToken: token(req.guest) };
     }
 
     @Post('session')
@@ -112,15 +130,16 @@ export async function createApi({ db, origin, key }: ApiOptions) {
       });
       req.session.regenerate();
       req.session.set('sessionId', id);
-      return { account: { id: record.id, username }, csrfToken: token(req) };
+      return { account: { id: record.id, username }, csrfToken: token(req.session) };
     }
 
     @Delete('session')
     @HttpCode(204)
     signOut(@Req() req: FastifyRequest) {
       const id = req.session.get('sessionId');
-      if (id) db.write(tx => revoke(tx, id));
+      if (id && db.read(tx => sessionAccount(tx, id))) db.write(tx => revoke(tx, id));
       req.session.delete();
+      if (req.guest.get('csrf')) req.guest.delete();
     }
   }
 

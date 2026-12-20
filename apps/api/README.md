@@ -19,8 +19,10 @@ shares that peer budget. Forwarded addresses are ignored.
 ## Client sequence
 
 1. GET `/session` for `{ account, csrfToken }`. The account is null until
-   sign-in. Keep the HTTP-only cookie and send `X-CSRF-Token` and the
-   exact Origin on each mutation.
+   sign-in. Keep both HTTP-only cookies in the same cookie jar and send
+   `X-CSRF-Token` and the exact Origin on each mutation. Anonymous and
+   signed-in sessions use separate cookies so a delayed anonymous response
+   cannot overwrite a newer sign-in.
 2. POST `/session` with JSON `{ username, password }`. Use the returned
    account and **new** token. Sessions expire after eight hours.
 3. POST `/projects` with JSON `{ requestId, name }`. A retry returns the
