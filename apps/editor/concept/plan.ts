@@ -5,9 +5,19 @@ export type Plan = ApprovedBreakdown;
 export type Item = Plan['elements'][number];
 export type Edit = (draft: Plan) => void;
 
+export function openingInsideFrame(plan: Plan) {
+  const frame = plan.elements.find(item => item.kind === 'frame');
+  if (frame?.kind !== 'frame') return false;
+  const { region } = frame;
+  const { opening } = plan.grid;
+  return opening.x >= region.x && opening.y >= region.y
+    && opening.x + opening.width <= region.x + region.width
+    && opening.y + opening.height <= region.y + region.height;
+}
+
 export function validated(plan: Plan) {
   const result = ApprovedBreakdown.safeParse(plan);
-  if (!result.success) return null;
+  if (!result.success || !openingInsideFrame(plan)) return null;
   const { columns, rows, opening } = plan.grid;
   return columns <= opening.width && rows <= opening.height
     && plan.grid.symbols.every(id => provisionalSymbols.includes(id)) ? result.data : null;
@@ -39,15 +49,23 @@ export function siblings(plan: Plan, id: string) {
   return plan.roots;
 }
 
+export function canGroup(plan: Plan, selected: string[]) {
+  if (selected.length < 2) return false;
+  const list = siblings(plan, selected[0]!);
+  const first = list.findIndex(id => selected.includes(id));
+  const range = list.slice(first, first + selected.length);
+  return first >= 0 && range.length === selected.length && range.every(id => selected.includes(id));
+}
+
 export function group(plan: Plan, selected: string[]) {
+  if (!canGroup(plan, selected)) throw new Error('Choose adjacent siblings to group.');
   const list = siblings(plan, selected[0]!);
   const children = list.filter(id => selected.includes(id));
   let n = 1;
   while (plan.elements.some(item => item.id === 'group-' + n)) n++;
   const id = 'group-' + n;
   plan.elements.push({ id, name: 'Group ' + n, kind: 'group', children });
-  list.splice(list.indexOf(children[0]!), 1, id);
-  for (const child of children.slice(1)) list.splice(list.indexOf(child), 1);
+  list.splice(list.indexOf(children[0]!), children.length, id);
   return id;
 }
 

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, FieldError, PanelToggle } from '../../../libs/ui/index.tsx';
-import { group, regionOf, setGrid, setRegion, siblings, ungroup, type Edit, type Plan } from './plan.ts';
+import { canGroup, group, openingInsideFrame, regionOf, setRegion, siblings, ungroup, type Edit, type Plan } from './plan.ts';
 
 type Props = {
   plan: Plan;
@@ -9,19 +9,25 @@ type Props = {
   selected: string;
   select: (id: string) => void;
   edit: (change: Edit) => void;
+  stageGrid: (columns: number, rows: number) => void;
+  commitGrid: () => void;
   toggleEdit: () => void;
 };
 
-function NumberField({ label, value, onChange }: {
-  label: string; value: number; onChange: (value: number) => void;
+function NumberField({ label, value, onChange, onCommit }: {
+  label: string; value: number; onChange: (value: number) => void; onCommit?: () => void;
 }) {
   return <label>{label}<input type="number" step="1" value={Number.isFinite(value) ? value : ''}
+    onBlur={onCommit} onKeyDown={event => {
+      if (onCommit && event.key === 'Enter') event.currentTarget.blur();
+    }}
     onChange={event => onChange(event.target.valueAsNumber)} /></label>;
 }
 
-export function PlanInspector({ plan, editing, invalid, selected, select, edit, toggleEdit }: Props) {
+export function PlanInspector({ plan, editing, invalid, selected, select, edit, stageGrid, commitGrid, toggleEdit }: Props) {
   const [open, setOpen] = useState(true);
   const [checked, check] = useState<string[]>([]);
+  const groupable = canGroup(plan, checked);
   const { elements, roots, grid } = plan;
   const active = elements.find(item => item.id === selected);
   const region = active && regionOf(plan, active);
@@ -62,13 +68,15 @@ export function PlanInspector({ plan, editing, invalid, selected, select, edit, 
       <span>{elements.length} elements</span>
       <Button onClick={() => { setOpen(true); check([]); toggleEdit(); }}>{editing ? 'Done' : 'Edit'}</Button>
     </div>
-    {invalid && <FieldError id="invalid-plan">Check names, required roles and source bounds. Use a valid grid with room for each cell.</FieldError>}
+    {invalid && <FieldError id="invalid-plan">{openingInsideFrame(plan)
+      ? 'Check names, required roles and source bounds. Use a valid grid with room for each cell.'
+      : 'Keep the entire reel opening inside the frame. Adjust the opening or the frame region.'}</FieldError>}
     <div id="concept-plan" hidden={!open}>
       {tree(roots)}
       {!editing ? <p className="panel-copy">{grid.columns} × {grid.rows} reels · Revision {plan.planRevision}</p> :
         <div className="cr-fields">
           <div className="cr-row">
-            <Button disabled={checked.length < 2} onClick={() => {
+            <Button disabled={!groupable} onClick={() => {
               edit(draft => select(group(draft, checked)));
               check([]);
             }}>Group selected</Button>
@@ -78,6 +86,7 @@ export function PlanInspector({ plan, editing, invalid, selected, select, edit, 
               select(active.children[0]!);
             }}>Ungroup</Button>}
           </div>
+          {checked.length > 1 && !groupable && <p>Choose adjacent elements at the same level to preserve layer order.</p>}
           {active && <>
             <label>Element name<input value={active.name} onChange={event => {
               const value = event.target.value;
@@ -98,8 +107,8 @@ export function PlanInspector({ plan, editing, invalid, selected, select, edit, 
           </>}
           <strong>Reel grid</strong>
           <div className="cr-numbers">
-            <NumberField label="Columns" value={grid.columns} onChange={n => edit(draft => setGrid(draft, n, grid.rows))} />
-            <NumberField label="Rows" value={grid.rows} onChange={n => edit(draft => setGrid(draft, grid.columns, n))} />
+            <NumberField label="Columns" value={grid.columns} onChange={n => stageGrid(n, grid.rows)} onCommit={commitGrid} />
+            <NumberField label="Rows" value={grid.rows} onChange={n => stageGrid(grid.columns, n)} onCommit={commitGrid} />
           </div>
         </div>}
     </div>
