@@ -19,6 +19,210 @@ async function signIn(page: Page, username = 'artist', password = 'test') {
   await button(page, 'Sign in').click();
 }
 
+test('sign-in feedback gives a neutral wait after a rate limit without replaying credentials', async ({ page }) => {
+  await page.clock.install();
+  await page.goto(url);
+  await expect(button(page, 'Sign in')).toBeVisible();
+  let posts = 0;
+  await page.route('**/session', route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posts++;
+    return route.fulfill({ status: 429, body: 'private error details' });
+  });
+  await signIn(page);
+  await expect(page.getByRole('alert')).toHaveText('Too many sign-in attempts. Wait one minute before trying again.');
+  await expect(button(page, 'Sign in')).toBeDisabled();
+  await page.clock.fastForward(61000);
+  await expect(button(page, 'Sign in')).toBeEnabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(posts).toBe(1);
+});
+
+test('sign-in feedback recovers a stale guest token without reloading or replaying the password', async ({ page, context }) => {
+  await page.goto(url);
+  await expect(button(page, 'Sign in')).toBeVisible();
+  await context.clearCookies({ name: 'preview15-guest' });
+  let posts = 0;
+  let navigations = 0;
+  page.on('request', request => { if (request.method() === 'POST') posts++; });
+  page.on('framenavigated', () => navigations++);
+  await signIn(page);
+  await expect(page.getByRole('alert')).toContainText(/cookies/);
+  await button(page, 'Check session').click();
+  await expect(button(page, 'Sign in')).toBeEnabled();
+  await expect(page.getByLabel('Username')).toHaveValue('artist');
+  expect(posts).toBe(1);
+  expect(navigations).toBe(0);
+  await signIn(page);
+  await expect(page.getByLabel('Scene prompt')).toBeVisible();
+});
+
+test('sign-in feedback stays visible if the browser drops the signed-in cookie', async ({ page }) => {
+  await page.goto(url);
+  await expect(button(page, 'Sign in')).toBeVisible();
+  let projects = 0;
+  await page.route('**/projects', route => { projects++; return route.continue(); });
+  await page.route('**/session', route => route.request().method() === 'POST'
+    ? route.fulfill({ json: { account: { id: 'artist', username: 'artist' }, csrfToken: 'unstored' } })
+    : route.continue());
+  await signIn(page);
+  await expect(page.getByRole('alert')).toContainText(/accepted your sign-in/i);
+  await expect(page.getByRole('alert')).toContainText(/cookies/);
+  await expect(page.getByLabel('Scene prompt')).toHaveCount(0);
+  expect(projects).toBe(0);
+});
+
+for (const action of ['Sign in', 'Check session']) {
+  test('sign-in feedback clears and reannounces identical errors on ' + action, async ({ page }) => {
+    await page.goto(url);
+    await expect(button(page, 'Sign in')).toBeVisible();
+    const release = Promise.withResolvers<void>();
+    let requests = 0;
+    await page.route('**/session', async route => {
+      if (++requests > 1) await release.promise;
+      await route.fulfill({ status: action === 'Sign in' ? 401 : 403 });
+    });
+    await signIn(page);
+    const alert = page.getByRole('alert');
+    const message = await alert.innerText();
+    try {
+      await button(page, action).click();
+      await expect(alert).toHaveCount(0, { timeout: 1500 });
+    } finally {
+      release.resolve();
+    }
+    await expect(alert).toHaveText(message);
+    expect(requests).toBe(2);
+  });
+}
+
+test('sign-in feedback points to the usual address after 403 with an unchanged guest', async ({ page }) => {
+  await page.goto(url);
+  await expect(button(page, 'Sign in')).toBeVisible();
+  await page.route('**/session', route => route.fulfill({ status: 403 }), { times: 1 });
+  await signIn(page);
+  await expect(page.getByRole('alert')).toContainText(/address/);
+  await button(page, 'Check session').click();
+  await expect(button(page, 'Sign in')).toBeEnabled();
+  await expect(page.getByRole('alert')).toContainText(/usual Scenerra address/);
+});
+
+test('sign-in feedback retries a rate-limited confirmation with a read only', async ({ page }) => {
+  await page.clock.install();
+  await page.goto(url);
+  await expect(button(page, 'Sign in')).toBeVisible();
+  let posts = 0;
+  let reads = 0;
+  await page.route('**/session', route => {
+    if (route.request().method() === 'POST') posts++;
+    else if (++reads === 1) return route.fulfill({ status: 429 });
+    return route.continue();
+  });
+  await signIn(page);
+  await expect(page.getByRole('alert')).toContainText(/session/i);
+  await page.clock.fastForward(61000);
+  await expect(button(page, 'Check session')).toBeEnabled();
+  await expect(page.getByLabel('Scene prompt')).toHaveCount(0);
+  await button(page, 'Check session').click();
+  await expect(page.getByLabel('Scene prompt')).toBeVisible();
+  expect(posts).toBe(1);
+});
+
+test('sign-in feedback does not open a different session during confirmation', async ({ page }) => {
+  await page.goto(url);
+  await expect(button(page, 'Sign in')).toBeVisible();
+  let projects = 0;
+  await page.route('**/projects', route => { projects++; return route.continue(); });
+  await page.route('**/session', route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { account: { id: 'other', username: 'other' }, csrfToken: 'changed' } })
+    : route.continue());
+  await signIn(page);
+  await expect(page.getByRole('alert')).toContainText(/session changed/);
+  await expect(page.getByLabel('Scene prompt')).toHaveCount(0);
+  expect(projects).toBe(0);
+});
+
+test('sign-in feedback keeps a blocked guest on read-only checks across focus changes', async ({ page }) => {
+  let posts = 0;
+  let reads = 0;
+  await page.route('**/session', route => {
+    if (route.request().method() === 'POST') {
+      posts++;
+      return route.fulfill({ status: 403 });
+    }
+    // Without a guest cookie each read returns an unrelated guest token.
+    return route.fulfill({ json: { account: null, csrfToken: 'guest-' + ++reads } });
+  });
+  await page.goto(url);
+  await signIn(page);
+  await expect(page.getByRole('alert')).toContainText(/cookies/);
+  await page.getByLabel('Password').press('Enter');
+  await expect.poll(() => reads).toBeGreaterThanOrEqual(3);
+  await expect(button(page, 'Check session')).toBeEnabled();
+  const check = page.waitForResponse('**/session');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await check;
+  await expect(page.getByLabel('Username')).toHaveValue('artist');
+  await expect(page.getByRole('alert')).toContainText(/cookies/);
+  expect(posts).toBe(1);
+});
+
+test('sign-in feedback bounds the first session read and offers reconnect', async ({ page }) => {
+  const held = Promise.withResolvers<void>();
+  await page.route('**/session', async route => {
+    await held.promise;
+    await route.abort();
+  }, { times: 1 });
+  try {
+    await page.goto(url);
+    await expect(page.getByRole('alert')).toContainText(/connection/, { timeout: 8500 });
+    await button(page, 'Reconnect').click();
+    await expect(button(page, 'Sign in')).toBeVisible();
+  } finally {
+    held.resolve();
+  }
+});
+
+test('sign-in feedback rechecks a lost reply without a second password submission', async ({ page }) => {
+  await page.goto(url);
+  await expect(button(page, 'Sign in')).toBeVisible();
+  let posts = 0;
+  await page.route('**/session', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posts++;
+    const response = await route.fetch();
+    expect(response.status()).toBe(200);
+    await route.abort();
+  });
+  await signIn(page);
+  await expect(page.getByRole('alert')).toContainText(/connection/);
+  await button(page, 'Check session').click();
+  await expect(page.getByLabel('Scene prompt')).toBeVisible();
+  expect(posts).toBe(1);
+});
+
+test('sign-in feedback distinguishes a timeout and lets the guest check before retrying', async ({ page }) => {
+  await page.goto(url);
+  await expect(button(page, 'Sign in')).toBeVisible();
+  const held = Promise.withResolvers<void>();
+  let posts = 0;
+  await page.route('**/session', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posts++;
+    await held.promise;
+    await route.abort();
+  });
+  try {
+    await signIn(page);
+    await expect(page.getByRole('alert')).toContainText(/timed out/, { timeout: 8500 });
+    await button(page, 'Check session').click();
+    await expect(button(page, 'Sign in')).toBeEnabled();
+    expect(posts).toBe(1);
+  } finally {
+    held.resolve();
+  }
+});
+
 test('private Home signs in with the guest token and rotates it before creating a project', async ({ page }) => {
   await page.goto(url);
   await expect(button(page, 'Sign in')).toBeVisible();
@@ -40,6 +244,40 @@ async function create(page: Page, user: string) {
   await expect.poll(() => project.streams.size).toBe(1);
   return project;
 }
+
+test('sign-in feedback preserves a deep project link through focus and timer checks', async ({ page, context }) => {
+  await create(page, 'deep-link');
+  const project = page.url();
+  await context.clearCookies();
+  await page.clock.install();
+  await page.goto(project);
+  await expect(button(page, 'Sign in')).toBeVisible();
+  // Cross the guest poll boundary during confirmation without advancing
+  // beyond the five-second request deadline.
+  await page.clock.fastForward(28000);
+  const held = Promise.withResolvers<void>();
+  const confirming = Promise.withResolvers<void>();
+  let reads = 0;
+  await page.route('**/session', async route => {
+    if (route.request().method() !== 'GET' || ++reads !== 1) return route.continue();
+    const response = await route.fetch();
+    confirming.resolve();
+    await held.promise;
+    await route.fulfill({ response });
+  });
+  try {
+    await signIn(page, 'deep-link');
+    await confirming.promise;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.clock.fastForward(2500);
+    await expect(page.getByRole('heading', { name: 'Concept review' })).toHaveCount(0);
+  } finally {
+    held.resolve();
+  }
+  await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
+  await expect(page).toHaveURL(project);
+  expect(reads).toBe(1);
+});
 
 test('lost create response reuses its ID, reload and reconnect replay only reads', async ({ page }) => {
   const commands: string[] = [];
