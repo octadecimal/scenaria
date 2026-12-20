@@ -59,13 +59,15 @@ export const VariantRef = z.strictObject({
 });
 export type VariantRef = z.infer<typeof VariantRef>;
 
-const binding = { assetId: Id, variantId: Id };
+export const Lock = z.enum(['layout', 'artwork', 'all']);
+const instance = { ...named, lock: Lock.optional() };
+const binding = { assetId: Id, variantId: Id, pivots: z.record(Id, Point).optional() };
 export const Element = z.discriminatedUnion('kind', [
-  group, reels,
-  z.strictObject({ ...named, kind: z.enum(['background', 'frame']), ...binding }),
-  z.strictObject({ ...named, kind: z.literal('prop'), ...binding, children }),
-  z.strictObject({ ...named, kind: z.literal('artwork') }),
-  z.strictObject({ ...named, kind: z.enum(['shadow', 'glow']), tint: z.string().regex(/^#[\da-fA-F]{6}$/) }),
+  group.extend(instance), reels.extend(instance),
+  z.strictObject({ ...instance, kind: z.enum(['background', 'frame']), ...binding }),
+  z.strictObject({ ...instance, kind: z.literal('prop'), ...binding, children }),
+  z.strictObject({ ...instance, kind: z.literal('artwork') }),
+  z.strictObject({ ...instance, kind: z.enum(['shadow', 'glow']), tint: z.string().regex(/^#[\da-fA-F]{6}$/) }),
 ]);
 export type Element = z.infer<typeof Element>;
 
@@ -120,6 +122,7 @@ export const BuiltScene = SceneIdentity.extend({
     for (const e of hierarchy.elements) {
       if (!('variantId' in e)) continue;
       if (byId.get(e.variantId)?.assetId !== e.assetId) return false;
+      if (Object.keys(e.pivots ?? {}).some(id => byId.get(id)?.assetId !== e.assetId)) return false;
       assets.add(e.assetId);
       if (e.kind === 'prop') props.add(e.assetId);
     }
