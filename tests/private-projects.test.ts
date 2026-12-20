@@ -185,6 +185,43 @@ test('a guest cannot make project creation compete for the writer lock', async t
   }
 });
 
+test('repeated logout clears a revoked cookie while another connection holds the writer lock', async t => {
+  const { app, login, path } = await fixture(t);
+  const { headers } = await login('ada');
+  const logout = () => app.inject({ method: 'DELETE', url: '/session', headers });
+  assert.equal((await logout()).statusCode, 204);
+  const writer = new DatabaseSync(path);
+  try {
+    writer.exec('BEGIN IMMEDIATE');
+    const response = await logout();
+    assert.equal(response.statusCode, 204);
+    assert.match(String(response.headers['set-cookie']), /Max-Age=0/);
+  } finally {
+    writer.close();
+  }
+});
+
+test('a late anonymous session response cannot replace a newer sign-in or authorize its writes', async t => {
+  const { app, login, anonymous, sessionHeaders } = await fixture(t);
+  const { headers: first } = await login('ada');
+  const { headers: second, response } = await login('bo', first);
+  const late = await app.inject({ url: '/session', headers: first });
+  assert.equal(late.json().account, null);
+  const recovered = sessionHeaders(late);
+  for (const guest of [recovered, anonymous]) {
+    // Apply the late Set-Cookie to a browser that already received the second sign-in.
+    assert.notEqual(guest.cookie.split('=')[0], second.cookie.split('=')[0]);
+    const cookie = second.cookie + '; ' + guest.cookie;
+    const current = await app.inject({ url: '/session', headers: { cookie } });
+    assert.deepEqual(current.json(), response.json());
+    const submit = (csrf: string) => app.inject({
+      method: 'POST', url: '/projects', headers: { origin, cookie, 'x-csrf-token': csrf }, payload: command,
+    });
+    assert.equal((await submit(guest['x-csrf-token'])).statusCode, 403);
+    assert.equal((await submit(second['x-csrf-token'])).statusCode, 201);
+  }
+});
+
 test('guest, logged-out and expired sessions cannot open or submit projects, even invalid ones', async t => {
   const { app, anonymous, db, login } = await fixture(t);
   const { headers: loggedOut } = await login('ada');
@@ -219,12 +256,14 @@ test('signing in again revokes the old cookie and stale sessions get fresh anony
     const fresh = sessionHeaders(guest);
     assert.notEqual(fresh.cookie, headers.cookie);
     assert.deepEqual((await app.inject({ url: '/session', headers: fresh })).json(), guest.json());
+    const cookie = headers.cookie + '; ' + fresh.cookie;
+    assert.deepEqual((await app.inject({ url: '/session', headers: { cookie } })).json(), guest.json());
     const stale = await app.inject({
-      method: 'POST', url: '/session', headers: { ...headers, cookie: fresh.cookie },
+      method: 'POST', url: '/session', headers: { ...headers, cookie },
       payload: { username: 'ada', password },
     });
     assert.equal(stale.statusCode, 403);
-    await login('ada', fresh);
+    await login('ada', { ...fresh, cookie });
   }
 });
 
