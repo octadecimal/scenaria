@@ -63,6 +63,11 @@ edit even if the art director has since updated another element. For example,
 undoing a reel frame move leaves a new brazier refinement intact. Artists
 can revert automatic changes separately through Chat or History.
 
+**D24 · Selective revert.** Show one expandable entry per prompt in Chat
+and History. Artists can revert the whole prompt or inspect and revert
+individual changes. For example, “Keep everything except the cracks” restores
+the previous reel frame while keeping the darker sky and purple flames.
+
 ## Creative workflow
 
 **D1 · Concept, production and refinement.** Start on a prompt-first home
@@ -233,8 +238,8 @@ Generating a faithful one from a flat concept remains an open challenge.
 
 ## Where to resume
 
-1. Decide how artists can revert changes when one prompt affects several
-   parts of the scene.
+1. Decide how to handle a selective revert when later edits affect the
+   same artwork and restoring the older variant would lose those edits.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
