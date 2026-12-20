@@ -401,6 +401,13 @@ using Server-Sent Events (SSE). When the editor reconnects, retrieve the
 existing job's saved status and results and resume live updates (D43).
 Reconnecting must never submit the generation request again.
 
+**D65 · Shared Zod schemas.** Define Scenerra's contracts in a shared
+TypeScript library for the editor, NestJS API and worker. Infer types
+from Zod schemas and use the same schemas to validate data at runtime.
+Cover HTTP requests and responses, streamed events, generation jobs,
+versioned scene documents and structured output from the art director.
+Keep these contracts independent of NestJS and the editor UI.
+
 **D55 · VPS hosting with private access to Desktop ComfyUI.** Follow
 Emotiona's VPS deployment model from the first hosted development build.
 Host the editor, NestJS API, TypeScript worker, database, persistent queue
@@ -577,8 +584,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide how the editor, API and worker share and validate HTTP payloads
-   and streamed events. The client direction is strict TypeScript, React,
+1. Decide how the editor and art director apply changes to the same
+   scene while generation runs. The client direction is strict TypeScript, React,
    Tailwind, shadcn/Radix, Hookstate, TanStack Router and PixiJS.
 2. Define the minimum scene document, asset identity and layout rules.
    When adding the second layout, specify how to resolve an override if
@@ -623,6 +630,11 @@ asset IDs, scene history and queued jobs through any migration.
 **R2 as primary artwork storage (D59).** If VPS disk capacity becomes
 a constraint, move primary storage to R2 through the storage adapter.
 Keep an independent recovery path for the artwork after the move.
+
+**OpenAPI (D65).** When external clients or services in other languages
+need the HTTP API, generate an OpenAPI description from the shared
+schemas and route definitions. Keep Zod as the source of truth and
+check the generated description against the actual API.
 
 **WebSockets (D64).** Keep event payloads independent of SSE so future
 features such as live collaborative editing can use WebSockets for
