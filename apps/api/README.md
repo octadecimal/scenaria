@@ -97,8 +97,15 @@ defaults to the database path with `.artwork` appended. Use the complete
 `appMigrations` list on every connection. The job repository is independent
 of Nest. In a transaction that already checked access and the relevant
 draft or revision, call `submitJob`. During guarded worker publication use
-`publishResult` for public references and `appendChat` for issues, director
-messages and summaries. Never expose the internal checkpoint as a result.
+`publishResult` for public references and `appendChat` for director messages
+and summaries. Never expose the internal checkpoint as a result.
+
+Call `reportIssue(tx, projectId, jobId, { elementId, text })` in the same
+transaction for each issue. It allocates a fresh `issueId` for every
+published report, even when a later pass or retry finds the same flaw.
+The retry input's `issueId` only identifies the original report. Reusing
+it for a new report would roll back publication. Reuse the request ID
+when replaying a request.
 
 All paths below are relative to `/projects/:projectId`. Use the
 [shared schemas](../../libs/contracts/jobs.ts) and
@@ -127,7 +134,8 @@ state on logout, project switch, denial or account change.
   takes precedence. Ignore sequences already seen. On a gap, reset event
   or stream error fetch a fresh snapshot, then subscribe after its cursor.
   Refresh individual jobs on progress events for details such as the retry
-  warning. Never POST to reconnect.
+  warning. Never POST to reconnect. On shutdown, the API gives event
+  readers one second to drain before closing stalled connections.
 - GET `/files/:id` reads a private original, derivative or mask by file ID.
   Keep the API behind a same-origin proxy with SSE buffering disabled.
 

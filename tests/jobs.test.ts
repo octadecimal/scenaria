@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { get, type IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -9,7 +10,7 @@ import sharp from 'sharp';
 import { runTurn, type Handler } from '../apps/worker/runner.ts';
 import { artworkStore } from '../libs/artwork/index.ts';
 import { ProjectEvent, JobSnapshot, JobPayload, ConfirmPlan, SelectCandidate } from '../libs/contracts/index.ts';
-import { appendChat, MissingReference, publishResult, submitJob } from '../libs/jobs/index.ts';
+import { appendChat, MissingReference, publishResult, reportIssue, submitJob } from '../libs/jobs/index.ts';
 import { appMigrations } from '../libs/migrations/index.ts';
 import { initialize } from '../libs/revisions/index.ts';
 import { seedArtwork } from './revision-fixture.ts';
@@ -298,6 +299,41 @@ test('events tail a later commit and close on server shutdown', async t => {
   assert.equal(await live.next(), null);
 });
 
+test('a paused reader with a backlog cannot block API shutdown', async t => {
+  const f = await fixture(t);
+  const job = (await f.request('/jobs', command)).json();
+  // Exceed the TCP receive window even on hosts with large socket buffers.
+  const text = 'a'.repeat(8192);
+  f.worker.write(tx => {
+    for (let i = 0; i < 2048; i++) {
+      appendChat(tx, f.projectId, job.id, { kind: 'director', text });
+    }
+  });
+  const url = await f.url() + '/events?after=0';
+  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+    get(url, { headers: f.owner }, res => {
+      res.pause();
+      res.once('readable', () => resolve(res));
+    }).once('error', reject);
+  });
+  // Only release the reader on timeout so the failing case can still clean up.
+  let timedOut = false;
+  const guard = setTimeout(() => {
+    timedOut = true;
+    response.destroy();
+  }, 4000);
+  try {
+    assert.equal(response.statusCode, 200);
+    assert.ok(response.isPaused());
+    await f.restart();
+    assert.equal(timedOut, false, 'shutdown waited for the paused reader');
+    assert.equal((await f.request('/jobs/' + job.id)).json().state, 'queued');
+  } finally {
+    clearTimeout(guard);
+    response.destroy();
+  }
+});
+
 test('a capability probe is private, and a paused probe cannot dispatch after restart', async t => {
   const { request, worker, restart } = await fixture(t);
   const job = (await request('/jobs', command)).json();
@@ -348,6 +384,38 @@ test('foreign artwork cannot be referenced from an owned project or recovered by
 });
 
 const retry = { kind: 'retryElement', requestId: 'r1', elementId: 'left', issueId: 'flag' };
+
+test('two passes and a retry publish distinct reports for the same flaw', async t => {
+  const f = await fixture(t);
+  await artwork(f);
+  const source = (await f.request('/jobs', command)).json();
+  const route = '/jobs/' + source.id + '/control';
+  const pass = (progress: number) => runTurn(f.worker, fakeOperations, {
+    ...handler, async prepare() { return { kind: 'advance', progress, checkpoint: null }; },
+    publish(tx, job) {
+      reportIssue(tx, job.projectId, job.id, { elementId: 'left', text: 'Check the edge' });
+      publishResult(tx, job.projectId, job.id, { kind: 'concept', conceptId: 'art' });
+    },
+  });
+  await pass(0.5);
+  await pass(1);
+  const state = async () => JobSnapshot.parse((await f.request('/jobs')).json());
+  const reports = (snapshot: JobSnapshot) => snapshot.chat.entries.flatMap(({ jobId, message }) =>
+    message.kind === 'issue' ? [{ jobId, ...message }] : []);
+  const issueId = reports(await state())[1]!.issueId;
+  const action = { ...retry, issueId };
+  const replacement = (await f.request(route, action)).json();
+  await pass(1);
+  const saved = await state();
+  const flags = reports(saved);
+  assert.deepEqual(flags.map(flag => flag.jobId), [source.id, source.id, replacement.id]);
+  assert.equal(new Set(flags.map(flag => flag.issueId)).size, 3);
+  assert.ok(flags.every(flag => flag.elementId === 'left' && flag.text === 'Check the edge'));
+  assert.deepEqual(saved.jobs.map(job => [job.state, job.result?.kind]),
+    [['completed', 'concept'], ['completed', 'concept']]);
+  assert.equal((await f.request(route, action)).json().id, replacement.id);
+  assert.deepEqual(await state(), saved);
+});
 
 async function endJob(f: Fixture, id: string, state: 'blocked' | 'failed' | 'cancelled') {
   if (state === 'cancelled') {
