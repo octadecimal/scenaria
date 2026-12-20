@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { withStagedArtwork } from '../../libs/artwork/index.ts';
 import { OperationInput, type ImageOperations, type OperationResult, type Workflow } from '../../libs/contracts/index.ts';
 import type { openDatabase } from '../../libs/persistence/src/index.ts';
 import {
@@ -148,6 +149,12 @@ async function perform(
 
 export async function runTurn(
   db: Database, provider: Provider | undefined, handler: Handler, options: Options & { signal?: AbortSignal } = {},
+) {
+  return withStagedArtwork(() => dispatchTurn(db, provider, handler, options));
+}
+
+async function dispatchTurn(
+  db: Database, provider: Provider | undefined, handler: Handler, options: Options & { signal?: AbortSignal },
 ) {
   const now = options.now ?? Date.now;
   const job = await transaction(db.write, tx => reserveNext(tx, now(), options.probeTimeoutMs),

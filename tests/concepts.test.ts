@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readdir } from 'node:fs/promises';
 import test, { type TestContext } from 'node:test';
 import { conceptFixture } from './concept-fixture.ts';
 import sharp from 'sharp';
@@ -249,7 +250,9 @@ test('a cancellation after staging leaves no public file, direction or result', 
   assert.deepEqual((await f.request(base + '/concepts')).json(), { directions: [], current: null });
   assert.equal((await f.request(base + '/jobs/' + job.id)).json().result, null);
   assert.equal(f.worker.read(tx => tx.get('SELECT 1 FROM artwork_files')), undefined);
-  assert.equal(await artworkStore(f.worker, f.artworkRoot).quarantineOrphans(), 1);
+  const files = await readdir(f.artworkRoot);
+  assert.equal(files.filter(name => name.startsWith('quarantine-')).length, 1);
+  assert.equal(await artworkStore(f.worker, f.artworkRoot).quarantineOrphans(), 0);
 });
 
 test('the worker probes the recorded concept workflow and never upgrades silently', async t => {

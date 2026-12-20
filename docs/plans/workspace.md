@@ -542,41 +542,24 @@ Rules:
 
 ### Slice 18: Build Scene orchestration
 
-- **Status:** in progress
+- **Status:** merged in #49
 - **Depends on:** Slice 10, Slice 11, Slice 13, Slice 17
-- **Merge:** after testing
+- **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The [build worker](../../apps/worker/build.md) publishes layer previews
+and initializes the editable scene as soon as the approved composition
+fits. Headless comparison flags differences while artists continue editing.
 
-**Outcome** A worker builds an editable first composition, reviews it and
-keeps useful results when quality varies (D9, D15, D21–22, D31–32, D68, D73).
+Rules:
 
-Own the build handler. Test against a frozen approval fixture. Run 10's
-operations with 13's job contracts and consult 17 for extraction, placement
-and repair. Preserve the plate, open frame, named reels and two independent
-props with 10's shadow and glow children. Follow the approved tree.
-Emit asset previews, then call 5's InitializeScene via 11 as soon as the
-background covers the scene, all required roles resolve and the grid fits.
-Check the current approval and active attempt, append the revision and
-record progress in one 4a transaction. Composite 5's shared draw inputs
-headlessly for comparison. The worker needs no browser or WebGL.
-
-Use 8's retry accounting with two retries per operation and six per job.
-Retry blockers immediately. If still blocked, preserve the concept and
-completed assets. Let the artist correct the region or opening and retry
-from a newly confirmed plan. Run targeted visual review after the first
-usable pass. Apply only compatible corrections to the live scene. Keep
-alternatives, flag unresolved flaws and summarize differences
-and affected regions. Respect pause and cancellation between steps and
-guard every scene publication against a cancelled or stale job.
-
-**Verify** Test missing masks, bad geometry, retry exhaustion, cancellation
-during commit, progress through API restart and editing during review.
-Check the worker composite against an independent fixture. Confirm no
-flattened painting stands in for a missing layer. Reject a late first
-publication after a corrected approval. Run 17 on new images generated
-with 10 and compare flags and misses to human inspection. Tune or disable
-unreliable automated corrections before relying on them.
+- Stage worker artwork before settlement and publish its references with
+  the active claim and domain guard in one transaction. Never scan for
+  orphan files while writers are active.
+- Keep the first build revision for comparison and issue retries. A
+  preview alone cannot authorize an element retry. Forward the worker's
+  stopped callback so an exhausted build can return to Edit Plan.
+- Compare the initial composition before targeted review. Preserve
+  uncertain corrections as alternatives and respect later edits and locks.
 
 ### Slice 19: Guided correction and prompted variants
 

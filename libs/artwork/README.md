@@ -34,16 +34,34 @@ to the project before calling the store. Project IDs scope every lookup.
   rules even for a copy of an older record. A missing or damaged file raises an error.
   Never fall back to a newer variant or store filesystem paths in a scene.
 
+## Guarded worker publication
+
+During a worker turn, await `store.stagePublication(projectId, record, files)`
+in preparation. References must already be committed or supplied in this batch.
+Keep the returned synchronous insert function with the in-memory decision.
+Call it once in the guarded publisher's `publish(tx)` with the same database,
+alongside the job result and revision. Never put it in a checkpoint.
+
+The [layer provider](../../apps/worker/layer-provider.ts) uses `runningClaim`
+to bind the request ID to a running job before and after resolution. The
+domain resolver must verify project, source and approval before reading.
+Settlement rechecks the claim and domain guard in the write transaction.
+The runner retires each staged insert after settlement and checks only that
+turn's batches for committed metadata. It quarantines refused or cancelled
+batches only when a fresh read confirms no record. A crash, failed lookup,
+or staging outside the runner can leave unreferenced files for recovery.
+
 ## Recovery
 
 Keep the database and the whole artwork directory together when restoring.
-After relocating the directory, pass the new root to the adapter. Each
-failed write attempts to quarantine its batch. If that fails, the
+After relocating the directory, pass the new root to the adapter. A failed
+direct publication attempts to quarantine its batch. If that fails, the
 `AggregateError` contains the publication error first and the quarantine
 error second. **With all writers stopped**
 run `await store.quarantineOrphans()` to quarantine interrupted staging and
 publication directories. It returns the number moved and never deletes
-files. Running this during publication could move a batch before its commit.
+files. Never run it between staging and settlement. Moving a batch then
+could let a later insert commit references to missing files.
 
 Run `node --test tests/artwork.test.ts` for a disposable restore, rollback,
 isolation and corruption check.
