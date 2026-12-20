@@ -86,7 +86,7 @@ function adjust(drag: Drag, start: Point, point: Point): Drag {
 
 export type Inspection = {
   label: string; view: View; before?: View; crop: import('../../../libs/contracts/index.ts').Region;
-  overlay?: React.ReactNode;
+  overlay?: React.ReactNode; revealed?: boolean;
 };
 
 export function Canvas({ scene, artwork, selected, select, edit, localActions, solo, before, editable, comparison, inspection }: {

@@ -157,6 +157,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     {error && <p role="alert">{error}</p>}
     {inspection && <>
       <h3>{element?.name ?? 'Whole scene'}</h3>
+      {inspection.revealed && <p>Hidden artwork is visible only during review.</p>}
       <label>Zoom · {zoom}×<input type="range" min="1" max="5" step=".5" value={zoom}
         aria-label="Zoom" onChange={e => scale(Number(e.target.value))} /></label>
       {mode?.kind === 'mask' && <>

@@ -74,9 +74,32 @@ export function replacement(scene: BuiltScene, candidate: Comparison) {
   return next;
 }
 
-export function inspect(scene: BuiltScene, selected: string, zoom: number, isolated: boolean,
+// Reveal only the selected artwork path in the inspection copy. Editing
+// visibility in the saved document would affect locks, history and other tabs.
+function reveal(scene: BuiltScene, selected: string) {
+  const elements = scene.hierarchy.elements;
+  const target = elements.find(e => e.id === selected);
+  const art = target?.kind === 'prop' && elements.find(e => e.kind === 'artwork' && target.children.includes(e.id));
+  let id: string | undefined = art ? art.id : selected;
+  let copy = scene;
+  while (id) {
+    const placement = scene.layouts.landscape.placements[id];
+    if (!placement) break;
+    if (!placement.visible || !placement.opacity) {
+      if (copy === scene) copy = structuredClone(scene);
+      copy.layouts.landscape.placements[id] = { ...placement, visible: true, opacity: placement.opacity || 1 };
+    }
+    const child: string = id;
+    id = elements.find(e => 'children' in e && e.children.includes(child))?.id;
+  }
+  return copy;
+}
+
+export function inspect(saved: BuiltScene, selected: string, zoom: number, isolated: boolean,
   review: { kind: 'concept'; id: string; region?: Region } | { kind: 'candidate' | 'alternative'; item: Comparison }
     | { kind: 'mask'; variant: VariantRef; brush: Brush }): Inspection | undefined {
+  const scene = review.kind === 'concept' ? saved : reveal(saved, selected);
+  const revealed = scene !== saved;
   const focus = sceneView(scene, selected || undefined);
   const sprite = focus.sprites.find(s => s.kind === 'artwork') ?? focus.sprites[0];
   const region = review.kind === 'concept' && review.region;
@@ -93,7 +116,7 @@ export function inspect(scene: BuiltScene, selected: string, zoom: number, isola
     label: 'Concept / Scene', view, crop, before: conceptView(review.id, focus.size),
   };
   if (review.kind !== 'mask') return {
-    label: review.kind === 'candidate' ? 'Current / Candidate' : 'Current / Alternative', before: view, crop,
+    label: review.kind === 'candidate' ? 'Current / Candidate' : 'Current / Alternative', before: view, crop, revealed,
     view: sceneView(replacement(scene, review.item), isolated ? selected : undefined),
   };
   if (!sprite || sprite.kind !== 'artwork') return;
@@ -101,6 +124,6 @@ export function inspect(scene: BuiltScene, selected: string, zoom: number, isola
   const matrix = sourceMatrix(sprite.transform, variant.crop);
   const source = variant.crop.source;
   view.sprites.push({ ...sprite, imageId: variant.sourceId, transform: matrix, size: source, opacity: 0.55 });
-  return { label: 'Mark source', view, crop,
+  return { label: 'Mark source', view, crop, revealed,
     overlay: <Strokes key={variant.id} {...{ brush, matrix, source, crop }} /> };
 }

@@ -327,11 +327,15 @@ test('a late comparison cannot steal selection or apply over a newer placement',
 test('automatic replacement during masking suspends the old marks and keeps review actions available', async ({ page }) => {
   await withProject(page, async server => {
     await button(page, 'Left lantern').click();
+    await button(page, 'Hide').click();
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
     await button(page, 'Refine cutout').click();
+    await expect(page.getByText(/Hidden artwork is visible only during review/)).toBeVisible();
     await page.getByRole('img', { name: 'Mark source' }).click();
     await expect(button(page, 'Undo mark')).toBeEnabled();
     server.send('automatic');
     await expect(page.getByText(/Artwork changed/)).toBeVisible();
+    await expect(button(page, 'Show')).toBeVisible();
     await expect(button(page, 'Retry element')).toBeEnabled();
     await expect(button(page, 'Refine cutout')).toBeEnabled();
     await page.getByLabel('Artwork variant').selectOption('left-1');
@@ -387,7 +391,6 @@ test('earlier Chat issues keep their focused comparison and retry controls', asy
 
 test('a failed identity check keeps unsaved work hidden until the same session is verified', async ({ page }) => {
   await withProject(page, async () => {
-    await button(page, 'Left lantern').click();
     await page.route('**/jobs', async route => {
       const snapshot = await (await route.fetch()).json();
       snapshot.jobs.push({ ...snapshot.jobs[0], id: 'uncertain', requestId: 'retry', result: null,
