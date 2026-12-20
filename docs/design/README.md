@@ -442,11 +442,35 @@ stay inside the selected group and still miss the request. Consider a
 direct color adjustment for precise recoloring and an in-place comparison
 with the preserved original for generated replacements.
 
+## Shared UI investigation · 20 December 2026
+
+At [Emotiona revision a15f96b0](https://github.com/octadecimal/emotiona/tree/a15f96b0dd06623d6a5576daa568781f103e0eb6),
+the [Studio design tokens](https://github.com/octadecimal/emotiona/blob/a15f96b0/apps/studio/src/styles.css)
+still match the foundation used for the workspace studies. The
+[style guide](https://github.com/octadecimal/emotiona/blob/a15f96b0/docs/studio-design/style-guide.md)
+and Scenerra mockups agree on 13 px desktop body text, 32 px controls
+and 40 px rows. Studio has reusable controls and feedback states inside
+its application. Its inspector and header actions depend on Studio's own
+stage and draft models. There is no standalone suite UI package yet.
+
+**Recommendation for discussion.** Scenerra's scene model, rendering
+and editor interactions can proceed independently of the Studio redesign.
+Keep the Ember palette and workspace behavior local. When both products
+need the same controls, extract a small versioned package from a merged
+revision. Start with tokens, buttons, fields and common feedback states.
+Verify one real screen in each app before expanding the package. Check
+visual parity again after Studio's final redesign audit.
+
+The current mockups already establish the workspace and concept review.
+A focused study could test whether artists can correct a cutout, compare
+a regenerated variant in place and return to editing without losing
+their selection. Reuse the existing canvas and a study asset.
+
 ## Where to resume
 
-1. Review how Emotiona's ongoing Studio redesign affects Scenerra's start.
-   Identify which components can be shared, what can proceed independently
-   and which decisions depend on the redesign.
+1. Decide whether to test correction and regeneration in a focused mockup
+   or during the editor build. Shared UI ownership and distribution remain
+   open.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, job tracking and the backend. The client
