@@ -79,6 +79,11 @@ Keep shadows and glow separate from the objects. The art director compares
 the assembled scene with the approved concept as it works and corrects
 unintended differences while respecting manual edits and locks.
 
+**D16 · Guided correction.** In the first milestone, let the artist mark
+areas to keep or remove from an extraction. The art director uses those
+marks to refine the mask. Preserve the mask for a later workflow where
+artists can paint or erase it directly at pixel level.
+
 **D2 · The artist has priority.** The art director can evaluate, retry and
 place artwork autonomously. Show concise progress with expandable detail.
 Support pause, resume, stop, immediate steering and queued follow-ups.
@@ -170,17 +175,24 @@ least one RGB channel. The reel inset matched exactly. The main visible drift
 was in the paving, column bases and firelight. These figures describe one
 image and do not measure recovery of hidden content.
 
-**Study 2, known background (preliminary).** This test flattens overlapping
-objects, glow and shadows onto a saved clean background. Both fill attempts
-changed more than 64% of the pixels hidden by opaque objects by over 16
-levels in at least one RGB channel. One fill narrowed the frame and added
-steps behind the bowls. Reusing the saved background restored the hidden
-areas exactly. Fine flame edges and glow still need separate evaluation.
+**Study 2, known background.** In one controlled synthetic scene, manually
+selected crops yielded 94.3% and 92.4% overlap with the known silhouettes.
+Both fills changed over 64% of the pixels hidden by opaque objects by more
+than 16 levels in at least one RGB channel. The wider fill narrowed the frame
+and added steps behind the bowls. The saved background restored those areas
+exactly.
+
+After moving both braziers, the best flat-image recovery had a mean absolute
+RGB error of 5.73 on a 0–255 scale across the whole image. Using the saved
+background reduced it to 2.19. Correcting foreground colors against that
+background reduced it further to 0.27. Fine flame edges still showed errors
+on light backgrounds. This tests the value of keeping a clean background.
+Generating a faithful one from a flat concept remains an open challenge.
 
 ## Where to resume
 
-1. Review the controlled study. Decide how artists can correct an imperfect
-   extraction in the first milestone.
+1. Decide how shadows and glow follow a prop when the artist moves it,
+   hides it or changes its placement between orientations.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
