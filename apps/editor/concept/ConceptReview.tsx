@@ -68,9 +68,8 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
   const sent = frozen || submitted;
   const complete = sent && !canReconfirm;
   const locked = useRef(false);
-  const [gridInput, setGridInput] = useState<{ base: Plan; draft: Plan } | null>(null);
-  const staged = gridInput && stillCurrent(gridInput.base, plan) ? gridInput.draft : null;
-  const valid = validated(staged ?? plan);
+  const gridBase = useRef<Plan | null>(null);
+  const valid = validated(plan);
   const stale = confirmation && (complete || busy || current.conflict || !stillCurrent(confirmation, valid));
   useEffect(() => {
     if (stale) confirm(null);
@@ -85,16 +84,16 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
   }
 
   function stageGrid(columns: number, rows: number) {
+    if (locked.current || confirmation) return;
     // Each keystroke starts from the committed symbols, never from the preceding digit.
-    const draft = structuredClone(plan);
+    const draft = structuredClone(gridBase.current ??= plan);
     setGrid(draft, columns, rows);
     draft.planRevision++;
-    setGridInput({ base: plan, draft });
+    onChange(draft);
   }
 
   function commitGrid() {
-    if (staged && !locked.current && !confirmation) onChange(staged);
-    setGridInput(null);
+    gridBase.current = null;
   }
 
   async function approve() {
@@ -182,7 +181,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
           <Button disabled={busy || pending || sent} onClick={explore}>Explore variations</Button>
         </div>
       </>}
-      inspector={<div inert={pending || sent}><PlanInspector key={plan.conceptId} plan={staged ?? plan}
+      inspector={<div inert={pending || sent}><PlanInspector key={plan.conceptId} plan={plan}
         stageGrid={stageGrid} commitGrid={commitGrid} editing={editing && !pending && !sent}
         toggleEdit={() => { setEditing(!editing); setCompare(false); }}
         invalid={!valid} selected={active} select={select} edit={edit} /></div>}

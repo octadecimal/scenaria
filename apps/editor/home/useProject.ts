@@ -23,10 +23,11 @@ export function useProject(id: string, csrf: string, signal: AbortSignal, expire
     async function load(known?: JobSnapshot) {
       clearTimeout(timer);
       try {
+        const deadline = AbortSignal.any([active, AbortSignal.timeout(5000)]);
         const [project, snapshot, concepts] = await Promise.all([
-          read(path, Project, active),
-          known ?? read(path + '/jobs', JobSnapshot, active),
-          read(path + '/concepts', Concepts, active),
+          read(path, Project, deadline),
+          known ?? read(path + '/jobs', JobSnapshot, deadline),
+          read(path + '/concepts', Concepts, deadline),
         ]);
         if (active.aborted) return;
         const plans = concepts.directions.map(draft => draft.plan);

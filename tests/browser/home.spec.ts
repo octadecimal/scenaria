@@ -399,3 +399,211 @@ test('only explicit reconfirmation starts an available build from the frozen pla
   expect(commands).toEqual(Array(3).fill({ conceptId: 'painting-0', source: { width: 320, height: 180 }, planRevision: 2 }));
   expect(row.concepts.current!.frozen.approval.grid.opening.x).toBe(62);
 });
+
+test('session recovery hides private Home immediately and retries failed sign-out verification', async ({ page, context }) => {
+  await create(page, 'secret');
+  await page.getByRole('link', { name: 'Scenerra Home' }).click();
+  const privateName = page.getByText('Paint the sky for secret');
+  await expect(privateName).toBeVisible();
+  const tab = await context.newPage();
+  await tab.goto(url);
+  await expect(tab.getByText('Paint the sky for secret')).toBeVisible();
+  const release = Promise.withResolvers<void>();
+  let checks = 0;
+  await page.route('**/session', async route => {
+    if (++checks === 1) return route.abort();
+    await release.promise;
+    await route.continue();
+  });
+  await button(tab, 'Sign out').click();
+  await expect.poll(() => checks).toBeGreaterThan(0);
+  try {
+    await expect(privateName).toBeHidden({ timeout: 1000 });
+    await expect(page.getByLabel('Scene prompt')).toBeHidden();
+    await expect.poll(() => checks).toBeGreaterThan(1);
+    await expect(privateName).toBeHidden();
+  } finally {
+    release.resolve();
+  }
+  await expect(button(page, 'Sign in')).toBeVisible();
+  await expect(privateName).toHaveCount(0);
+  await tab.close();
+});
+
+test('session recovery only restores the same account draft after verification', async ({ page, context }) => {
+  await page.goto(url);
+  await signIn(page, 'same');
+  await expect(page.getByText(/Your first project/)).toBeVisible();
+  const prompt = page.getByLabel('Scene prompt');
+  await prompt.fill('A private unsent draft');
+  const tab = await context.newPage();
+  await tab.goto(url);
+  await expect(tab.getByText(/Your first project/)).toBeVisible();
+  const release = Promise.withResolvers<void>();
+  let checks = 0;
+  await page.route('**/session', async route => {
+    if (++checks === 1) return route.abort();
+    await release.promise;
+    await route.continue();
+  });
+  await tab.evaluate(() => {
+    const channel = new BroadcastChannel('scenerra-session');
+    channel.postMessage('changed');
+    channel.close();
+  });
+  try {
+    await expect(prompt).toBeHidden({ timeout: 1200 });
+    await expect.poll(() => checks).toBeGreaterThan(1);
+    await expect(prompt).toBeHidden();
+  } finally {
+    release.resolve();
+  }
+  await expect(prompt).toBeVisible();
+  await expect(prompt).toHaveValue('A private unsent draft');
+  await tab.close();
+});
+
+test('session recovery times out a stalled read and publishes queued updates', async ({ page }) => {
+  const row = await create(page, 'timeout');
+  const held = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  await page.route('**/concepts', async route => {
+    started.resolve();
+    await held.promise;
+    await route.abort();
+  }, { times: 1 });
+  const job = row.snapshot.jobs[0]!;
+  job.state = 'waiting';
+  demo.publish(row, job);
+  await started.promise;
+  job.state = 'running';
+  demo.publish(row, job);
+  try {
+    await expect(page.getByText('Running', { exact: true })).toBeVisible({ timeout: 8500 });
+  } finally {
+    held.resolve();
+  }
+});
+
+test('session recovery rebases a newer correction over a matching save after a lost reply', async ({ page }) => {
+  const row = await create(page, 'edited');
+  let disconnected = false;
+  await page.route('**/concepts', route => disconnected ? route.abort() : route.continue());
+  const writes: number[] = [];
+  await page.route('**/concepts/draft', async route => {
+    writes.push(route.request().postDataJSON().plan.planRevision);
+    if (writes.length !== 1) return route.continue();
+    await route.fetch();
+    disconnected = true;
+    await route.abort();
+  });
+  await button(page, 'Edit').click();
+  const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+  await x.fill('62');
+  await confirmBuild(page);
+  await expect(page.getByText('Reconnecting…')).toBeVisible();
+  await x.fill('63');
+  disconnected = false;
+  demo.publish(row, row.snapshot.jobs[0]!);
+  await expect(page.getByText('Reconnecting…')).toHaveCount(0);
+  await expect(x).toHaveValue('63');
+  await expect(page.getByText(/plan changed elsewhere/)).toHaveCount(0);
+  await confirmBuild(page);
+  await expect(button(page, 'Edit plan')).toBeVisible();
+  expect(writes).toEqual([1, 2]);
+  expect(row.concepts.current!.frozen.approval.grid.opening.x).toBe(63);
+});
+
+test('session recovery keeps other unsaved directions when reopening an unsubmitted approval', async ({ page }) => {
+  const row = await create(page, 'directions');
+  await button(page, 'Explore variations').click();
+  await button(page, 'Concept 2').click();
+  await button(page, 'Edit').click();
+  const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+  await x.fill('64');
+  await button(page, 'Concept 1').click();
+  await confirmBuild(page);
+  await button(page, 'Edit plan').click();
+  await button(page, 'Concept 2').click();
+  await button(page, 'Edit').click();
+  await expect(x).toHaveValue('64');
+  await confirmBuild(page);
+  await expect(button(page, 'Edit plan')).toBeVisible();
+  expect(row.concepts.current!.frozen.approval.grid.opening.x).toBe(64);
+});
+
+test('session recovery keeps an unfinished grid value on a same-direction conflict', async ({ page }) => {
+  const row = await create(page, 'typing');
+  await button(page, 'Edit').click();
+  const columns = page.getByRole('spinbutton', { name: 'Columns' });
+  await columns.fill('7');
+  const plan = row.concepts.directions[0]!.plan;
+  plan.grid = { ...plan.grid, opening: { ...plan.grid.opening, x: 64 } };
+  plan.planRevision++;
+  demo.publish(row, row.snapshot.jobs[0]!);
+  await expect(page.getByText(/plan changed elsewhere/)).toBeVisible();
+  await expect(columns).toHaveValue('7');
+  await expect(button(page, 'Build Scene').first()).toBeDisabled();
+  await button(page, 'Use saved plan').click();
+  await expect(columns).toHaveValue('5');
+  await expect(page.getByRole('spinbutton', { name: 'X', exact: true })).toHaveValue('64');
+});
+
+test('session recovery retains loaded Chat through approval and Edit plan', async ({ page }) => {
+  const { snapshot } = await create(page, 'remount');
+  const job = snapshot.jobs[0]!;
+  for (let i = 0; i < 55; i++) snapshot.chat.entries.push({
+    jobId: job.id, requestId: job.requestId, attempt: 1, sequence: ++snapshot.cursor,
+    message: { kind: 'director', text: 'Message ' + i },
+  });
+  await page.reload();
+  await button(page, 'Earlier messages').click();
+  const first = page.getByText('Message 0', { exact: true });
+  await expect(first).toBeVisible();
+  await confirmBuild(page);
+  await expect(button(page, 'Edit plan')).toBeVisible();
+  await expect(first).toBeVisible();
+  await button(page, 'Edit plan').click();
+  await expect(button(page, 'Edit')).toBeEnabled();
+  await expect(first).toBeVisible();
+  await expect(button(page, 'Earlier messages')).toHaveCount(0);
+});
+
+test('Chat renders issue actions for earlier entries and keeps the plain text fallback', async ({ page }) => {
+  const { build } = await import('vite');
+  const bundle = await build({
+    logLevel: 'error',
+    build: { write: false, rolldownOptions: { input: 'tests/browser/chat-issues.tsx' } },
+  });
+  if (!('output' in bundle)) throw new Error('Expected one browser bundle');
+  const script = bundle.output.filter(file => file.type === 'chunk').map(file => file.code).join('\n');
+  await page.addScriptTag({ type: 'module', content: script });
+  await expect(page.locator('p')).toHaveText('Other report');
+  await button(page, 'Earlier messages').click();
+  const action = button(page, 'Inspect the frame');
+  await expect(action).toBeVisible();
+  await button(page, 'Switch view').click();
+  await action.click();
+  await expect(page.locator('output')).toHaveText('build/2/1/opening/frame');
+  await expect(button(page, 'Earlier messages')).toHaveCount(0);
+});
+
+test('Edit plan reopens a failed build with a new approval before submitting a replacement', async ({ page }) => {
+  const row = await create(page, 'replacement');
+  row.buildEnabled = true;
+  await confirmBuild(page);
+  await expect.poll(() => row.concepts.current?.job?.state).toBe('queued');
+  const previous = row.concepts.current!;
+  previous.job!.state = 'failed';
+  demo.publish(row, previous.job!);
+  await button(page, 'Edit plan').click();
+  await button(page, 'Edit').click();
+  await page.getByRole('spinbutton', { name: 'X', exact: true }).fill('62');
+  await confirmBuild(page);
+  await expect.poll(() => row.concepts.current?.job?.state).toBe('queued');
+  const replacement = row.concepts.current!;
+  expect(replacement.frozen.approval.approvalId).not.toBe(previous.frozen.approval.approvalId);
+  expect(replacement.frozen.approval.planRevision).toBe(previous.frozen.approval.planRevision + 2);
+  expect(replacement.frozen.approval.grid.opening.x).toBe(62);
+  expect(row.snapshot.jobs).toHaveLength(3);
+});
