@@ -41,6 +41,24 @@ export function overlaps(a: Region, b: Region) {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 }
 
+// Judge removal where the subjects were. A changed sky or small encoding
+// differences elsewhere cannot establish that the scenery was recovered.
+function nearlyUnchanged(plate: Image, concept: Image, region: Region) {
+  const limit = region.width * region.height * 0.05;
+  let changed = 0;
+  for (let y = region.y; y < region.y + region.height; y++) {
+    for (let x = region.x; x < region.x + region.width; x++) {
+      const i = (y * plate.dimensions.width + x) * 4;
+      for (let c = i; c < i + 3; c++) {
+        if (Math.abs(plate.rgba[c]! - concept.rgba[c]!) <= 16) continue;
+        if (++changed > limit) return false;
+        break;
+      }
+    }
+  }
+  return true;
+}
+
 export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: OperationResult, concept: Image) {
   const { layer, dimensions: output, rgba } = result;
   const { source, grid } = plan;
@@ -50,10 +68,11 @@ export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: O
   if (!layer || !equal(source, concept.dimensions)) return;
   if (subject.kind === 'background') {
     if (layer.operation.kind !== 'inpaint' || !equal(source, output)
-      || Buffer.from(rgba).equals(concept.rgba)) return;
+      || layer.operation.regions.every(area => nearlyUnchanged(result, concept, area))) return;
     const findings = assessPlate({ source, plate: result, concept, occluded: layer.operation.regions });
     for (const finding of findings) {
       if (finding.category === 'hole' || finding.category === 'unavailable') return;
+      if (finding.category === 'residual' && nearlyUnchanged(result, concept, finding.region)) return;
       flag(finding.category === 'occluded' ? 'Inspect the newly generated scenery behind this layer.'
         : 'Check the plate for a possible ' + finding.category + '.', finding.region);
     }

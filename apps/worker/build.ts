@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { z } from 'zod';
 import { artworkStore, getArtwork } from '../../libs/artwork/index.ts';
+import { reservedApproval } from '../../libs/concepts/index.ts';
 import { assessCutout, compareComposition, type Image } from '../../libs/assessment/index.ts';
 import { FrozenApproval, Id, Region, Workflow, type ApprovedBreakdown, type OperationInput } from '../../libs/contracts/index.ts';
 import { appendChat, publishResult, readJob, reportIssue } from '../../libs/jobs/index.ts';
@@ -209,6 +210,9 @@ export function buildHandler(db: Database, root: string, guard: Guard,
                 target: subject.id, edit: { type: 'SelectVariant', variantId: variant.id, variant },
                 expected: { type: 'SelectVariant', variantId: parent.id } }, { actor: 'director', promptId: job.id });
               applied = true;
+              // The first-pass cutout and difference findings describe the
+              // replaced variant. Keep the comparison invitation in Chat.
+              state.issues = state.issues.filter(issue => issue.elementId !== subject.id);
             } catch (error) {
               if (!(error instanceof RevisionConflict || error instanceof LockError)) throw error;
             }
@@ -244,7 +248,26 @@ export function buildHandler(db: Database, root: string, guard: Guard,
     publish(tx, job, step: BuildStep) {
       step[publication]?.(tx, job);
     },
-    stopped(tx, job) {
+    exhausted(job) {
+      if (!job.checkpoint) return;
+      const state = State.parse(job.checkpoint);
+      if (!state.repairs.length) return;
+      const { approval } = FrozenApproval.parse(job.payload);
+      const { subject } = request(job, approval, state);
+      state.repairs.shift();
+      state.issues.push({ elementId: subject.id, region: subject.region,
+        text: 'Automatic correction exhausted its retry limit. Compare or Retry this prop.' });
+      return state.repairs.length ? advance(state, job.progress) : advance(state, 1, (tx, active) => finish(tx, active, state));
+    },
+    stopped(tx, job, now) {
+      if (job.state !== 'running') {
+        if (!reservedApproval(tx, job, now)) return;
+        const built = readJob(tx, job.projectId, job.id).result?.kind === 'build';
+        const issues = built ? State.parse(job.checkpoint).issues : [];
+        report(tx, job, issues, 'The saved workflow or a required dependency is unavailable. '
+          + (built ? 'Review stopped. Keep editing and compare flagged regions.' : 'Build stopped. Completed previews are saved.'));
+        return;
+      }
       if (!authorized(tx, job, guard)) return;
       const result = readJob(tx, job.projectId, job.id).result;
       if (result?.kind === 'build') {

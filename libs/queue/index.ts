@@ -171,8 +171,10 @@ export type Advance = { kind: 'advance'; progress: number; checkpoint: Job['chec
 export type Decision = Advance | { kind: 'reject'; retryContext?: Job['checkpoint'] } | { kind: 'blocked' };
 export type Outcome = Decision | { kind: 'offline' | 'interrupted' | 'yield' };
 export interface Publisher {
-  // An exhausted operation may require corrected inputs before a fresh job.
-  stopped?(tx: Transaction, job: Job): 'blocked' | void;
+  stopped?(tx: Transaction, job: Job, now: number): 'blocked' | void;
+  // Optional work may be skipped after rejection. Its checkpoint still
+  // requires normal publication authority and retains the job retry count.
+  exhausted?(job: Job): Advance | undefined;
   canPublish(tx: Snapshot, job: Job, step: Advance): boolean;
   publish(tx: Transaction, job: Job, step: Advance): undefined;
 }
@@ -186,6 +188,14 @@ export function settle(
   if (job.state !== 'running' && (outcome.kind === 'advance' || outcome.kind === 'reject')) return;
   const released = { ...job, claim: null, reservedUntil: 0, pauseRequested: false, readyAt: 0, probes: 0 };
   const next = job.pauseRequested ? 'paused' : 'queued';
+  const advance = (step: Advance) => {
+    if (step.progress < released.progress) throw new Error('Job progress cannot move backwards');
+    if (publisher.canPublish(tx, job, step) !== true) return save(tx, { ...released, state: 'blocked' });
+    publisher.publish(tx, job, step);
+    delete released.retryContext;
+    return save(tx, { ...released, state: step.progress === 1 ? 'completed' : next,
+      checkpoint: step.checkpoint, progress: step.progress, stepRetries: 0 });
+  };
   switch (outcome.kind) {
     case 'yield':
       return save(tx, { ...released, state: next });
@@ -196,22 +206,17 @@ export function settle(
     }
     case 'interrupted':
     case 'blocked':
-      if (outcome.kind === 'blocked') publisher.stopped?.(tx, job);
+      if (outcome.kind === 'blocked') publisher.stopped?.(tx, job, now);
       return save(tx, { ...released, state: outcome.kind });
     case 'reject':
       if (outcome.retryContext !== undefined) released.retryContext = outcome.retryContext;
       if (job.stepRetries >= 2 || job.retries >= 6) {
-        const state = publisher.stopped?.(tx, job) === 'blocked' ? 'blocked' : 'failed';
+        const step = publisher.exhausted?.(job);
+        if (step) return advance(step);
+        const state = publisher.stopped?.(tx, job, now) === 'blocked' ? 'blocked' : 'failed';
         return save(tx, { ...released, state });
       }
       return save(tx, { ...released, state: next, retries: job.retries + 1, stepRetries: job.stepRetries + 1 });
-    case 'advance': {
-      if (outcome.progress < job.progress) throw new Error('Job progress cannot move backwards');
-      if (publisher.canPublish(tx, job, outcome) !== true) return save(tx, { ...released, state: 'blocked' });
-      publisher.publish(tx, job, outcome);
-      delete released.retryContext;
-      return save(tx, { ...released, state: outcome.progress === 1 ? 'completed' : next,
-        checkpoint: outcome.checkpoint, progress: outcome.progress, stepRetries: 0 });
-    }
+    case 'advance': return advance(outcome);
   }
 }

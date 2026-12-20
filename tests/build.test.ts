@@ -11,11 +11,11 @@ import { FrozenApproval, JobResult, OperationResult, type ImageOperations, type 
 import { buildHandler, buildResolver, renderBuild } from '../apps/worker/build.ts';
 import { runTurn, type Handler } from '../apps/worker/runner.ts';
 import { prepareLayer } from '../libs/provider/layers.ts';
-import { controlJob, getJob, runningClaim } from '../libs/queue/index.ts';
+import { controlJob, getJob, reserveNext, runningClaim, settle } from '../libs/queue/index.ts';
 import { editScene, openScene } from '../libs/revisions/index.ts';
 import 'tsx/esm';
 import { submitJob, snapshot } from '../libs/jobs/index.ts';
-import { concepts, confirm, currentApproval, editPlan, publishDirection } from '../libs/concepts/index.ts';
+import { concepts, confirm, currentApproval, editPlan, publishDirection, reservedApproval } from '../libs/concepts/index.ts';
 import { appMigrations } from '../libs/migrations/index.ts';
 import { openDatabase } from '../libs/persistence/src/index.ts';
 import { createProject, insertAccount } from '../libs/projects/index.ts';
@@ -369,6 +369,10 @@ for (const edit of ['move', 'lock', 'unreliable', 'cancel']) {
       assert.equal(latest.variantId, result.previews[4]);
       assert.equal(live.variants.length, 5);
       assert.equal(live.layouts.landscape.placements.left!.position.x, 107);
+      const messages = f.state().chat.entries.map(e => e.message);
+      assert.ok(!messages.some(m => m.kind === 'issue' && m.elementId === 'left'));
+      assert.ok(!messages.some(m => m.kind === 'summary' && m.text.includes(left.name)));
+      assert.ok(messages.some(m => m.kind === 'issue' && m.elementId === 'right'));
     } else assert.equal(latest.variantId, left.variantId);
     assert.equal(w.read().state, edit === 'cancel' ? 'cancelled' : 'completed');
   });
@@ -401,7 +405,8 @@ test('a corrected confirmation starts a distinct build after a blocked opening',
   assert.equal(next.scene().state, 'built');
   assert.equal(first.read().state, 'blocked');
 });
-test('exhausted extraction unlocks Edit Plan, reconfirmation initializes under the persisted approval', async t => {
+
+async function confirmed(t: TestContext) {
   const f = await fixture(t);
   const { db, scope: { projectId }, payload: { approval: plan } } = f;
   const project = { projectId, sceneId: plan.sceneId, name: 'Garden' };
@@ -414,7 +419,13 @@ test('exhausted extraction unlocks Edit Plan, reconfirmation initializes under t
     publishDirection(tx, { jobId: direction.id, plan, references: [], uncertain: [] });
     return confirm(tx, project, { conceptId, planRevision: 1, source, requestId: 'first' }, true);
   });
-  const failed = worker({ ...f, id: first.job!.id }, currentApproval);
+  return { ...f, project, id: first.job!.id };
+}
+
+test('exhausted extraction unlocks Edit Plan, reconfirmation initializes under the persisted approval', async t => {
+  const f = await confirmed(t);
+  const { db, project, scope: { projectId }, payload: { approval: plan } } = f;
+  const failed = worker(f, currentApproval);
   damage(failed, r => { if (r.layer?.variant?.effects) delete r.layer.variant; });
   await failed.until(() => ['blocked', 'failed'].includes(failed.read().state));
   assert.equal(db.read(tx => concepts(tx, projectId).current?.canEdit), true);
@@ -426,4 +437,168 @@ test('exhausted extraction unlocks Edit Plan, reconfirmation initializes under t
   await active.until(() => active.read().state === 'completed');
   assert.equal(active.scene().state, 'built');
   assert.equal(db.read(tx => concepts(tx, projectId).current?.canEdit), false);
+});
+
+test('a near-copy of the concept cannot stand in for an empty plate', async t => {
+  const f = await fixture(t);
+  const w = worker(f);
+  damage(w, result => {
+    if (result.layer?.operation.kind !== 'inpaint') return;
+    result.rgba.set(concept);
+    result.rgba[0] = result.rgba[0]! ^ 1;
+    if (w.calls.length > 1) {
+      // Change the sky and introduce small colour drift across the copied subjects.
+      result.rgba.fill(255, 0, 320 * 18 * 4);
+      for (let i = 320 * 18 * 4; i < result.rgba.length; i += 4) result.rgba[i]! += 3;
+    }
+  });
+  await w.turn();
+  await w.turn();
+  assert.equal(w.read().retries, 1);
+  await w.until(() => w.read().state === 'blocked');
+  assert.equal(w.read().retries, 2);
+  assert.equal(w.scene().state, 'unbuilt');
+  assert.equal(f.state().jobs[0]!.result, null);
+});
+
+test('the first probe reports a missing dependency without dispatching', async t => {
+  const f = await confirmed(t);
+  const w = worker(f, currentApproval);
+  w.provider.probe = async () => 'missing_dependency';
+  await w.until(() => w.read().state === 'blocked');
+  assert.equal(w.calls.length, 0);
+  const last = f.state().chat.entries.at(-1)!.message;
+  assert.ok(last.kind === 'summary' && /dependency/i.test(last.text));
+});
+
+test('only an unexpired reservation for this exact frozen approval can explain a stop', async t => {
+  const f = await confirmed(t);
+  const w = worker(f, currentApproval);
+  await w.turn();
+  f.db.write(tx => {
+    const first = reserveNext(tx, 100)!;
+    settle(tx, first, { kind: 'offline' }, w.handler, 101);
+    const job = reserveNext(tx, 2000)!;
+    assert.equal(job.state, 'waiting');
+    assert.deepEqual(reservedApproval(tx, job, 2001), job.payload);
+    assert.equal(currentApproval(tx, job), undefined);
+    for (const change of [{ claim: first.claim }, { projectId: 'another' }, { id: 'another' },
+      { attempt: job.attempt + 1 }, { reservedUntil: job.reservedUntil + 1 }, { payload: {} }]) {
+      assert.equal(reservedApproval(tx, { ...job, ...change }, 2001), undefined);
+    }
+    assert.equal(reservedApproval(tx, job, job.reservedUntil), undefined);
+    tx.run("UPDATE concept_approvals SET frozen = json_set(frozen, '$.approval.planRevision', 99)");
+    assert.equal(reservedApproval(tx, job, 2001), undefined);
+  });
+});
+
+for (const reason of ['expired', 'cancelled', 'superseded']) {
+  test(reason + ' probes cannot notify the artist', async t => {
+    const f = await confirmed(t);
+    const w = worker(f, currentApproval);
+    await w.turn();
+    const before = f.state().chat;
+    f.db.write(tx => {
+      const reservation = reserveNext(tx, 100)!;
+      assert.equal(currentApproval(tx, reservation), undefined);
+      if (reason === 'cancelled') controlJob(tx, f.scope.projectId, f.id, { kind: 'cancel' });
+      if (reason === 'superseded') tx.run('UPDATE concept_approvals SET superseded = 1');
+      settle(tx, reservation, { kind: 'blocked' }, w.handler, reason === 'expired' ? reservation.reservedUntil : 101);
+    });
+    assert.deepEqual(f.state().chat, before);
+    assert.equal(w.scene().state, 'unbuilt');
+  });
+}
+
+async function damagedPair(t: TestContext) {
+  const f = await confirmed(t);
+  const w = worker(f, currentApproval);
+  const handler = buildHandler(f.db, f.root, currentApproval, async () => reference());
+  damage(w, result => {
+    const layer = result.layer!;
+    if (layer.operation.kind === 'extract' && layer.variant?.effects) {
+      for (let p = 0; p < 30 * 40; p++) layer.variant.alpha[p] = result.rgba[p * 4 + 3] = 0;
+    }
+  });
+  await w.until(() => w.read().progress === 0.9, handler);
+  return { f, w, handler };
+}
+
+test('a blocked repair probe retains the comparison and both findings', async t => {
+  const { f, w, handler } = await damagedPair(t);
+  w.provider.probe = async () => 'unknown_workflow';
+  await w.turn(handler);
+  assert.equal(w.read().state, 'blocked');
+  const messages = f.state().chat.entries.map(e => e.message);
+  assert.ok(messages.some(m => m.kind === 'summary' && /workflow/i.test(m.text)));
+  for (const id of ['left', 'right']) {
+    assert.ok(messages.some(m => m.kind === 'issue' && m.elementId === id && m.text.includes('missing')));
+  }
+});
+
+test('one exhausted repair does not abandon the other prop or lose the usable scene', async t => {
+  const { f, w, handler } = await damagedPair(t);
+  const run = w.provider.run;
+  const regions: number[] = [];
+  w.provider.run = async (input, signal) => {
+    assert.ok(input.operation.kind === 'regenerate');
+    regions.push(input.operation.region.x);
+    if (input.operation.region.x === 6) throw Object.assign(new Error('failed repair'), { kind: 'failed' });
+    return run(input, signal);
+  };
+  await w.until(() => ['completed', 'failed'].includes(w.read().state), handler);
+  assert.deepEqual(regions, [6, 6, 6, 274]);
+  assert.equal(w.read().retries, 2);
+  assert.equal(w.read().state, 'completed');
+  assert.equal(w.scene().state, 'built');
+  const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
+  assert.ok(issues.some(m => m.elementId === 'left' && /retry/i.test(m.text)));
+});
+
+test('exhausting all optional corrections completes review with both props flagged', async t => {
+  const { f, w, handler } = await damagedPair(t);
+  const attempts: number[] = [];
+  w.provider.run = async input => {
+    assert.ok(input.operation.kind === 'regenerate');
+    attempts.push(input.operation.region.x);
+    throw Object.assign(new Error('failed repair'), { kind: 'failed' });
+  };
+  await w.until(() => w.read().state === 'completed', handler);
+  assert.deepEqual(attempts, [6, 6, 6, 274, 274, 274]);
+  assert.equal(w.read().retries, 4);
+  assert.equal(w.read().progress, 1);
+  assert.equal(w.scene().state, 'built');
+  const messages = f.state().chat.entries.map(e => e.message);
+  assert.deepEqual(messages.filter(m => m.kind === 'issue' && m.text.includes('exhausted'))
+    .map(m => m.kind === 'issue' && m.elementId), ['left', 'right']);
+  assert.equal(messages.at(-1)?.kind, 'summary');
+});
+
+test('losing a commit response never quarantines a committed plate', async t => {
+  const f = await fixture(t);
+  const w = worker(f);
+  await w.turn();
+  const { write } = f.db;
+  let published = false;
+  const uncertain = {
+    ...f.db,
+    write<T>(work: Parameters<typeof write<T>>[0]) {
+      const result = write(work);
+      if (published) {
+        published = false;
+        throw new Error('lost commit response');
+      }
+      return result;
+    },
+  };
+  await assert.rejects(runTurn(uncertain, w.provider, {
+    ...w.handler, publish(tx, job, step) {
+      w.handler.publish(tx, job, step);
+      published = true;
+    },
+  }), /lost commit response/);
+  const result = f.state().jobs[0]!.result;
+  assert.ok(result?.kind === 'buildPreview');
+  assert.equal((await f.store.read(f.scope.projectId, result.previews[0]!)).width, 320);
+  assert.equal(w.read().state, 'queued');
 });

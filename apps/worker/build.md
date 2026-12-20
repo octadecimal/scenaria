@@ -3,10 +3,13 @@
 Route only `build` jobs to `buildHandler(db, artworkRoot, currentApproval)`.
 Pass the same guard to `buildResolver` and dispatch its layer operations with
 `layerProvider`. Forward the handler's publication callbacks, including
-`stopped`, and keep the original in-memory decision until settlement.
+`stopped` and `exhausted`, and keep the original in-memory decision until settlement.
 The guard must return the current frozen build for the running claim or
 `undefined`. The handler compares the entire payload in the write transaction.
 Use the same project database for the job, artwork store and scene.
+If a probe blocks dispatch, `reservedApproval` checks the unexpired
+reservation and frozen plan before posting a stop message and any saved
+review findings. Only a running claim can publish artwork.
 
 The first local turn pins the selected workflows. The worker generates
 an independent plate, extracts the frame and props and regenerates rejected
@@ -16,6 +19,11 @@ frame, then approved prop element order. The final required asset, the
 initial revision, its `build` result and progress commit together. A stopped
 pre-initialization job keeps its previews for inspection. Correct the plan
 and confirm a fresh job. Element retry needs a saved scene.
+
+Reject a likely copy of the painting if at least 95% of pixels in each
+removal rectangle match within 16 levels per RGB channel, or if one such
+rectangle retains strong original contours. This heuristic can reject a
+legitimate repair of a very small subject in a large, uniform crop.
 
 Review renders the first saved revision with the shared CPU compositor.
 The job result continues to identify that revision even as edits advance
@@ -29,6 +37,10 @@ within 16 levels, and no lighting warning to select the replacement.
 Use the original revision and selection as edit preconditions. A concurrent
 move survives. A lock, incompatible edit or uncertain candidate leaves the
 new artwork available in the appended previews.
+Automatic correction is off by default. With a reference, an applied
+correction replaces that prop's old findings with a comparison invitation.
+An exhausted correction leaves a warning and moves on to the next prop.
+Each operation still has at most two retries and the job has six in total.
 
 ## Synthetic verification
 
@@ -48,3 +60,31 @@ is still marked for inspection. A cutout missing its upper section can be
 localized with an independent mask. Without that reference, pixel changes
 alone cannot identify a missing part or prove artistic fidelity. The
 worker leaves that judgment to Compare and Retry.
+
+## Generated image assessment
+
+Ran the slice 17 checks offline on the saved 960 × 544 Harbor and Desert
+images from the [layer engineering runs](../../libs/provider/layer-proof.md).
+The comparisons below use the recorded visual observations from those runs.
+Human comparison of flags and misses remains open.
+
+- With the actual frame and prop crops, both independent plates produced
+  three occlusion reminders each and no other findings. Using the broad
+  removal rectangles instead added a possible seam at the Desert frame,
+  where the engineering notes describe continuous paving.
+- Both early full-denoise plates triggered seams at all three broad
+  rectangles. After interpolation, Desert had two seam warnings and
+  Harbor had none despite its stretched boards. Tight repairs triggered
+  only one seam at the Harbor duck. Neither faint frame outline triggered
+  a residual warning. No plate had a hole.
+- The four prop cutouts each returned one uncertain finding without a
+  reference mask. They did not isolate the kettle fringe or cactus sky
+  color. Original, guided and regenerated frames all cleared the 5 × 3
+  grid check. That check missed the missing rail material outside the
+  opening in both originals and the regenerated Harbor frame.
+- Assembled each independent plate with both lit props, the test grid
+  and first the extracted frame, then the guided frame. Each comparison
+  against its concept returned 31 differences and one uncertain overflow
+  region. The largest changed component shrank from 72,156 to 66,558
+  pixels in Harbor and from 192,054 to 186,207 in Desert. These broad
+  differences include changed scenery and cannot confirm a rail repair.

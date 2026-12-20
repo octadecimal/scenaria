@@ -58,6 +58,11 @@ the current turn. A hard worker crash does not trigger automatic replay.
   A rejection may carry JSON `retryContext`, such as a revised region.
   The worker retains it separately from the last successful checkpoint
   until the next advance.
+- On exhaustion, a handler may return an advance from `exhausted(job)`
+  to skip an optional operation. The same publication guards apply and
+  the job keeps its retry count. Otherwise the job fails unless
+  `stopped(tx, job, now)` returns `blocked`. A blocked probe also calls
+  `stopped` with the current reservation and settlement time.
 - In `canPublish`, read the current revision and locks through the supplied
   snapshot. Return false to block stale work. In synchronous `publish`,
   commit related references and revisions using the supplied transaction.
