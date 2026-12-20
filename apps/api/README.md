@@ -85,3 +85,47 @@ candidate for review. Never retry it by changing its expected revision.
 
 Run `node --test tests/private-projects.test.ts tests/revisions.test.ts tests/revision-api.test.ts` for disposable database,
 CLI and HTTP checks. The test loads the decorator compiler for Nest only.
+
+## Jobs, Chat and reconnection
+
+Set `SCENERRA_ARTWORK_ROOT` to the worker's private artwork directory. It
+defaults to the database path with `.artwork` appended. Use the complete
+`appMigrations` list on every connection. The job repository is independent
+of Nest. In a transaction that already checked access and the relevant
+draft or revision, call `submitJob`. During guarded worker publication use
+`publishResult` for public references and `appendChat` for issues, director
+messages and summaries. Never expose the internal checkpoint as a result.
+
+All paths below are relative to `/projects/:projectId`. Use the
+[shared schemas](../../libs/contracts/jobs.ts) and
+[client](../../libs/job-client/index.ts). Abort the subscription and discard
+state on logout, project switch, denial or account change.
+
+- POST `/jobs` queues a concept request for an existing project. For example,
+  `{"requestId":"garden","payload":{"kind":"concept","prompt":"A garden at sunset","dimensions":{"width":320,"height":180},"references":[]}}`.
+  Identical requests return the existing job. Changed inputs under that ID
+  return 409. Domain handlers own creation, frozen approval, refinement and
+  candidate selection. Browser input cannot bypass those checks by posting
+  a build or a worker payload here.
+- GET `/jobs` returns jobs, the latest Chat page and their shared cursor.
+  GET `/jobs/:id` returns one job including public results and any interruption
+  warning. Fetch older Chat with GET `/chat?before=SEQUENCE&limit=50`.
+  Pages are chronological, with a null `before` at the beginning.
+- POST `/jobs/:id/control` takes `{"kind":"pause"}`, resume or cancel.
+  After an interruption show the warning. Only after confirmation send
+  `{"kind":"retry","attempt":1,"acknowledged":true}` or dismiss with
+  `{"kind":"dismiss","attempt":1}`. Use the displayed attempt. For a completed
+  job's flagged element use `{"kind":"retryElement","requestId":"fix","issueId":"flag","elementId":"left"}`.
+  The source needs a saved result. Blocked, failed or cancelled work with
+  a usable pass also qualifies. Reuse the same ID to retrieve the retry.
+  Only send a new ID after a failed, blocked or cancelled retry.
+- GET `/events?after=CURSOR` streams ordered project events. Last-Event-ID
+  takes precedence. Ignore sequences already seen. On a gap, reset event
+  or stream error fetch a fresh snapshot, then subscribe after its cursor.
+  Refresh individual jobs on progress events for details such as the retry
+  warning. Never POST to reconnect.
+- GET `/files/:id` reads a private original, derivative or mask by file ID.
+  Keep the API behind a same-origin proxy with SSE buffering disabled.
+
+See [executable examples](../../tests/jobs.test.ts) for the frozen approval,
+build progress, refinement, selection and restart contracts.

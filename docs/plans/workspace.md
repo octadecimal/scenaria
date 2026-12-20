@@ -434,34 +434,25 @@ Rules:
 
 ### Slice 13: Job commands and reconnection
 
-- **Status:** in progress
+- **Status:** merged in #26
 - **Depends on:** Slice 6, Slice 7, Slice 8
-- **Merge:** after testing
+- **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The [private API](../../apps/api/README.md#jobs-chat-and-reconnection)
+serves job commands, artwork, paged Chat and project events. The
+[browser client](../../libs/job-client/index.ts) reconnects to existing
+work after interruption or an API restart.
 
-**Outcome** The browser can submit, monitor and cancel private work and
-fetch its artwork through the API (D43, D56–57, D64–65).
+Rules:
 
-Define shared HTTP and SSE schemas with examples for concept, frozen
-approval, build progress, refinement and candidate selection. Include
-owner-checked pause, resume, cancel, interrupted attempt dismissal and
-explicit retry by job or flagged element. Validate permitted transitions.
-Bind 6's access checks to 7's file reads and 8's queue. Validate job inputs
-and project references. Keep worker handlers independent of NestJS.
-
-Own the project Chat schema and persistence. Save verbatim prompts,
-typed actions, issue flags, director responses and summaries with the
-associated request or result in 4a's transaction. Serve paged history,
-current state and a cursor, then replay later events and tail the journal over SSE.
-Deduplicate events and recover gaps by fetching state again. Recheck
-authorization on reconnect and end streams on lost access.
-
-**Verify** With a fake job, close the client and restart only NestJS while
-the worker runs. Reconnect during and after completion. Exercise a race at
-the snapshot boundary. Verify one submission and deny a second account
-job reads, control, Chat, streams, thumbnails and originals. Test pause,
-resume, duplicate retry and interrupted dismissal across API restart.
+- Use the [wire contracts](../../libs/contracts/jobs.ts) and the same
+  request ID for a replay. Show the interruption warning before retry.
+  Retry a flagged element only against a saved result.
+- Use `submitJob`, `appendChat` and `publishResult` in the associated
+  command or guarded publication transaction. Keep claims, reservations
+  and checkpoints private.
+- Subscribe after the snapshot cursor and fetch state again on gaps.
+  Never submit on reconnect. Abort and clear state on access loss.
 
 ### Slice 14: Persisted concept choices
 

@@ -19,6 +19,7 @@ import {
 } from '../../libs/projects/index.ts';
 import { appMigrations } from '../../libs/migrations/index.ts';
 import { revisionController } from './revisions.ts';
+import { jobController } from './jobs.ts';
 
 declare module '@fastify/secure-session' {
   interface SessionData {
@@ -69,12 +70,13 @@ function validCsrf(req: FastifyRequest) {
 }
 
 interface ApiOptions {
+  artworkRoot?: string;
   db: ReturnType<typeof openDatabase>;
   origin: string;
   key: Buffer;
 }
 
-export async function createApi({ db, origin, key }: ApiOptions) {
+export async function createApi({ db, origin, key, artworkRoot }: ApiOptions) {
   const url = new URL(origin);
   if (url.origin !== origin || (url.protocol !== 'https:' && !origin.startsWith('http://127.0.0.1:'))) {
     throw new Error('Expected an HTTPS origin or a loopback test origin');
@@ -89,6 +91,13 @@ export async function createApi({ db, origin, key }: ApiOptions) {
     { sessionName: 'session', key, cookieName: '__Host-scenerra', expiry: lifetime, cookie },
     { sessionName: 'guest', key: guestKey, cookieName: '__Host-scenerra-guest', expiry: lifetime, cookie },
   ]);
+  // Cover 8192 escaped UTF-16 units and 32 bounded reference IDs.
+  // Keep the smaller default limit for sessions and other commands.
+  server.addHook('onRoute', route => {
+    if (route.method === 'POST' && route.url === '/projects/:project/jobs') {
+      route.bodyLimit = 96 * 1024;
+    }
+  });
   await server.register(rateLimit, { global: false });
   const byIp = server.createRateLimit({ max: 30, timeWindow: '1 minute' });
   const byName = server.createRateLimit({
@@ -178,7 +187,10 @@ export async function createApi({ db, origin, key }: ApiOptions) {
     }
   }
 
-  @Module({ controllers: [SessionController, ProjectsController, revisionController(db, requireAccount)] })
+  @Module({ controllers: [
+    SessionController, ProjectsController, revisionController(db, requireAccount),
+    jobController(db, artworkRoot, requireAccount),
+  ] })
   class ApiModule {}
 
   const app = await NestFactory.create(ApiModule, adapter, { logger: false, abortOnError: false });
