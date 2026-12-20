@@ -602,7 +602,52 @@ for (const version of ['v1', 'v2'] as const) {
   });
 }
 
-test('design upgrades stop at unrelated operations and reject cyclic or cross-asset input links', async t => {
+for (const selection of ['unrelated design', 'same crop with another mask']) {
+  test('upgrading a 1900 design repeat uses the report after selecting ' + selection, async t => {
+    const { original, submit, flag, apply, turn, retry, png, db, result, dir, scope, saved, get } =
+      await legacyDesign(t, 'v2');
+    const source = saved(original.jobId).parent;
+    const different = selection === 'unrelated design';
+    const other = different ? await submit('Add a wooden base') : (await flag('left')()).json();
+    await turn(different ? await designPng() : await white(40, 80));
+    const selected = await result(other.id);
+    await apply(selected);
+    const live = selected.artwork.variant;
+    assert.equal(live.sourceId === source.sourceId, !different);
+    assert.deepEqual(live.crop, source.crop);
+    assert.notEqual(live.maskId, source.maskId);
+    const repeat = await retry(original.jobId);
+    await turn(png);
+    const repeated = await result(repeat.id);
+    // The 1900 worker named the live selection in both evidence fields.
+    // Only the request points at the job that supplied the design.
+    db.write(tx => {
+      tx.run("UPDATE refinements SET spec=json_remove(spec,'$.prior') WHERE job=?", repeat.id);
+      tx.run('UPDATE worker_jobs SET refinement_version=1900 WHERE id=?', repeat.id);
+      tx.run(`UPDATE artwork_variants SET record=json_set(record,'$.settings.inputVariantId',?,
+        '$.references',json_array(?,?,?)) WHERE id=?`,
+      live.id, live.id, source.sourceId, live.maskId!, repeated.artwork.variant.id);
+    });
+    await backupPoint(dir, memoryStore());
+    const latest = await retry(repeat.id, { workflow: 'latest' });
+    assert.equal(saved(latest.id).workflow.version, 'v3');
+    assert.deepEqual(saved(latest.id).designInput, source);
+    await turn(await designPng());
+    const candidate = await result(latest.id);
+    assert.equal(candidate.artwork.settings.designVariantId, source.id);
+    await checkRestoredDesign(dir, scope.projectId, saved, [repeat.id, latest.id]);
+    db.write(tx => tx.run("UPDATE refinements SET request=json_set(request,'$.jobId',?) WHERE job=?",
+      other.id, repeat.id));
+    assert.equal((await get('/refinements/' + latest.id)).statusCode, 404);
+    await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
+    // Rewriting both payloads still cannot move the original issue.
+    db.write(tx => tx.run("UPDATE worker_jobs SET job=json_set(job,'$.payload.jobId',?) WHERE id=?",
+      other.id, repeat.id));
+    assert.equal((await get('/refinements/' + latest.id)).statusCode, 404);
+  });
+}
+
+test('design upgrades stop at unrelated operations and reject cyclic, missing or cross-asset input links', async t => {
   const { original, turn, retry, png, db, result, get } = await legacyDesign(t, 'v2');
   const repeat = await retry(original.jobId);
   await turn(png);
@@ -614,14 +659,16 @@ test('design upgrades stop at unrelated operations and reject cyclic or cross-as
   db.write(tx => tx.run(`UPDATE artwork_variants SET record=json_set(record,
     '$.settings.operation.prompt','A different operation') WHERE id=?`, original.artwork.variant.id));
   assert.equal((await details()).json().canUpgrade, false);
-  for (const id of [repeated.artwork.variant.id, 'right-1']) {
+  for (const id of [repeated.artwork.variant.id, 'right-1', 'missing-input']) {
     const invalid = structuredClone(original.artwork);
     invalid.settings.inputVariantId = id;
     invalid.references.push(id);
     replace(invalid);
-    assert.equal((await details()).statusCode, 404);
+    assert.equal((await details()).statusCode, 404, id);
   }
-
+  replace(original.artwork);
+  db.write(tx => tx.run("DELETE FROM artwork_variants WHERE id='left-1'"));
+  assert.equal((await details()).statusCode, 404);
 });
 
 async function checkRestoredDesign(dir: string, project: string, saved: (id: string) => ReturnType<typeof frozen>,
