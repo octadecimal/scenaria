@@ -171,6 +171,8 @@ function save(tx: Transaction, project: string, record: Artwork, files: Map<stri
 }
 
 export class UnknownFile extends Error {}
+export class MissingArtworkFile extends Error {}
+export class ArtworkDigestMismatch extends Error {}
 
 export function hasFile(tx: Snapshot, project: string, id: string) {
   return !!tx.get('SELECT 1 FROM artwork_files WHERE project = ? AND id = ?', project, id);
@@ -203,11 +205,11 @@ export function artworkStore(db: ReturnType<typeof openDatabase>, directory: str
       bytes = await fs.readFile(path);
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-        throw new Error(`Missing artwork file for ${id}`, { cause: error });
+        throw new MissingArtworkFile(`Missing artwork file for ${id}`, { cause: error });
       }
       throw error;
     }
-    if (digest(bytes) !== info.sha256) throw new Error(`Artwork digest mismatch for ${id}`);
+    if (digest(bytes) !== info.sha256) throw new ArtworkDigestMismatch(`Artwork digest mismatch for ${id}`);
     return { ...info, bytes };
   }
 

@@ -18,7 +18,12 @@ export interface PrivateStore {
   get(key: string, destination: string): Promise<void>;
 }
 
+// Only fixed operator-facing messages belong here. Never include object keys,
+// IDs, paths, validation input or subprocess output.
+export class RecoveryError extends Error {}
+
 const database = 'scenerra.sqlite';
+const jobKinds = new Set<string>(JobPayload.options.map(option => option.shape.kind.value));
 const Point = z.strictObject({
   version: z.literal(1), id: z.uuidv4(), captured: z.iso.datetime(),
   sha256: z.hash('sha256'), files: z.int().nonnegative(),
@@ -39,39 +44,66 @@ function inventory(db: ReturnType<typeof openDatabase>) {
   db.migrate(appMigrations);
   return db.read(tx => {
     if (tx.get('PRAGMA integrity_check')?.integrity_check !== 'ok' || tx.get('PRAGMA foreign_key_check')) {
-      throw new Error('Invalid database');
+      throw new RecoveryError('Invalid database');
     }
+    const projects = new Map(tx.all('SELECT s.project_id, s.id FROM scenes s JOIN projects p ON p.id=s.project_id')
+      .map(row => [String(row.project_id), String(row.id)]));
+    const revisions = new Map<string, string>();
     for (const row of tx.all(`SELECT p.id AS project, p.owner_id AS owner, r.id
       FROM scene_revisions r JOIN scenes s ON s.id=r.scene JOIN projects p ON p.id=s.project_id`)) {
       const scope = { ownerId: String(row.owner), projectId: String(row.project) };
       const scene = openRevision(tx, scope, String(row.id));
-      if (scene.revisionId !== row.id) throw new Error('Revision mismatch');
+      if (scene.revisionId !== row.id) throw new RecoveryError('Revision mismatch');
+      revisions.set(scene.revisionId, scope.projectId);
     }
     const files = File.array().parse(tx.all('SELECT project,id,batch,slot FROM artwork_files'));
+    if (files.some(file => !projects.has(file.project))) {
+      throw new RecoveryError('Artwork file has no owning project');
+    }
     for (const row of tx.all('SELECT project,id FROM artwork_variants')) {
       const project = String(row.project);
       const { variant, references, derivatives } = getArtwork(tx, project, String(row.id));
       const links = [variant.sourceId, variant.maskId, variant.effects?.shadow, variant.effects?.glow,
         ...references, ...derivatives];
       if (variant.id !== row.id || links.some(id => id && !hasFile(tx, project, id))) {
-        throw new Error('Incomplete artwork record');
+        throw new RecoveryError('Incomplete artwork record');
       }
     }
     for (const row of tx.all('SELECT project,id FROM worker_jobs')) {
       const project = String(row.project);
+      if (!projects.has(project)) throw new RecoveryError('Job has no owning project');
       const job = getJob(tx, project, String(row.id))!;
-      // The queue also accepts opaque payloads for local steps.
+      // Unknown local steps are opaque, but a malformed application job is not.
       const payload = JobPayload.safeParse(job.payload).data;
+      if (!payload && job.payload && typeof job.payload === 'object' && 'kind' in job.payload
+        && typeof job.payload.kind === 'string' && jobKinds.has(job.payload.kind)) {
+        throw new RecoveryError('Invalid application job payload');
+      }
+      if (payload?.kind === 'refine' && revisions.get(payload.revisionId) !== project) {
+        throw new RecoveryError('Refinement revision missing from job project');
+      }
+      if (payload?.kind === 'build' && (payload.approval.projectId !== project
+        || payload.approval.sceneId !== projects.get(project))) {
+        throw new RecoveryError('Build approval does not belong to job project');
+      }
+      if (payload?.kind === 'retryElement' && !getJob(tx, project, payload.jobId)) {
+        throw new RecoveryError('Retry source job missing from project');
+      }
       const links = payload?.kind === 'concept' ? payload.references
         : payload?.kind === 'build' ? [payload.approval.conceptId, ...payload.references]
         : payload?.kind === 'refine' ? [payload.variantId] : [];
-      if (links.some(id => !hasFile(tx, project, id))) throw new Error('Missing job input');
+      if (links.some(id => !hasFile(tx, project, id))) throw new RecoveryError('Missing job input');
     }
-    for (const row of tx.all('SELECT project,result FROM job_results')) {
+    for (const row of tx.all('SELECT project,job,result FROM job_results')) {
+      const project = String(row.project);
+      if (!getJob(tx, project, String(row.job))) throw new RecoveryError('Result has no job in its project');
       const result = JobResult.parse(JSON.parse(String(row.result)));
+      if (result.kind === 'build' && revisions.get(result.revisionId) !== project) {
+        throw new RecoveryError('Build result revision missing from job project');
+      }
       const links = result.kind === 'concept' ? [result.conceptId, result.thumbnailId]
         : result.kind === 'build' ? result.previews : [result.variantId];
-      if (links.some(id => id && !hasFile(tx, String(row.project), id))) throw new Error('Missing job output');
+      if (links.some(id => id && !hasFile(tx, project, id))) throw new RecoveryError('Missing job output');
     }
     return files;
   });
@@ -85,7 +117,7 @@ function disableJobs(db: ReturnType<typeof openDatabase>) {
         // A dispatch may already have reached the provider. Never automatically retry it.
         if (!job.claim || !settle(tx, { ...job, claim: job.claim }, { kind: 'interrupted' }, {
           canPublish: () => false, publish: () => undefined,
-        }, Date.now())) throw new Error('Invalid active job');
+        }, Date.now())) throw new RecoveryError('Invalid active job');
       } else controlJob(tx, job.projectId, job.id, { kind: 'pause' });
     }
   });
@@ -94,11 +126,11 @@ function disableJobs(db: ReturnType<typeof openDatabase>) {
 async function recover(point: z.infer<typeof Point>, stage: string, store: PrivateStore) {
   const path = join(stage, database);
   await store.get(point.id + '/' + database, path);
-  if (await digest(path) !== point.sha256) throw new Error('Database digest mismatch');
+  if (await digest(path) !== point.sha256) throw new RecoveryError('Database digest mismatch');
   const db = openDatabase(path);
   try {
     const files = inventory(db);
-    if (files.length !== point.files) throw new Error('Incomplete inventory');
+    if (files.length !== point.files) throw new RecoveryError('Incomplete inventory');
     const root = join(stage, 'art');
     await mkdir(root);
     const art = artworkStore(db, root);
@@ -108,7 +140,7 @@ async function recover(point: z.infer<typeof Point>, stage: string, store: Priva
       const file = await art.read(project, id);
       const { info } = await sharp(file.bytes, { limitInputPixels: 16_777_216, failOn: 'warning' })
         .raw().toBuffer({ resolveWithObject: true });
-      if (info.width !== file.width || info.height !== file.height) throw new Error('Invalid artwork size');
+      if (info.width !== file.width || info.height !== file.height) throw new RecoveryError('Invalid artwork size');
     }
     disableJobs(db);
   } finally { db.close(); }
@@ -120,7 +152,7 @@ export async function backupPoint(root: string, store: PrivateStore) {
     const path = join(work, database);
     const live = new DatabaseSync(join(root, database), { readOnly: true });
     try {
-      if (!live.prepare('SELECT 1 FROM schema_migrations').get()) throw new Error('Uninitialized database');
+      if (!live.prepare('SELECT 1 FROM schema_migrations').get()) throw new RecoveryError('Uninitialized database');
       await backup(live, path);
     } finally { live.close(); }
     const id = randomUUID();
@@ -149,16 +181,16 @@ export async function backupPoint(root: string, store: PrivateStore) {
 }
 
 export async function restorePoint(id: string, target: string, store: PrivateStore) {
-  z.uuidv4().parse(id);
+  if (!z.uuidv4().safeParse(id).success) throw new RecoveryError('Invalid recovery point ID');
   if (!(await lstat(target)).isDirectory() || (await readdir(target)).length) {
-    throw new Error('Restore requires an empty private directory');
+    throw new RecoveryError('Restore requires an empty private directory');
   }
   const stage = await mkdtemp(join(target, '.restore-'));
   try {
     const marker = join(stage, 'point.json');
     await store.get(id + '/point.json', marker);
     const point = Point.parse(JSON.parse(await readFile(marker, 'utf8')));
-    if (point.id !== id) throw new Error('Wrong recovery point');
+    if (point.id !== id) throw new RecoveryError('Wrong recovery point');
     await recover(point, stage, store);
     await writeFile(join(target, 'jobs.disabled'), id, { flag: 'wx' });
     await rename(join(stage, 'art'), join(target, 'art'));
