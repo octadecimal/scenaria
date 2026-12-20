@@ -104,6 +104,13 @@ area is the region guaranteed to remain visible. Dim the surrounding bleed
 and allow editing beyond it. Accept layout constraints through prompts and
 direct manipulation.
 
+**D13 · Responsive positioning.** Position elements and groups relative to
+the safe area by default. Allow individual elements or groups to follow
+viewport anchors with configurable offsets and constraints. For example,
+keep the reel assembly centered in the safe area while a decorative brazier
+follows the visible right edge. Moving a group this way preserves the
+arrangement of its children.
+
 **D5 · Reuse artwork deliberately.** Share linked assets within a project,
 with independent instance transforms and the option to detach. Promote chosen
 assets into a shared library. Across projects, keep the chosen version until
