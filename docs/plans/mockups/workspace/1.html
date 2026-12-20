@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scenerra editor study</title>
+<style>
+/* ---- study chrome (not product) ---- */
+.st-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
+.sg{display:inline-flex;padding:3px;border-radius:8px;background:var(--secondary,#24262c);gap:2px}
+.sg button{border:0;background:none;color:var(--muted-foreground,#a9acb6);font:550 13px/1 var(--font-sans,system-ui);padding:7px 12px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.sg button[aria-pressed=true]{background:var(--background,#3a3d46);color:var(--foreground,#fff);box-shadow:0 0 0 1px var(--border,#444)}
+.st-cap{font:12px/18px var(--font-sans,system-ui);color:var(--muted-foreground,#8d909b);margin:10px 2px 0}
+.vp{position:relative;border-radius:10px;background:#070504;overflow:hidden;box-shadow:0 0 0 1px var(--border,#2b2d34)}
+.dev{transform-origin:0 0;position:absolute;left:0;top:0}
+/* ---- product: Emotiona Studio language, warm palette ---- */
+.sc{--canvas:#100d0a;--chrome:#14110d;--panel:#1b1712;--well:#110e0b;--raised:#27211a;--raised-h:#322a21;--row-h:#201b15;
+--line:#2e2720;--line-strong:#4b4034;--text:#faf6f0;--text-2:#d5cabb;--text-3:#b9ab99;--locked:#8d8171;
+--accent:#ff8a3d;--accent-ink:#2a1203;--accent-h:#ffa565;--accent-soft:#3e2514;
+--warn:#f2d26b;--warn-soft:#332b15;--warn-line:#5a4a22;--danger:#ff7d92;--danger-soft:#3d1d25;--tile-a:#2a231b;--tile-b:#1e1913;--ctl:32px;--row:40px;
+background:var(--canvas);color:var(--text);font:400 13px/20px "Inter Variable",Inter,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;color-scheme:dark;text-align:left;-webkit-font-smoothing:antialiased;user-select:none}
+.sc.p-ember{--canvas:#242120;--chrome:#2a2624;--panel:#34302d;--well:#252220;--raised:#443e3a;--raised-h:#514a45;--row-h:#3a3532;--line:#4c4541;--line-strong:#72675f;--text:#fffaf5;--text-2:#ebe2da;--text-3:#d3c8bf;--locked:#aea298;--accent:#ff8a2b;--accent-ink:#2b1200;--accent-h:#ffa558;--accent-soft:#5e3613;--warn:#ffd95e;--warn-soft:#4a3e18;--warn-line:#77632a;--danger:#ff8fa1;--danger-soft:#52283a;--tile-a:#47403c;--tile-b:#37312e}
+.sc.p-plum{--canvas:#150f12;--chrome:#1a1316;--panel:#231a1e;--well:#160f13;--raised:#33262c;--raised-h:#403037;--row-h:#291e23;--line:#3b2c33;--line-strong:#5e4852;--text:#fff7f4;--text-2:#e6d5d4;--text-3:#cab5b7;--locked:#9c898d;--accent:#ff8f3a;--accent-ink:#2b1200;--accent-h:#ffa962;--accent-soft:#4c2713;--warn:#ffd95e;--warn-soft:#3a3013;--warn-line:#66541f;--danger:#ff7d92;--danger-soft:#47202c;--tile-a:#38292f;--tile-b:#281c21}
+.sc.p-emo{--canvas:#0b0f16;--chrome:#0e131b;--panel:#131923;--well:#0c111a;--raised:#1a2230;--raised-h:#232d3d;--row-h:#161d29;--line:#252d39;--line-strong:#364557;--text:#f1f5fc;--text-2:#bcc7d8;--text-3:#a5b6cc;--locked:#7d8aa0;--accent:#68e5ca;--accent-ink:#092622;--accent-h:#86ecd6;--accent-soft:#203b3d;--warn:#ffc384;--warn-soft:#382925;--warn-line:#5a4030;--danger:#ff8f9c;--danger-soft:#3a2228;--tile-a:#1a2332;--tile-b:#141b27}
+.sc.ph{--ctl:44px;--row:56px;font-size:14px}
+.sc *{box-sizing:border-box}
+.sc button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;text-align:inherit}
+.sc input,.sc textarea{font:inherit;color:inherit;background:none;border:0;outline:0;padding:0;margin:0;min-width:0;resize:none;user-select:text}
+.sc :is(h1,h2,p){margin:0}
+.sc svg{flex:none;display:block}
+.sc .ic{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.sc .ic.sm{width:14px;height:14px}.sc .ic.fill{fill:currentColor;stroke:none}
+.sc :is(button,[role=button],.field):focus-visible,.sc .field:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+.sc .t-display{font-weight:700;font-size:28px;line-height:34px;letter-spacing:-.6px}
+.sc .t-title{font-weight:700;font-size:20px;line-height:26px;letter-spacing:-.3px}
+.sc .t-head{font-weight:700;font-size:15px;line-height:20px;letter-spacing:-.1px}
+.sc .t-label{font-weight:550;font-size:12px;line-height:16px;color:var(--text-3)}
+.sc .t-eyebrow{font-weight:550;font-size:11px;line-height:16px;letter-spacing:.07em;text-transform:uppercase;color:var(--text-3)}
+.sc .t-2{color:var(--text-2)}.sc .t-3{color:var(--text-3)}
+.sc .mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}
+.sc .btn{height:var(--ctl);padding:0 12px;border-radius:8px;border:1px solid transparent;color:var(--text-2);font-weight:550;font-size:13px;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;flex:none}
+.sc.ph .btn{font-size:14px;padding:0 16px}
+.sc .btn:hover{background:var(--raised);color:var(--text)}
+.sc .btn-p{background:var(--accent);color:var(--accent-ink);font-weight:700}
+.sc .btn-p:hover{background:var(--accent-h);color:var(--accent-ink)}
+.sc .btn-s{background:var(--raised);border-color:var(--line-strong);color:var(--text)}
+.sc .btn-s:hover{background:var(--raised-h)}
+.sc .btn-i{width:var(--ctl);padding:0}
+.sc .btn.s28{height:28px}.sc .btn-i.s28{width:28px}.sc .btn-i.s24{width:24px;height:24px;border-radius:6px}
+.sc .btn.dis{opacity:.42;pointer-events:none}
+.sc .btn.wide{width:100%;flex:1}
+.sc .chip{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:4px;background:var(--raised);color:var(--text-2);font-weight:550;font-size:11px;line-height:1;white-space:nowrap;flex:none}
+.sc.ph .chip{height:22px;font-size:12px}
+.sc .chip-ok{background:var(--accent-soft);color:var(--accent)}
+.sc .chip-warn{background:var(--warn-soft);color:var(--warn)}
+.sc .chip-win{background:var(--text);color:var(--canvas)}
+.sc .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+@keyframes scp{50%{opacity:.35}}
+@media(prefers-reduced-motion:no-preference){.sc .live{animation:scp 1.4s ease-in-out infinite}}
+.sc .field{height:var(--ctl);background:var(--well);border:1px solid var(--line-strong);border-radius:8px;padding:0 10px;display:inline-flex;align-items:center;gap:6px;color:var(--text);font-weight:550;white-space:nowrap;min-width:0}
+.sc .field input{width:100%;font-weight:550}
+.sc .field .pre{color:var(--text-3);font-weight:550;font-size:12px}
+.sc textarea.field,.sc .ta{height:auto;display:block;width:100%;padding:6px 10px;font-weight:400;line-height:18px;white-space:pre-wrap}
+.sc .seg{display:inline-flex;background:var(--well);border:1px solid var(--line);border-radius:8px;padding:2px;gap:2px;flex:none}
+.sc .seg>*{height:calc(var(--ctl) - 6px);padding:0 10px;border-radius:6px;display:inline-flex;align-items:center;gap:6px;color:var(--text-3);font-weight:550;font-size:12px;white-space:nowrap}
+.sc .seg>*:hover{color:var(--text)}
+.sc .seg>.on{background:var(--raised);color:var(--text);box-shadow:inset 0 -2px var(--accent)}
+.sc .seg.ico>*{padding:0 6px}
+.sc .kbd{font:550 11px/16px ui-monospace,Menlo,Consolas,monospace;color:var(--text-3);background:var(--raised);border:1px solid var(--line);border-radius:4px;padding:0 5px}
+.sc .slider{height:4px;border-radius:2px;background:var(--line-strong);position:relative;flex:1}
+.sc .slider i{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--text-2)}
+.sc .slider b{position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:var(--text);box-shadow:0 0 0 3px var(--chrome)}
+.sc .tgl{width:36px;height:20px;border-radius:10px;background:var(--line-strong);position:relative;flex:none;display:inline-block}
+.sc .tgl i{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--text-3)}
+.sc .tgl.on{background:var(--text-2)}.sc .tgl.on i{left:18px;background:var(--canvas)}
+.sc .bar{height:6px;border-radius:3px;background:var(--well);overflow:hidden;display:flex}
+.sc .bar i{display:block;height:100%;background:var(--accent)}
+.sc .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.sc .panel-h{min-height:48px;padding:0 16px;display:flex;align-items:center;gap:10px}
+.sc .well{background:var(--well);border-radius:8px}
+.sc .tile{background:linear-gradient(180deg,var(--tile-a),var(--tile-b));border:1px solid var(--line);border-radius:8px;display:grid;place-items:center;flex:none;overflow:hidden}
+.sc .sp{flex:1}
+.sc .row{display:flex;align-items:center;gap:10px}
+.sc .col{display:flex;flex-direction:column;min-width:0}
+.sc .g8{gap:8px}.sc .g6{gap:6px}.sc .g12{gap:12px}
+.sc .hr{height:1px;background:var(--line);margin:0 -16px;flex:none}
+.sc .sep{width:1px;height:20px;background:var(--line);margin:0 6px;flex:none}
+.sc .sti{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;flex:none}
+.sc .sti-ok{background:var(--accent-soft);color:var(--accent)}.sc .sti-warn{background:var(--warn-soft);color:var(--warn)}.sc .sti-no{background:var(--raised);color:var(--text-3)}
+.sc table.rows{width:100%;border-collapse:collapse}
+.sc table.rows th{font-weight:550;font-size:12px;color:var(--text-3);text-align:left;padding:0 12px;height:32px;white-space:nowrap}
+.sc table.rows td{height:var(--row);padding:0 12px;border-top:1px solid var(--line);white-space:nowrap}
+.sc table.rows .num{text-align:right}
+.sc table.rows tr:hover td{background:var(--row-h)}
+.sc table.rows tr.sel td{background:var(--raised)}
+.sc table.rows tr.sel td:first-child{box-shadow:inset 2px 0 var(--accent)}
+.sc table.rows :is(td,th):first-child{padding-left:16px}.sc table.rows :is(td,th):last-child{padding-right:16px}
+.sc table.rows b{font-weight:550}
+/* shell */
+.sc.dk{width:1600px;height:900px;display:grid;grid-template-rows:48px minmax(0,1fr);overflow:hidden}
+.sc .top{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:0 12px 0 16px;border-bottom:1px solid var(--line);background:var(--chrome)}
+.sc .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;letter-spacing:-.3px;color:var(--text);border-radius:6px}
+.sc .gsw{display:flex;align-items:center;gap:6px;height:32px;padding:0 8px;border-radius:8px;font-weight:550;color:var(--text)}
+.sc .gsw:hover{background:var(--raised)}
+.sc .dtabs{display:flex;align-items:center;gap:2px}
+.sc .dtabs>button:not(.btn){height:32px;padding:0 10px;border-radius:6px;display:flex;align-items:center;gap:7px;font-weight:550;color:var(--text-3)}
+.sc .dtabs>button:not(.btn):hover{background:var(--row-h);color:var(--text)}
+.sc .dtabs>button.on{background:var(--raised);color:var(--text);box-shadow:inset 0 -2px var(--accent)}
+.sc .jump{width:200px;height:32px;border-radius:8px;background:var(--well);border:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:0 8px 0 10px;color:var(--text-3);font-size:12px}
+.sc .av{width:28px;height:28px;border-radius:50%;background:var(--raised);border:1px solid var(--line-strong);display:grid;place-items:center;font-weight:700;font-size:12px;color:var(--text-2);flex:none}
+.sc .side{border-right:1px solid var(--line);background:var(--chrome);display:flex;flex-direction:column;min-height:0;min-width:0}
+.sc .insp{border-left:1px solid var(--line);background:var(--chrome);display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden}
+.sc .tabs{height:48px;flex:none;display:flex;align-items:center;gap:4px;padding:0 12px;border-bottom:1px solid var(--line)}
+.sc .tabs>button:not(.btn){height:28px;padding:0 10px;border-radius:6px;display:flex;align-items:center;font-weight:550;font-size:12px;color:var(--text-3)}
+.sc .tabs>button.on{background:var(--raised);color:var(--text)}
+.sc .insp-b{padding:16px;display:flex;flex-direction:column;gap:14px;overflow:auto;min-height:0}
+.sc .frow{display:flex;align-items:center;gap:10px;min-height:var(--ctl)}
+.sc .frow>.t-label{width:72px;flex:none}
+.sc .frow>.field{flex:1}
+.sc .tree{flex:none;overflow:auto;min-height:0}
+.sc .lr{height:32px;display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;color:var(--text-2);cursor:pointer}
+.sc .lr:hover{background:var(--row-h);color:var(--text)}
+.sc .lr.sel{background:var(--raised);color:var(--text);box-shadow:inset 2px 0 var(--accent)}
+.sc .lr.hid .nm,.sc .lr.hid .th{opacity:.45}
+.sc .lr .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc .lr .ghost{opacity:0}.sc .lr:hover .ghost{opacity:1}
+.sc .th{width:24px;height:24px;border-radius:4px;background:#0a0807;border:1px solid var(--line);overflow:hidden;flex:none;display:grid;place-items:center;padding:1px}
+.sc .dv{height:9px;flex:none;cursor:row-resize;border-top:1px solid var(--line);position:relative}
+.sc .dv::after{content:"";position:absolute;left:50%;top:3px;width:28px;height:3px;margin-left:-14px;border-radius:2px;background:var(--line-strong)}
+.sc .dv:hover::after{background:var(--text-3)}
+.sc .chat{flex:1;min-height:0;display:flex;flex-direction:column}
+.sc .ch{height:40px;flex:none;display:flex;align-items:center;gap:6px;padding:0 8px 0 12px}
+.sc .msgs{flex:1;min-height:0;overflow:auto;padding:2px 12px 12px;display:flex;flex-direction:column;gap:10px}
+.sc .me{align-self:flex-end;max-width:90%;background:var(--raised);border-radius:8px;padding:6px 10px;user-select:text}
+.sc .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;flex:none}
+.sc .card b{font-weight:550}
+.sc .stp{display:flex;align-items:center;gap:8px;min-height:28px;border-top:1px solid var(--line);color:var(--text-2);font-size:12px}
+.sc .comp{margin:0 12px 12px;background:var(--well);border:1px solid var(--line-strong);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:8px;flex:none}
+.sc .comp textarea{width:100%;height:38px;line-height:19px}
+.sc .comp textarea::placeholder{color:var(--locked)}
+.sc .cx{padding-right:2px;max-width:100%}
+.sc .cx button{width:16px;height:16px;border-radius:3px;display:grid;place-items:center;color:var(--text-3)}
+.sc .cx button:hover{background:var(--raised-h);color:var(--text)}
+.sc .cx .im{width:12px;height:12px;border-radius:2px;background:linear-gradient(160deg,#3a2a66,#e8823f 70%,#ffd58a)}
+.sc .main{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.sc .tb{height:44px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line);background:var(--chrome)}
+.sc .tl{display:flex;align-items:center;gap:8px;font-weight:550;font-size:12px;color:var(--text-3);padding:0 4px;white-space:nowrap}
+.sc .cv{flex:1;min-height:0;position:relative;overflow:hidden;display:grid;place-items:center;background:var(--canvas)}
+.sc .ab{position:relative;flex:none;box-shadow:0 0 0 1px var(--line),0 18px 50px rgba(0,0,0,.5)}
+.sc .abl{position:absolute;left:0;bottom:100%;margin-bottom:8px;display:flex;gap:10px;font-size:12px;line-height:16px;white-space:nowrap;color:var(--text-3)}
+.sc .abl b{font-weight:550;color:var(--text-2)}
+.sc .selb,.sc .hov{position:absolute;pointer-events:none}
+.sc .hov{display:none;box-shadow:0 0 0 1px rgba(250,246,240,.85),0 0 0 2px rgba(0,0,0,.45)}
+.sc .selb{box-shadow:0 0 0 1.5px #faf6f0,0 0 0 2.5px rgba(0,0,0,.6),inset 0 0 0 1px rgba(0,0,0,.45)}
+.sc .selb i{position:absolute;width:9px;height:9px;background:#faf6f0;border:1px solid #100d0a;border-radius:2px}
+.sc .selb i:nth-child(1){left:-5px;top:-5px}.sc .selb i:nth-child(2){right:-5px;top:-5px}.sc .selb i:nth-child(3){left:-5px;bottom:-5px}.sc .selb i:nth-child(4){right:-5px;bottom:-5px}
+.sc .selb .chip{position:absolute;left:50%;top:100%;transform:translate(-50%,8px)}
+.sc .toast{position:absolute;left:16px;bottom:16px;display:flex;align-items:center;gap:10px;background:var(--raised);border:1px solid var(--line-strong);border-radius:10px;padding:8px 8px 8px 12px;box-shadow:0 12px 32px rgba(6,4,2,.6);font-weight:550}
+.sc .shead{padding:18px 24px 14px;display:flex;align-items:center;gap:8px;flex:none}
+.sc .shead>div:first-child{flex:1;min-width:0}
+.sc .shead .sub{color:var(--text-3);font-size:12px;line-height:16px;margin-top:2px}
+.sc .work{padding:0 24px 24px;display:flex;flex-direction:column;gap:16px;min-height:0;flex:1;overflow:auto}
+.sc .strip{display:flex;align-items:center;gap:10px;background:var(--warn-soft);border:1px solid var(--warn-line);border-radius:10px;padding:8px 8px 8px 12px}
+.sc .vw{display:flex;align-items:center;gap:4px;padding:6px 4px;height:104px}
+.sc .vw>div{flex:1;height:100%;display:grid;place-items:center;min-width:0}
+.sc .vt{flex:1;height:38px;border-radius:6px;background:var(--well);border:1px solid var(--line);padding:4px;display:grid;place-items:center;min-width:0;color:var(--text-3)}
+.sc .vt:hover{border-color:var(--line-strong)}
+.sc .vt.on{background:var(--raised);border-color:var(--line-strong);box-shadow:inset 0 -2px var(--accent)}
+.sc .disc{display:flex;align-items:center;gap:6px;height:32px;font-weight:550;color:var(--text-2);width:100%;border-radius:6px}
+.sc .srow{display:flex;align-items:center;gap:10px;min-height:40px;border-top:1px solid var(--line)}
+.sc .srow b{font-weight:550}.sc .srow span:last-child{margin-left:auto;color:var(--text-2);text-align:right}
+.sc .sw{width:20px;height:20px;border-radius:4px;flex:none;box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+.sc .agrid{display:grid;grid-template-columns:repeat(8,1fr);gap:12px;padding:0 16px 16px}
+.sc .agrid .tile{height:92px;padding:10px;width:100%}
+.sc .li{display:flex;align-items:center;gap:12px;min-height:var(--row);padding:8px 16px;border-top:1px solid var(--line);width:100%;cursor:pointer}
+.sc .li:first-child{border-top:0}.sc .li:hover{background:var(--row-h)}
+.sc .pth{width:88px;height:50px;border-radius:6px;overflow:hidden;flex:none;border:1px solid var(--line)}
+/* phone */
+.sc.ph{width:390px;height:844px;display:flex;flex-direction:column;position:relative;overflow:hidden;border-radius:28px}
+.sc .ptop{height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 14px;border-bottom:1px solid var(--line);background:var(--chrome)}
+.sc .pbody{flex:1;min-height:0;overflow:hidden;padding:14px;display:flex;flex-direction:column;gap:14px}
+.sc .dock{flex:none;padding:10px 14px;display:flex;gap:8px;border-top:1px solid var(--line);background:var(--chrome)}
+.sc .bnav{flex:none;height:64px;display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line);background:var(--chrome);padding-bottom:8px}
+.sc .bnav span{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;font-weight:550;color:var(--text-3);position:relative}
+.sc .bnav .cur{color:var(--text)}
+.sc .bnav .cur::before{content:"";position:absolute;top:0;left:30%;right:30%;height:3px;border-radius:0 0 3px 3px;background:var(--accent)}
+.sc.ph .seg>*{font-size:13px;padding:0 12px;flex:1;justify-content:center}
+.sc.ph .li{padding:8px 14px}
+</style></head><body>
+<div class="st-bar" id="bar"></div>
+<div class="vp" id="vp"><div class="dev" id="dev"><div id="app"></div></div></div>
+<p class="st-cap">Try: click or drag an element on the canvas · switch Landscape / Portrait · cycle Title logo variants · select Reels, then click a cell to lock it · Preview the suggestion in Chat · drag the bar above Chat. Use 100% to read the interface at real size. Ember, Plum, Emotiona and First pass switch the interface palette only; the scene art never changes.</p>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="defs">
+<linearGradient id="gG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff1b8"/><stop offset=".45" stop-color="#f2b53c"/><stop offset="1" stop-color="#a8611a"/></linearGradient>
+<linearGradient id="gSky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#120e38"/><stop offset=".34" stop-color="#45205f"/><stop offset=".62" stop-color="#a63a55"/><stop offset=".84" stop-color="#ee8140"/><stop offset="1" stop-color="#ffd58a"/></linearGradient>
+<radialGradient id="gSun"><stop offset="0" stop-color="#fffbe0"/><stop offset=".7" stop-color="#ffd774"/><stop offset="1" stop-color="#ffab45"/></radialGradient>
+<radialGradient id="gGlow"><stop offset="0" stop-color="#ffc46e" stop-opacity=".8"/><stop offset=".5" stop-color="#ff9a3c" stop-opacity=".28"/><stop offset="1" stop-color="#ff9a3c" stop-opacity="0"/></radialGradient>
+<linearGradient id="gStone" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#55301c"/><stop offset=".28" stop-color="#d39a5c"/><stop offset=".5" stop-color="#f2cd94"/><stop offset=".76" stop-color="#b97a43"/><stop offset="1" stop-color="#472515"/></linearGradient>
+<linearGradient id="gFloor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7a4330"/><stop offset=".3" stop-color="#4a271d"/><stop offset="1" stop-color="#1a0e0b"/></linearGradient>
+<linearGradient id="gLap" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d2b72"/><stop offset="1" stop-color="#0a0e2c"/></linearGradient>
+<radialGradient id="gTur" cx=".4" cy=".35"><stop offset="0" stop-color="#7cecdb"/><stop offset="1" stop-color="#0e7a74"/></radialGradient>
+<radialGradient id="gFire" cx=".5" cy=".8"><stop offset="0" stop-color="#fff6b0"/><stop offset=".5" stop-color="#ffb347"/><stop offset="1" stop-color="#e2531c"/></radialGradient>
+</defs></svg>
+<script>
+const $=s=>document.querySelector(s);
+const IC={cursor:"M6 4l12 7-5.2 1.6L11 18z",hand:"M8 12.5V6.5a1.5 1.5 0 013 0V11m0-5.5a1.5 1.5 0 013 0V11m0-4a1.5 1.5 0 013 0V14a6 6 0 01-6 6h-1a5 5 0 01-4.2-2.3L5 13.6a1.5 1.5 0 012.5-1.6z",image:"M4 5h16v14H4zM4 15l4-4 4 4 3-3 5 5M15 9.5h.01",text:"M6 6h12M12 6v13",grid:"M4 4h16v16H4zM4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16",down:"M6 9l6 6 6-6",right:"M9 6l6 6-6 6",left:"M15 6l-6 6 6 6",lock:"M7 11V8a5 5 0 0110 0v3M6 11h12v9H6z",unlock:"M7 11V8a5 5 0 019.6-2M6 11h12v9H6z",eye:"M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z",eyeoff:"M4 4l16 16M9.5 6a9 9 0 012.5-.5c6 0 9.5 6.5 9.5 6.5a16 16 0 01-2.6 3.4M6.2 7.8A16 16 0 002.5 12S6 18.5 12 18.5a9 9 0 003.4-.7",undo:"M8 6L4 10l4 4M4 10h9a5 5 0 010 10h-2",redo:"M16 6l4 4-4 4M20 10h-9a5 5 0 000 10h2",search:"M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4",help:"M12 3a9 9 0 100 18 9 9 0 000-18zM9.5 9.5a2.5 2.5 0 114 2c-.9.6-1.5 1.1-1.5 2.2M12 17v.5",play:"M7 5l12 7-12 7z",pause:"M8 5v14M16 5v14",close:"M6 6l12 12M18 6L6 18",plus:"M12 5v14M5 12h14",minus:"M5 12h14",up:"M12 19V5M6 11l6-6 6 6",clip:"M20 11.5l-8 8a5 5 0 01-7-7l8.5-8.5a3.3 3.3 0 014.7 4.7L9.8 17.2a1.7 1.7 0 01-2.4-2.4L15 7.2",shuffle:"M4 7h3c5 0 5 10 10 10h3M4 17h3c1.5 0 2.5-.9 3.4-2.2M13.6 9.2C14.5 7.9 15.5 7 17 7h3M17.5 4.5L20 7l-2.5 2.5M17.5 14.5L20 17l-2.5 2.5",pl:"M4 5h16v14H4zM9.5 5v14",pr:"M4 5h16v14H4zM14.5 5v14",branch:"M7 4v10M7 14a3 3 0 100 6 3 3 0 000-6zM17 4a3 3 0 100 6 3 3 0 000-6zM17 10c0 4-10 2-10 6",snap:"M4 8h3l2-3h6l2 3h3v11H4zM12 10.5a3 3 0 100 6 3 3 0 000-6z",spark:"M12 3l2 6.5L20 12l-6 2.5L12 21l-2-6.5L4 12l6-2.5z",check:"M5 12.5l4.5 4.5L19 7.5",warn:"M12 4l9 16H3zM12 10v4M12 17v.5",dash:"M6 12h12",layers:"M12 4l9 5-9 5-9-5zM3 14l9 5 9-5",folder:"M3 6h6l2 2.5h10V19H3z",more:"M5 12h.01M12 12h.01M19 12h.01",arrow:"M5 12h14M13 6l6 6-6 6",land:"M3 7h18v10H3z",port:"M8 3h8v18H8z",chat:"M4 5h16v11H9l-5 4z"};
+const ic=(n,c='')=>`<svg class="ic ${c}" viewBox="0 0 24 24"><path d="${IC[n]}"/></svg>`;
+const MARK=`<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="5" stroke="#faf6f0" stroke-width="1.8"/><path d="M3.5 16.5l5-5 4 4 2.5-2.5 5.5 5" stroke="#faf6f0" stroke-width="1.8" stroke-linejoin="round"/><circle cx="15.5" cy="8.5" r="2.2" style="fill:var(--accent)"/></svg>`;
+/* ---------- symbols ---------- */
+const dk='#2a1408',lap='#1b3f9c',tur='#1fb5a4',crim='#c0392f',SER=`font-family="Georgia,'Times New Roman',serif"`;
+const pet=(a,c)=>`<path transform="rotate(${a} 50 84)" d="M50 18Q66 54 50 84Q34 54 50 18Z" fill="${c}" stroke="${dk}" stroke-width="2.5"/>`;
+const ltr=(c,col)=>`<text x="50" y="80" text-anchor="middle" ${SER} font-weight="700" font-size="84" fill="none" stroke="url(#gG)" stroke-width="15" stroke-linejoin="round">${c}</text><text x="50" y="80" text-anchor="middle" ${SER} font-weight="700" font-size="84" fill="${col}" stroke="${dk}" stroke-width="6" paint-order="stroke" stroke-linejoin="round">${c}</text>`;
+const ank=`<ellipse cx="50" cy="29" rx="14" ry="19"/><path d="M50 50V90M26 59H74"/>`;
+const SYM={
+wild:`<path d="M50 8C27 8 21 30 21 47L12 90H88L79 47C79 30 73 8 50 8Z" fill="url(#gG)" stroke="${dk}" stroke-width="3"/><path d="M25 40H37M23 53H36M20 66H35M17 79H35M75 40H63M77 53H64M80 66H65M83 79H65" stroke="${lap}" stroke-width="6"/><ellipse cx="50" cy="47" rx="15" ry="20" fill="#e3a56a" stroke="${dk}" stroke-width="2.5"/><path d="M41 43H47M53 43H59" stroke="${dk}" stroke-width="3" stroke-linecap="round"/><path d="M46 57H54" stroke="#8a3b22" stroke-width="2.5" stroke-linecap="round"/><rect x="46" y="67" width="8" height="18" rx="3" fill="${lap}" stroke="${dk}" stroke-width="2"/><circle cx="50" cy="17" r="5" fill="${crim}" stroke="${dk}" stroke-width="2"/>`,
+pyr:`<circle cx="50" cy="36" r="36" fill="url(#gGlow)"/><path d="M50 14L92 84H8Z" fill="url(#gG)" stroke="${dk}" stroke-width="3" stroke-linejoin="round"/><path d="M50 14L92 84H50Z" fill="#8a4a12" opacity=".55"/><path d="M24 62H76M35 44H65" stroke="${dk}" stroke-width="2" opacity=".5"/><circle cx="50" cy="62" r="9" fill="${tur}" stroke="${dk}" stroke-width="2.5"/>`,
+eye:`<path d="M8 30Q50 2 92 28" fill="none" stroke="url(#gG)" stroke-width="8" stroke-linecap="round"/><path d="M10 50Q50 20 90 50Q50 74 10 50Z" fill="#fbf1dc" stroke="${lap}" stroke-width="7" stroke-linejoin="round"/><circle cx="50" cy="48" r="13" fill="${lap}"/><circle cx="46" cy="44" r="4" fill="#fff"/><path d="M48 70V90M62 66Q66 92 84 86Q94 80 86 72" fill="none" stroke="${lap}" stroke-width="7" stroke-linecap="round"/>`,
+ankh:`<g fill="none" stroke-linecap="round"><g stroke="${dk}" stroke-width="19">${ank}</g><g stroke="url(#gG)" stroke-width="12">${ank}</g></g><circle cx="50" cy="59" r="5" fill="${tur}" stroke="${dk}" stroke-width="1.5"/>`,
+scar:`<path d="M36 50Q6 26 4 60Q20 62 36 66Z" fill="${lap}" stroke="url(#gG)" stroke-width="3"/><path d="M64 50Q94 26 96 60Q80 62 64 66Z" fill="${lap}" stroke="url(#gG)" stroke-width="3"/><circle cx="50" cy="15" r="10" fill="#ff8f3a" stroke="${dk}" stroke-width="2.5"/><circle cx="50" cy="33" r="10" fill="#0b4b46"/><ellipse cx="50" cy="60" rx="18" ry="26" fill="url(#gTur)" stroke="${dk}" stroke-width="3"/><path d="M50 36V86M33 54H67" stroke="#0b4b46" stroke-width="2.5"/>`,
+lot:pet(-58,'#a8438a')+pet(58,'#a8438a')+pet(-30,'#e36aa8')+pet(30,'#e36aa8')+pet(0,'#ffb9d4')+`<path d="M24 87Q50 97 76 87" stroke="${tur}" stroke-width="6" fill="none" stroke-linecap="round"/>`,
+A:ltr('A','#e0463c'),K:ltr('K','#3c78ee'),Q:ltr('Q','#1fc0ad')};
+$('#defs').insertAdjacentHTML('beforeend',Object.keys(SYM).map(k=>`<symbol id="s-${k}" viewBox="0 0 100 100">${SYM[k]}</symbol>`).join(''));
+const SY=[['wild','Pharaoh','Wild',3,1],['pyr','Pyramid','Scatter',2,1],['eye','Eye of Horus','High',4,1],['ankh','Ankh','High',3,1],['scar','Scarab','High',3,0],['lot','Lotus','Mid',2,1],['A','Ace','Low',2,1],['K','King','Low',2,1],['Q','Queen','Low',2,0]];
+/* ---------- scene data ---------- */
+const BZ='Bronze tripod brazier with a tall flame, gold bowl, painted Egyptian style, transparent background',CL='Sandstone temple column, lotus capital, painted lapis and carnelian bands, carved hieroglyphs down the shaft';
+const LY=[
+{id:'spin',n:'Spin button',g:1,w:200,h:200,L:[860,868,200],P:[415,1560,250],v:3,seed:90412,p:'Round gold spin button, turquoise enamel centre, engraved arrow, soft top light'},
+{id:'bet',n:'Bet panel',g:1,w:380,h:120,L:[1100,908,380],P:[560,1290,480],v:2,seed:55731,p:'Gold-rimmed lapis plate for the bet amount, minus and plus buttons, clean serif numerals'},
+{id:'bal',n:'Balance panel',g:1,w:380,h:120,L:[440,908,380],P:[40,1290,480],v:2,seed:55730,p:'Gold-rimmed lapis plate for the balance, matching the bet panel'},
+{id:'logo',n:'Title logo',w:800,h:150,L:[560,12,800],P:[90,250,900],v:4,seed:418207,p:'Carved gold title lettering "TEMPLE OF THE SUN", winged sun crest above, dark bronze outline, warm rim light'},
+{id:'reels',n:'Reels',k:'5 × 3',c:1,w:1000,h:600,L:[460,213,1000],P:[67,563,946]},
+{id:'frame',n:'Reel frame',w:1120,h:690,L:[400,168,1120],P:[10,520,1060],v:3,seed:77120,p:'Ornate gold reel frame, lapis lazuli window, turquoise and carnelian studs, straight edges, no text'},
+{id:'bzl',n:'Brazier left',w:190,h:480,L:[178,575,190],P:[50,1405,200],v:2,seed:30318,p:BZ},
+{id:'bzr',n:'Brazier right',w:190,h:480,L:[1552,575,190],P:[830,1405,200],v:2,seed:30319,p:BZ},
+{id:'coll',n:'Column left',w:250,h:1080,L:[-100,0,250],P:[-70,330,250],hp:1,v:3,seed:12044,p:CL},
+{id:'colr',n:'Column right',w:250,h:1080,L:[1770,0,250],P:[900,330,250],hp:1,v:3,seed:12045,p:CL},
+{id:'bg',n:'Dusk sky and Nile',w:2160,h:1080,L:[-120,0,2160],P:[0,-120,1080],lock:1,v:4,seed:8841,p:'Wide Nile valley at dusk, low sun behind the temple, distant pyramids, polished stone floor in the foreground, painterly, no text'}];
+const LM={};LY.forEach(l=>LM[l.id]=l);
+const DOCS=[['base','Base Game','layers'],['free','Free Spins','layers'],['sym','Egyptian Symbols','grid'],['assets','Assets','folder']];
+const G0=['K','eye','lot','A','scar','ankh','wild','ankh','Q','pyr','lot','A','pyr','scar','K'];
+const PRE={'Random':G0,'Line win':['K','eye','lot','A','scar','ankh','ankh','wild','ankh','ankh','lot','A','Q','scar','K'],'Scatter tease':['pyr','eye','lot','A','scar','K','wild','pyr','Q','lot','lot','A','ankh','scar','K']};
+const S={pal:'p-ember',screen:'editor',zoom:'fit',doc:'base',o:'L',sel:'logo',tab:'hier',itab:'insp',run:'running',mode:'steer',sugg:'idle',safe:true,rt:true,left:true,right:true,adv:false,steps:false,hud:false,hier:316,zm:1,tool:0,enh:false,auto:false,hideSel:0,refs:['karnak-dusk.jpg'],preset:'Random',grid:[...G0],locks:{6:1,12:1},sent:[],var:{logo:0},pos:{L:{},P:{}},prompt:{},symsel:2,toast:0};
+LY.forEach(l=>{for(const o of 'LP')S.pos[o][l.id]={x:l[o][0],y:l[o][1],w:l[o][2],vis:!(o=='P'&&l.hp),lock:!!l.lock};S.prompt[l.id]=l.p||''});
+const FRo=o=>o=='L'?{x:-120,y:0,w:2160,h:1080,sw:1920,sh:1080}:{x:0,y:-120,w:1080,h:2160,sw:1080,sh:1920},FR=()=>FRo(S.o),ON=()=>S.o=='L'?'Landscape':'Portrait';
+const VF=['none','hue-rotate(-14deg) saturate(1.25)','brightness(1.16) contrast(.94)','saturate(.6) brightness(1.08)'];
+/* ---------- artwork ---------- */
+function bg(o){const W=o=='L'?2160:1080,H=o=='L'?1080:2160,hz=640,cx=W/2,sy=o=='L'?330:400,sr=o=='L'?235:255,f=hz+26;let sd=11;const rn=()=>(sd=sd*16807%2147483647)/2147483647;
+let s=`<rect width="${W}" height="${hz}" fill="url(#gSky)"/>`;
+for(let i=0;i<44;i++)s+=`<circle cx="${(rn()*W)|0}" cy="${(rn()*hz*.45)|0}" r="${(1.4+rn()*2.2).toFixed(1)}" fill="#fff" opacity="${(.35+rn()*.5).toFixed(2)}"/>`;
+s+=`<circle cx="${cx}" cy="${sy}" r="${sr*2}" fill="url(#gGlow)"/><circle cx="${cx}" cy="${sy}" r="${sr}" fill="url(#gSun)"/>`;
+const py=(x,hw,h,d)=>`<path d="M${x} ${hz-h}L${x+hw} ${hz}H${x-hw}Z" fill="#6f2f44"/><path d="M${x} ${hz-h}L${x+d*hw} ${hz}H${x+d*hw*.22}Z" fill="#dd7742"/>`;
+s+=o=='L'?py(690,120,104,1)+py(410,215,196,1)+py(1470,120,104,-1)+py(1750,215,196,-1):py(330,110,96,1)+py(170,190,172,1)+py(750,110,96,-1)+py(910,190,172,-1);
+s+=`<rect y="${hz}" width="${W}" height="26" fill="#ffb469"/><rect y="${hz+8}" width="${W}" height="18" fill="#c7604a" opacity=".55"/><rect y="${f}" width="${W}" height="${H-f}" fill="url(#gFloor)"/><ellipse cx="${cx}" cy="${f+70}" rx="${W*.3}" ry="120" fill="url(#gGlow)" opacity=".7"/>`;
+s+=`<g stroke="#ffc48c" stroke-opacity=".14" stroke-width="3">`;
+for(let i=-9;i<=9;i++)s+=`<path d="M${cx+i*46} ${f}L${cx+i*(o=='L'?330:300)} ${H}"/>`;
+for(let k=1;k<8;k++)s+=`<path d="M0 ${(f+(H-f)*Math.pow(k/8,1.9))|0}H${W}"/>`;
+return s+'</g>'}
+function col(){let s=`<path d="M8 0H242L214 72Q200 120 196 152H54Q50 120 36 72Z" fill="url(#gStone)"/><path d="M19 30H231" stroke="${crim}" stroke-width="16"/><path d="M33 64H217" stroke="${tur}" stroke-width="12"/><path d="M48 108H202" stroke="${lap}" stroke-width="12"/><rect x="54" y="152" width="142" height="852" fill="url(#gStone)"/><rect x="54" y="152" width="142" height="20" fill="${lap}"/><rect x="54" y="178" width="142" height="9" fill="url(#gG)"/><rect x="54" y="948" width="142" height="9" fill="url(#gG)"/><rect x="54" y="963" width="142" height="20" fill="${crim}"/><path d="M40 1004H210L236 1080H14Z" fill="url(#gStone)"/><g fill="none" stroke="#6b3a1e" stroke-width="5" stroke-opacity=".75" stroke-linecap="round">`;
+for(let i=0;i<11;i++){const y=236+i*64;s+=[`<circle cx="125" cy="${y}" r="15"/>`,`<path d="M103 ${y}l11-12 11 12 11-12 11 12"/>`,`<path d="M108 ${y-14}h34v28h-34z"/>`,`<path d="M100 ${y}q25-22 50 0q-25 22-50 0z"/>`,`<path d="M125 ${y-16}v32M109 ${y-4}h32"/>`][i%5]}
+return s+'</g>'}
+function frame(){let s=`<rect width="1120" height="690" rx="26" fill="url(#gG)"/><rect x="9" y="8" width="1102" height="674" rx="19" fill="none" stroke="#7a4311" stroke-width="3"/><rect x="42" y="27" width="1036" height="636" rx="10" fill="url(#gLap)"/><rect x="42" y="27" width="1036" height="636" rx="10" fill="none" stroke="${tur}" stroke-width="4"/><rect x="36" y="21" width="1048" height="648" rx="14" fill="none" stroke="#7a4311" stroke-width="3"/>`;
+for(let i=1;i<5;i++)s+=`<rect x="${58+i*200}" y="33" width="4" height="624" fill="url(#gG)" opacity=".5"/>`;
+for(let i=0;i<7;i++)for(const y of[14,676])s+=`<circle cx="${140+i*140}" cy="${y}" r="7" fill="${i%2?crim:tur}" stroke="#7a4311" stroke-width="2"/>`;
+for(const y of[185,345,505])for(const x of[19,1101])s+=`<circle cx="${x}" cy="${y}" r="8" fill="${tur}" stroke="#7a4311" stroke-width="2"/>`;
+return s}
+function reels(ed){let s='';const win=S.preset=='Line win';
+for(let i=0;i<15;i++){const x=i%5*200,y=((i/5)|0)*200,w=win&&((i/5)|0)==1;s+=`<g data-cell="${i}"><rect x="${x}" y="${y}" width="200" height="200" fill="transparent"/>`;
+if(!S.rt)s+=`<rect x="${x+16}" y="${y+16}" width="168" height="168" rx="14" fill="none" stroke="#f2c25a" stroke-opacity=".55" stroke-width="3" stroke-dasharray="10 10"/>`;
+else{if(w)s+=`<rect x="${x+8}" y="${y+8}" width="184" height="184" rx="14" fill="rgba(255,255,255,.1)" stroke="#fff" stroke-width="5"/>`;s+=`<use href="#s-${S.grid[i]}" x="${x+20}" y="${y+20}" width="160" height="160"${win&&!w?' opacity=".3"':''}/>`}
+if(ed&&S.locks[i])s+=`<g transform="translate(${x+150} ${y+10})"><circle cx="20" cy="20" r="20" fill="#faf6f0" stroke="#100d0a" stroke-width="2"/><path d="M14 19v-3a6 6 0 0112 0v3M12 19h16v10H12z" fill="none" stroke="#100d0a" stroke-width="2.8" stroke-linejoin="round"/></g>`;
+s+='</g>'}return s}
+function logo(v){const V=[['url(#gG)','#3a1a06',lap],['#fbf0d2',lap,crim],['#ecc99a','#5c3220','#8a5a2c'],['url(#gTur)','#0a3532',lap]][v%4],wg=`<path d="M376 30Q250-8 96 22Q214 32 244 56Q318 38 376 46Z" fill="${V[2]}" stroke="url(#gG)" stroke-width="4" stroke-linejoin="round"/>`;
+return wg+`<g transform="translate(800 0) scale(-1 1)">${wg}</g><circle cx="400" cy="34" r="24" fill="#ff8f3a" stroke="url(#gG)" stroke-width="5"/><text x="400" y="134" text-anchor="middle" ${SER} font-weight="700" font-size="78" textLength="748" lengthAdjust="spacingAndGlyphs" fill="${V[0]}" stroke="${V[1]}" stroke-width="11" paint-order="stroke" stroke-linejoin="round">TEMPLE OF THE SUN</text>`}
+function braz(){const hot=S.sugg=='preview'||S.sugg=='applied';return `<circle cx="95" cy="110" r="${hot?400:230}" fill="url(#gGlow)" opacity="${hot?1:.75}" pointer-events="none"/><path d="M95 300L42 470M95 300L148 470M95 222V470" stroke="#7a4a16" stroke-width="13" stroke-linecap="round"/><ellipse cx="95" cy="386" rx="34" ry="9" fill="none" stroke="#c98a2c" stroke-width="7"/><path d="M95 14C132 78 152 108 139 150C130 182 60 182 51 150C38 108 76 88 95 14Z" fill="url(#gFire)"/><path d="M95 78C112 112 119 128 112 148C106 163 84 163 78 148C71 128 84 112 95 78Z" fill="#fff6c4"/><path d="M26 158H164Q152 218 95 224Q38 218 26 158Z" fill="url(#gG)" stroke="#6b3a10" stroke-width="4"/><rect x="18" y="148" width="154" height="18" rx="9" fill="url(#gG)" stroke="#6b3a10" stroke-width="3"/>`}
+const plate=(t,v)=>`<rect width="380" height="120" rx="24" fill="url(#gG)"/><rect x="7" y="7" width="366" height="106" rx="18" fill="url(#gLap)" stroke="#7a4311" stroke-width="2"/><text x="190" y="42" text-anchor="middle" ${SER} font-size="24" letter-spacing="6" fill="#f2c25a">${t}</text><text x="190" y="94" text-anchor="middle" ${SER} font-size="48" font-weight="700" fill="#fff6e0">${v}</text>`;
+const pm=(x,p)=>`<circle cx="${x}" cy="72" r="25" fill="url(#gG)" stroke="#7a4311" stroke-width="2"/><path d="M${x-11} 72h22${p?`M${x} 61v22`:''}" stroke="${dk}" stroke-width="6" stroke-linecap="round"/>`;
+function D(l,v,ed){switch(l.id){case'bg':return bg('L');case'coll':case'colr':return col();case'frame':return frame();case'reels':return reels(ed);case'logo':return logo(v||0);case'bzl':case'bzr':return braz();
+case'bal':return plate('BALANCE','12,480.00');case'bet':return plate('BET','2.50')+pm(52,0)+pm(328,1);
+case'spin':return `<circle cx="100" cy="100" r="99" fill="url(#gG)"/><circle cx="100" cy="100" r="85" fill="#7a4311"/><circle cx="100" cy="100" r="80" fill="url(#gTur)"/><path d="M100 54a46 46 0 1 0 46 46" fill="none" stroke="#fff" stroke-width="14" stroke-linecap="round"/><path d="M96 30l30 24-30 24z" fill="#fff"/>`}}
+const fil=(l,v)=>l.id=='logo'?'none':VF[(v||0)%4];
+const thumb=(l,v)=>{v=v==null?S.var[l.id]||0:v;return `<svg viewBox="0 0 ${l.w} ${l.h}" width="100%" height="100%" style="filter:${fil(l,v)}">${D(l,v)}</svg>`};
+function scene(o,full,ed){const F=FRo(o),free=S.doc=='free';let s=`<svg ${ed?'id="art"':''} viewBox="${full?`${F.x} ${F.y} ${F.w} ${F.h}`:`0 0 ${F.sw} ${F.sh}`}" width="100%" height="100%" style="display:block">`;
+s+=`<g data-l="bg" transform="translate(${F.x} ${F.y})" style="filter:${free?'hue-rotate(205deg) saturate(.8) brightness(.72)':VF[(S.var.bg||0)%4]}">${bg(o)}</g>`;
+for(const l of[...LY].reverse()){if(l.id=='bg')continue;const p=S.pos[o][l.id];if(!p.vis)continue;
+s+=`<g data-l="${l.id}" transform="translate(${p.x} ${p.y}) scale(${p.w/l.w})" style="filter:${fil(l,S.var[l.id])}${ed&&!p.lock?';cursor:move':''}"><rect width="${l.w}" height="${l.h}" fill="transparent"/>${D(l,S.var[l.id],ed&&S.sel=='reels')}</g>`}
+if(full&&S.safe){const d='fill="#080504" opacity=".58" pointer-events="none"';s+=o=='L'?`<rect x="-120" width="120" height="1080" ${d}/><rect x="1920" width="120" height="1080" ${d}/>`:`<rect y="-120" width="1080" height="120" ${d}/><rect y="1920" width="1080" height="120" ${d}/>`;
+s+=`<rect width="${F.sw}" height="${F.sh}" fill="none" stroke="#faf6f0" stroke-opacity=".6" stroke-dasharray="6 5" vector-effect="non-scaling-stroke" pointer-events="none"/>`}
+return s+'</svg>'}
+/* ---------- ui parts ---------- */
+const tgl=(on,k)=>`<button class="tgl ${on?'on':''}" role="switch" aria-checked="${!!on}" data-a="tg" data-v="${k}"><i></i></button>`;
+const fld=(pre,k,v,ro)=>`<label class="field"><span class="pre">${pre}</span><input id="f-${k}" data-f="${k}" value="${v}" ${ro?'readonly':''} inputmode="numeric"></label>`;
+function topbar(home){return `<div class="top"><button class="brand" data-a="screen" data-v="home" title="Home">${MARK}Scenerra</button>${home?'':`<div class="sep"></div><button class="gsw">Temple of the Sun ${ic('down','sm')}</button><span class="chip ${S.sugg=='preview'?'chip-warn':''}"><i class="dot"></i>${S.sugg=='preview'?'Previewing · not applied':'Saved 2 min ago'}</span><div class="sep"></div>
+<div class="dtabs">${DOCS.map(d=>`<button class="${d[0]==S.doc?'on':''}" data-a="doc" data-v="${d[0]}">${ic(d[2],'sm')}${d[1]}</button>`).join('')}<button class="btn btn-i s28" title="New document">${ic('plus','sm')}</button></div>`}
+<div class="sp"></div>${home?'':`<button class="btn btn-i" title="Undo">${ic('undo')}</button><button class="btn btn-i dis" title="Redo">${ic('redo')}</button><div class="sep"></div>`}
+<div class="jump">${ic('search','sm')}Jump to…<span class="sp"></span><span class="kbd">Ctrl K</span></div>
+${home?'':`<button class="btn btn-s">${ic('play','sm fill')}Preview</button><button class="btn ${S.run=='running'?'btn-s':'btn-p'}" title="${S.run=='running'?'Nothing is filled while a run is in progress':''}">Export ${ic('arrow','sm')}</button>`}
+<button class="btn btn-i" title="Help">${ic('help')}</button><div class="av">M</div></div>`}
+function hier(){const row=(l,ind)=>{const p=S.pos[S.o][l.id];return `<div class="lr ${S.sel==l.id?'sel':''} ${p.vis?'':'hid'}" role="button" tabindex="0" data-a="sel" data-v="${l.id}" style="padding-left:${12+ind*18}px"><span class="th">${thumb(l)}</span><span class="nm">${l.n}</span>${l.k?`<span class="chip">${l.k}</span>`:''}<span class="sp"></span>${p.lock?`<span class="t-3" title="Locked">${ic('lock','sm')}</span>`:''}<button class="btn btn-i s24 ${p.vis?'ghost':''}" data-a="visrow" data-v="${l.id}" title="${p.vis?'Hide':'Show'} in ${ON()}">${ic(p.vis?'eye':'eyeoff','sm')}</button></div>`};
+return `<div class="row" style="height:28px;padding:0 12px"><span class="t-eyebrow">Elements · ${ON()}</span><span class="sp"></span><span class="t-label">${LY.filter(l=>S.pos[S.o][l.id].vis).length} of ${LY.length} shown</span></div><div class="lr" role="button" tabindex="0" data-a="hud">${ic(S.hud?'down':'right','sm')}<span class="nm" style="font-weight:550">HUD</span><span class="sp"></span><span class="t-label" style="padding-right:6px">3</span></div>`+LY.map(l=>l.g?(S.hud?row(l,1):''):row(l,0)).join('')}
+function proj(){const r=(i,n,m,on,d)=>`<div class="lr ${on?'sel':''}" style="height:40px" role="button" tabindex="0" ${d?`data-a="doc" data-v="${d}"`:''}>${ic(i,'sm')}<span class="col"><b class="nm" style="font-weight:550;line-height:16px">${n}</b><span class="t-label">${m}</span></span></div>`;
+return `<div class="row" style="height:28px;padding:0 12px"><span class="t-eyebrow">Documents</span></div>`+r('layers','Base Game','Scene · 11 elements',S.doc=='base','base')+r('layers','Free Spins','Scene · 11 elements',S.doc=='free','free')+r('grid','Egyptian Symbols','Symbol set · 9 symbols',S.doc=='sym','sym')+r('folder','Assets','14 assets · library v12',S.doc=='assets','assets')+`<div class="row" style="height:28px;padding:0 12px;margin-top:8px"><span class="t-eyebrow">Snapshots</span></div>`+r('snap','Concept approved','Tue 14:02 · Main')+r('snap','Before torch pass','Today 10:41 · Main')}
+function chat(){const run=S.run,sel=LM[S.sel];
+const steps=[['ok','Read the art direction guide'],['ok','Title logo variants 1 and 2'],[run=='running'?'live':'no','Title logo variant 3 of 4'],['no','Check the title in Portrait']];
+const prog=`<div class="card"><div class="row g8"><span class="chip ${run=='running'?'chip-ok':''}">${run=='running'?'<i class="dot live"></i>Working':run=='paused'?'Paused':'Stopped'}</span><b style="white-space:nowrap">Title logo · variant 3 of 4</b></div>${run=='stopped'?'<div class="t-label">2 of 4 variants kept. Resume to finish the rest.</div>':`<div class="row g8"><div class="bar" style="flex:1"><i style="width:62%"></i></div><span class="t-label">40 s left</span></div>`}
+<div class="row g6">${run=='running'?`<button class="btn btn-s s28" data-a="run" data-v="paused">${ic('pause','sm')}Pause</button>`:`<button class="btn btn-s s28" data-a="run" data-v="running">${ic('play','sm fill')}Resume</button>`}${run=='stopped'?'':`<button class="btn s28" data-a="run" data-v="stopped">Stop</button>`}<span class="sp"></span><button class="btn s28" data-a="tg" data-v="steps" style="padding:0 6px">Steps ${ic(S.steps?'down':'right','sm')}</button></div>
+${S.steps?`<div>${steps.map(s=>`<div class="stp"><span class="sti ${s[0]=='ok'?'sti-ok':s[0]=='live'?'sti-ok':'sti-no'}" style="width:18px;height:18px">${s[0]=='ok'?ic('check','sm'):s[0]=='live'?'<i class="dot live"></i>':ic('dash','sm')}</span>${s[1]}</div>`).join('')}</div>`:''}</div>`;
+const sg=S.sugg,sug=sg=='dismissed'?'':`<div class="card"><div class="row g6"><span class="t-3">${ic('spark','sm')}</span><span class="t-eyebrow">Suggestion</span><span class="sp"></span>${sg=='applied'?`<span class="chip chip-ok">${ic('check','sm')}Applied</span>`:sg=='preview'?`<span class="chip chip-warn"><i class="dot"></i>Previewing</span>`:''}</div><div><b>Warmer torchlight from both braziers</b><div class="t-label" style="margin-top:2px">${sg=='applied'?'Applied to 2 elements.':'Nothing changes until you apply it.'}</div></div>
+${sg=='applied'?`<div class="row g6"><button class="btn btn-s s28" data-a="sugg" data-v="idle">${ic('undo','sm')}Undo</button></div>`:`<div class="row g6"><button class="btn btn-s s28" data-a="sugg" data-v="${sg=='preview'?'idle':'preview'}">${sg=='preview'?'Hide':'Preview'}</button><button class="btn btn-s s28" data-a="sugg" data-v="applied">Apply</button><button class="btn s28" data-a="sugg" data-v="dismissed">Dismiss</button></div>`}</div>`;
+const chips=(sel&&!S.hideSel?`<span class="chip cx">${ic(sel.c?'grid':'image','sm')}${sel.n}<button data-a="chipsel" title="Remove">${ic('close','sm')}</button></span>`:'')+S.refs.map((r,i)=>`<span class="chip cx"><i class="im"></i>${r}<button data-a="chipref" data-v="${i}" title="Remove">${ic('close','sm')}</button></span>`).join('');
+return `<section class="chat"><div class="ch"><span class="t-head">Chat</span><button class="btn s28" style="padding:0 8px" title="Branch of this scene's history">${ic('branch','sm')}Main ${ic('down','sm')}</button><span class="sp"></span><button class="btn btn-i s28" title="Name a snapshot">${ic('snap','sm')}</button></div>
+<div class="msgs"><div class="me">Make the title read better against the sun, and warm up the torchlight.</div>${prog}${sug}${S.sent.map(m=>`<div class="me">${m[0]}<div class="t-label" style="text-align:right">${m[1]}</div></div>`).join('')}</div>
+<div class="comp">${chips?`<div class="row g6" style="flex-wrap:wrap">${chips}</div>`:''}<textarea id="ci" placeholder="${run=='running'?(S.mode=='steer'?'Steer the current run…':'Queue for after this run…'):'Describe a change…'}"></textarea>
+<div class="row g6">${run=='running'?`<div class="seg"><button class="${S.mode=='steer'?'on':''}" data-a="mode" data-v="steer">Steer</button><button class="${S.mode=='queue'?'on':''}" data-a="mode" data-v="queue">Queue</button></div>`:''}<span class="sp"></span><button class="btn btn-i" title="Add image reference" data-a="addref">${ic('clip')}</button><button class="btn btn-s btn-i" title="Send" data-a="send">${ic('up')}</button></div></div></section>`}
+function left(){return `<aside class="side"><div class="tabs">${[['proj','Project'],['hier','Hierarchy']].map(t=>`<button class="${(S.doc=='base'||S.doc=='free'?S.tab:'proj')==t[0]?'on':''}" data-a="tab" data-v="${t[0]}">${t[1]}</button>`).join('')}<span class="sp"></span><button class="btn btn-i s28" data-a="tg" data-v="left" title="Hide panel">${ic('pl','sm')}</button></div><div class="tree" id="tree" style="height:${S.hier}px">${S.tab=='hier'&&(S.doc=='base'||S.doc=='free')?hier():proj()}</div><div class="dv" title="Drag to resize"></div>${chat()}</aside>`}
+function center(){const F=FR(),cw=1600-(S.left?296:0)-(S.right?320:0),z=Math.min((cw-96)/F.w,(808-116)/F.h)*S.zm;S.z=z;const l=LM[S.sel],p=l&&S.pos[S.o][l.id];let sel='';
+if(l&&l.id!='bg'&&p.vis){const h=l.h*p.w/l.w;sel=`<div id="selb" class="selb" style="left:${(p.x-F.x)*z}px;top:${(p.y-F.y)*z}px;width:${p.w*z}px;height:${h*z}px"><i></i><i></i><i></i><i></i><span class="chip chip-win" id="selc">${p.w} × ${Math.round(h)}</span></div>`}
+const tools=[['cursor','Select','V'],['hand','Pan','H'],['image','Add image','I'],['text','Add text','T'],['grid','Add container','C']];
+return `<div class="main"><div class="tb">${S.left?'':`<button class="btn btn-i" data-a="tg" data-v="left" title="Show panel">${ic('pl')}</button>`}<div class="seg ico">${tools.map((t,i)=>`<button class="${S.tool==i?'on':''}" data-a="tool" data-v="${i}" title="${t[1]} (${t[2]})">${ic(t[0])}</button>`).join('')}</div><div class="sep"></div>
+<div class="seg"><button class="${S.o=='L'?'on':''}" data-a="o" data-v="L">${ic('land','sm')}Landscape</button><button class="${S.o=='P'?'on':''}" data-a="o" data-v="P">${ic('port','sm')}Portrait</button></div><div class="sep"></div>
+<span class="tl">Safe area ${tgl(S.safe,'safe')}</span><span class="tl">Runtime preview ${tgl(S.rt,'rt')}</span><span class="sp"></span>
+<button class="btn btn-i" data-a="zm" data-v="-1" title="Zoom out">${ic('minus','sm')}</button><span class="field" style="width:60px;justify-content:center">${Math.round(z*100)}%</span><button class="btn btn-i" data-a="zm" data-v="1" title="Zoom in">${ic('plus','sm')}</button><button class="btn" data-a="zm" data-v="0">Fit</button>${S.right?'':`<button class="btn btn-i" data-a="tg" data-v="right" title="Show Inspector">${ic('pr')}</button>`}</div>
+<div class="cv" id="cv"><div class="ab" style="width:${F.w*z}px;height:${F.h*z}px"><div class="abl"><b>${S.doc=='free'?'Free Spins':'Base Game'} · ${ON()}</b><span>${F.w} × ${F.h} · safe area ${F.sw} × ${F.sh}</span></div>${scene(S.o,1,1)}<div id="hov" class="hov"></div>${sel}</div>
+${S.sugg=='applied'&&S.toast?`<div class="toast"><span class="sti sti-ok">${ic('check','sm')}</span>Torchlight applied to 2 elements<button class="btn s28" data-a="sugg" data-v="idle">Undo</button><button class="btn btn-i s28" data-a="tg" data-v="toast" title="Dismiss">${ic('close','sm')}</button></div>`:''}</div></div>`}
+function docview(){if(S.doc=='sym')return `<div class="main"><div class="shead"><div><h1 class="t-title">Egyptian Symbols</h1><div class="sub">9 symbols · used by Base Game and Free Spins</div></div><button class="btn btn-s">${ic('plus','sm')}Add symbol</button></div><div class="work"><div class="panel" style="overflow:hidden"><div class="panel-h"><h2 class="t-head">Symbol set</h2><span class="sp"></span><span class="t-label">Reels previews draw from this set</span></div><table class="rows"><thead><tr><th>Symbol</th><th>Role</th><th class="num">Variants</th><th>Exported sizes</th><th>Review</th></tr></thead><tbody>${SY.map((s,i)=>`<tr class="${S.symsel==i?'sel':''}" data-a="symsel" data-v="${i}"><td><div class="row"><span class="tile" style="width:30px;height:30px"><svg viewBox="0 0 100 100" width="24" height="24"><use href="#s-${s[0]}"/></svg></span><b>${s[1]}</b></div></td><td class="t-3">${s[2]}</td><td class="num">${s[3]}</td><td class="t-3">512, 256, 128</td><td><div class="row g8"><span class="sti ${s[4]?'sti-ok':'sti-warn'}">${ic(s[4]?'check':'warn','sm')}</span>${s[4]?'Approved':'Needs review'}</div></td></tr>`).join('')}</tbody></table></div></div></div>`;
+return `<div class="main"><div class="shead"><div><h1 class="t-title">Assets</h1><div class="sub">14 project assets · shared by every document in this project</div></div><button class="btn btn-s">${ic('plus','sm')}Import</button></div><div class="work"><div class="strip"><span class="sti sti-warn">${ic('warn','sm')}</span><span style="flex:1">Global library v13 has 2 newer assets. This project stays on v12 until you accept them.</span><button class="btn btn-s">Review updates</button></div><div class="panel"><div class="panel-h"><h2 class="t-head">Project assets</h2><span class="sp"></span><span class="t-label">From library v12 and this project</span></div><div class="agrid">${LY.filter(l=>!l.c).map(l=>`<div class="col g6"><div class="tile">${thumb(l)}</div><div class="t-label" style="color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${l.n}</div></div>`).join('')+SY.slice(0,4).map(s=>`<div class="col g6"><div class="tile"><svg viewBox="0 0 100 100" width="100%" height="100%"><use href="#s-${s[0]}"/></svg></div><div class="t-label" style="color:var(--text-2)">${s[1]}</div></div>`).join('')}</div></div></div></div>`}
+function insp(){const tabs=`<div class="tabs">${[['insp','Inspector'],['art','Art direction']].map(t=>`<button class="${S.itab==t[0]?'on':''}" data-a="itab" data-v="${t[0]}">${t[1]}</button>`).join('')}<span class="sp"></span><button class="btn btn-i s28" data-a="tg" data-v="right" title="Hide panel">${ic('close','sm')}</button></div>`;
+const sr=(a,b)=>`<div class="srow"><b>${a}</b><span>${b}</span></div>`;
+if(S.itab=='art')return tabs+`<div class="insp-b"><div class="col" style="gap:2px"><div class="t-head">Art direction</div><div class="t-label">Kept current as the scene changes. Every generation reads it. Edit any line.</div></div><textarea class="field ta" rows="7">Painted Egyptian temple at dusk. Low warm sun, long shadows, glowing haze.
+Materials: gold leaf, lapis lazuli, turquoise enamel, carnelian, pale sandstone.
+Shapes stay bold and readable at phone size. Dark bronze outlines on symbols.
+No text inside artwork except the title.</textarea><div class="col g8"><span class="t-eyebrow">Palette from the scene</span><div class="row g8">${['#f2b53c','#1b3f9c','#1fb5a4','#c0392f','#f2cd94','#45205f','#ee8140'].map(c=>`<span class="sw" style="background:${c}" title="${c}"></span>`).join('')}</div></div><div class="hr"></div><div class="frow"><span class="t-label" style="width:auto;flex:1">Update automatically</span>${tgl(1,'x')}</div><div>${sr('Applies to','All 4 documents')}${sr('Last change','Today 10:44, by chat')}</div></div>`;
+const l=(S.doc=='base'||S.doc=='free')&&LM[S.sel];
+if(!l)return tabs+`<div class="insp-b"><div class="row"><div class="tile" style="width:48px;height:48px;color:var(--text-2)">${ic(DOCS.find(d=>d[0]==S.doc)[2])}</div><div class="col"><div class="t-head">${DOCS.find(d=>d[0]==S.doc)[1]}</div><div class="t-label">${S.doc=='sym'?'Symbol set · 9 symbols':S.doc=='assets'?'Asset library · 14 assets':'Scene · 11 elements'}</div></div></div><div>${S.doc=='sym'||S.doc=='assets'?sr('Used by','Base Game, Free Spins')+sr('Global library','v12 · 2 updates'):sr('Landscape','1920 × 1080 safe')+sr('Portrait','1080 × 1920 safe')+sr('Symbol set','Egyptian Symbols')+sr('Snapshots','2 named')}${sr('Art direction','Dusk gold and lapis')}</div><div class="t-label">${S.doc=='sym'?'Select a symbol to edit its artwork and prompt.':S.doc=='assets'?'Select an asset to see where it is used.':'Select an element on the canvas or in Hierarchy to edit its layout, artwork and prompt.'}</div></div>`;
+const p=S.pos[S.o][l.id],v=S.var[l.id]||0,h=Math.round(l.h*p.w/l.w),oth=S.o=='L'?'Portrait':'Landscape';
+const head=`<div class="row"><div class="tile" style="width:48px;height:48px;padding:5px">${thumb(l)}</div><div class="col" style="flex:1"><div class="t-head">${l.n}</div><div class="t-label">${l.c?'Runtime container · two layouts':'Image · one asset, two layouts'}</div></div><button class="btn btn-i" data-a="lock" title="${p.lock?'Unlock':'Lock'} in ${ON()}">${ic(p.lock?'lock':'unlock')}</button></div>`;
+const lay=l.id=='bg'?`<div class="col g8"><div class="row g8"><span class="t-eyebrow">Layout</span><span class="chip">${ON()}</span></div><div class="t-label">Fills the frame, bleed included. Locked so it cannot be moved by accident.</div></div>`:`<div class="col g8"><div class="row g8"><span class="t-eyebrow">Layout</span><span class="chip">${ON()}</span><span class="sp"></span><span class="t-label">${oth} keeps its own</span></div><div class="frow"><span class="t-label">Position</span>${fld('X','x',p.x)}${fld('Y','y',p.y)}</div><div class="frow"><span class="t-label">Size</span>${fld('W','w',p.w)}${fld('H','h',h,1)}</div><div class="frow"><span class="t-label" style="width:auto;flex:1">Visible in ${ON()}</span>${tgl(p.vis,'vis')}</div></div>`;
+let body;
+if(l.c){const n=Object.keys(S.locks).filter(k=>S.locks[k]).length;body=`<div class="col g8"><div class="row"><span class="t-eyebrow">Runtime preview</span><span class="sp"></span><span class="t-label">Editor only</span></div><div class="frow"><span class="t-label">Container</span><span class="field">Reel grid · 5 × 3<span class="sp"></span>${ic('down','sm')}</span></div><div class="frow"><span class="t-label">Symbols</span><button class="field" data-a="doc" data-v="sym" style="cursor:pointer">Egyptian Symbols<span class="sp"></span>${ic('arrow','sm')}</button></div><div class="t-label" style="margin-top:4px">Preset</div><div class="seg" style="display:flex">${Object.keys(PRE).map(k=>`<button class="${S.preset==k?'on':''}" style="flex:1;justify-content:center" data-a="preset" data-v="${k}">${k}</button>`).join('')}</div><div class="row g8"><button class="btn btn-s wide" data-a="shuffle">${ic('shuffle','sm')}Shuffle</button><button class="btn" data-a="unlock" ${n?'':'style="opacity:.42;pointer-events:none"'}>Unlock all</button></div><div class="t-label">${n} ${n==1?'cell':'cells'} locked. Click a cell on the canvas to lock or unlock it. Shuffle skips locked cells.</div></div><div class="hr"></div><div class="t-label">The game fills this container at run time. What you see here is a stand-in, so it is never exported as artwork.</div>`}
+else body=`<div class="col g8"><div class="row"><span class="t-eyebrow">Artwork</span><span class="sp"></span><span class="t-label">Variant ${v+1} of ${l.v}</span></div><div class="well vw"><button class="btn btn-i" data-a="var" data-v="-1" title="Previous variant">${ic('left')}</button><div>${thumb(l,v)}</div><button class="btn btn-i" data-a="var" data-v="1" title="Next variant">${ic('right')}</button></div><div class="row g6">${Array.from({length:l.v},(_,i)=>`<button class="vt ${i==v?'on':''}" data-a="varset" data-v="${i}" title="Variant ${i+1}">${thumb(l,i)}</button>`).join('')}</div></div>
+<div class="col g8"><div class="row"><span class="t-eyebrow">Prompt</span><span class="sp"></span><span class="t-label">${S.enh?'Expanded before sending':'Sent word for word'}</span></div><textarea class="field ta" rows="4" data-f="prompt">${S.prompt[l.id]}</textarea><div class="frow"><span class="t-label" style="width:auto;flex:1">Enhance prompt</span>${tgl(S.enh,'enh')}</div><div class="frow"><span class="t-label">Seed</span><span class="field mono" style="${S.auto?'color:var(--text-3)':''}">${S.auto?'New each time':l.seed}</span><span class="t-label" style="width:auto">Auto</span>${tgl(S.auto,'auto')}</div>
+<button class="disc" data-a="tg" data-v="adv">${ic(S.adv?'down':'right','sm')}Generation settings<span class="sp"></span><span class="t-label">ComfyUI · 30 steps</span></button>${S.adv?`<div class="frow"><span class="t-label">Provider</span><span class="field">ComfyUI (local)<span class="sp"></span>${ic('down','sm')}</span></div><div class="frow"><span class="t-label">Workflow</span><span class="field">Scene element v4<span class="sp"></span>${ic('down','sm')}</span></div><div class="frow"><span class="t-label">Steps</span><span class="field">30</span><span class="t-label" style="width:auto">Guidance</span><span class="field">6.5</span></div>`:''}
+<button class="btn btn-s" data-a="gen" style="width:100%">${ic('spark','sm')}Generate variant</button></div>`;
+return tabs+`<div class="insp-b">${head}${lay}<div class="hr"></div>${body}</div>`}
+function editor(){const scn=S.doc=='base'||S.doc=='free';return `<div class="sc ${S.pal} dk" style="grid-template-columns:${S.left?'296px ':''}minmax(0,1fr)${S.right?' 320px':''}">${topbar()}${S.left?left():''}${scn?center():docview()}${S.right?`<aside class="insp">${insp()}</aside>`:''}</div>`}
+function home(){const pr=[['Temple of the Sun','3 documents · Egyptian Symbols','Edited 2 min ago',`<div class="pth">${scene('L',0)}</div>`,1],['Neon Koi Garden','2 documents · Koi Symbols','Edited yesterday','<div class="pth" style="background:radial-gradient(circle at 70% 40%,#ff6fb1 0 14%,transparent 15%),linear-gradient(160deg,#07243b,#0d6b7c 60%,#12314f)"></div>'],['Frostforge','4 documents · Rune Symbols','Edited 12 Dec','<div class="pth" style="background:radial-gradient(circle at 30% 70%,#ffb36b 0 10%,transparent 11%),linear-gradient(160deg,#1a2a44,#7fa6c9 70%,#e8f1f7)"></div>'],['Harvest Moon Market','Scene only, no symbol set','Edited 4 Dec','<div class="pth" style="background:radial-gradient(circle at 60% 30%,#ffe9a8 0 12%,transparent 13%),linear-gradient(160deg,#2b1638,#8a3a2c 65%,#d97a2b)"></div>']];
+return `<div class="sc ${S.pal} dk" style="grid-template-columns:minmax(0,1fr)">${topbar(1)}<div class="main" style="align-items:center;overflow:auto"><div class="col" style="width:760px;gap:16px;padding:64px 0 32px"><div class="col" style="gap:6px"><h1 class="t-display">What scene should we build?</h1><p class="t-2">Describe it in your own words. You get one concept first, and it becomes an editable scene when you approve it.</p></div>
+<div class="panel"><textarea style="display:block;width:100%;height:112px;padding:16px;font-size:15px;line-height:22px">A slot base game inside an Egyptian temple at dusk. Low sun behind a 5 × 3 reel frame in gold and lapis, sandstone columns, braziers either side, the Nile and pyramids far off. Painted, warm, readable at phone size.</textarea>
+<div class="row g8" style="padding:0 16px 12px;flex-wrap:wrap"><span class="chip cx"><i class="im"></i>karnak-dusk.jpg<button title="Remove">${ic('close','sm')}</button></span><span class="chip cx"><i class="im" style="background:linear-gradient(160deg,#1b3f9c,#f2b53c)"></i>gold-lapis-palette.png<button title="Remove">${ic('close','sm')}</button></span><button class="btn s28" style="padding:0 8px">${ic('clip','sm')}Add reference</button></div>
+<div class="row" style="padding:10px 12px 10px 16px;border-top:1px solid var(--line)"><span class="field">Slot scene ${ic('down','sm')}</span><span class="field">Landscape and Portrait ${ic('down','sm')}</span><span class="sp"></span><button class="btn btn-p" data-a="screen" data-v="editor">Create concept ${ic('arrow','sm')}</button></div></div>
+<div class="panel" style="overflow:hidden;margin-top:8px"><div class="panel-h"><h2 class="t-head">Recent projects</h2><span class="sp"></span><button class="btn">All projects</button></div>${pr.map(p=>`<div class="li" role="button" tabindex="0" ${p[4]?'data-a="screen" data-v="editor"':''}>${p[3]}<div class="col" style="flex:1"><b style="font-weight:550">${p[0]}</b><span class="t-label">${p[1]}</span></div><span class="t-label">${p[2]}</span><span class="t-3">${ic('right','sm')}</span></div>`).join('')}</div></div></div></div>`}
+function phone(){const P=S.o=='P';return `<div class="sc ${S.pal} ph"><div class="ptop">${MARK}<div class="col" style="flex:1"><div class="t-head" style="white-space:nowrap">Temple of the Sun</div><div class="t-label">Base Game · review</div></div><button class="btn btn-i" title="More">${ic('more')}</button></div>
+<div class="pbody"><div class="seg" style="display:flex"><button class="${P?'on':''}" data-a="o" data-v="P">Portrait</button><button class="${P?'':'on'}" data-a="o" data-v="L">Landscape</button></div>
+<div class="well" style="height:392px;display:grid;place-items:center;flex:none"><div style="width:${P?205:346}px;height:${P?364:195}px;border-radius:6px;overflow:hidden;box-shadow:0 0 0 1px var(--line-strong)">${scene(S.o,0)}</div></div>
+<div class="row"><span class="t-head">Waiting for you</span><span class="sp"></span><span class="t-label">2 items</span></div>
+<div class="panel" style="overflow:hidden"><div class="li"><span class="sti sti-warn">${ic('warn','sm')}</span><div class="col" style="flex:1"><b style="font-weight:550">Title logo · 4 variants</b><span class="t-label">Pick one, or ask for changes</span></div><span class="t-3">${ic('right','sm')}</span></div><div class="li"><span class="sti sti-warn">${ic('warn','sm')}</span><div class="col" style="flex:1"><b style="font-weight:550">Warmer torchlight</b><span class="t-label">Suggestion · preview ready</span></div><span class="t-3">${ic('right','sm')}</span></div></div></div>
+<div class="dock"><button class="btn btn-s">Ask for changes</button><button class="btn btn-p wide">Approve scene</button></div>
+<div class="bnav"><span class="cur">${ic('eye')}Review</span><span>${ic('chat')}Chat</span><span>${ic('check')}Approvals</span></div></div>`}
+/* ---------- render ---------- */
+function bar(){const b=(a,v,t,on)=>`<button data-a="${a}" data-v="${v}" aria-pressed="${!!on}">${t}</button>`;
+$('#bar').innerHTML=`<div class="sg">${b('screen','editor','Editor',S.screen=='editor')+b('screen','home','Home',S.screen=='home')+b('screen','phone','Phone review',S.screen=='phone')}</div><div class="sg">${b('zoom','fit','Fit',S.zoom=='fit')+b('zoom','full','100%',S.zoom=='full')}</div><div class="sg">${b('pal','p-ember','Ember',S.pal=='p-ember')+b('pal','p-plum','Plum',S.pal=='p-plum')+b('pal','p-emo','Emotiona',S.pal=='p-emo')+b('pal','p-brown','First pass',S.pal=='p-brown')}</div>${S.zoom=='full'&&S.screen!='phone'?`<div class="sg">${b('jump',0,'Left panel')+b('jump',1,'Canvas')+b('jump',2,'Inspector')}</div>`:''}`}
+function fit(){const vp=$('#vp'),dev=$('#dev'),ph=S.screen=='phone',W=ph?390:1600,H=ph?844:900,aw=vp.clientWidth,vh=aw>=1200?H:Math.round(Math.max(300,Math.min(470,aw*.66)));
+dev.style.width=W+'px';dev.style.height=H+'px';vp.style.height=vh+'px';
+if(S.zoom=='fit'){const k=Math.min(1,aw/W,vh/H);dev.style.transform=`scale(${k})`;dev.style.left=(aw-W*k)/2+'px';dev.style.top=(vh-H*k)/2+'px';vp.style.overflow='hidden';vp.scrollLeft=vp.scrollTop=0}
+else{dev.style.transform='';dev.style.left=Math.max(0,(aw-W)/2)+'px';dev.style.top='0';vp.style.overflow='auto'}}
+function render(){bar();$('#app').innerHTML=S.screen=='home'?home():S.screen=='phone'?phone():editor();fit();const m=$('.msgs');if(m)m.scrollTop=1e5}
+function place(id){const l=LM[id],p=S.pos[S.o][id],F=FR(),z=S.z,g=$(`#art [data-l="${id}"]`),b=$('#selb'),fx=$('#f-x'),fy=$('#f-y');
+if(g)g.setAttribute('transform',`translate(${p.x} ${p.y}) scale(${p.w/l.w})`);if(b){b.style.left=(p.x-F.x)*z+'px';b.style.top=(p.y-F.y)*z+'px'}if(fx){fx.value=p.x;fy.value=p.y}}
+const A={pal(v){S.pal=v},screen(v){S.screen=v},zoom(v){S.zoom=v;if(v=='full')setTimeout(()=>A.jump(1),0)},jump(v){const vp=$('#vp');vp.scrollLeft=[0,(1600-vp.clientWidth)/2,1600][v];vp.scrollTop=v==1?(900-vp.clientHeight)/2:0;return 1},
+doc(v){S.doc=v},o(v){S.o=v},sel(v){S.sel=v;S.hideSel=0;S.itab='insp'},tab(v){S.tab=v},itab(v){S.itab=v},tool(v){S.tool=+v},hud(){S.hud=!S.hud},mode(v){S.mode=v},run(v){S.run=v},
+sugg(v){S.sugg=v;S.toast=v=='applied'},zm(v){S.zm=+v?Math.max(.5,Math.min(3,S.zm*(+v>0?1.25:.8))):1},
+tg(v){if(v=='vis'){const p=S.pos[S.o][S.sel];p.vis=!p.vis}else S[v]=!S[v]},visrow(v){const p=S.pos[S.o][v];p.vis=!p.vis},lock(){const p=S.pos[S.o][S.sel];p.lock=!p.lock},
+var(v){const l=LM[S.sel];S.var[l.id]=((S.var[l.id]||0)+ +v+l.v)%l.v},varset(v){S.var[S.sel]=+v},gen(){const l=LM[S.sel];if(l.v<6)l.v++;S.var[l.id]=l.v-1},
+preset(v){S.preset=v;S.grid=PRE[v].map((s,i)=>S.locks[i]?S.grid[i]:s)},shuffle(){S.preset='Random';S.grid=S.grid.map((s,i)=>S.locks[i]?s:SY[(Math.random()*SY.length)|0][0])},unlock(){S.locks={}},
+chipsel(){S.hideSel=1},chipref(v){S.refs.splice(+v,1)},addref(){S.refs.push('nile-reference-'+(S.refs.length+1)+'.jpg')},symsel(v){S.symsel=+v},
+send(){const t=$('#ci').value.trim();if(t)S.sent.push([t.replace(/</g,'&lt;'),S.run=='running'?(S.mode=='steer'?'Steering this run':'Queued'):'Sent'])}};
+document.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(!t)return;const f=A[t.dataset.a];if(f&&!f(t.dataset.v))render()});
+document.addEventListener('keydown',e=>{if(e.key=='Enter'&&!e.shiftKey&&e.target.id=='ci'){e.preventDefault();A.send();render()}else if((e.key=='Enter'||e.key==' ')&&e.target.matches&&e.target.matches('[role=button]')){e.preventDefault();e.target.click()}});
+document.addEventListener('change',e=>{const k=e.target.dataset&&e.target.dataset.f;if(!k)return;if(k=='prompt'){S.prompt[S.sel]=e.target.value.replace(/</g,'&lt;');return}const n=parseInt(e.target.value,10),p=S.pos[S.o][S.sel];if(!isNaN(n)&&p){p[k]=k=='w'?Math.max(20,n):n}render()});
+document.addEventListener('mouseover',e=>{const h=$('#hov');if(!h||!e.target.closest)return;const g=e.target.closest('#art [data-l]'),id=g&&g.dataset.l;if(!id||id=='bg'||id==S.sel||S.pos[S.o][id].lock){h.style.display='none';return}
+const l=LM[id],p=S.pos[S.o][id],F=FR(),z=S.z;h.style.cssText=`display:block;left:${(p.x-F.x)*z}px;top:${(p.y-F.y)*z}px;width:${p.w*z}px;height:${l.h*p.w/l.w*z}px`});
+document.addEventListener('pointerdown',e=>{if(!e.target.closest)return;
+if(e.target.closest('.dv')){const y0=e.clientY,h0=S.hier,k=$('#dev').getBoundingClientRect().height/$('#dev').offsetHeight,mv=ev=>{S.hier=Math.max(120,Math.min(560,h0+(ev.clientY-y0)/k));$('#tree').style.height=S.hier+'px'},up=()=>removeEventListener('pointermove',mv);addEventListener('pointermove',mv);addEventListener('pointerup',up,{once:true});e.preventDefault();return}
+if(!e.target.closest('#cv')||e.target.closest('[data-a]'))return;const g=e.target.closest('#art [data-l]'),id=g&&g.dataset.l;
+if(!id||S.pos[S.o][id].lock){if(S.sel){S.sel=null;render()}return}
+const was=S.sel==id,ce=e.target.closest('[data-cell]'),cell=ce&&ce.dataset.cell;if(!was){S.sel=id;S.hideSel=0;S.itab='insp';render()}
+const u=$('#art').getBoundingClientRect().width/FR().w,p=S.pos[S.o][id],sx=e.clientX,sy=e.clientY,ox=p.x,oy=p.y;let mv=0;
+const m=ev=>{const dx=(ev.clientX-sx)/u,dy=(ev.clientY-sy)/u;if(!mv&&Math.abs(dx*u)+Math.abs(dy*u)<4)return;mv=1;p.x=Math.round(ox+dx);p.y=Math.round(oy+dy);place(id)};
+addEventListener('pointermove',m);addEventListener('pointerup',()=>{removeEventListener('pointermove',m);if(!mv&&was&&id=='reels'&&cell!=null){S.locks[cell]=!S.locks[cell];render()}},{once:true});e.preventDefault()});
+addEventListener('resize',fit);render();
+</script></body></html>

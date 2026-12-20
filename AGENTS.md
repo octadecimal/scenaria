@@ -1,0 +1,28 @@
+# Scenerra contributor guide
+
+Read the [design brief](docs/design/README.md) for the product decisions,
+first milestone, mockups, and feasibility findings. Start planning work at the
+[planning index](docs/plans.md), then read the relevant plans and their
+dependencies.
+
+## Checks
+
+From the repository root, run `npm run upshot -- plans check` with Node.js 24
+and npm 11 or later. The first run needs access to GitHub to fetch the revision
+pinned in [package.json](package.json). For slice state and readiness, run
+`npm run upshot -- plans status` and `npm run upshot -- plans ready`.
+
+Run `node tools/check-mockups.mjs` to check local mockup links, inline resources,
+and JavaScript syntax. Keep mockups self-contained using synthetic data. Record
+only owner-approved states as accepted, and identify exploratory states as such.
+
+When introducing TypeScript, enable `strict`, `noUncheckedIndexedAccess`, and
+`exactOptionalPropertyTypes`. Use synthetic fixtures in CI.
+
+Run both checks before pushing. The Plans workflow runs them on pull requests
+to the protected default branch. After the first successful run and before
+the first merge, add the GitHub Actions `check` job as a required status check
+while preserving existing branch protection. Merge requires the owner's
+explicit approval of the revision and hands-on testing for changes to behavior.
+Deployment requires separate authorization. Use Conventional Commits without
+attribution trailers.
