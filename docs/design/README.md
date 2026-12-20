@@ -485,6 +485,11 @@ stable Scenerra account ID (D57) so a future shared sign-in can link to
 the same account. Moving both products into the Nx workspace (D50) does
 not require changing how users sign in.
 
+**D72 · Create accounts from the CLI.** For the first milestone, an
+operator creates Scenerra accounts through a server command. Artists
+sign in through Scenerra. Leave self-service registration and account
+administration screens out of the first batch.
+
 **D58 · SQLite on the VPS.** Start with SQLite for project data, artwork
 metadata and the persistent job queue. The NestJS API and the single
 TypeScript worker share the database. Keep database access behind
@@ -637,7 +642,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide how to create Scenerra accounts for the first milestone.
+1. Decide when the art director should visually review generated artwork
+   during the first Build Scene workflow (D15, D32, D68).
    The client direction is strict TypeScript, React,
    Tailwind, shadcn/Radix, Hookstate, TanStack Router and PixiJS.
 2. Define the minimum scene document, asset identity and layout rules.
@@ -657,10 +663,11 @@ workspace discovery checks during migration.
 manual edits to retain across sessions. Preserve the distinction between
 manual undo and reverting art director changes (D23).
 
-**Shared sign-in (D71).** Move toward one account and sign-in experience
-across Emotiona and Scenerra. Keep access to each product separately
-controlled. Preserve existing project ownership and privacy when linking
-Scenerra accounts to the shared identity.
+**Shared sign-in and account administration (D71–72).** Use one account
+to sign in to Emotiona and Scenerra, with separate access permissions
+for each product. Preserve project ownership and privacy when linking
+Scenerra accounts to the shared identity. Add a shared admin interface
+to create, manage and disable accounts across the suite.
 
 **Access outside Tailscale (D55).** Authorized users must eventually be
 able to open Scenerra without joining the tailnet. Use Emotiona's
