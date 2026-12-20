@@ -111,7 +111,7 @@ test('crop and comparison clip pixels and picking to the same view, isolation dr
   await expect(page.locator('output')).toHaveText('No layer');
 });
 
-test('a 2× crop with a half-scale drawing matrix keeps its visible edges and hit targets', async ({ page }) => {
+test('a 2× scene variant keeps the lantern, glow and shadow registered for drawing and picking', async ({ page }) => {
   const original = await pixels(page);
   await page.getByRole('button', { name: 'Resampled' }).click();
   const resampled = await pixels(page);
@@ -122,4 +122,8 @@ test('a 2× crop with a half-scale drawing matrix keeps its visible edges and hi
   await expect(page.locator('output')).toHaveText('pair / left / left-art');
   await page.locator('canvas').click({ position: { x: 38, y: 163 } });
   await expect(page.locator('output')).toHaveText('plate');
+  await page.locator('canvas').click({ position: { x: 41, y: 118 } });
+  await expect(page.locator('output')).toHaveText('pair / left / left-glow');
+  await page.locator('canvas').click({ position: { x: 41, y: 160 } });
+  await expect(page.locator('output')).toHaveText('pair / left / left-shadow');
 });

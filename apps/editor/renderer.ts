@@ -52,28 +52,39 @@ function show(name: string) {
     });
     if (left.kind === 'prop') left.variantId = id;
   }
+  if (name === 'Resampled') {
+    const left = doc.hierarchy.elements.find(e => e.id === 'left');
+    if (left?.kind !== 'prop') throw new Error('Expected the left lantern');
+    const variant = doc.variants.find(v => v.id === left.variantId)!;
+    const { width, height } = variant.crop.output;
+    const output = { width: width * 2, height: height * 2 };
+    function doubleDensity(id: string) {
+      const bytes = images.get(id)!;
+      const doubled = new Uint8Array(output.width * output.height * 4);
+      for (let y = 0; y < output.height; y++) {
+        for (let x = 0; x < output.width; x++) {
+          const i = (Math.floor(y / 2) * width + Math.floor(x / 2)) * 4;
+          doubled.set(bytes.subarray(i, i + 4), (y * output.width + x) * 4);
+        }
+      }
+      images.set(id + '-2x', doubled);
+      return id + '-2x';
+    }
+    // Keep the source region and placement fixed. Registration is in output pixels.
+    left.variantId = doubleDensity(variant.id);
+    doc.variants.push({
+      ...variant, id: left.variantId, crop: { ...variant.crop, output },
+      pivot: { x: variant.pivot.x * 2, y: variant.pivot.y * 2 },
+      maskId: doubleDensity(variant.maskId!),
+      effects: { glow: doubleDensity(variant.effects!.glow), shadow: doubleDensity(variant.effects!.shadow) },
+    });
+  }
   const options: RenderOptions = {};
   if (name === 'Crop') options.crop = grid.opening;
   if (name === 'Compare') options.compare = { before: original, split: range.valueAsNumber / 100 };
   range.hidden = !options.compare;
   const view = name === 'Painting' ? original : name === 'Exact reels' ? conceptView(conceptId, source, grid)
     : sceneView(doc, name === 'Isolate' ? 'left' : undefined);
-  if (name === 'Resampled') {
-    // Synthetic evaluated input: an 80 × 160 texture occupies the same 40 × 80 world rectangle.
-    const art = view.sprites.find(s => s.elementId === 'left-art')!;
-    const bytes = images.get(art.imageId)!;
-    const doubled = new Uint8Array(80 * 160 * 4);
-    for (let y = 0; y < 160; y++) {
-      for (let x = 0; x < 80; x++) {
-        const i = (Math.floor(y / 2) * 40 + Math.floor(x / 2)) * 4;
-        doubled.set(bytes.subarray(i, i + 4), (y * 80 + x) * 4);
-      }
-    }
-    art.imageId = 'double-density';
-    images.set(art.imageId, doubled);
-    art.size = { width: 80, height: 160 };
-    art.transform = { a: 0.5, b: 0, c: 0, d: 0.5, tx: 6, ty: 84 };
-  }
   const { reels, hitTest } = renderer.render(view, images, options);
   const measurements = reels?.children.map(cell => {
     const { x, y, width, height } = cell.getBounds();
