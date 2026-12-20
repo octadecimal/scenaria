@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import sharp from 'sharp';
 import { artworkStore, DamagedFile, getArtwork, UnknownFile, type Artwork } from '../../libs/artwork/index.ts';
-import { assessFrame } from '../../libs/assessment/index.ts';
-import type { CropTransform, Dimensions, OperationResult, VariantRef } from '../../libs/contracts/index.ts';
+import { assessPlate } from '../../libs/assessment/index.ts';
+import type { CropTransform, Dimensions, OperationResult, Region, VariantRef } from '../../libs/contracts/index.ts';
 import { publishResult, reportIssue } from '../../libs/jobs/index.ts';
 import type { openDatabase, Transaction } from '../../libs/persistence/src/index.ts';
 import { expandCrop } from '../../libs/provider/masks.ts';
@@ -12,6 +12,7 @@ import { ProviderError } from '../../libs/provider/workflows.ts';
 import { type Advance, type Job } from '../../libs/queue/index.ts';
 import { brushFits, frozen, publicationInputs, type Spec } from '../../libs/refinements/index.ts';
 import { framePivot, propPivot } from '../../libs/scene/index.ts';
+import { inspectFrame, plateWarnings, readImage } from './build-art.ts';
 import type { Handler } from './runner.ts';
 import type { JobLayerResolver } from './layer-provider.ts';
 
@@ -83,13 +84,24 @@ async function stage(store: Store, project: string, spec: Publication, record: A
   if (!layer || operation.kind === 'concept' || !equal(layer.operation, operation)
     || !equal(workflow, spec.workflow)) return;
   const { variant: cut, original, ...evidence } = layer;
+  const warnings: { region: Region; text: string }[] = [];
   if (role === 'frame') {
-    if (!cut || !equal(layer.opening, spec.grid.opening)) return;
-    const advice = assessFrame({ crop: cut.crop, frame: result, grid: spec.grid });
-    if (!advice.pivot || advice.findings.length) return;
+    if (!cut || !spec.frameConceptId || !equal(layer.opening, spec.grid.opening)) return;
+    const concept = await readImage(store, project, spec.frameConceptId);
+    if (!equal(concept.dimensions, cut.crop.source)) return;
+    const advice = inspectFrame({ crop: cut.crop, frame: result, grid: spec.grid, concept });
+    if (!advice) return;
+    warnings.push(...advice.warnings);
   }
   if (role === 'prop' && (!cut?.effects || !layer.lighting || !cut.alpha.some(Boolean))) return;
-  if (role === 'background' && operation.kind !== 'inpaint') return;
+  if (role === 'background') {
+    if (operation.kind !== 'inpaint') return;
+    // Older retry records can contain prop-only removal rectangles.
+    // Texture and transparency checks need no frame ordering or concept.
+    const findings = assessPlate({ source: operation.dimensions, plate: result, concept: null, occluded: operation.regions });
+    if (findings.some(f => f.category === 'hole')) return;
+    warnings.push(...plateWarnings(layer, findings));
+  }
   const crop = cut?.crop ?? { source: dimensions, region: { x: 0, y: 0, ...dimensions }, output: dimensions };
   if (cut && (!cut.alpha.every((value, i) => value === rgba[i * 4 + 3])
     || !cut.unmasked.every((value, i) => i % 4 === 3 ? value === 255 : value === rgba[i]))) return;
@@ -138,7 +150,7 @@ async function stage(store: Store, project: string, spec: Publication, record: A
       ...operation.kind === 'refine' ? [operation.maskId] : []])],
     derivatives: [originalId],
   }, files);
-  return { insert, variant, originalId, tight: layer.lightingClearance === 'tight' };
+  return { insert, variant, originalId, warnings, tight: layer.lightingClearance === 'tight' };
 }
 
 export function refinementHandler(db: Database, artworkRoot: string): Handler {
@@ -172,6 +184,7 @@ export function refinementHandler(db: Database, artworkRoot: string): Handler {
         tx.run('UPDATE refinements SET candidate=?, original=? WHERE project=? AND job=?',
           staged.variant.id, staged.originalId, projectId, job.id);
         publishResult(tx, projectId, job.id, { kind: 'candidate', elementId, variantId: staged.variant.id });
+        for (const warning of staged.warnings) reportIssue(tx, projectId, job.id, { elementId, ...warning });
         if (staged.tight) reportIssue(tx, projectId, job.id, {
           elementId, text: 'Tight crop. Inspect the shadow and glow at the edges.',
         });

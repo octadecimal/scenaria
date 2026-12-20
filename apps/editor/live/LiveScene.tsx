@@ -257,12 +257,13 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     {(!inspection || mode?.kind !== 'mask') && variant && <>
       {flags.map(flag => <div key={flag.issueId} className="live-issue">
         <p>{flag.text}</p>
-        {element && (element.kind === 'prop' || element.kind === 'background') &&
+        {element && 'variantId' in element &&
           <label>Retry method<select value={strategies.get(flag.issueId) ?? ''}
             onChange={e => setStrategies(new Map(strategies).set(flag.issueId, e.target.value))}>
             <option value="">Saved method</option>
-            {element.kind === 'prop' ? <>
-              <option value="extract">Extract again</option><option value="regenerate">Regenerate</option>
+            {element.kind !== 'background' ? <>
+              <option value="extract">Extract again</option>
+              <option value="regenerate">{element.kind === 'frame' ? 'Regenerate frame' : 'Regenerate'}</option>
             </> : <>
               <option value="reconstruct">Local fill</option><option value="inpaint">New background</option>
             </>}

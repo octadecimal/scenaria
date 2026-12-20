@@ -15,9 +15,11 @@ export function liveProvider(db: ReturnType<typeof openDatabase>, resolve: JobLa
       const layer = await prepareLayer(input, 'fixture', (op, abort) => resolve(job, op, abort), signal);
       const { width, height } = layer.size;
       const decoded = Buffer.alloc(width * height * 4);
-      const color = input.operation.kind === 'regenerate' ? [40, 175, 255, 255] : [255, 255, 255, 255];
+      const frame = 'region' in input.operation && input.operation.region.width === 216;
+      const color = input.operation.kind !== 'regenerate' ? [255, 255, 255, 255]
+        : frame ? [246, 184, 68, 255] : [40, 175, 255, 255];
       for (let y = 0; y < height; y++) {
-        const half = width * (y < height * 0.6 ? 0.32 : y < height * 0.85 ? 0.08 : 0.24);
+        const half = width * (frame ? 0.5 : y < height * 0.6 ? 0.32 : y < height * 0.85 ? 0.08 : 0.24);
         for (let x = Math.ceil(width / 2 - half); x < width / 2 + half; x++) {
           decoded.set(color, (y * width + x) * 4);
         }

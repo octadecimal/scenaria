@@ -1,6 +1,6 @@
 import { contains, CropTransform, Grid, type Point, type Region } from '../contracts/index.ts';
 import { Finding, review } from './decision.ts';
-import { components, registered, type Image } from './pixels.ts';
+import { colorDelta, components, registered, type Image } from './pixels.ts';
 
 interface PlacementAdvice {
   pivot: Point | null;
@@ -184,12 +184,50 @@ function cellSpans(count: number, extent: number, offset: number, sourceSize: nu
   });
 }
 
+// At native resolution project each side across its thickness. Even a
+// single thin stroke can span a rail. Count missing positions only where
+// the concept differs from the outer edge, never sampling inside the grid.
+function railGaps(concept: Image, frame: Image, crop: Region, opening: Region) {
+  const findings: Finding[] = [];
+  const { width, height } = concept.dimensions;
+  function side(band: Region, horizontal: boolean, outer: number) {
+    const length = horizontal ? band.width : band.height;
+    const depth = horizontal ? band.height : band.width;
+    if (!depth) return;
+    const baseline = Math.max(0, Math.min(outer, (horizontal ? height : width) - 1));
+    let missing = 0;
+    for (let i = 0; i < length; i++) {
+      const along = (horizontal ? band.x : band.y) + i;
+      const reference = horizontal ? baseline * width + along : along * width + baseline;
+      let visible = false, contrast = false;
+      for (let j = 0; j < depth; j++) {
+        const x = horizontal ? along : band.x + j;
+        const y = horizontal ? band.y + j : along;
+        if (frame.rgba[4 * ((y - crop.y) * crop.width + x - crop.x) + 3]! >= 128) {
+          visible = true;
+          break;
+        }
+        contrast ||= colorDelta(concept.rgba, 4 * reference, concept.rgba, 4 * (y * width + x)) >= 40;
+      }
+      if (contrast && !visible) missing++;
+    }
+    if (missing >= Math.max(8, length / 2)) findings.push(review('rail-gap', band, missing));
+  }
+  const { x, y, width: w, height: h } = opening;
+  const right = crop.x + crop.width, bottom = crop.y + crop.height;
+  side({ x, y: crop.y, width: w, height: y - crop.y }, true, crop.y - 1);
+  side({ x, y: y + h, width: w, height: bottom - y - h }, true, bottom);
+  side({ x: crop.x, y, width: x - crop.x, height: h }, false, crop.x - 1);
+  side({ x: x + w, y, width: right - x - w, height: h }, false, right);
+  return findings;
+}
+
 export function assessFrame(input: {
-  crop: CropTransform; frame: Image | null; grid: Grid;
+  crop: CropTransform; frame: Image | null; grid: Grid; concept?: Image;
 }): PlacementAdvice {
   const { source, region, output } = CropTransform.parse(input.crop);
   const { opening, rows, columns } = Grid.parse(input.grid);
-  const { frame } = input;
+  const { frame, concept } = input;
   const dx = opening.x - region.x, dy = opening.y - region.y;
   if (!registered(frame, output) || !contains(source, opening) || dx < 0 || dy < 0
     || dx + opening.width > region.width || dy + opening.height > region.height
@@ -228,5 +266,8 @@ export function assessFrame(input: {
     }
   }
   if (uncertain) findings.push(Finding.parse(review('uncertain', opening, uncertain)));
+  if (!findings.length && sx === 1 && sy === 1 && concept && registered(concept, source)) {
+    findings.push(...railGaps(concept, frame, region, opening));
+  }
   return { pivot: { x: (dx + opening.width / 2) * sx, y: (dy + opening.height / 2) * sy }, findings };
 }
