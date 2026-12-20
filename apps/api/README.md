@@ -300,7 +300,13 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   reset on the candidate takes precedence. Reset uses its inferred pivot.
   Local color, mask corrections and extractions map the current pivot
   across crops sharing a tone source, including retries of earlier flags.
-  Generated designs have new pixels and use their own contact point.
+  Generated designs use their own measured base. If a correction moved
+  the measured base away from the placement anchor, comparison and Apply
+  carry that offset into the design. For example, a Keep stroke that
+  restores a lower support also lowers the floor for the next design.
+  An explicit pivot on the selected prop sets the anchor instead. A pivot
+  set or reset on the design still wins. Check the design itself. Aligning
+  its base cannot supply missing details or recover an omitted support.
   Saved pivots are unchanged. When switching from an older design with
   a pivot below its visible base, the new design can appear lower. Adjust
   the pivot or move the prop once if needed.

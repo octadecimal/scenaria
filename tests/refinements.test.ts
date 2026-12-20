@@ -1234,6 +1234,68 @@ for (const kind of ['refine', 'extract']) {
   });
 }
 
+test('a shorter redesign stays on the floor recovered by Keep, through comparison, Apply and reopen', async t => {
+  const { submit, apply, turn, send, selection, result, mask, get, edit, dir } = await colorSession(t);
+  const read = async () => BuiltScene.parse((await get('/scene')).json().scene);
+  await edit({ type: 'MoveElement', position: { x: 71, y: 130 } });
+  await edit({ type: 'ResizeElement', scaleX: 1.25, scaleY: 1.5 });
+  // Keep exposes a support below the extraction. Its lowest row is off center.
+  const corrected = await send('/refinements', { ...mask, payload: { ...mask.payload, ...selection(),
+    change: { kind: 'mask', marks: [{ mode: 'keep', radius: 3, points: [{ x: 28, y: 176 }] }] } } });
+  const matte = Buffer.alloc(40 * 96);
+  for (let y = 8; y < 96; y++) {
+    const x = y < 80 ? 10 : 8;
+    matte.fill(255, 40 * y + x, 40 * y + (y < 80 ? 30 : 36));
+  }
+  await turn(await sharp(matte, { raw: { width: 40, height: 96, channels: 1 } }).png().toBuffer());
+  const kept = await result(corrected.id);
+  assert.deepEqual(kept.pivot, { x: 20, y: 80 });
+  assert.deepEqual(kept.artwork.variant.pivot, { x: 22, y: 96 });
+  await apply(kept);
+  const before = await read();
+  const floor = { x: 73.5, y: 154 };
+  const check = (scene: BuiltScene, foot: { x: number; y: number }) => {
+    const sprites = drawScene(scene).sprites.filter(s => s.elementId.startsWith('left-'));
+    assert.equal(sprites.length, 3);
+    for (const sprite of sprites) assert.deepEqual(transformPoint(sprite.transform, foot), floor);
+    assert.deepEqual(scene.layouts, before.layouts);
+  };
+  check(before, kept.artwork.variant.pivot);
+  const job = await submit('Redesign the lantern with a low domed top and a stepped base');
+  // The generated cutout ends well above the recovered support.
+  await turn(await sharp(Buffer.from(`<svg width="320" height="768" xmlns="http://www.w3.org/2000/svg">
+    <path fill="#bc8423" d="M64 240Q160 32 256 240V512H64Z"/>
+  </svg>`)).png().toBuffer());
+  const design = await result(job.id);
+  const { pivot, id } = design.artwork.variant;
+  assert.deepEqual(pivot, { x: 20, y: 64 });
+  await apply(design);
+  check(await read(), pivot);
+  assert.deepEqual(design.pivot, { x: 18, y: 48 });
+  assert.deepEqual((await get('/candidates/' + id)).json().pivot, design.pivot);
+  await edit({ type: 'SelectVariant', variantId: kept.artwork.variant.id });
+  check(await read(), kept.artwork.variant.pivot);
+  await edit({ type: 'SelectVariant', variantId: id });
+  check(await read(), pivot);
+  // A deliberate reset on the retained design opts out of registration.
+  await edit({ type: 'SetPivot', variantId: id, pivot: null });
+  await edit({ type: 'SelectVariant', variantId: kept.artwork.variant.id });
+  assert.deepEqual((await get('/candidates/' + id)).json().pivot, pivot);
+  await send('/candidates/apply', { ...selection(), variantId: kept.artwork.variant.id,
+    candidateId: id, requestId: randomUUID() });
+  assert.deepEqual((await get('/candidates/' + id)).json().pivot, pivot);
+  await backupPoint(dir, memoryStore());
+});
+
+test('a pivot deliberately set on the original remains the anchor for a generated replacement', async t => {
+  const { edit, submit, turn, result } = await colorSession(t);
+  await edit({ type: 'SetPivot', variantId: 'left-1', pivot: { x: 12, y: 41 } });
+  const job = await submit('Replace the lantern with a vase');
+  await turn(await designPng());
+  const design = await result(job.id);
+  assert.deepEqual(design.pivot, design.artwork.variant.pivot);
+});
+
 test('a resampled prompted prop lands on its visible base and retains an artist override', async t => {
   const { first, get, post, target, turn } = await fixture(t, { legacy: true });
   const job = await post('/refinements', { requestId: 'design', payload: {

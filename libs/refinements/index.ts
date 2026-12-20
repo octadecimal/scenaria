@@ -401,6 +401,18 @@ function artistPivot(tx: Snapshot, scene: BuiltScene, elementId: string, variant
   return inverses.length > 0;
 }
 
+// A correction can reveal a lower foot while its source pixels stay fixed.
+// Carry the automatic anchor offset in source units. The replacement has
+// its own silhouette, so neither crop origin is part of this displacement.
+function designPivot(tx: Snapshot, scene: BuiltScene, live: ReturnType<typeof registration>, variant: VariantRef) {
+  const { manual, parent, elementId } = live;
+  if (!manual || equal(manual, parent.pivot) || artistPivot(tx, scene, elementId, parent.id)) return;
+  const offset = (axis: 'x' | 'y', size: 'width' | 'height') =>
+    (manual[axis] - parent.pivot[axis]) * parent.crop.region[size] / parent.crop.output[size]
+      * variant.crop.output[size] / variant.crop.region[size];
+  return { x: variant.pivot.x + offset('x', 'width'), y: variant.pivot.y + offset('y', 'height') };
+}
+
 function registrationEdit(tx: Snapshot, scene: BuiltScene, spec: Spec, artwork: Artwork) {
   const { elementId, operation, color } = spec;
   const { variant } = artwork;
@@ -409,7 +421,9 @@ function registrationEdit(tx: Snapshot, scene: BuiltScene, spec: Spec, artwork: 
     && (!!color || operation.kind === 'refine' || operation.kind === 'extract')
     && toneSource(tx, scene.projectId, artwork) === toneSource(tx, scene.projectId,
       getArtwork(tx, scene.projectId, live.parent.id));
-  const mapped = mappedPivot(live, variant, operation, registeredProp);
+  const design = live.role === 'prop' && operation.kind === 'regenerate' && !color;
+  if (design && live.parent.id !== spec.parent.id) return {};
+  const mapped = design ? designPivot(tx, scene, live, variant) : mappedPivot(live, variant, operation, registeredProp);
   if (!scene.variants.some(v => v.id === variant.id)) return { variant, initialPivot: mapped };
   const pivots = target(scene, elementId).pivots;
   const existing = pivots && Object.hasOwn(pivots, variant.id) ? pivots[variant.id] : undefined;
