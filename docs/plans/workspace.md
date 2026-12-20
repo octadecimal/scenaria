@@ -190,8 +190,11 @@ private art, prompts, provider endpoints or credentials to PR jobs or logs.
 
 ### Slice 1: Ember workspace
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 4
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 Mockup: [Study 1 · workspace revision 3](mockups/workspace/1.html)
 
@@ -211,8 +214,11 @@ Compare Ember at actual size to the reference.
 
 ### Slice 2: Concept review
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 1
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 Mockup: [Study 2 · concept review revision 2](mockups/workspace/2.html)
 
@@ -236,8 +242,11 @@ and cancel sends nothing. Check focus and layout at both widths.
 
 ### Slice 3: Production review
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 1
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 Mockup: [Study 3 · Aurora Palace revision 1](mockups/workspace/3.html)
 
@@ -261,7 +270,10 @@ cannot retarget an outstanding request.
 
 ### Slice 4: Executable contracts and test host
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** Contributors can build, validate and test shared TypeScript
 contracts in a clean checkout (D53, D65).
@@ -283,7 +295,10 @@ unknown versions and malformed external events.
 
 ### Slice 4a: Shared SQLite transactions
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** Both processes can safely compose repository writes and an
 ordered event journal in one SQLite transaction (D52, D58, D64).
@@ -303,8 +318,11 @@ observe a partial commit or miss a committed event.
 
 ### Slice 5: Scene commands and manual undo
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 4
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** One pure scene library validates and applies edits to 4's
 documents for both actors (D11, D17, D19–20, D23, D29–30, D66).
@@ -333,8 +351,11 @@ Reject repeated initialization and override replay. Redo preserves new art.
 
 ### Slice 6: Private projects and sign-in
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 4, Slice 4a
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** An operator can provision two accounts and each can own
 multiple private projects (D45, D57–58, D71–72).
@@ -352,8 +373,11 @@ submissions and guessed IDs across accounts with no content leakage.
 
 ### Slice 7: Immutable artwork storage
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 4, Slice 4a
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** A storage adapter resolves 4's variant IDs to durable files
 without embedding paths in scene data (D2, D16, D59–60, D69–70).
@@ -371,8 +395,11 @@ retrieval of an older variant.
 
 ### Slice 8: Durable worker queue
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 4, Slice 4a
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** A standalone TypeScript worker processes jobs without the API
 or browser (D43, D52, D56, D58, D64, D68).
@@ -403,8 +430,11 @@ cannot starve another and interleaved review never overwrites a newer edit.
 
 ### Slice 9: Prompt to concept image
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 4
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** A provider adapter takes a new prompt and returns real concept
 art plus validated provenance through 4's operation interface (D6, D69–70).
@@ -423,8 +453,11 @@ files and private test output outside the repository.
 
 ### Slice 10: Layer and revision workflows
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 9
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** The adapter can prepare a clean plate, extract and refine a
 mask and regenerate a prop or frame against a reference (D15–16, D41, D69–70).
@@ -454,8 +487,11 @@ as either artist run.
 
 ### Slice 11: Transactional revisions and history
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 5, Slice 6, Slice 7
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** Reopening a project restores the current scene and earlier
 artwork choices (D42, D57, D60–62, D66–67).
@@ -483,8 +519,11 @@ restores against locked and concurrently modified scenes.
 
 ### Slice 12: PixiJS scene and exact reels
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 5
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** A UI-independent renderer displays the same grid and art
 placements in review and editing (D9, D11, D13, D17–20, D33, D46).
@@ -502,8 +541,11 @@ effects and exchanging differently sized variants without anchor drift.
 
 ### Slice 13: Job commands and reconnection
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 6, Slice 7, Slice 8
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** The browser can submit, monitor and cancel private work and
 fetch its artwork through the API (D43, D56–57, D64–65).
@@ -530,8 +572,11 @@ resume, duplicate retry and interrupted dismissal across API restart.
 
 ### Slice 14: Persisted concept choices
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 9, Slice 13
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** A single prompt creates a project with one generated direction.
 Further requests add alternatives without losing the original (D1, D33, D45).
@@ -560,8 +605,11 @@ opening, confirm twice and verify exactly one replacement job.
 
 ### Slice 15: Home to approval
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 2, Slice 12, Slice 13
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** The editor can sign in, open a recent project, submit a prompt
 and review a concept through the HTTP client (D1, D33, D45–46, D64).
@@ -584,8 +632,11 @@ a second account never sees the first account's cached items.
 
 ### Slice 16: Edits that survive reopening
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 1, Slice 11, Slice 12
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** A saved scene opens in the Ember workspace for further editing
 (D17–18, D20, D23, D29–30, D41, D61–62, D67).
@@ -621,8 +672,11 @@ After saving, reopen with matching state and empty undo and redo stacks.
 
 ### Slice 17: Visual assessment and repair decisions
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 4
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** A bounded director analyzes actual images and returns validated
 recommendations for the worker (D15, D20, D31–32, D65, D68, D73).
@@ -648,8 +702,11 @@ editable while awaiting inspection.
 
 ### Slice 18: Build Scene orchestration
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 10, Slice 11, Slice 13, Slice 17
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** A worker builds an editable first composition, reviews it and
 keeps useful results when quality varies (D9, D15, D21–22, D31–32, D68, D73).
@@ -683,8 +740,11 @@ unreliable automated corrections before relying on them.
 
 ### Slice 19: Guided correction and prompted variants
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 10, Slice 11, Slice 13
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** A selected prop can acquire a corrected cutout and a genuinely
 new prompted variant (D2, D16, D19–20, D41, D49, D70).
@@ -716,8 +776,11 @@ reject a frame that clips cells. Reopen and recover all three prop variants.
 
 ### Slice 20: Live production and refinement
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 3, Slice 15, Slice 16
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** Build Scene, visual review and subsequent edits share one
 continuous editor session (D21–22, D31, D43, D49, D56, D64, D67).
@@ -747,8 +810,11 @@ Verify no pending edit or cached artwork crosses accounts.
 
 ### Slice 21: Hosted service and restore rehearsal
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 8, Slice 11
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** Operators can recover the database and artwork together and
 verify service isolation before hosting (D52, D55, D58–59).
@@ -776,8 +842,11 @@ separate operational authorization.
 
 ### Slice 21a: Packaged recovery check
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 21, Slice 22
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** The recovery rehearsal exercises the integrated application
 artifacts with disposable data (D55, D59).
@@ -793,8 +862,11 @@ unit. Open and save with the worker and provider offline. No live host changes.
 
 ### Slice 22: Two complete creative journeys
 
-- **Status:** proposed
+- **Status:** in progress
 - **Depends on:** Slice 14, Slice 18, Slice 19, Slice 20
+- **Merge:** after testing
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
 **Outcome** Full-stack browser tests and two real artist runs prove the
 complete creative journey (D8–9, D47–48).
