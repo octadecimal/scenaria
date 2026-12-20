@@ -2,11 +2,13 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { ZodError } from 'zod';
 import { ArtworkDigestMismatch, MissingArtworkFile } from '../../libs/artwork/index.ts';
+import { MigrationHistoryMismatch } from '../../libs/persistence/src/index.ts';
 import { RevisionMissing } from '../../libs/revisions/index.ts';
 import { backupPoint, RecoveryError, restorePoint, type PrivateStore } from './recovery.ts';
 
 export function recoveryFailure(error: unknown) {
   if (error instanceof RecoveryError) return error.message;
+  if (error instanceof MigrationHistoryMismatch) return 'Migration history mismatch. Check the release and recovery point';
   if (error instanceof MissingArtworkFile) return 'Missing artwork file. Check the artwork root and backup contents';
   if (error instanceof ArtworkDigestMismatch) return 'Artwork digest mismatch. Check the source or use a different point';
   if (error instanceof RevisionMissing) return 'Missing or inconsistent scene revision or artwork references';

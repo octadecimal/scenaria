@@ -7,7 +7,7 @@ R2 access need separate authorization.
 ## Rehearse with synthetic data
 
 1. On Node 24.10+ with dependencies installed, run
-   `node --test tests/hosted.test.ts tests/hosting-policy.test.ts tests/recovery-integrity.test.ts`. A worker
+   `node --test tests/hosted.test.ts tests/hosting-policy.test.ts tests/recovery-*.test.ts`. A worker
    connection publishes a scene and job result. An in-memory private object
    store takes the backup while another connection queues a later job.
    Check that only the captured jobs return, the owner can reopen the scene,
@@ -16,7 +16,9 @@ R2 access need separate authorization.
    damages an upload and swaps database bytes. Each must fail. Only the
    intact point gets a completion record. The integrity tests also reject
    missing projects, orphaned results and cross-project revisions, including
-   a damaged restore with a matching database digest.
+   a damaged restore with a matching database digest. The history tests
+   check each receipt before grouping, verify chat and retry links against
+   the journal and jobs, and reopen current and superseded concept approvals.
 3. On a disposable Linux runner with Node, iproute2, util-linux, iptables,
    ip6tables and passwordless sudo, use `bash tests/hosted-network.sh`.
    CI runs this inside the Plans check. It creates a new network namespace

@@ -1,0 +1,128 @@
+import { isDeepStrictEqual } from 'node:util';
+import { hasFile } from '../../libs/artwork/index.ts';
+import { conceptWorkflow } from '../../libs/concepts/index.ts';
+import { ConceptDraft } from '../../libs/contracts/concepts.ts';
+import { ConceptRequest, FrozenApproval, JobPayload, ProjectEvent, type JobResult } from '../../libs/contracts/jobs.ts';
+import type { Snapshot } from '../../libs/persistence/src/index.ts';
+import { getJob, jobByRequest } from '../../libs/queue/index.ts';
+
+// Only fixed operator-facing messages belong here. Never include object keys,
+// IDs, paths, validation input or subprocess output.
+export class RecoveryError extends Error {}
+
+type Index = ReadonlyMap<string, string>;
+
+export function validateResult(tx: Snapshot, project: string, result: JobResult, revisions: Index) {
+  if (result.kind === 'build' && revisions.get(result.revisionId) !== project) {
+    throw new RecoveryError('Build result revision missing from job project');
+  }
+  const links = result.kind === 'concept' ? [result.conceptId, result.thumbnailId]
+    : result.kind === 'candidate' ? [result.variantId] : result.previews;
+  if (links.some(id => id && !hasFile(tx, project, id))) throw new RecoveryError('Missing job output');
+}
+
+export function validateJournal(tx: Snapshot, projects: Index, revisions: Index) {
+  // project_chat references (project, sequence). Compare its original entry with
+  // the typed event so neither copy can silently redirect a retry or selection.
+  for (const row of tx.all(`SELECT e.project,e.sequence,e.payload,c.entry FROM event_journal e
+    LEFT JOIN project_chat c ON c.project=e.project AND c.sequence=e.sequence`)) {
+    const project = String(row.project);
+    if (!projects.has(project)) throw new RecoveryError('Event has no owning project');
+    const { event } = ProjectEvent.parse({
+      projectId: project, sequence: row.sequence, event: JSON.parse(String(row.payload)),
+    });
+    if ((event.type === 'chat') !== (row.entry !== null)) throw new RecoveryError('Missing or misplaced chat record');
+    if (event.type === 'revision') {
+      if (event.sceneId !== projects.get(project) || revisions.get(event.revisionId) !== project) {
+        throw new RecoveryError('Revision event outside its scene');
+      }
+    } else if (event.type === 'concept') {
+      if (!tx.get(`SELECT 1 FROM concept_drafts WHERE project=? AND concept=?
+        AND draft ->> '$.plan.planRevision' >= ?`, project, event.conceptId, event.planRevision)) {
+        throw new RecoveryError('Concept event has no matching draft');
+      }
+    } else {
+      const job = getJob(tx, project, event.jobId);
+      if (!job) throw new RecoveryError('Event has no job in its project');
+      if (event.type === 'result') validateResult(tx, project, event.result, revisions);
+      if (event.type !== 'chat') continue;
+      const { type: _type, ...entry } = event;
+      if (entry.requestId !== job.requestId || entry.attempt > job.attempt
+        || !isDeepStrictEqual(JSON.parse(String(row.entry)), entry)) {
+        throw new RecoveryError('Chat record does not match its job and event');
+      }
+      if (event.message.kind !== 'action') continue;
+      const action = event.message.action;
+      if ((action.kind === 'refine' || action.kind === 'select')
+        && (revisions.get(action.revisionId) !== project || !hasFile(tx, project, action.variantId)
+          || (action.kind === 'select' && !hasFile(tx, project, action.candidateId)))) {
+        throw new RecoveryError('Chat artwork action outside its project');
+      }
+      if (action.kind === 'build' || action.kind === 'retryElement') {
+        const payload = JobPayload.parse(job.payload);
+        if (action.kind === 'build'
+          ? payload.kind !== 'build' || payload.approval.approvalId !== action.approvalId
+          : payload.kind !== 'retryElement' || action.requestId !== job.requestId
+            || action.issueId !== payload.issueId || action.elementId !== payload.elementId) {
+          throw new RecoveryError('Chat action does not match its job');
+        }
+      }
+    }
+  }
+  // Old retry jobs remain in the queue. Only the latest is indexed by issue.
+  for (const row of tx.all('SELECT project,issue,job FROM issue_retries')) {
+    const job = getJob(tx, String(row.project), String(row.job));
+    const payload = job && JobPayload.parse(job.payload);
+    if (payload?.kind !== 'retryElement' || payload.issueId !== row.issue) {
+      throw new RecoveryError('Issue retry has no matching job');
+    }
+  }
+}
+
+export function validateConcepts(tx: Snapshot, projects: Index) {
+  // Jobs from before migration 1400 can exist without a concept_requests row.
+  for (const row of tx.all(`SELECT c.job,c.initial_project,j.project FROM concept_requests c
+    JOIN worker_jobs j ON j.id=c.job`)) {
+    const job = getJob(tx, String(row.project), String(row.job));
+    if (!job || (row.initial_project !== null && row.initial_project !== job.projectId)
+      || !ConceptRequest.safeParse(job.payload).success) {
+      throw new RecoveryError('Concept request does not match its project and job');
+    }
+    conceptWorkflow(tx, job.id);
+  }
+  for (const row of tx.all('SELECT project,concept,draft FROM concept_drafts')) {
+    const project = String(row.project);
+    const { jobId, plan, references } = ConceptDraft.parse(JSON.parse(String(row.draft)));
+    const job = getJob(tx, project, jobId);
+    if (plan.projectId !== project || plan.sceneId !== projects.get(project) || plan.conceptId !== row.concept
+      || !job || !ConceptRequest.safeParse(job.payload).success
+      || !tx.get(`SELECT 1 FROM job_results WHERE project=? AND job=?
+        AND result ->> '$.conceptId'=?`, project, jobId, plan.conceptId)
+      || references.some(id => !hasFile(tx, project, id))) {
+      throw new RecoveryError('Concept draft does not match its project, job or artwork');
+    }
+  }
+  for (const row of tx.all(`SELECT a.*,d.draft FROM concept_approvals a
+    JOIN concept_drafts d ON d.project=a.project AND d.concept=a.concept`)) {
+    const project = String(row.project);
+    const frozen = FrozenApproval.parse(JSON.parse(String(row.frozen)));
+    const { approval, references } = frozen;
+    const job = jobByRequest(tx, project, String(row.request));
+    if (approval.projectId !== project || approval.sceneId !== projects.get(project)
+      || approval.conceptId !== row.concept || approval.approvalId !== row.id
+      || references.some(id => !hasFile(tx, project, id))
+      || (job?.id ?? null) !== row.job || (job && !isDeepStrictEqual(job.payload, frozen))) {
+      throw new RecoveryError('Frozen approval does not match its project, job or artwork');
+    }
+    // A pending approval may not have a build job yet. Superseded approvals
+    // keep the original frozen input even after the artist edits the draft.
+    const draft = ConceptDraft.parse(JSON.parse(String(row.draft)));
+    if (row.superseded === 0) {
+      if (!isDeepStrictEqual(draft.plan, approval) || !isDeepStrictEqual(draft.references, references)) {
+        throw new RecoveryError('Current approval differs from concept draft');
+      }
+    } else if (row.superseded !== 1 || !job) {
+      throw new RecoveryError('Inconsistent concept approval history');
+    }
+  }
+}
