@@ -19,6 +19,31 @@ test('only single whole-prop color requests use the color workflow', () => {
   }
 });
 
+test('flat props take the requested color regardless of the original brightness', () => {
+  for (const value of [0, 30, 128, 240, 255]) {
+    for (const hex of ['#000000', '#ffffff', '#ff0000', '#0047ab']) {
+      const pixel = Uint8Array.of(value, value, value, 255);
+      recolor(pixel, hex);
+      assert.deepEqual([...pixel], [...Buffer.from(hex.slice(1), 'hex'), 255], value + ' to ' + hex);
+    }
+  }
+});
+
+test('visible tone dominates low-coverage fringe and retains dark and light gradients', () => {
+  for (const base of [30, 240]) {
+    for (const hex of ['#000000', '#ffffff', '#ff0000']) {
+      const ramp = Uint8Array.from([-10, -5, 0, 0, 0, 5, 10].flatMap(d => [base + d, base + d, base + d, 255])
+        .concat(Array(50).fill([128, 128, 128, 1]).flat()));
+      recolor(ramp, hex);
+      const sum = (i: number) => ramp[i]! + ramp[i + 1]! + ramp[i + 2]!;
+      assert.ok(sum(0) < sum(4) && sum(4) < sum(8) && sum(8) < sum(20) && sum(20) < sum(24));
+      if (hex === '#000000') assert.ok(sum(8) <= 120);
+      if (hex === '#ffffff') assert.ok(sum(8) >= 645);
+      if (hex === '#ff0000') assert.deepEqual(ramp.slice(8, 11), Uint8Array.of(255, 0, 0));
+    }
+  }
+});
+
 test('black and white targets keep a visible ramp on both sides of the midtone', () => {
   for (const hex of ['#000000', '#ffffff']) {
     const ramp = Uint8Array.from([0, 50, 128, 180, 255].flatMap(y => [y, y, y, 255]));

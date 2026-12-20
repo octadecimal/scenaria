@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { Id } from '../contracts/index.ts';
 
 export const colorWorkflow = { id: 'guided-color', version: 'v1' };
-export const ColorEdit = z.strictObject({ variantId: Id, hex: z.string().regex(/^#[0-9a-f]{6}$/) });
+export const ColorEdit = z.strictObject({ variantId: Id, toneSourceId: Id, hex: z.string().regex(/^#[0-9a-f]{6}$/) });
 
 const colors = new Map(Object.entries({
   red: '#ff0000', crimson: '#dc143c', 'ruby red': '#e0115f', scarlet: '#ff2400',
@@ -37,19 +37,38 @@ export function colorTarget(prompt: string, name: string) {
   }
 }
 
-// Straight sRGB. Map luminance through black, the target midtone and white.
-// Keep coverage and the hidden RGB available to subsequent Keep strokes.
+function tone(pixels: Uint8Array, i: number) {
+  return Math.round(.2126 * pixels[i]! + .7152 * pixels[i + 1]! + .0722 * pixels[i + 2]!);
+}
+
+// Center the ramp on the dominant visible tone. Weight by coverage so a
+// near-transparent fringe can't set the paint color for the whole prop.
 export function recolor(pixels: Uint8Array, hex: string) {
+  const weights = new Float64Array(256);
+  let total = 0;
+  for (let i = 0; i < pixels.length; i += 4) {
+    const alpha = pixels[i + 3]!;
+    if (!alpha) continue;
+    weights[tone(pixels, i)]! += alpha;
+    total += alpha;
+  }
+  if (!total) return;
+  let center = 0, below = 0;
+  while (below + weights[center]! < total / 2) below += weights[center++]!;
   const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
-  // Reserve contrast on both sides even for near-black or near-white paint.
-  const offset = Math.max(0, 40 - Math.max(...rgb)) - Math.max(0, Math.min(...rgb) - 215);
+  // Reserve room for shadows or highlights only when they exist. A flat
+  // prop takes the exact target even when the original is black or white.
+  const shadows = below > 0 ? Math.max(0, 40 - Math.max(...rgb)) : 0;
+  const highlights = below + weights[center]! < total ? Math.max(0, Math.min(...rgb) - 215) : 0;
+  const offset = shadows - highlights;
   const target = rgb.map(value => value + offset);
   for (let i = 0; i < pixels.length; i += 4) {
     if (!pixels[i + 3]) continue;
-    const y = .2126 * pixels[i]! + .7152 * pixels[i + 1]! + .0722 * pixels[i + 2]!;
+    const y = tone(pixels, i);
     for (let channel = 0; channel < 3; channel++) {
       const mid = target[channel]!;
-      pixels[i + channel] = Math.round(y <= 128 ? y * mid / 128 : mid + (y - 128) * (255 - mid) / 127);
+      pixels[i + channel] = Math.round(y === center ? mid : y < center
+        ? y * mid / center : mid + (y - center) * (255 - mid) / (255 - center));
     }
   }
 }

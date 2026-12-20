@@ -44,7 +44,7 @@ function legacyAlpha(pad = 0) {
   return alpha;
 }
 
-async function fixture(t: TestContext, { nested = false, legacy = false } = {}) {
+async function fixture(t: TestContext, { nested = false, legacy = false, gray = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'refine-'));
   const artworkRoot = join(dir, 'art');
   const db = openDatabase(join(dir, 'scenerra.sqlite'));
@@ -76,6 +76,12 @@ async function fixture(t: TestContext, { nested = false, legacy = false } = {}) 
   const artist = await login('artist');
   const stranger = await login('stranger');
   const images = syntheticImages();
+  if (gray) {
+    for (const id of ['painting', 'left-1']) {
+      const pixels = images.get(id)!;
+      for (let i = 0; i < pixels.length; i += 4) pixels.fill(128, i, i + 3);
+    }
+  }
   if (legacy) {
     const alpha = legacyAlpha();
     for (const id of ['left-1', 'left-cutout']) {
@@ -189,6 +195,131 @@ function memoryStore(): PrivateStore {
     async put(key, file) { objects.set(key, await readFile(file)); },
     async get(key, file) { await writeFile(file, objects.get(key)!); },
   };
+}
+
+async function colorSession(t: TestContext, gray = false) {
+  const f = await fixture(t, { gray });
+  const { post, get, target, turn, mask, db, artworkRoot, scope, first } = f;
+  let scene = first;
+  let current = first.variants.find(v => v.id === target.variantId)!;
+  const selection = () => ({ ...target, revisionId: scene.revisionId, variantId: current.id });
+  const send = async (path: string, data: object) => {
+    const response = await post(path, data);
+    assert.ok(response.statusCode < 300, response.body);
+    return response.json();
+  };
+  const edit = async (edit: Edit) => {
+    scene = BuiltScene.parse((await send('/scene/commands', { command: { target: 'left', commandId: randomUUID(),
+      expectedRevision: scene.revisionId, edit } })).scene);
+  };
+  const result = async (job: string) => {
+    const item = (await get('/jobs/' + job)).json();
+    assert.equal(item.state, 'completed', JSON.stringify(item));
+    return db.read(tx => candidate(tx, scope, item.result.variantId));
+  };
+  const submit = (prompt: string) => send('/refinements', { requestId: randomUUID(), payload: {
+    kind: 'refine', ...selection(), change: { kind: 'prompt', prompt },
+  } });
+  const local = async (job: string) => {
+    await runTurn(db, undefined, refinementHandler(db, artworkRoot));
+    return result(job);
+  };
+  const color = async (name: string) => local((await submit('Make this ' + name)).id);
+  const apply = async (item: Awaited<ReturnType<typeof result>>) => {
+    const response = await send('/candidates/apply', { ...selection(), requestId: randomUUID(),
+      candidateId: item.artwork.variant.id });
+    scene = BuiltScene.parse(response.scene);
+    current = item.artwork.variant;
+  };
+  const expand = async () => {
+    const job = await send('/refinements', { ...mask, sourceId: current.sourceId, maskId: current.maskId,
+      payload: { ...mask.payload, ...selection() } });
+    await turn(await white(44, 80));
+    await apply(await result(job.id));
+  };
+  const pixels = async (id: string) => sharp((await get('/files/' + id)).rawPayload).ensureAlpha().raw().toBuffer();
+  return { ...f, edit, submit, color, apply, expand, pixels, result, local };
+}
+
+for (const gray of [true, false]) {
+  test('blue then red matches direct red on ' + (gray ? 'gray 128' : 'shaded artwork'), async t => {
+    const { apply, color, pixels } = await colorSession(t, gray);
+    const direct = await pixels((await color('red')).artwork.variant.id);
+    await apply(await color('blue'));
+    const chained = await pixels((await color('red')).artwork.variant.id);
+    const i = 4 * (40 * 30 + 20);
+    if (gray) assert.deepEqual([...chained.subarray(i, i + 4)], [255, 0, 0, 255]);
+    assert.ok(chained.equals(direct));
+  });
+}
+
+test('a Keep expansion and another color use pre-color tones with current coverage through recovery', async t => {
+  const { apply, color, expand, submit, db, scope, dir, local, pixels } = await colorSession(t, true);
+  await apply(await color('cobalt blue'));
+  await expand();
+  const job = await submit('Make this cobalt blue');
+  const store = memoryStore();
+  const pending = await backupPoint(dir, store);
+  const spec = db.read(tx => frozen(tx, scope.projectId, job.id));
+  assert.equal(spec.color?.toneSourceId, 'painting');
+  db.write(tx => tx.run(`UPDATE refinements SET spec=json_set(spec,'$.color.toneSourceId',
+    spec ->> '$.operation.sourceId') WHERE job=?`, job.id));
+  await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
+  db.write(tx => tx.run('UPDATE refinements SET spec=? WHERE job=?', JSON.stringify(spec), job.id));
+  const item = await local(job.id);
+  const rgba = await pixels(item.artwork.variant.id);
+  const sample = (x: number) => [...rgba.subarray(4 * (44 * 30 + x), 4 * (44 * 30 + x + 1))];
+  assert.deepEqual(sample(24), sample(1));
+  assert.deepEqual(sample(24), [0, 71, 171, 255]);
+  assert.ok(item.artwork.references.includes('painting'));
+  const destination = join(dir, 'pending');
+  await mkdir(destination);
+  await restorePoint(pending, destination, store);
+  const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+  try {
+    restored.write(tx => controlJob(tx, scope.projectId, job.id, { kind: 'resume' }));
+    await runTurn(restored, undefined, refinementHandler(restored, join(destination, 'art')));
+    const restoredId = restored.read(tx => tx.get('SELECT candidate FROM refinements WHERE job=?', job.id))!.candidate;
+    const file = await artworkStore(restored, join(destination, 'art')).read(scope.projectId, String(restoredId));
+    assert.deepEqual(await sharp(file.bytes).raw().toBuffer(), rgba);
+    await backupPoint(destination, memoryStore());
+  } finally { restored.close(); }
+  db.write(tx => tx.run(`UPDATE artwork_variants SET record=json_set(record,'$.settings.color.toneSourceId',
+    record ->> '$.variant.sourceId') WHERE id=?`, item.artwork.variant.id));
+  await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
+});
+
+for (const related of [true, false]) {
+  test('saved color retry ' + (related ? 'maps a pivot across crops' : 'ignores a generated pivot'), async t => {
+    const { edit, color, apply, expand, submit, result, turn, scope, db, post, local, dir } = await colorSession(t);
+    const pivot = { x: 13, y: 61 };
+    await edit({ type: 'SetPivot', variantId: 'left-1', pivot });
+    const old = await color('red');
+    const issue = db.read(tx => chatHistory(tx, scope.projectId).entries.find(e =>
+      e.jobId === old.jobId && e.message.kind === 'issue'))?.message;
+    assert.ok(issue?.kind === 'issue');
+    if (related) await expand();
+    else {
+      const design = await submit('Add a wide pedestal');
+      await turn(await sharp(await designPng()).resize(256, 512, { fit: 'fill' }).png().toBuffer());
+      const generated = await result(design.id);
+      await apply(generated);
+      await edit({ type: 'SetPivot', variantId: generated.artwork.variant.id, pivot });
+      const fresh = await color('green');
+      assert.ok(fresh.artwork.references.includes(generated.artwork.variant.sourceId));
+      assert.ok(!fresh.artwork.references.includes('painting'));
+    }
+    const retry = await post('/jobs/' + old.jobId + '/control', {
+      kind: 'retryElement', elementId: 'left', issueId: issue.issueId, requestId: randomUUID(),
+    });
+    const item = await local(retry.json().id);
+    assert.deepEqual(item.pivot, related ? pivot : old.artwork.variant.pivot);
+    await apply(item);
+    const saved = BuiltScene.parse(db.read(tx => openScene(tx, scope).scene));
+    const sprite = drawScene(saved).sprites.find(s => s.elementId === 'left-art')!;
+    assert.deepEqual(transformPoint(sprite.transform, item.pivot), saved.layouts.landscape.placements.left!.position);
+    await backupPoint(dir, memoryStore());
+  });
 }
 
 test('whole-prop color runs offline, preserves registration and lighting, and survives locked Apply and restore', async t => {

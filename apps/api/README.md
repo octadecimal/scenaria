@@ -215,8 +215,9 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
 - A single whole-prop color instruction such as `Make this cobalt blue`,
   `Recolor the entire prop red` or `Paint it #008080` selects `guided-color/v1`
   for a registered 1:1 cutout with a mask and lighting. The worker maps the
-  existing light and dark detail to the requested hue. Black and white paint
-  reserve contrast for shading. Coverage, contact, shadow and glow stay fixed.
+  median visible tone to the requested hue, weighting pixels by coverage.
+  Flat artwork takes the exact target. Black and white paint reserve contrast
+  for shading. Coverage, contact, shadow and glow stay fixed.
   This affects every visible part, including trim and pedestals. It cannot
   recover details missing from the selected cutout.
   [Supported names and instructions](../../libs/refinements/color.ts) are
@@ -226,7 +227,10 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
 - Both routes keep the exact prompt and use the same queued `regenerate`
   request format. Read `workflow` to distinguish them. Local color works
   while the provider is offline. Its artwork records provider `local`, model
-  `none`, no seed and the input cutout ID and target hex in `settings.color`.
+  `none`, no seed and the input cutout ID, target hex and original tone source
+  in `settings.color`. Each recolor uses that pre-color source through later
+  mask edits, including any areas revealed by Keep. A generated design
+  starts a new tone source.
   A new full source carries the visible color into later brush edits while
   retaining the original hidden pixels. Repeating a flagged color operation
   uses that same input cutout. An explicit `regenerate` strategy requests
@@ -278,7 +282,7 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   current source pixels in place across crop changes, including when
   the original pivot came from an older contact rule. A pivot set or
   reset on the candidate takes precedence. Reset uses its inferred pivot.
-  Local color follows the current pivot on the matching mask and crop.
+  Local color maps the current pivot across crops sharing a tone source.
   Generated designs have new pixels and use their own contact point.
   Saved pivots are unchanged. When switching from an older design with
   a pivot below its visible base, the new design can appear lower. Adjust

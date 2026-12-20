@@ -74,6 +74,7 @@ export function validateRefinements(tx: Snapshot) {
       const { operation, workflow, parent, elementId } = spec;
       OperationInput.parse({ requestId: job.id, operation, workflow });
       if (operation.kind === 'concept' || !hasFile(tx, projectId, operation.sourceId)
+        || (spec.color && !hasFile(tx, projectId, spec.color.toneSourceId))
         || (operation.kind === 'refine' && !hasFile(tx, projectId, operation.maskId))) invalid();
       const result = readJob(tx, projectId, job.id).result;
       if (job.state !== 'completed') {
@@ -90,7 +91,7 @@ export function validateRefinements(tx: Snapshot) {
           || art.provider !== 'local' || art.model !== 'none' || art.prompt !== operation.prompt
           || !equal(art.settings.color, spec.color) || art.settings.seed !== undefined
           || art.settings.lighting !== (original.settings.lighting ?? 'retained')
-          || !art.references.includes(inputId)
+          || !art.references.includes(inputId) || !art.references.includes(spec.color.toneSourceId)
           || !art.references.includes(input.id) || !art.references.includes(input.sourceId)
           || !input.maskId || !input.effects || !art.references.includes(input.maskId)
           || art.variant.sourceId === input.sourceId

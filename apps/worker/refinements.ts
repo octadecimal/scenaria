@@ -4,14 +4,14 @@ import sharp from 'sharp';
 import { artworkStore, DamagedFile, getArtwork, UnknownFile, type Artwork } from '../../libs/artwork/index.ts';
 import { assessPlate } from '../../libs/assessment/index.ts';
 import type { CropTransform, Dimensions, OperationResult, Region, VariantRef } from '../../libs/contracts/index.ts';
-import { publishResult, reportIssue } from '../../libs/jobs/index.ts';
+import { MissingReference, publishResult, reportIssue } from '../../libs/jobs/index.ts';
 import type { openDatabase, Transaction } from '../../libs/persistence/src/index.ts';
 import { expandCrop, lightingClearance } from '../../libs/provider/masks.ts';
 import { InvalidLayerArtwork } from '../../libs/provider/layers.ts';
 import { ProviderError } from '../../libs/provider/workflows.ts';
 import { type Advance, type Decision, type Job } from '../../libs/queue/index.ts';
 import { colorWorkflow, recolor } from '../../libs/refinements/color.ts';
-import { brushFits, frozen, publicationInputs, type Spec } from '../../libs/refinements/index.ts';
+import { brushFits, frozen, publicationInputs, toneSource, type Spec } from '../../libs/refinements/index.ts';
 import { framePivot, propPivot } from '../../libs/scene/index.ts';
 import { inspectFrame, plateWarnings, readImage } from './build-art.ts';
 import type { Handler } from './runner.ts';
@@ -20,10 +20,10 @@ import type { JobLayerResolver } from './layer-provider.ts';
 type Database = ReturnType<typeof openDatabase>;
 type Store = ReturnType<typeof artworkStore>;
 
-async function readSource(store: Store, project: string, spec: Spec) {
+async function readSource(store: Store, project: string, spec: Spec, id?: string) {
   const op = spec.operation;
   if (op.kind === 'concept') throw new ProviderError('failed', 'Expected a layer');
-  const { width, height, bytes } = await store.read(project, op.sourceId);
+  const { width, height, bytes } = await store.read(project, id ?? op.sourceId);
   if (width !== op.dimensions.width || height !== op.dimensions.height) throw new DamagedFile('Wrong source size');
   return sharp(bytes).toColourspace('srgb').ensureAlpha().raw().toBuffer();
 }
@@ -182,13 +182,23 @@ async function stageColor(store: Store, project: string, spec: Publication, inpu
   // samples and retain every hidden pixel, including those inside the crop.
   const full = await readSource(store, project, spec);
   if (full.some((value, i) => i % 4 === 3 && value !== 255)) throw new DamagedFile('Expected an opaque source');
-  recolor(rgba, color.hex);
-  for (let i = 0; i < alpha.length; i++) {
-    if (!alpha[i]) continue;
-    const x = region.x + i % output.width, y = region.y + Math.floor(i / output.width);
-    const offset = 4 * (y * source.width + x);
-    for (let c = 0; c < 3; c++) full[offset + c] = rgba[4 * i + c]!;
+  // Use the pre-color tones at the current mask coordinates, including
+  // pixels revealed by Keep since the previous color was applied.
+  const tones = color.toneSourceId === sourceId ? full : await readSource(store, project, spec, color.toneSourceId);
+  function covered(copy: (cut: number, full: number) => void) {
+    for (let i = 0; i < alpha.length; i++) {
+      if (!alpha[i]) continue;
+      const x = region.x + i % output.width, y = region.y + Math.floor(i / output.width);
+      copy(4 * i, 4 * (y * source.width + x));
+    }
   }
+  covered((i, offset) => {
+    for (let c = 0; c < 3; c++) rgba[i + c] = tones[offset + c]!;
+  });
+  recolor(rgba, color.hex);
+  covered((i, offset) => {
+    for (let c = 0; c < 3; c++) full[offset + c] = rgba[i + c]!;
+  });
   const variant = { ...input.variant, id: randomUUID(), sourceId: randomUUID() };
   const originalId = randomUUID();
   const original = await sharp(full, { raw: { ...source, channels: 4 } })
@@ -199,7 +209,7 @@ async function stageColor(store: Store, project: string, spec: Publication, inpu
     variant, workflow, provider: 'local', model: 'none', prompt: operation.prompt,
     settings: { originalId, inputVariantId, operation, color, lighting: input.settings.lighting ?? 'retained',
       lightingClearance: clearance },
-    references: [...new Set([inputVariantId, id, sourceId, maskId])], derivatives: [originalId],
+    references: [...new Set([inputVariantId, id, sourceId, maskId, color.toneSourceId])], derivatives: [originalId],
   }, [
     { id: variant.id, bytes: await png(rgba, output) },
     { id: variant.sourceId, bytes: await png(full, source) },
@@ -217,10 +227,13 @@ export function refinementHandler(db: Database, artworkRoot: string): Handler {
     const record = db.read(tx => getArtwork(tx, projectId, spec.color?.variantId ?? (spec.prior ?? spec.parent).id));
     let staged;
     try {
+      if (spec.color && spec.color.toneSourceId !== db.read(tx => toneSource(tx, projectId, record))) {
+        return { kind: 'blocked', reason: 'invalid_artwork' };
+      }
       staged = result ? await stage(store, projectId, spec, record, result)
         : await stageColor(store, projectId, spec, record);
     } catch (error) {
-      if (error instanceof DamagedFile || error instanceof UnknownFile) {
+      if (error instanceof DamagedFile || error instanceof UnknownFile || error instanceof MissingReference) {
         return { kind: 'blocked', reason: 'invalid_artwork' };
       }
       throw error;
