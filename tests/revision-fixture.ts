@@ -6,9 +6,8 @@ import { syntheticImages } from '../libs/testing/images.ts';
 import type { openDatabase } from '../libs/persistence/src/index.ts';
 
 export async function seedArtwork(db: ReturnType<typeof openDatabase>, dir: string,
-  projectId: string, sceneId: string, alternateId = 'left-2') {
+  projectId: string, sceneId: string, alternateId = 'left-2', images = syntheticImages()) {
   const store = artworkStore(db, join(dir, 'art'));
-  const images = syntheticImages();
   const document = { ...scene(), projectId, sceneId };
   const plan = { ...approval, projectId, sceneId };
   const alternate = { ...document.variants[0]!, id: alternateId };
@@ -20,7 +19,7 @@ export async function seedArtwork(db: ReturnType<typeof openDatabase>, dir: stri
       if (!name || seen.has(name)) continue;
       seen.add(name);
       const size = name === sourceId ? crop.source : crop.output;
-      const raw = images.get(name === alternate.id ? 'left-1' : name)!;
+      const raw = images.get(name === alternate.id && !images.has(name) ? 'left-1' : name)!;
       const bytes = await sharp(raw, { raw: { ...size, channels: 4 } }).png().toBuffer();
       files.push({ id: name, bytes });
     }

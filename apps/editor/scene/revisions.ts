@@ -1,0 +1,56 @@
+import { z } from 'zod';
+import { BuiltScene, Id } from '../../../libs/contracts/index.ts';
+import { Edit, type EditCommand } from '../../../libs/scene/index.ts';
+
+const change = z.object({ target: Id, edit: Edit, expected: Edit.optional() });
+export type Change = z.infer<typeof change>;
+const entry = z.object({
+  commandId: Id, revisionId: Id, at: z.int(), changes: change.array(),
+  kind: z.enum(['manual', 'prompt', 'named', 'restore']), name: z.string().optional(), promptId: Id.optional(),
+});
+const review = z.object({ current: BuiltScene, target: BuiltScene, changes: change.array() });
+export type Entry = z.infer<typeof entry>;
+export type Review = z.infer<typeof review>;
+export type Write =
+  | { path: '/commands'; body: { command: EditCommand; confirmation?: string } }
+  | { path: '/history'; body: { commandId: string; expectedRevision: string; name: string } }
+  | { path: '/restore'; body: { commandId: string; expectedRevision: string; revisionId: string } };
+
+export class Rejected extends Error {
+  saved?: BuiltScene;
+}
+
+// A session-bound client supplies credentials, CSRF and the project scene URL.
+// Transport failures (including an unreadable receipt) are safe to retry.
+export function revisions(request: (path: string, body?: object) => Promise<Response>) {
+  async function send(path: string, body?: object): Promise<unknown> {
+    const response = await request(path, body);
+    if (response.ok) return response.json();
+    if (response.status === 409) {
+      const data = await response.json();
+      if (data.code === 'locked') throw new Rejected('Change the affected locks before restoring.');
+      const error = new Rejected('The saved scene changed. Review it before continuing.');
+      error.saved = BuiltScene.parse(data.saved);
+      throw error;
+    }
+    if ([400, 401, 403, 404].includes(response.status)) {
+      throw new Rejected(response.status === 400 ? 'Invalid request. Check the values and try again.'
+        : 'Access unavailable. Check the original account and retry.');
+    }
+    throw new Error('Could not reach the scene service');
+  }
+  return {
+    async open() { return z.object({ scene: BuiltScene }).parse(await send('')).scene; },
+    async list() { return entry.array().parse(await send('/history')); },
+    async compare(id: string) { return review.parse(await send('/history/' + Id.parse(id))); },
+    async save({ path, body }: Write) {
+      const reply = await send(path, body);
+      if (path === '/history') {
+        entry.parse(reply);
+        return;
+      }
+      return z.object({ scene: BuiltScene }).parse(reply).scene;
+    },
+  };
+}
+export type Revisions = ReturnType<typeof revisions>;

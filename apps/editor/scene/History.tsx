@@ -1,0 +1,106 @@
+import { useEffect, useState } from 'react';
+import type { BuiltScene } from '../../../libs/contracts/index.ts';
+import { Button, FieldError } from '../../../libs/ui/index.tsx';
+import type { SceneController } from './controller.ts';
+import type { Change, Entry, Review, Revisions } from './revisions.ts';
+
+function describe(scene: BuiltScene, { target, edit }: Change) {
+  const name = (id: string) => scene.hierarchy.elements.find(e => e.id === id)?.name ?? id;
+  const parent = scene.hierarchy.elements.find(e => 'children' in e && e.children.includes(target));
+  const label = (parent ? parent.name + ' / ' : '') + name(target) + ' · ';
+  switch (edit.type) {
+    case 'SetVisibility': return label + (edit.visible ? 'Show' : 'Hide');
+    case 'SetLock': return label + (edit.lock ? 'Lock ' + edit.lock : 'Unlock');
+    case 'SetPivot': return label + edit.variantId + (edit.pivot ? ' pivot ' + edit.pivot.x + ', ' + edit.pivot.y : ' reset pivot');
+    case 'SelectVariant': return label + 'Use ' + edit.variantId;
+    case 'AdjustEffect': return label + [edit.tint, edit.opacity !== undefined && 'opacity ' + edit.opacity].filter(Boolean).join(', ');
+    case 'ResizeElement': return label + 'Scale ' + (edit.scaleX ?? 'unchanged') + ' × ' + (edit.scaleY ?? 'unchanged');
+    case 'MoveElement': return label + 'Move to ' + edit.position.x + ', ' + edit.position.y;
+    case 'ReorderElement': return label + 'Front to back · ' + edit.siblings.map(name).join(', ');
+  }
+}
+
+export function Conflict({ controller }: { controller: SceneController }) {
+  const [selected, set] = useState(new Set<number>());
+  return <section className="scene-fields">
+    <h3>Resolve conflict</h3>
+    <p>Compare the saved scene on the left with your pending edits on the right. Choose edits to keep. Undo will start from the saved scene.</p>
+    {controller.pending.map((change, i) => <label className="scene-choice" key={i}>
+      <input type="checkbox" checked={selected.has(i)} onChange={e => {
+        const next = new Set(selected);
+        if (e.target.checked) next.add(i);
+        else next.delete(i);
+        set(next);
+      }} />{describe(controller.scene, change)}
+    </label>)}
+    <Button tone="primary" disabled={!selected.size} onClick={() => controller.resolve(selected)}>Reapply selected</Button>
+    <Button onClick={() => controller.resolve(new Set())}>Discard pending edits</Button>
+  </section>;
+}
+
+function title(point: Entry) {
+  switch (point.kind) {
+    case 'manual': return 'Manual edits (' + point.changes.length + ')';
+    case 'named': return point.name;
+    case 'restore': return 'Whole scene restored';
+    case 'prompt': return 'Prompt · ' + point.promptId;
+  }
+}
+
+export function History({ controller, api, review, compare }: {
+  controller: SceneController; api: Revisions; review: Review | undefined; compare: (value?: Review) => void;
+}) {
+  const [entries, list] = useState<Entry[]>([]);
+  const [name, setName] = useState('');
+  const [target, select] = useState('');
+  const [error, fail] = useState('');
+  const ready = controller.ready;
+  const revision = controller.scene.revisionId;
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    function load() {
+      api.list().then(values => {
+        if (!cancelled) { list(values); fail(''); }
+      }, () => { if (!cancelled) fail('Could not load history.'); });
+    }
+    load();
+    const timer = setInterval(load, 30_000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [api, revision, ready]);
+  useEffect(() => {
+    if (!target || !ready) return;
+    let cancelled = false;
+    api.compare(target).then(value => {
+      if (cancelled) return;
+      if (value.current.revisionId !== revision) {
+        select('');
+        fail('The scene changed. Review again.');
+        controller.retry();
+      } else compare(value);
+    }, () => {
+      if (!cancelled) { select(''); fail('Could not compare this revision.'); }
+    });
+    return () => { cancelled = true; };
+  }, [target, api, revision, ready, compare, controller]);
+  return <section className="scene-fields">
+    <h3>History</h3>
+    {error && <FieldError id="history-error">{error}</FieldError>}
+    {review ? <>
+      <strong>Whole scene restore</strong>
+      <p>The left side shows the snapshot. Restoring changes the following values and keeps your locks and available variants.</p>
+      {review.changes.map((change, i) => <div key={i}>{describe(review.current, change)}</div>)}
+      {!review.changes.length && <p>No restorable differences.</p>}
+      <Button tone="primary" disabled={!ready || !review.changes.length}
+        onClick={() => controller.restore(review)}>Restore scene</Button>
+      <Button onClick={() => { select(''); compare(); }}>Back to history</Button>
+    </> : <>
+      <label>Snapshot name<input value={name} maxLength={160} onChange={e => setName(e.target.value)} /></label>
+      <Button disabled={!ready || !name.trim()} onClick={() => { controller.name(name); setName(''); }}>Save snapshot</Button>
+      <p>Manual edits appear after 30 seconds idle.</p>
+      {entries.map(point => <Button key={point.commandId} disabled={!ready} onClick={() => select(point.revisionId)}>
+        {title(point)}<small>{new Date(point.at).toLocaleString()}</small>
+      </Button>)}
+    </>}
+  </section>;
+}

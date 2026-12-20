@@ -523,43 +523,22 @@ a second account never sees the first account's cached items.
 
 ### Slice 16: Edits that survive reopening
 
-- **Status:** in progress
+- **Status:** merged in #43
 - **Depends on:** Slice 1, Slice 11, Slice 12
-- **Merge:** after testing
+- **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The [saved scene editor](../../apps/editor/scene/README.md) connects Ember
+and PixiJS to revision saves, History and whole-scene restore. Artists can
+edit nested layers, compare conflicts and keep selected changes after an outage.
 
-**Outcome** A saved scene opens in the Ember workspace for further editing
-(D17–18, D20, D23, D29–30, D41, D61–62, D67).
+Rules:
 
-**Changes for members** Canvas, Hierarchy, Inspector and Chat follow the
-selection together. A save indicator distinguishes pending and saved work.
-
-Connect 1's shell to 12's hit testing and 11's revision endpoints. Own the
-scene controller, handles, lock confirmations, manual undo and History.
-Inject artwork lookup, session identity and automatic change notifications.
-Use fixture bytes, account changes and events with real revision saves here.
-Slice 20 supplies the authenticated client and live stream.
-Move, resize, reorder and hide. Adjust pivots and each effect's position,
-scale, opacity and color. Provide a solo view for plate inspection. Autosave,
-create named snapshots and show grouped, named and prompt entries. Compare
-and explain affected changes before confirming a whole restore. Reset
-session undo and redo after restoring.
-
-Buffer loaded edits in the tab during outages. Warn on navigation, disable
-new generation and retry the
-same IDs in order on reconnect. Stop on conflict, retain visible local
-changes and show the saved state for comparison. Let the artist explicitly
-discard pending changes or reapply selected edits as new validated commands
-against the reviewed revision. Confirm dropped edits. Reset undo and redo
-to the saved base and track reapplied edits normally. Never retry as a
-different account. Defer browser-reload recovery.
-
-**Verify** Use a saved nested fixture. Exercise click, double-click, Escape,
-Ctrl-click, locks and manual undo across an automatic update. Disconnect
-during a save and test lost acknowledgments and both conflict choices.
-Name, compare and restore a prior state. Verify the next edit saves.
-After saving, reopen with matching state and empty undo and redo stacks.
+- Bind each open controller to one owner and project. Inject the revision
+  client, artwork, current account and automatic change notifications.
+- Pause generation during outages. Warn before leaving with pending edits.
+  Retry unchanged requests in order only for the original account.
+- Review conflicts before reapplying selected edits with fresh IDs and lock
+  consent. Confirm discarded work. Reopen and restore with empty manual stacks.
 
 ### Slice 17: Visual assessment and repair decisions
 

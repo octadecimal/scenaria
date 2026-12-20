@@ -1,0 +1,40 @@
+.scene-editor .ember-button:disabled { opacity: .5; cursor: default; }
+.scene-editor .workspace-tools { gap: 6px; }
+.scene-layer, .scene-row { display: flex; gap: 4px; }
+.scene-layer .ember-button { padding: 0 6px; overflow-wrap: anywhere; }
+.scene-layer .ember-button:last-child { flex: none; white-space: nowrap; width: auto; color: var(--muted); font-size: 12px; }
+.scene-layer .ember-button:last-child[aria-pressed=true] { color: var(--accent); }
+.scene-board { position: relative; touch-action: none; user-select: none; }
+.scene-box { position: absolute; outline: 1px solid var(--accent); pointer-events: none; }
+.scene-box button {
+  position: absolute;
+  bottom: -6px;
+  right: -6px;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 1px solid var(--well);
+  background: var(--accent);
+  cursor: nwse-resize;
+  pointer-events: auto;
+}
+.scene-fields { display: grid; gap: 14px; border: 0; padding: 14px; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.scene-fields h3 { font-size: 15px; }
+.scene-fields p, .scene-fields label { color: var(--muted); }
+.scene-fields small { display: block; color: var(--muted); font-weight: 400; }
+.scene-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.scene-fields input:not([type=checkbox]), .scene-fields select {
+  display: block;
+  margin-top: 4px;
+  background: var(--well);
+  color: var(--text);
+  font: inherit;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  width: 100%;
+  padding: 0 6px;
+  height: 32px;
+}
+.scene-fields input[type=checkbox] { accent-color: var(--accent); }
+.scene-row { flex-wrap: wrap; }
+.scene-row .ember-button { flex: 1; padding: 0 6px; }
