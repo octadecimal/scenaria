@@ -14,6 +14,17 @@ test('round trips the identity, five roles and nested hierarchy without dropping
   assert.equal(SceneDocument.safeParse({ ...scene(), schemaVersion: 2 }).success, false);
 });
 
+test('rejects contradictory dimensions only for variants of the same source', () => {
+  const doc = scene();
+  const left = doc.variants[0]!;
+  left.crop.source.width = 500;
+  assert.equal(doc.variants[1]!.crop.source.width, 320);
+  assert.equal(SceneDocument.safeParse(doc).success, false);
+
+  left.sourceId = 'other-painting';
+  assert.deepEqual(SceneDocument.parse(doc), doc);
+});
+
 const invalid: Record<string, (doc: BuiltScene) => void> = {
   'zero dimensions': d => { d.layouts.landscape.size.width = 0; },
   'negative scale': d => { d.layouts.landscape.placements.left!.scaleX = -1; },
@@ -22,6 +33,9 @@ const invalid: Record<string, (doc: BuiltScene) => void> = {
   'grid outside canvas': d => { d.grid.opening.x = 122; },
   'safe area outside canvas': d => { d.layouts.landscape.safeArea.y = 1; },
   'crop outside source': d => { d.variants[0]!.crop.region.y = 101; },
+  'conflicting source heights': d => {
+    d.variants[1]!.crop.source = { width: 320, height: 200 };
+  },
   'missing placement': d => { delete d.layouts.landscape.placements.left; },
   'orphan placement': d => { d.layouts.landscape.placements.stray = d.layouts.landscape.placements.left!; },
   'duplicate element': d => { d.hierarchy.elements.push(d.hierarchy.elements[0]!); },

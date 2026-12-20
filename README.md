@@ -46,9 +46,17 @@ database or live image provider. Stop it with Ctrl+C.
   under the same names. Parse unknown inputs at the boundary. The
   [API](apps/api/index.ts) exposes parsers and the [worker](apps/worker/index.ts)
   checks operation requests and correlated results. Neither starts a service.
-- In version 1, ordered roots and child IDs are frontmost first. Positions
-  are parent-local anchor points. Pivots use cropped output pixels. The grid
-  opening uses scene pixels, symbols are row-major and rotation uses radians.
+- In version 1, ordered roots and child IDs are frontmost first. A root's
+  anchor position is relative to the top-left corner of the layout's safe
+  area (D13). Child positions are relative to their parent. Pivots use
+  cropped output pixels and rotations use radians.
+- At identity, `grid.opening` is already in scene pixels. Apply the reels'
+  world transform, including ancestors, once relative to their rest pose.
+  Do not add the safe-area offset again. For example, an opening at (60, 30)
+  stays there at rest even if the safe area starts at (10, 5). Moving a
+  parent 8 pixels right moves the opening to (68, 30). Symbols are row-major.
+- Variants sharing a `sourceId` must agree on the immutable source dimensions.
+  Their crop regions and output sizes can differ.
   Each prop has ordered artwork, glow and shadow children. Effect tint belongs
   to the sprite, local transform and opacity to its layout placement, and
   both alpha mask IDs to the bound variant. File existence and ownership

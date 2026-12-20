@@ -36,7 +36,7 @@ export function scene(nested = false): BuiltScene {
     placements[id] = placement(x + pivot.x, y + pivot.y);
     const variant = {
       id: binding.variantId, assetId: id, sourceId: 'painting',
-      pivot, crop: { source, region, output: { width, height } },
+      pivot, crop: { source: { ...source }, region, output: { width, height } },
     };
     if (kind !== 'prop') {
       elements.push({ ...binding, kind });
