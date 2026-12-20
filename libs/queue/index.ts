@@ -141,6 +141,14 @@ export function currentClaim(tx: Snapshot, claimed: Claim, now?: number) {
   if (job.state === 'running' || now === undefined || now < job.reservedUntil) return job;
 }
 
+// The worker sends the opaque claim as the provider request ID. A reservation
+// is insufficient authority to resolve a project's private files.
+export function runningClaim(tx: Snapshot, requestId: string): Claim | undefined {
+  const job = parse(tx.get(`SELECT job FROM worker_jobs
+    WHERE state = 'running' AND job ->> '$.claim' = ?`, requestId));
+  if (job?.claim === requestId) return { ...job, claim: requestId };
+}
+
 export function releaseReservation(tx: Transaction, reserved: Claim) {
   const job = currentClaim(tx, reserved);
   if (!job || (job.state !== 'queued' && job.state !== 'waiting')) return;
