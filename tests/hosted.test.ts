@@ -33,7 +33,14 @@ test('rehearse a consistent private point, including the file used only by an ol
     requestId: 'create', name: 'Garden',
   }).project);
   const scope = { ownerId, projectId };
-  const { plan, command, alternate } = await seedArtwork(db, root, projectId, sceneId, 'archived');
+  const { plan, command } = await seedArtwork(db, root, projectId, sceneId);
+  const art = artworkStore(db, join(root, 'art'));
+  const original = db.read(tx => getArtwork(tx, projectId, 'left-1'));
+  const alternate = { ...original.variant, id: 'archived' };
+  const originalBytes = (await art.read(projectId, original.variant.id)).bytes;
+  const oldBytes = await sharp(originalBytes).negate({ alpha: false }).png().toBuffer();
+  assert.notDeepEqual(oldBytes, originalBytes);
+  await art.publish(projectId, { ...original, variant: alternate }, [{ id: alternate.id, bytes: oldBytes }]);
   const build = db.write(tx => enqueue(tx, projectId, 'build', { kind: 'build', approval: plan, references: [] }));
   await runTurn(worker, undefined, {
     input: () => ({ local: async () => ({ kind: 'advance', progress: 1, checkpoint: {} }) }),
@@ -97,6 +104,7 @@ test('rehearse a consistent private point, including the file used only by an ol
     for (const id of ['left-1', 'archived']) {
       const { variant } = restored.read(tx => getArtwork(tx, projectId, id));
       const file = await artworkStore(restored, join(target, 'art')).read(projectId, id);
+      assert.deepEqual(file.bytes, id === 'archived' ? oldBytes : originalBytes);
       const { info } = await sharp(file.bytes).raw().toBuffer({ resolveWithObject: true });
       assert.equal(info.width, variant.crop.output.width);
     }

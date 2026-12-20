@@ -683,35 +683,22 @@ Verify no pending edit or cached artwork crosses accounts.
 
 ### Slice 21: Hosted service and restore rehearsal
 
-- **Status:** in progress
+- **Status:** merged in #38
 - **Depends on:** Slice 8, Slice 11
-- **Merge:** after testing
+- **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The [hosted service templates and recovery guide](../../apps/hosted/README.md)
+cover independent API and worker processes, a disposable egress check and
+verified database and artwork recovery points.
 
-**Outcome** Operators can recover the database and artwork together and
-verify service isolation before hosting (D52, D55, D58–59).
+Rules:
 
-Own service definitions, configuration checks and recovery tooling. Exercise
-8's independent worker and 11's persisted project with disposable data.
-Describe the editor, API, worker, SQLite and artwork on one VPS, separate
-systemd units, private browser access and worker-only tailnet access to the
-configured ComfyUI service. Give the worker its own unprivileged service
-identity. Restrict egress to the Desktop using a host rule that permits
-only that identity to reach the configured service address and port.
-Also limit the VPS tailnet grant to that service. Fail closed if the
-policy is absent. Use Emotiona's release and Litestream practices
-as references. Keep secrets outside artifacts. Back up SQLite and immutable
-art separately to private R2, recording a consistent recovery point and
-verifying all referenced hashes before declaring it recoverable.
-
-**Verify** Rehearse in isolation using a private storage double. Restore to
-an empty directory with jobs disabled. Check ownership via 11 and decode
-both current and history-only files through the storage adapter. Fail on
-a missing file. In a disposable network with a test endpoint, allow the
-worker identity, deny the API identity and deny other Desktop ports to
-both. Actual deployment, network changes and a live R2 restore require
-separate operational authorization.
+- Run the worker under its own unprivileged UID. Require the matching
+  Desktop service grant and host rules before either service starts.
+- Use the SQLite snapshot as the immutable file inventory. Verify the
+  downloaded point including historical artwork before publishing it.
+- Restore offline to an empty private directory. Leave jobs disabled and
+  uncertain dispatches interrupted until an operator reviews them.
 
 ### Slice 21a: Packaged recovery check
 

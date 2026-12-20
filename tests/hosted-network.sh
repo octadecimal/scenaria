@@ -36,7 +36,8 @@ async function probe(uid, port) {
     process.setgroups([]);
     process.setgid(${uid});
     process.setuid(${uid});
-    const socket = require('node:net').connect(${port}, '${host}');
+    // Keep replies off the simulated Desktop destination on this single interface.
+    const socket = require('node:net').connect({ port: ${port}, host: '${host}', localAddress: '127.0.0.1' });
     socket.setTimeout(1500, () => process.exit(2));
     socket.on('data', data => process.exit(data.toString() === 'ok' ? 0 : 1));
     socket.on('end', () => process.exit(1));
