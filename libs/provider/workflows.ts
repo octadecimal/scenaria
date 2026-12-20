@@ -68,7 +68,7 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
   if (parsed.data && parsed.data.id !== id) {
     throw new ProviderError('failed', 'Mismatched layer workflow');
   }
-  const version = id === 'flux-plate' ? 'v4' : id === 'biref-cut' ? 'v3' : 'v2';
+  const version = id === 'flux-plate' ? 'v4' : id === 'biref-cut' || id === 'flux-variant' ? 'v3' : 'v2';
   return parsed.data && choice !== 'latest' ? parsed.data : { id, version };
 }
 
@@ -84,7 +84,7 @@ type Entry = {
   nodes: string[];
   graph: (input: FluxInputs, prefix: string) => Graph;
 };
-export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v3' | 'cutout-v4' | 'cutout-v5';
+export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v3' | 'cutout-v4' | 'cutout-v5' | 'design-v1';
 type LocalProcessing =
   | { processing: 'plate-v2' | 'plate-v3' | 'plate-v4' | 'plate-v5' | 'plate-v6' }
   | { processing: CutoutProcessing; lighting: 'silhouette-v1' };
@@ -137,6 +137,10 @@ const layers = new Map<string, Entry & LocalProcessing>([
   ['flux-variant/v2', {
     ...variant, settings: { ...settings, guidance: 4, denoise: 0.74 },
     processing: 'cutout-v4', lighting: 'silhouette-v1',
+  }],
+  ['flux-variant/v3', {
+    ...variant, settings: { ...settings, guidance: 4, denoise: 0.74 },
+    processing: 'design-v1', lighting: 'silhouette-v1',
   }],
 ]);
 

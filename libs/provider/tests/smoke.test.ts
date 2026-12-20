@@ -90,9 +90,15 @@ test('offline smoke validates both documented prompt sets and recorded versus cu
     for (const line of proof.split(/\r?\n/)) {
       if (line.startsWith('> ')) assert.ok(run.stdout.includes(line.slice(2)), line);
     }
-    for (const id of ['guided-mask', 'flux-plate', 'biref-cut', 'flux-empty', 'flux-variant']) {
-      const version = id === 'flux-plate' ? '/v4' : id === 'biref-cut' ? '/v3' : '/v2';
-      assert.ok(run.stdout.includes(id + (latest ? version : '/v1')));
+    for (const theme of ['harbor', 'desert']) {
+      for (const [operation, workflow, version] of [
+        ['corrected', 'guided-mask', 'v2'], ['tight', 'flux-plate', 'v4'],
+        ['left', 'biref-cut', 'v3'], ['empty', 'flux-empty', 'v2'],
+        ['variant', 'flux-variant', 'v3'], ['frame-variant', 'flux-variant', 'v2'],
+      ] as const) {
+        const expected = theme + '-' + operation + ' ' + workflow + '/' + (latest ? version : 'v1');
+        assert.ok(run.stdout.includes(expected + ' '), expected);
+      }
     }
     for (const seed of [718203, 718204, 718205, 718206, 718207, 718208, 718209, 718210]) {
       assert.ok(run.stdout.includes(String(seed)));

@@ -119,9 +119,10 @@ for (const theme of themes) {
     { mode: 'remove', radius: 3, points: [{ x: left.x + 95, y: left.y + 76 }] },
   ]);
   await correct('corrected', border, source, theme.marks);
+  assert.ok(first.variant);
   await run(id + '-variant', pinned('regenerate'), { ...base, kind: 'regenerate', region: left, prompt: theme.prop },
-    seed + 4, { source });
-  const replacement = await run(id + '-frame-variant', pinned('regenerate'),
+    seed + 4, { source, prior: { maskId: id + '-left-mask', sourceId: id, region: left, alpha: first.variant.alpha } });
+  const replacement = await run(id + '-frame-variant', { id: 'flux-variant', version: latest ? 'v2' : 'v1' },
     { ...base, kind: 'regenerate', region: frame, prompt: framePrompt }, seed + 6, { source, opening });
   if (id === 'harbor') {
     const unmasked = replacement.variant?.unmasked;

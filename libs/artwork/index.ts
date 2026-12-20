@@ -57,11 +57,16 @@ export const Artwork = StoredArtwork.refine(record => {
     && outputs.every(file => file !== id && !inputIds.has(file));
 }, 'Contradictory artwork lineage');
 
-export function getArtwork(tx: Snapshot, project: string, variantId: string): Artwork {
+export function findArtwork(tx: Snapshot, project: string, variantId: string): Artwork | undefined {
   const row = tx.get('SELECT record FROM artwork_variants WHERE project = ? AND id = ?',
     Id.parse(project), Id.parse(variantId));
-  if (!row) throw new Error('Unknown artwork variant');
-  return StoredArtwork.parse(JSON.parse(String(row.record)));
+  return row && StoredArtwork.parse(JSON.parse(String(row.record)));
+}
+
+export function getArtwork(tx: Snapshot, project: string, variantId: string): Artwork {
+  const record = findArtwork(tx, project, variantId);
+  if (!record) throw new Error('Unknown artwork variant');
+  return record;
 }
 
 const FileInfo = Dimensions.extend({

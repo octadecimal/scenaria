@@ -448,6 +448,43 @@ test('a save conflict cancels only the unfinished mask stroke', async ({ page })
   });
 });
 
+test('a stream reset pauses generation until the missed scene revision loads', async ({ page }) => {
+  await withProject(page, async server => {
+    const reset = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route('**/events?after=*', async route => {
+      await reset.promise;
+      await route.fulfill({ contentType: 'text/event-stream', body: 'event: reset\ndata: {}\n\n' });
+    }, { times: 1 });
+    const prompt = page.getByLabel('Refinement prompt');
+    const submit = button(page, 'Generate variant');
+    try {
+      await page.reload();
+      await button(page, 'Left lantern').click();
+      await prompt.fill('Amber');
+      await expect(submit).toBeEnabled();
+      await expect(page.getByLabel('Artwork variant')).toHaveValue('left-1');
+      await page.route('**/scene', async route => {
+        await release.promise;
+        await route.continue();
+      }, { times: 1 });
+      const saved = once(server, 'message');
+      server.send('automatic');
+      await saved;
+      const read = page.waitForRequest('**/scene');
+      reset.resolve();
+      await read;
+      await expect(submit).toBeDisabled();
+    } finally {
+      reset.resolve();
+      release.resolve();
+    }
+    await expect(page.getByLabel('Artwork variant')).toHaveValue('left-2');
+    await expect(prompt).toHaveValue('Amber');
+    await expect(submit).toBeEnabled();
+  });
+});
+
 test('an unconfirmed mask retries the original request after a new revision', async ({ page }) => {
   await withProject(page, async () => {
     await button(page, 'Left lantern').click();
@@ -487,8 +524,14 @@ for (const state of ['cancelled', 'blocked', 'failed'] as const) {
         await overlay.click();
       } else await prompt.fill('Amber');
       const ids: string[] = [];
+      const receipt = Promise.withResolvers<void>();
       await page.route('**/refinements', async route => {
         ids.push(route.request().postDataJSON().requestId);
+        if (ids.length === 3) {
+          const response = await route.fetch();
+          await receipt.promise;
+          return route.fulfill({ response });
+        }
         if (ids.length > 1) return route.continue();
         await route.fetch();
         await route.abort();
@@ -510,7 +553,26 @@ for (const state of ['cancelled', 'blocked', 'failed'] as const) {
       expect(ids).toEqual([ids[0], ids[0]]);
       if (mask) await expect(overlay.locator('polyline')).toHaveCount(1);
       else await expect(prompt).toHaveValue('Amber');
-      await submit.click();
+      try {
+        if (state === 'blocked') await submit.click();
+        else {
+          // A Chat event can arrive between pointer-down and pointer-up.
+          // Keep any redundant scene read in flight through the release.
+          await expect(submit).toBeEnabled();
+          await submit.hover();
+          await page.route('**/scene', async route => {
+            await receipt.promise;
+            await route.continue();
+          });
+          await page.mouse.down();
+          server.send('summary');
+          await expect(page.getByText('Review notes updated.')).toBeVisible();
+          await page.mouse.up();
+        }
+        await expect.poll(() => ids.length).toBe(3);
+        if (mask) await expect(overlay.locator('polyline')).toHaveCount(1);
+        else await expect(prompt).toHaveValue('Amber');
+      } finally { receipt.resolve(); }
       if (mask) await expect(overlay).toHaveCount(0);
       else await expect(prompt).toHaveValue('');
       expect(ids).toHaveLength(3);

@@ -5,6 +5,7 @@ import { expandCrop, guidance, lighting, lightingClearance, punch, type PriorMas
 import { lookupLayer, ProviderError, segmenter, selectLayerWorkflow } from './workflows.ts';
 import { recoverRails } from './rails.ts';
 import { boundaryGuide, boundaryPlate } from './boundary-plate.ts';
+import { designGuide, designPrompt } from './design.ts';
 import { registeredGuide, registeredPlate } from './registered-plate.ts';
 import { repairFlatRegions, sceneryGuide } from './scenery.ts';
 
@@ -99,26 +100,30 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
       .extract({ ...output, left: region.x, top: region.y }).raw().toBuffer();
     const crop = { source: size, region, output };
     const sampling = operation.kind === 'regenerate';
-    const scale = 512 / Math.max(output.width, output.height);
+    const design = processing === 'design-v1';
+    if (design && (!sampling || opening)) reject('Expected a prop redesign');
+    const guide = design ? designGuide(original, operation.sourceId, region, prior) : undefined;
+    const scale = (design ? 768 : 512) / Math.max(output.width, output.height);
     const render = sampling ? {
       width: 16 * Math.max(1, Math.round(output.width * scale / 16)),
       height: 16 * Math.max(1, Math.round(output.height * scale / 16)),
     } : output;
     // Retain luminance and a quarter of the reference chroma so the
     // previous palette competes less with the new prompt.
-    const reference = sharp(original, { raw: { ...output, channels: 4 } });
-    const referenceSaturation = processing === 'cutout-v4' ? 0.25 : undefined;
+    const reference = sharp(guide?.pixels ?? original, { raw: { ...output, channels: 4 } });
+    const referenceSaturation = processing === 'cutout-v4' || design ? 0.25 : undefined;
     if (referenceSaturation !== undefined) reference.modulate({ saturation: referenceSaturation });
     const bytes = operation.kind === 'refine'
       ? await sharp(guidance(operation, prior!, region, entry.processing), { raw: { ...output, channels: 3 } }).png().toBuffer()
       : await reference.resize({ ...render, fit: 'fill' }).png().toBuffer();
-    const graph = entry.graph({
-      seed, dimensions: render, model, settings, prompt: sampling ? operation.prompt : '',
-    }, prefix);
+    const prompt = sampling ? operation.prompt : '';
+    const positivePrompt = design ? designPrompt(prompt) : prompt;
+    const graph = entry.graph({ seed, dimensions: render, model, settings, prompt: positivePrompt }, prefix);
     const provenance = {
       ...base, operation, crop, opening, processing, lighting: opening ? undefined : entry.lighting,
       ...(sampling ? { seed, settings: {
         ...settings, ...(referenceSaturation !== undefined ? { referenceSaturation } : {}),
+        ...(guide && { positivePrompt, referenceMaskId: guide.referenceMaskId, backdrop: guide.backdrop }),
       }, render, segmenter } : {}),
     };
     return {

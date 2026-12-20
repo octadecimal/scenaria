@@ -281,7 +281,7 @@ test('the worker retains variant evidence and a frame remains open after regener
     const { origin } = await endpoint(t, png, model);
     const opening = { x: 14, y: 12, width: 10, height: 10 };
     const provider = createComfyProvider(origin, { resolve: async () => frame ? { source, opening } : { source } });
-    const input = { ...extract, workflow: selectLayerWorkflow('regenerate'),
+    const input = { ...extract, workflow: { id: 'flux-variant', version: 'v2' },
       operation: { ...common, region, kind: 'regenerate', prompt: 'ornament' } };
     const rendered = await runOperation(provider, input, signal);
     const { layer, rgba } = rendered;

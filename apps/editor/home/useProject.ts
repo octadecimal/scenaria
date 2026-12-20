@@ -9,6 +9,7 @@ export function useProject(id: string, csrf: string, signal: AbortSignal, expire
   const path = '/projects/' + id;
   const client = useMemo(() => jobClient(id, csrf, signal), [id, csrf, signal]);
   const [state, setState] = useState<State>();
+  const [sceneUpdates, invalidateScene] = useState(0);
   const [offline, setOffline] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const requestRefresh = useRef<(known?: JobSnapshot) => Promise<void>>(async () => {});
@@ -61,11 +62,16 @@ export function useProject(id: string, csrf: string, signal: AbortSignal, expire
     requestRefresh.current = schedule;
     jobClient(id, csrf, active).follow({
       snapshot: snapshot => {
+        // A reconnect or stream reset may have skipped a revision.
+        invalidateScene(n => n + 1);
         setReconnecting(false);
         void schedule(snapshot);
       },
       reconnecting: () => setReconnecting(true),
-      event: () => { void schedule(); },
+      event: ({ event }) => {
+        if (event.type === 'revision') invalidateScene(n => n + 1);
+        void schedule();
+      },
       denied: expire,
     });
     return () => {
@@ -74,5 +80,5 @@ export function useProject(id: string, csrf: string, signal: AbortSignal, expire
     };
   }, [id, path, csrf, signal, expire]);
 
-  return { state, offline: offline || reconnecting, client, refresh, path };
+  return { state, sceneUpdates, offline: offline || reconnecting, client, refresh, path };
 }

@@ -224,6 +224,15 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   deliberately narrow. Requests like `Make the handle red`, `Blue glass`,
   unknown colors and multi-part designs go to the image provider, where
   shape and color can vary.
+- Fresh generated prop designs with registered masks use `flux-variant/v3`.
+  The frozen `designInput` identifies the variant and mask used to isolate
+  the reference. A new prompt on an applied v1 or v2 design uses that
+  selection as its v3 reference. A repeat keeps its saved workflow and
+  inputs even after Apply. An explicit upgrade follows earlier repeats of
+  the same operation back to the registered mask when available. The candidate
+  records `settings.designVariantId` and the exact conditioning text in
+  `settings.settings.positivePrompt`. Existing jobs keep their saved versions.
+  The new guidance does not guarantee matching details, angle or contact.
 - Both routes keep the exact prompt and use the same queued `regenerate`
   request format. Read `workflow` to distinguish them. Local color works
   while the provider is offline. Its artwork records provider `local`, model
@@ -310,7 +319,7 @@ The queue's guarded settlement publishes the immutable files, result and
 any edge issue together. The runner quarantines uncommitted batches.
 No worker may apply a candidate automatically.
 
-Update the worker and recovery tools before enabling color submissions on
-the API. Older builds cannot read specs containing `color`. Once these jobs
+Update the worker and recovery tools before enabling new submissions on
+the API. Older builds cannot read specs containing `color` or `designInput`. Once these jobs
 exist, keep compatible readers even after completion or restore a verified
 pre-change backup, which loses subsequent work.
