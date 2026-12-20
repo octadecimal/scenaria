@@ -3,6 +3,7 @@ import { getArtwork, hasFile } from '../../libs/artwork/index.ts';
 import { JobPayload, OperationInput, RetryElement, SubmitRefinement } from '../../libs/contracts/index.ts';
 import { readJob } from '../../libs/jobs/index.ts';
 import type { Snapshot } from '../../libs/persistence/src/index.ts';
+import { lookupLayer } from '../../libs/provider/workflows.ts';
 import { getJob, type Job } from '../../libs/queue/index.ts';
 import { frozen, refinementInputs, retryInputs } from '../../libs/refinements/index.ts';
 import { openRevision } from '../../libs/revisions/index.ts';
@@ -55,8 +56,10 @@ export function validateRefinements(tx: Snapshot) {
       // The default version may have advanced since submission. A saved
       // workflow of the same kind stays pinned unless explicitly upgraded.
       const source = getArtwork(tx, projectId, (expected.prior ?? expected.parent).id);
-      if (!request.workflow && source.workflow.id === spec.workflow.id
-        && !equal(source.workflow, spec.workflow)) invalid();
+      const inherited = !request.workflow && source.workflow.id === spec.workflow.id;
+      if (inherited ? !equal(source.workflow, spec.workflow) : !lookupLayer(spec.workflow)) invalid();
+      const inputId = (expected.prior ?? expected.parent).id;
+      const maskInputId = expected.maskInput?.id;
       expected.workflow = spec.workflow;
       if (row.version === 1900) {
         // Original retry records used prior only for the input mask.
@@ -76,6 +79,12 @@ export function validateRefinements(tx: Snapshot) {
       if (result?.kind !== 'candidate' || result.variantId !== row.candidate || result.elementId !== elementId
         || !row.original || !equal(job.checkpoint, { candidate: result.variantId })) invalid();
       const art = getArtwork(tx, projectId, result.variantId);
+      // A 1900 job can finish on either worker. The older worker recorded
+      // the mask input (or selected parent) as its only lineage ID.
+      const { inputVariantId, maskVariantId } = art.settings;
+      const legacy = row.version === 1900 && inputVariantId === (spec.prior ?? parent).id
+        && maskVariantId === undefined;
+      if (!legacy && (inputVariantId !== inputId || maskVariantId !== maskInputId)) invalid();
       if (art.variant.assetId !== parent.assetId || art.settings.originalId !== row.original
         || !art.derivatives.includes(String(row.original)) || !equal(art.workflow, workflow)
         || !equal(art.settings.operation, operation)) invalid();

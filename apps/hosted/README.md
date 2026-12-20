@@ -168,6 +168,21 @@ on interrupted work. Never replay an uncertain dispatch automatically.
 
 ### Refinement history
 
+Upgrade schema 1900 to 1902 **worker first**. Before an authorized upgrade,
+take and verify a recovery point. Let the old worker finish its turn and
+stop it gracefully. Start the new worker and confirm its migrations have
+completed before updating the API independently. The API already running
+on 1900 can keep writing its original retry format during this interval.
+Migration 1902 identifies those writes so the new worker and recovery
+reader can resolve both the reported artwork and the original mask.
+
+API-first upgrades are unsupported. A 1900 worker cannot parse the new
+mask retry inputs. After migration, older binaries also reject the newer
+migration history at startup. Prefer a forward fix. If rollback is required,
+stop both services independently and restore a verified pre-upgrade point
+with the matching older release into a fresh directory. Preserve the newer
+data separately and reconcile changes since that point before cutover.
+
 Backup and restore check each frozen request against its job, saved revision,
 artwork and candidate result. Migration 1901 marks existing specs on their
 jobs and marks new ones when inserted. A missing marked spec fails recovery.

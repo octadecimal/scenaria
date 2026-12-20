@@ -11,6 +11,7 @@ import { withinBrushBudget } from '../provider/masks.ts';
 import { lookupLayer, selectLayerWorkflow } from '../provider/workflows.ts';
 import { InvalidTransition, type Job } from '../queue/index.ts';
 import { editScene, openRevision, openScene, RevisionConflict } from '../revisions/index.ts';
+import { EditCommand } from '../scene/index.ts';
 
 type Scope = { ownerId: string; projectId: string };
 type Request = z.infer<typeof SubmitRefinement>;
@@ -49,13 +50,16 @@ function mappedPivot({ parent, manual, role }: ReturnType<typeof registration>, 
     y: (y - crop.region.y) * crop.output.height / crop.region.height };
 }
 
+export function brushFits(spec: Spec) {
+  const entry = lookupLayer(spec.workflow);
+  if (spec.operation.kind !== 'refine' || !entry || !('lighting' in entry)) return true;
+  const input = spec.maskInput ?? spec.prior ?? spec.parent;
+  return withinBrushBudget(spec.operation, input.crop.region, entry.processing);
+}
+
 function freeze(tx: Transaction, project: string, job: string, request: Request | Retry, spec: Spec) {
   OperationInput.parse({ requestId: job, workflow: spec.workflow, operation: spec.operation });
-  const entry = lookupLayer(spec.workflow);
-  if (spec.operation.kind === 'refine' && entry && 'lighting' in entry) {
-    const input = spec.maskInput ?? spec.parent;
-    z.literal(true).parse(withinBrushBudget(spec.operation, input.crop.region, entry.processing));
-  }
+  z.literal(true).parse(brushFits(spec));
   tx.run('INSERT INTO refinements(project, job, request, spec) VALUES (?, ?, ?, ?)',
     project, job, JSON.stringify(request), JSON.stringify(Spec.parse(spec)));
 }
@@ -172,7 +176,36 @@ export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision
   return { ...base, prior: record.variant, maskInput, workflow: selected, operation };
 }
 
-export function candidate(tx: Snapshot, scope: Scope, id: string) {
+// Restore retains registered variants but restores earlier pivot choices.
+// Follow the restored history when distinguishing an artist adjustment
+// from an automatic mapping, even if the two coordinates happen to match.
+function artistPivot(tx: Snapshot, scene: BuiltScene, elementId: string, variantId: string) {
+  let through = Number.MAX_SAFE_INTEGER;
+  for (const row of tx.all(`SELECT v.seq, origin.seq AS restored, r.request ->> '$.command.edit.type' AS edit
+    FROM scene_receipts r JOIN scene_revisions v ON v.id=r.revision
+    LEFT JOIN scene_revisions origin ON origin.id=r.point ->> '$.restoredFrom' AND origin.scene=r.scene
+    WHERE r.scene=? AND (r.point ->> '$.kind'='restore' OR
+      (r.request ->> '$.command.target'=? AND r.request ->> '$.command.edit.variantId'=? AND
+       (r.request ->> '$.command.edit.type'='SetPivot' OR json_type(r.request,'$.command.edit.initialPivot') IS NOT NULL)))
+    ORDER BY v.seq DESC`, scene.sceneId, elementId, variantId)) {
+    if (Number(row.seq) > through) continue;
+    if (row.restored === null) return row.edit === 'SetPivot';
+    through = Number(row.restored);
+  }
+  return true;
+}
+
+function registrationEdit(tx: Snapshot, scene: BuiltScene, elementId: string, variant: VariantRef) {
+  const live = registration(scene, elementId);
+  const mapped = mappedPivot(live, variant);
+  if (!scene.variants.some(v => v.id === variant.id)) return { variant, initialPivot: mapped };
+  const pivots = target(scene, elementId).pivots;
+  const existing = pivots && Object.hasOwn(pivots, variant.id) ? pivots[variant.id] : undefined;
+  if (equal(existing, mapped) || (existing && artistPivot(tx, scene, elementId, variant.id))) return {};
+  return { initialPivot: mapped ?? null };
+}
+
+function comparison(tx: Snapshot, scope: Scope, id: string) {
   const { projectId } = scope;
   const row = tx.get('SELECT job FROM refinements WHERE project=? AND candidate=?', projectId, id);
   if (!row) throw new MissingReference();
@@ -180,39 +213,49 @@ export function candidate(tx: Snapshot, scope: Scope, id: string) {
   const { elementId, revisionId, parent } = frozen(tx, projectId, jobId);
   const { scene } = openScene(tx, scope);
   if (scene.state !== 'built') throw new MissingReference();
-  const live = registration(scene, elementId);
-  const current = live.parent.id;
+  const { variantId: current, pivots } = target(scene, elementId);
   const artwork = getArtwork(tx, projectId, id);
-  const registered = scene.variants.find(v => v.id === id);
-  const pivots = target(scene, elementId).pivots;
-  const pivot = registered
-    ? (pivots && Object.hasOwn(pivots, id) ? pivots[id]! : registered.pivot)
-    : mappedPivot(live, artwork.variant) ?? artwork.variant.pivot;
-  return { jobId, elementId, revisionId, variantId: parent.id, current, currentRevision: scene.revisionId,
+  const edit = registrationEdit(tx, scene, elementId, artwork.variant);
+  const pivot = edit.initialPivot === undefined && pivots && Object.hasOwn(pivots, id)
+    ? pivots[id]! : edit.initialPivot ?? artwork.variant.pivot;
+  const item = { jobId, elementId, revisionId, variantId: parent.id, current, currentRevision: scene.revisionId,
     superseded: current !== parent.id && current !== id, pivot, artwork };
+  return { item, edit, scene };
+}
+
+export function candidate(tx: Snapshot, scope: Scope, id: string) {
+  return comparison(tx, scope, id).item;
 }
 
 export function applyCandidate(tx: Transaction, scope: Scope, input: z.infer<typeof ApplyCandidate>) {
   const { confirmation, ...selection } = input;
   const { requestId, elementId, candidateId, revisionId, variantId } = selection;
-  const item = candidate(tx, scope, candidateId);
+  const { item, edit, scene } = comparison(tx, scope, candidateId);
   if (item.elementId !== elementId) throw new MissingReference();
-  const repeated = tx.get(`SELECT 1 FROM scene_receipts r JOIN scenes s ON r.scene=s.id
+  const repeated = tx.get(`SELECT r.request FROM scene_receipts r JOIN scenes s ON r.scene=s.id
     WHERE s.project_id=? AND r.command=?`, scope.projectId, requestId);
-  if (!repeated && (item.currentRevision !== revisionId || item.current !== variantId || item.variantId !== variantId)) {
-    throw new RevisionConflict(openRevision(tx, scope, item.currentRevision));
+  if (repeated) {
+    // Older versions may have calculated a different registration. Check
+    // the public request, then let editScene verify the exact stored receipt,
+    // including actor, confirmation and ownership, before returning it.
+    const saved = EditCommand.safeParse(JSON.parse(String(repeated.request)).command).data;
+    if (!saved || saved.commandId !== requestId || saved.target !== elementId || saved.expectedRevision !== revisionId
+      || saved.edit.type !== 'SelectVariant' || saved.edit.variantId !== candidateId
+      || !equal(saved.expected, { type: 'SelectVariant', variantId })
+      || !tx.get(`SELECT 1 FROM project_chat WHERE project=? AND entry ->> '$.jobId'=?
+        AND entry ->> '$.message.action.kind'='select' AND entry ->> '$.message.action.requestId'=?`,
+      scope.projectId, item.jobId, requestId)) throw new RevisionConflict(scene);
+    return editScene(tx, scope, saved, { actor: 'artist', confirmation });
   }
-  // Rebuild the same command on receipt replay, even after a later undo.
-  const reviewed = openRevision(tx, scope, revisionId);
-  const variant = item.artwork.variant;
-  const registrationEdit = reviewed.variants.some(v => v.id === candidateId) ? {}
-    : { variant, initialPivot: mappedPivot(registration(reviewed, elementId), variant) };
+  if (item.currentRevision !== revisionId || item.current !== variantId || item.variantId !== variantId) {
+    throw new RevisionConflict(scene);
+  }
   const result = editScene(tx, scope, {
     commandId: requestId, expectedRevision: revisionId, target: elementId,
     expected: { type: 'SelectVariant', variantId },
-    edit: { type: 'SelectVariant', variantId: candidateId, ...registrationEdit },
+    edit: { type: 'SelectVariant', variantId: candidateId, ...edit },
   }, { actor: 'artist', confirmation });
-  if (!repeated) appendChat(tx, scope.projectId, item.jobId, {
+  appendChat(tx, scope.projectId, item.jobId, {
     kind: 'action', action: { kind: 'select', ...selection },
   });
   return result;

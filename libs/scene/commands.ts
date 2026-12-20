@@ -33,7 +33,7 @@ export const Edit = z.discriminatedUnion('type', [
   }).refine(e => e.opacity !== undefined || e.tint !== undefined),
   z.strictObject({ type: z.literal('SetPivot'), variantId: Id, pivot: Point.nullable() }),
   z.strictObject({ type: z.literal('SelectVariant'), variantId: Id, variant: VariantRef.optional(),
-    initialPivot: Point.optional() }).refine(edit => !edit.initialPivot || !!edit.variant),
+    initialPivot: Point.nullable().optional() }),
   z.strictObject({ type: z.literal('SetLock'), lock: Lock.nullable() }),
 ]);
 export type Edit = z.infer<typeof Edit>;
@@ -222,9 +222,13 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
       if (edit.variant) {
         if (edit.variant.id !== edit.variantId) throw new SceneConflict('Wrong candidate');
         scene.variants.push(edit.variant);
-        // Register the instance override once. Like the variant itself, it
-        // survives switching away, including manual Undo and Redo.
-        if (edit.initialPivot) (element.pivots ??= {})[edit.variantId] = edit.initialPivot;
+      } else if (edit.initialPivot !== undefined && (expected?.type !== type || expected.variantId !== variantId)) {
+        throw new SceneConflict('Remapping a pivot requires the reviewed variant');
+      }
+      if (edit.initialPivot) (element.pivots ??= {})[edit.variantId] = edit.initialPivot;
+      else if (edit.initialPivot === null && element.pivots) {
+        delete element.pivots[edit.variantId];
+        if (!Object.keys(element.pivots).length) delete element.pivots;
       }
       element.variantId = edit.variantId;
       return { type, variantId };

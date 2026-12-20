@@ -10,7 +10,7 @@ import { expandCrop } from '../../libs/provider/masks.ts';
 import { InvalidLayerArtwork } from '../../libs/provider/layers.ts';
 import { ProviderError } from '../../libs/provider/workflows.ts';
 import { type Advance, type Job } from '../../libs/queue/index.ts';
-import { frozen, publicationInputs, type Spec } from '../../libs/refinements/index.ts';
+import { brushFits, frozen, publicationInputs, type Spec } from '../../libs/refinements/index.ts';
 import { framePivot, propPivot } from '../../libs/scene/index.ts';
 import type { Handler } from './runner.ts';
 import type { JobLayerResolver } from './layer-provider.ts';
@@ -142,8 +142,10 @@ export function refinementHandler(db: Database, artworkRoot: string): Handler {
   const prepared = new WeakMap<Advance, { claim: Job['claim']; insert(tx: Transaction): void }>();
   return {
     input(job) {
-      const { operation, workflow } = db.read(tx => frozen(tx, job.projectId, job.id));
-      return { operation, workflow };
+      const spec = db.read(tx => frozen(tx, job.projectId, job.id));
+      // The old API could accept a valid stroke count with excessive area.
+      if (!brushFits(spec)) return { async local() { return { kind: 'blocked', reason: 'invalid_artwork' }; } };
+      return { operation: spec.operation, workflow: spec.workflow };
     },
     async prepare(job, result) {
       const { projectId } = job;

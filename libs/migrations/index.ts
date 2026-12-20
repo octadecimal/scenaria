@@ -32,4 +32,18 @@ export const appMigrations = [
       END;
     `,
   },
+  {
+    id: 1902,
+    sql: `
+      DROP TRIGGER mark_refinement;
+      CREATE TRIGGER mark_refinement AFTER INSERT ON refinements BEGIN
+        UPDATE worker_jobs SET refinement_version=CASE
+          WHEN job ->> '$.payload.kind'='retryElement' AND
+            (NEW.spec ->> '$.prior.id' IS NULL OR
+              (NEW.spec ->> '$.operation.kind'='refine' AND NEW.spec ->> '$.maskInput.id' IS NULL))
+          THEN 1900 ELSE 1901 END
+        WHERE id=NEW.job;
+      END;
+    `,
+  },
 ] as const;
