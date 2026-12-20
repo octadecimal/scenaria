@@ -12,6 +12,7 @@ import { assessCutout, assessFrame } from '../../assessment/index.ts';
 import { createComfyProvider, ProviderError, selectLayerWorkflow } from '../index.ts';
 import { runOperation } from '../../../apps/worker/index.ts';
 import { endpoint } from './endpoint.ts';
+import { lightingClearance } from '../masks.ts';
 
 const dimensions = { width: 64, height: 32 };
 const source = new Uint8Array(64 * 32 * 4).fill(255);
@@ -283,8 +284,11 @@ test('the worker retains variant evidence and a frame remains open after regener
     assert.equal(layer.lightingClearance, frame ? undefined : 'tight');
     const invalid = frame ? { opening: { ...opening, x: 25 } } : { variant: { ...layer.variant, effects: undefined } };
     assert.equal(OperationResult.safeParse({ ...rendered, layer: { ...layer, ...invalid } }).success, false);
-    if (!frame) {
-      assert.equal(OperationResult.safeParse({ ...rendered, layer: { ...layer, lighting: undefined } }).success, false);
+    for (const patch of frame
+      ? [{ lighting: 'silhouette-v1' }, { lightingClearance: 'clear' as const }]
+      : [{ lighting: undefined }, { lightingClearance: undefined }]) {
+      const malformed = { ...provider, run: async () => ({ ...rendered, layer: { ...layer, ...patch } }) };
+      await assert.rejects(runOperation(malformed, input, signal), /Layer evidence mismatch/);
     }
     if (!frame) assert.equal(layer.variant.effects?.shadow.length, rgba.length);
   }
@@ -359,14 +363,40 @@ test('a completed graph is submitted only once when local processing or evidence
 test('lighting clearance distinguishes padded and bottom-clipped props without changing their crop', async t => {
   for (const y of [9, 19]) {
     const pixels = new Uint8Array(400);
+    pixels[0] = 1;
     pixels[y * 20 + 10] = 255;
     const png = await sharp(pixels, { raw: { ...cropSize, channels: 1 } }).png().toBuffer();
     const { origin } = await endpoint(t, png, model);
     const provider = createComfyProvider(origin, { resolve: async () => ({ source }) });
-    const { layer } = await provider.run(extract, signal);
+    const { layer, rgba } = await provider.run(extract, signal);
     assert.equal(layer?.lightingClearance, y === 9 ? 'clear' : 'tight');
+    assert.equal(layer?.variant?.alpha[0], 1);
+    assert.equal(rgba[3], 1);
     assert.deepEqual(layer?.variant?.crop.region, region);
     assert.equal(layer?.lighting, 'silhouette-v1');
+  }
+});
+
+test('lighting clearance checks eight blur radii at all four crop edges', () => {
+  const size = { width: 100, height: 80 }; // radius 2, margin 16
+  const alpha = new Uint8Array(size.width * size.height);
+  for (const d of [15, 16]) {
+    for (const [x, y] of [[d, 40], [99 - d, 40], [50, d], [50, 79 - d]] as const) {
+      alpha.fill(0);
+      alpha[y * size.width + x] = 255;
+      assert.equal(lightingClearance(alpha, size), d === 15 ? 'tight' : 'clear', String([x, y]));
+    }
+  }
+});
+
+test('negligible mask noise is ignored only for the clearance warning', () => {
+  const size = { width: 40, height: 40 };
+  const alpha = new Uint8Array(size.width * size.height);
+  alpha[20 * size.width + 20] = 255;
+  for (const coverage of [1, 7, 8]) {
+    alpha[0] = coverage;
+    assert.equal(lightingClearance(alpha, size), coverage < 8 ? 'clear' : 'tight');
+    assert.equal(alpha[0], coverage);
   }
 });
 
@@ -382,6 +412,7 @@ test('new reconstruction blends each side locally across small images and adjace
         operation: { ...plate.operation, dimensions: size, regions: [
           { x: 8, y: 8, width: 1, height: 32 }, { x: 9, y: 8, width: 31, height: 32 },
           { x: 44, y: 48, width: 8, height: 1 },
+          { x: 48, y: 8, width: 4, height: 32 },
         ] } }, signal);
       const red = (x: number, y: number) => rgba[(side * y + x) * 4];
       const seam = version === 'v1' ? [0, 0, 0, 0] : [191, 128, 64, 0];
@@ -392,6 +423,8 @@ test('new reconstruction blends each side locally across small images and adjace
       }
       assert.equal(red(43, 48), 255);
       assert.equal(red(47, 48), 0);
+      assert.deepEqual([48, 49, 50, 51].map(x => red(x, 24)),
+        version === 'v1' ? [0, 0, 0, 0] : [128, 0, 0, 128]);
     }
   }
 });

@@ -1,13 +1,13 @@
 // Reproduce the public examples from layer-proof.md. No project or user inputs.
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import sharp from 'sharp';
 import { OperationInput, type LayerEvidence, type Region, type Workflow } from '../contracts/index.ts';
 import { createComfyProvider, selectConceptWorkflow, selectLayerWorkflow } from './index.ts';
 import { prepareLayer, type LayerResolver } from './layers.ts';
 import { prepareConcept } from './workflows.ts';
+import { recordSmoke } from './smoke-record.ts';
 
 const [mode, version, ...extra] = process.argv.slice(2);
 const live = mode === '--live';
@@ -73,28 +73,15 @@ async function run(requestId: string, workflow: Workflow, operation: unknown, se
     const { result, variant } = await job.finish(new Uint8Array(job.size.width * job.size.height * 4).fill(255));
     return { rgba: result.rgba, variant };
   }
-  const provider = createComfyProvider(origin, { resolve, timeoutMs: 900_000 });
-  assert.equal(await provider.probe(workflow), 'ready');
-  const status = await fetch(new URL('/prompt', origin), { redirect: 'error', signal: AbortSignal.timeout(5000) });
-  assert.ok(status.ok);
-  assert.equal((await status.json()).exec_info.queue_remaining, 0, 'ComfyUI is busy');
-  console.log('Submitting once', requestId, workflow);
-  const result = await provider.run(input, signal);
-  const save = (suffix: string, pixels: Uint8Array) => sharp(pixels, { raw: { ...result.dimensions, channels: 4 } })
-    .png().toFile(join(directory, requestId + suffix + '.png'));
-  await save('', result.rgba);
-  const variant = result.layer?.variant;
-  if (variant) {
-    await save('-unmasked', variant.unmasked);
-    if (variant.effects) {
-      await save('-shadow', variant.effects.shadow);
-      await save('-glow', variant.effects.glow);
-    }
-  }
-  const { processing, lighting, lightingClearance, settings } = result.layer ?? {};
-  await writeFile(join(directory, requestId + '.json'),
-    JSON.stringify({ input, processing, lighting, lightingClearance, settings, crop: variant?.crop }, null, 2));
-  return { rgba: result.rgba, variant };
+  return recordSmoke(directory, input, async () => {
+    const provider = createComfyProvider(origin, { resolve, timeoutMs: 900_000 });
+    assert.equal(await provider.probe(workflow), 'ready');
+    const status = await fetch(new URL('/prompt', origin), { redirect: 'error', signal: AbortSignal.timeout(5000) });
+    assert.ok(status.ok);
+    assert.equal((await status.json()).exec_info.queue_remaining, 0, 'ComfyUI is busy');
+    console.log('Submitting once', requestId, workflow);
+    return provider.run(input, signal);
+  });
 }
 
 function pinned(kind: Parameters<typeof selectLayerWorkflow>[0]) {

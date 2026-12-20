@@ -84,7 +84,7 @@ export function lightingClearance(alpha: Uint8Array, size: Dimensions) {
   const margin = 8 * blurRadius(size);
   const { width, height } = size;
   const tight = alpha.some((coverage, i) => {
-    if (!coverage) return false;
+    if (coverage < 8) return false; // Ignore matte noise only when warning about clipped lighting.
     const x = i % width, y = Math.floor(i / width);
     return x < margin || y < margin || x >= width - margin || y >= height - margin;
   });

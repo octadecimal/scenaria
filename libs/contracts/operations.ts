@@ -123,9 +123,11 @@ export const OperationResult = z.strictObject({
     return crop.source.width === source.width && crop.source.height === source.height
       && crop.output.width === dimensions.width && crop.output.height === dimensions.height
       && variant.unmasked.length === rgba.length && variant.alpha.length * 4 === rgba.length
-      && (opening ? !effects && opening.x >= crop.region.x && opening.y >= crop.region.y
+      && (opening ? !effects && layer.lighting === undefined && layer.lightingClearance === undefined
+        && opening.x >= crop.region.x && opening.y >= crop.region.y
         && contains(crop.region, { ...opening, x: opening.x - crop.region.x, y: opening.y - crop.region.y })
-        : !!layer.lighting && effects?.shadow.length === rgba.length && effects.glow.length === rgba.length);
+        : !!layer.lighting && layer.lightingClearance !== undefined
+          && effects?.shadow.length === rgba.length && effects.glow.length === rgba.length);
   }, 'Layer evidence mismatch')
   .refine(({ png, provenance, requestId, dimensions, workflow, provider, model }) => {
     if (!png || !provenance) return !png && !provenance;
