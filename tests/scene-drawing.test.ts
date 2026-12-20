@@ -107,6 +107,42 @@ test('contact edge and opening center use cropped output pixels', () => {
   assert.deepEqual(framePivot({ ...crop, output: { width: 432, height: 68 } }, doc.grid.opening), { x: 216, y: 34 });
 });
 
+test('a resampled frame maps the measured opening back to scene units around its output pivot', () => {
+  const doc = scene();
+  const frame = doc.variants.find(v => v.assetId === 'frame')!;
+  frame.crop.output = { width: 432, height: 68 };
+  frame.pivot = framePivot(frame.crop, doc.grid.opening);
+  const sprite = drawScene(doc).sprites.find(s => s.kind === 'frame')!;
+  assert.deepEqual(sprite.size, { width: 432, height: 68 });
+  assert.deepEqual(transformPoint(sprite.transform, frame.pivot), { x: 160, y: 90 });
+  assert.deepEqual(transformPoint(sprite.transform, { x: 16, y: 4 }), { x: 60, y: 30 });
+  assert.deepEqual(transformPoint(sprite.transform, { x: 416, y: 64 }), { x: 260, y: 150 });
+});
+
+test('resampling a rotated prop preserves its footprint, registered effects and local offsets', () => {
+  const doc = scene(true);
+  const placements = doc.layouts.landscape.placements;
+  Object.assign(placements.left!, { scaleX: 2, scaleY: 3, rotation: Math.PI / 2 });
+  placements['left-glow']!.position = { x: 2, y: 4 };
+  const original = doc.variants[0]!;
+  const variant = {
+    ...original, id: 'resampled', crop: { ...original.crop, output: { width: 80, height: 40 } },
+    pivot: { x: 40, y: 40 }, effects: { glow: 'resampled-glow', shadow: 'resampled-shadow' },
+  };
+  const changed = applyEdit(doc, { commandId: 'switch', target: 'left', expectedRevision: 'v1',
+    edit: { type: 'SelectVariant', variantId: variant.id, variant },
+  }, { actor: 'artist', revisionId: 'v2' }).scene;
+  assert.deepEqual(changed.layouts, doc.layouts);
+  const sprites = drawScene(changed).sprites.filter(s => s.elementId.startsWith('left-'));
+  assert.equal(sprites.length, 3);
+  for (const sprite of sprites) {
+    // (60, 35) is ten scene units right and ten up from the pivot before placement.
+    const point = transformPoint(sprite.transform, { x: 60, y: 35 });
+    const expected = sprite.kind === 'glow' ? { x: 44, y: 188 } : { x: 56, y: 184 };
+    assert.ok(Math.hypot(point.x - expected.x, point.y - expected.y) < 1e-10);
+  }
+});
+
 test('source-over uses straight alpha, sprite opacity, tint and inverse sampling at pixel centers', () => {
   const size = { width: 2, height: 1 };
   const base: Sprite = {

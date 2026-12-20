@@ -97,17 +97,39 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   const parent = parents.get(target);
   const siblings = parent && 'children' in parent ? parent.children : scene.hierarchy.roots;
   if (edit.type === 'SetLock' && actor !== 'artist') throw new LockError();
-  const affected = [element];
-  if (edit.type === 'ReorderElement') {
+
+  // Validate on the private copy before offering to override any locks.
+  const previous = write(scene, element, siblings, command);
+  if (command.expected && JSON.stringify(command.expected) !== JSON.stringify(previous)) {
+    throw new SceneConflict('A later change overlaps this edit');
+  }
+  scene.revisionId = revisionId;
+  const result = BuiltScene.safeParse(scene);
+  if (!result.success) throw new SceneConflict('Invalid scene after ' + edit.type, { cause: result.error });
+
+  const affected = new Set<Element>();
+  if (previous.type === 'ReorderElement') {
+    const oldIndex = new Map(previous.siblings.map((id, i) => [id, i]));
+    let furthest = -1;
     for (const [i, id] of siblings.entries()) {
-      if (edit.siblings[i] !== id) affected.push(elements.get(id)!);
+      // A sibling staying at i is crossed exactly when a later sibling
+      // moved ahead of it. Swaps wholly on either side leave it alone.
+      const before = oldIndex.get(id)!;
+      if (before !== i || furthest > i) affected.add(elements.get(id)!);
+      furthest = Math.max(furthest, before);
+    }
+  } else {
+    affected.add(element);
+  }
+  // Iterating a Set visits newly added children too. Expand just the edited
+  // subtrees before checking ancestors, so unrelated branches stay editable.
+  if (edit.type !== 'SetLock') {
+    for (const node of affected) {
+      if ('children' in node) for (const id of node.children) affected.add(elements.get(id)!);
     }
   }
-  if (edit.type === 'SelectVariant' && element.kind === 'prop') {
-    for (const id of element.children) affected.push(elements.get(id)!);
-  }
-  for (let ancestor = parent; ancestor; ancestor = parents.get(ancestor.id)) affected.push(ancestor);
-  const blocked = affected.filter(e => e.lock && protects(e.lock, edit));
+  for (let ancestor = parent; ancestor; ancestor = parents.get(ancestor.id)) affected.add(ancestor);
+  const blocked = [...affected].filter(e => e.lock && protects(e.lock, edit));
   if (blocked.length) {
     // A confirmation is an explicit acknowledgement, not an authentication token.
     // Bind it to the reviewed command and base. Only a trusted artist can confirm.
@@ -115,14 +137,8 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     if (actor !== 'artist') throw new LockError();
     if (confirmation !== proposal) throw new LockError(proposal);
   }
-  // Parse made a private copy. A failed precondition discards the entire change.
-  const previous = write(scene, element, siblings, edit);
-  if (command.expected && JSON.stringify(command.expected) !== JSON.stringify(previous)) {
-    throw new SceneConflict('A later change overlaps this edit');
-  }
   const expected = edit.type === 'SelectVariant' ? { type: edit.type, variantId: edit.variantId } : edit;
-  scene.revisionId = revisionId;
-  return { scene: BuiltScene.parse(scene), actor, commandId, inverse: { target, edit: previous, expected } };
+  return { scene: result.data, actor, commandId, inverse: { target, edit: previous, expected } };
 }
 
 function protects(lock: z.infer<typeof Lock>, edit: Edit) {
@@ -135,7 +151,7 @@ function protects(lock: z.infer<typeof Lock>, edit: Edit) {
   }
 }
 
-function write(scene: BuiltScene, element: Element, siblings: string[], edit: Edit): Edit {
+function write(scene: BuiltScene, element: Element, siblings: string[], { edit, expected }: EditCommand): Edit {
   const placement = scene.layouts.landscape.placements[element.id]!;
   const { type } = edit;
   switch (type) {
@@ -183,8 +199,13 @@ function write(scene: BuiltScene, element: Element, siblings: string[], edit: Ed
     }
     case 'SetPivot': {
       const { variantId, pivot } = edit;
-      if (!('variantId' in element) || element.variantId !== variantId) {
-        throw new SceneConflict('Pivot belongs to a different variant');
+      // Only guarded edits may reach an inactive pivot. Compare its previous
+      // value just like an active pivot and leave the selected art untouched.
+      if (!('variantId' in element)) throw new SceneConflict('Expected an artwork instance');
+      if (element.variantId !== variantId) {
+        const guarded = expected?.type === type && expected.variantId === variantId;
+        const bound = scene.variants.some(v => v.id === variantId && v.assetId === element.assetId);
+        if (!guarded || !bound) throw new SceneConflict('Pivot belongs to a different variant');
       }
       const pivots = element.pivots ?? {};
       const old = Object.hasOwn(pivots, variantId) ? pivots[variantId]! : null;

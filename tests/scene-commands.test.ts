@@ -159,5 +159,84 @@ test('a selected variant cannot bypass a locked child or replace an existing var
   assert.throws(() => applyEdit(document, select, director), LockError);
   delete sprite.lock;
   const selected = applyEdit(document, select, director);
-  assert.throws(() => applyEdit(selected.scene, { ...select, expectedRevision: 'v3' }, artist));
+  assert.throws(() => applyEdit(selected.scene, { ...select, expectedRevision: 'v3' }, artist), SceneConflict);
+});
+
+test('parent placement and visibility protect nested layout locks, including effect children', () => {
+  const doc = scene(true);
+  const shadow = doc.hierarchy.elements.find(e => e.id === 'left-shadow')!;
+  const edits = [
+    command('pair', move),
+    command('pair', { type: 'ResizeElement', scaleY: 2 }),
+    command('pair', { type: 'SetVisibility', visible: false }),
+    command('left', { type: 'SetPivot', variantId: 'left-1', pivot: { x: 10, y: 10 } }),
+    command('frame', { type: 'ReorderElement', siblings: ['frame', 'pair', 'reels', 'plate'] }),
+  ];
+  for (const edit of edits) {
+    shadow.lock = 'artwork';
+    assert.doesNotThrow(() => applyEdit(doc, edit, director));
+    for (const lock of ['layout', 'all'] as const) {
+      shadow.lock = lock;
+      assert.throws(() => applyEdit(doc, edit, director), LockError);
+      assert.throws(() => applyEdit(doc, edit, artist), (error: unknown) => {
+        assert.ok(error instanceof LockError && error.confirmation);
+        const result = applyEdit(doc, edit, { ...artist, confirmation: error.confirmation });
+        assert.equal(result.scene.hierarchy.elements.find(e => e.id === shadow.id)!.lock, lock);
+        return true;
+      });
+    }
+  }
+});
+
+test('order protects an unmoved middle sibling when others cross it, but allows unrelated permutations', () => {
+  const doc = scene();
+  doc.hierarchy.elements.find(e => e.id === 'frame')!.lock = 'layout';
+  const reorder = (siblings: string[]) => applyEdit(doc, command('left', { type: 'ReorderElement', siblings }), director);
+  assert.throws(() => reorder(['plate', 'right', 'frame', 'reels', 'left']), LockError);
+  assert.doesNotThrow(() => reorder(['right', 'left', 'frame', 'plate', 'reels']));
+});
+
+test('invalid or conflicting commands fail before proposing any lock override', () => {
+  const doc = scene();
+  doc.hierarchy.elements.find(e => e.id === 'left')!.lock = 'all';
+  const invalid = [
+    command('left', { type: 'ReorderElement', siblings: ['missing'] }),
+    command('left', { type: 'AdjustEffect', opacity: 1 }),
+    command('left', { type: 'SelectVariant', variantId: 'right-1' }),
+    { ...command('left', move), expected: move },
+  ];
+  for (const edit of invalid) assert.throws(() => applyEdit(doc, edit, artist), SceneConflict);
+});
+
+test('missing, foreign and incomplete variant bindings are scene conflicts', () => {
+  const doc = scene();
+  const variant = { ...doc.variants[0]!, id: 'bad' };
+  delete variant.effects;
+  for (const selection of [{ variantId: 'absent' }, { variantId: 'right-1' }, { variantId: variant.id, variant }]) {
+    assert.throws(() => applyEdit(doc, command('left', { type: 'SelectVariant', ...selection }), artist), SceneConflict);
+  }
+});
+
+test('guarded pivot undo and redo edit the original variant without selecting it again', () => {
+  const doc = scene();
+  const pivot = { x: 3, y: 8 };
+  const adjust = command('left', { type: 'SetPivot', variantId: 'left-1', pivot });
+  const moved = applyEdit(doc, adjust, artist);
+  const variant = { ...doc.variants[0]!, id: 'new' };
+  const switched = applyEdit(moved.scene, command('left', {
+    type: 'SelectVariant', variantId: variant.id, variant,
+  }, 'v2'), director);
+  const undo = { ...moved.inverse, commandId: 'undo', expectedRevision: 'v3' };
+  const undone = applyEdit(switched.scene, undo, { ...artist, revisionId: 'v4' });
+  const prop = undone.scene.hierarchy.elements.find(e => e.kind === 'prop' && e.id === 'left');
+  assert.ok(prop && 'variantId' in prop);
+  assert.equal(prop.variantId, 'new');
+  assert.equal(prop.pivots, undefined);
+  const redone = applyEdit(undone.scene, { ...undone.inverse, commandId: 'redo', expectedRevision: 'v4' },
+    { ...artist, revisionId: 'v5' });
+  assert.deepEqual(redone.scene.hierarchy, switched.scene.hierarchy);
+  assert.throws(() => applyEdit(switched.scene, { ...adjust, expectedRevision: 'v3' }, artist), SceneConflict);
+  const old = switched.scene.hierarchy.elements.find(e => e.id === 'left')!;
+  Object.assign(old, { pivots: { 'left-1': { x: 4, y: 7 } } });
+  assert.throws(() => applyEdit(switched.scene, undo, artist), SceneConflict);
 });

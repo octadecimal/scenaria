@@ -102,10 +102,15 @@ export function drawScene(input: BuiltScene) {
     const owner = 'variantId' in element ? element : prop!;
     const variant = artwork.get(owner.variantId)!;
     const pivot = owner.pivots && Object.hasOwn(owner.pivots, variant.id) ? owner.pivots[variant.id]! : variant.pivot;
+    // Artwork and its masks share output pixels. Convert offsets from the
+    // pivot to source-region units before applying any local placement.
+    const { region, output } = variant.crop;
+    const sx = region.width / output.width;
+    const sy = region.height / output.height;
     sprites.push({
-      elementId: id, kind: element.kind, size: variant.crop.output, opacity,
+      elementId: id, kind: element.kind, size: output, opacity,
       imageId: 'tint' in element ? variant.effects![element.kind] : variant.id,
-      transform: multiply(world, translation(-pivot.x, -pivot.y)),
+      transform: multiply(world, { a: sx, b: 0, c: 0, d: sy, tx: -pivot.x * sx, ty: -pivot.y * sy }),
       tint: 'tint' in element ? element.tint : '#ffffff',
     });
   }
