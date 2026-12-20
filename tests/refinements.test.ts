@@ -739,14 +739,15 @@ test('plate retries preserve the recorded fill and support a new reference-guide
   }
 });
 
-test('an old plate Apply receipt replays with its original command and strict request identity', async t => {
-  const { db, artworkRoot, flag, get, first, post, scope, dir } = await fixture(t);
+async function legacyPlate(t: TestContext) {
+  const context = await fixture(t);
+  const { db, artworkRoot, flag, get, first, scope } = context;
   const variantId = 'plate-1';
   const pivot = { x: 100, y: 50 };
+  const positioned = db.write(tx => editScene(tx, scope, { commandId: 'position', target: 'plate',
+    expectedRevision: first.revisionId, edit: { type: 'MoveElement', position: pivot } }).scene);
   const adjusted = db.write(tx => editScene(tx, scope, { commandId: 'pivot', target: 'plate',
-    expectedRevision: first.revisionId, edit: { type: 'SetPivot', variantId, pivot } }).scene);
-  const { revisionId } = db.write(tx => editScene(tx, scope, { commandId: 'position', target: 'plate',
-    expectedRevision: adjusted.revisionId, edit: { type: 'MoveElement', position: pivot } }).scene);
+    expectedRevision: positioned.revisionId, edit: { type: 'SetPivot', variantId, pivot } }));
   const job = (await flag('plate')()).json();
   db.write(tx => {
     const old = tx.get("DELETE FROM refinements WHERE job=? RETURNING request,json_remove(spec,'$.prior') AS spec", job.id)!;
@@ -761,6 +762,12 @@ test('an old plate Apply receipt replays with its original command and strict re
       provider: 'fixture', model: 'plate', layer: { operation, processing: 'plate', original, seed: 7, settings: {} } };
   } }, refinementHandler(db, artworkRoot));
   const candidateId = (await get('/jobs/' + job.id)).json().result.variantId;
+  return { ...context, job, candidateId, variantId, adjusted, pivot };
+}
+
+test('an old plate Apply receipt replays with its original command and strict request identity', async t => {
+  const { db, scope, post, first, dir, job, candidateId, variantId, adjusted } = await legacyPlate(t);
+  const { revisionId } = adjusted.scene;
   const requestId = 'legacy-apply';
   const input = { requestId, elementId: 'plate', revisionId, variantId, candidateId };
   const saved = db.write(tx => {
@@ -780,6 +787,48 @@ test('an old plate Apply receipt replays with its original command and strict re
     assert.equal((await post('/candidates/apply', { ...input, ...change })).statusCode, 409);
   }
 });
+
+for (const stage of ['first', 'retained']) {
+  for (const action of ['reset', 'undo']) {
+    test(`legacy plate on ${stage} Apply follows the original pivot after ${action}`, async t => {
+      const { post, get, dir, first, candidateId, variantId, adjusted, pivot } = await legacyPlate(t);
+      let scene = adjusted.scene;
+      const send = async (url: string, input: object) => {
+        const result = await post(url, input);
+        assert.equal(result.statusCode, 201, result.body);
+        scene = BuiltScene.parse(result.json().scene);
+        return result.json().inverse;
+      };
+      const command = (input: object) => send('/scene/commands', { command: {
+        ...input, commandId: randomUUID(), expectedRevision: scene.revisionId,
+      } });
+      const select = () => send('/candidates/apply', { requestId: randomUUID(), elementId: 'plate',
+        candidateId, variantId, revisionId: scene.revisionId });
+      const plate = (s: BuiltScene) => drawScene(s).sprites.find(e => e.elementId === 'plate')!.transform;
+      if (stage === 'retained') await command(await select());
+      await command(action === 'undo' ? adjusted.inverse! : {
+        target: 'plate', edit: { type: 'SetPivot', variantId, pivot: null },
+      });
+      const before = plate(scene);
+      const review = (await get('/candidates/' + candidateId)).json();
+      assert.deepEqual(review.artwork.variant.pivot, pivot);
+      const inverse = await select();
+      assert.deepEqual(plate(scene), before);
+      assert.deepEqual(review.pivot, first.variants.find(v => v.id === variantId)!.pivot);
+
+      // A subsequent artist adjustment on the candidate takes precedence,
+      // including a reset to the candidate's own stored pivot.
+      const override = action === 'undo' ? { x: 90, y: 75 } : null;
+      await command({ target: 'plate', edit: { type: 'SetPivot', variantId: candidateId, pivot: override } });
+      const chosen = plate(scene);
+      await command(inverse);
+      assert.deepEqual((await get('/candidates/' + candidateId)).json().pivot, override ?? pivot);
+      await select();
+      assert.deepEqual(plate(scene), chosen);
+      await backupPoint(dir, memoryStore());
+    });
+  }
+}
 
 for (const mode of ['restore', 'undo', 'changed', 'artist', 'nudge undo', 'reset', 'explicit return']) {
   test('retained correction maps the reviewed pivot after ' + mode, async t => {

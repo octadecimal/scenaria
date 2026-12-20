@@ -180,12 +180,15 @@ for that API and saves the report target in `reportedVariantId`. Recovery
 also accepts earlier records with the mask source in `maskVariantId` and
 the report target in `inputVariantId`. For a plate submitted and applied
 through the older API, the worker preserves the pivot at submission.
-Use the updated API to follow adjustments made after submission.
+The updated API follows later adjustments, including a reset or Undo
+on the original plate, unless the artist set or reset the candidate pivot.
 
-Scene receipts do not distinguish Undo from a manual command that exactly
-matches the preceding adjustment's guarded inverse. Both cancel that
-adjustment. An ordinary pivot reset or an unguarded edit back to the same
-coordinates counts as an explicit choice.
+Scene receipts cannot distinguish Undo from Redo or a manual command
+that exactly matches the preceding adjustment's guarded inverse. Such
+a match cancels the adjustment. For example, nudge a candidate from its
+default pivot, reset it, then Undo and Redo the reset. Redo can look like
+undoing the nudge, so a later Apply may remap the pivot. An ordinary reset
+or an unguarded edit back to the same coordinates counts as an explicit choice.
 
 API-first upgrades are unsupported. A 1900 worker cannot parse the new
 mask retry inputs. After migration, older binaries also reject the newer

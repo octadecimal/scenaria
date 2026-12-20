@@ -40,12 +40,15 @@ function registration(scene: BuiltScene, elementId: string) {
 // changes. A regenerated source instead starts with its inferred anchor.
 function mappedPivot({ parent, manual, role }: ReturnType<typeof registration>, variant: VariantRef) {
   // Built plates are their own sources. Replacement plates use the concept,
-  // but both are registered to the same full frame.
-  if (!manual || (role !== 'background' && parent.sourceId !== variant.sourceId)) return;
+  // but both are registered to the same full frame. A 1900 plate may have
+  // the submission pivot baked in. After reset, map the live default too.
+  if (role !== 'background' && parent.sourceId !== variant.sourceId) return;
+  const pivot = manual ?? (role === 'background' && !equal(parent.pivot, variant.pivot) ? parent.pivot : undefined);
+  if (!pivot) return;
   const { region, output } = parent.crop;
   const { crop } = variant;
-  const x = region.x + manual.x * region.width / output.width;
-  const y = region.y + manual.y * region.height / output.height;
+  const x = region.x + pivot.x * region.width / output.width;
+  const y = region.y + pivot.y * region.height / output.height;
   return { x: (x - crop.region.x) * crop.output.width / crop.region.width,
     y: (y - crop.region.y) * crop.output.height / crop.region.height };
 }
