@@ -402,7 +402,17 @@ metadata and the persistent job queue. The NestJS API and the single
 TypeScript worker share the database. Keep database access behind
 repositories so scene and generation logic stay independent of SQLite.
 Use Emotiona's Litestream backups to Cloudflare R2 as a reference for
-database recovery. Decide how to store and recover image files separately.
+database recovery. Back up the image files separately (D59).
+
+**D59 · Artwork on the VPS with private R2 backups.** Store artwork on
+the VPS filesystem and back it up to private Cloudflare R2 storage.
+Use a storage adapter from the start. Scenes and snapshots reference
+specific artwork variants by stable ID. The adapter resolves those IDs
+to files so moving artwork never requires rewriting a scene.
+
+When testing a restore, check that the recovered database and artwork
+together can reopen a project and display both current and earlier
+variants. Include artwork referenced only by saved history.
 
 ## D10 · Decomposition evidence
 
@@ -528,8 +538,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide where to store artwork and how to restore the files alongside
-   the project records that reference them.
+1. Choose how to persist the editable scene in SQLite, including the
+   relationship between scene revisions and artwork variants.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle how the editor receives progress and reconnects to the worker's
@@ -567,6 +577,10 @@ native library with the cost of transferring artwork to a service.
 **PostgreSQL migration (D58).** Revisit PostgreSQL if concurrent edits or
 additional workers cause persistent write contention. Preserve project and
 asset IDs, scene history and queued jobs through any migration.
+
+**R2 as primary artwork storage (D59).** If VPS disk capacity becomes
+a constraint, move primary storage to R2 through the storage adapter.
+Keep an independent recovery path for the artwork after the move.
 
 **Worker recovery and scaling (D43, D52).** Revisit recovery of interrupted
 jobs after a worker crash. Consider multiple worker pools and distributed
