@@ -84,11 +84,18 @@ areas to keep or remove from an extraction. The art director uses those
 marks to refine the mask. Preserve the mask for a later workflow where
 artists can paint or erase it directly at pixel level.
 
-**D21 · Review in the editor.** When Build Scene finishes, show the editable
-scene. The art director summarizes meaningful differences from the approved
-concept in Chat. Let the artist compare the whole scene or select a change
-to focus the canvas and open the comparison slider over that region.
-The artist can start editing immediately.
+**D22 · Progressive refinement.** Keep the approved concept on the canvas
+until the first usable composition is ready. Let artists preview individual
+assets as they become available. Switch to the editable scene as soon as
+that first composition is ready and show further refinements live. Artists
+can work on the reel frame while the art director refines the braziers.
+Manual edits take priority throughout.
+
+**D21 · Review in the editor.** When Build Scene finishes, leave the scene
+open for editing. The art director summarizes meaningful differences from
+the approved concept in Chat. Let the artist compare the whole scene or
+select a change to focus the canvas and open the comparison slider over
+that region.
 
 **D2 · The artist has priority.** The art director can evaluate, retry and
 place artwork autonomously. Show concise progress with expandable detail.
@@ -221,8 +228,8 @@ Generating a faithful one from a flat concept remains an open challenge.
 
 ## Where to resume
 
-1. Decide what the canvas shows during production and when artists can
-   start editing individual elements as they become available.
+1. Decide what Undo reverses when a manual edit and an automatic refinement
+   happen in quick succession.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
