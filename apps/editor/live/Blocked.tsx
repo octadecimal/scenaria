@@ -12,19 +12,26 @@ const Details = z.object({
   retry: RetryElement.nullable(), upgradedBy: Id.nullable(),
 });
 
+export function endedWithoutResult(job: JobView) {
+  return ['failed', 'cancelled', 'blocked'].includes(job.state);
+}
+
 export function Blocked({ path, signal, expire, jobId, jobs, scene, ready, send }: {
   path: string; signal: AbortSignal; expire: () => void; jobId: string; jobs: JobView[];
   scene: BuiltScene; ready: boolean; send: (path: string, body: object) => Promise<string | undefined>;
 }) {
   const [details, show] = useState<z.infer<typeof Details>>();
   const [failed, fail] = useState(false);
+  const [attempt, reload] = useState(0);
   // Watch for an upgrade in another tab and for a replacement ending without a result.
-  const released = jobs.some(job => job.id === details?.upgradedBy
-    && ['failed', 'cancelled', 'blocked'].includes(job.state));
+  const released = jobs.some(job => job.id === details?.upgradedBy && endedWithoutResult(job));
   useEffect(() => {
     const scope = new AbortController();
     const active = AbortSignal.any([signal, scope.signal]);
-    void resource(path, '/refinements/' + jobId, Details, active).then(show, error => {
+    void resource(path, '/refinements/' + jobId, Details, active).then(result => {
+      fail(false);
+      show(result);
+    }, error => {
       // A blocked build or concept has no refinement. The resource helper
       // verifies project access before treating its 404 as an absent result.
       if (active.aborted || error instanceof Rejected) return;
@@ -32,9 +39,13 @@ export function Blocked({ path, signal, expire, jobId, jobs, scene, ready, send 
       else fail(true);
     });
     return () => scope.abort();
-  }, [jobId, jobs.length, released, path, signal, expire]);
-  if (!details) return failed ? <p role="alert">Could not load the saved workflow.</p> : null;
-  if (details.upgradedBy) return null;
+  }, [jobId, jobs.length, released, path, signal, expire, attempt]);
+  const recovery = failed ? <>
+    <p role="alert">Could not load the saved workflow.</p>
+    <Button onClick={() => reload(n => n + 1)}>Retry loading workflow</Button>
+  </> : null;
+  if (!details) return recovery;
+  if (details.upgradedBy && !released) return null;
   const { operation, elementId, workflow, retry } = details;
   const element = scene.hierarchy.elements.find(e => e.id === elementId);
   if (!element || !('variantId' in element)) return null;
@@ -58,11 +69,12 @@ export function Blocked({ path, signal, expire, jobId, jobs, scene, ready, send 
         payload: { ...target, change: { kind: 'prompt', prompt: operation.prompt } } } };
     }
   }
-  const next = details.canUpgrade && upgrade();
+  const next = !released && !failed && details.canUpgrade && upgrade();
   return <div className="live-issue">
     <strong>{element.name} · {workflow.id} {workflow.version}</strong>
     <p>{details.warning ?? 'Workflow blocked.'}</p>
-    {details.canUpgrade && !next && <p>Select the original artwork to upgrade this request.</p>}
+    {recovery}
+    {!released && !failed && details.canUpgrade && !next && <p>Select the original artwork to upgrade this request.</p>}
     {next && <Button disabled={!ready} onClick={async () => {
       if (!window.confirm('Run this request again with the latest workflow for ' + element.name + '?')) return;
       const upgradedBy = await send(next.path, { ...next.body, upgradeOf: jobId });

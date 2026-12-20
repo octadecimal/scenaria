@@ -348,8 +348,8 @@ test('mask edits made while saving survive a late receipt', async ({ page }) => 
   });
 });
 
-for (const redraw of [false, true]) {
-  test('late mask receipt after undo ' + (redraw ? 'preserves a redraw' : 'clears submitted marks'), async ({ page }) => {
+for (const edit of ['undo', 'redraw', 'undo after receipt', 'interrupted stroke'] as const) {
+  test('late mask receipt with ' + edit, async ({ page }) => {
     await withProject(page, async () => {
       await button(page, 'Left lantern').click();
       await button(page, 'Refine cutout').click();
@@ -367,14 +367,36 @@ for (const redraw of [false, true]) {
       try {
         await submit.click();
         await saved.promise;
-        await overlay.click();
-        await button(page, 'Undo mark').click();
-        if (redraw) {
-          await button(page, 'Undo mark').click();
+        if (edit === 'interrupted stroke') {
+          await overlay.hover();
+          await page.mouse.down();
+        } else {
           await overlay.click();
+          if (edit !== 'undo after receipt') await button(page, 'Undo mark').click();
+          if (edit === 'redraw') {
+            await button(page, 'Undo mark').click();
+            await overlay.click();
+          }
         }
       } finally { held.resolve(); }
-      if (redraw) await expect(submit).toBeEnabled();
+      if (edit === 'interrupted stroke') {
+        try {
+          await expect(submit).toHaveAttribute('aria-busy', 'false');
+          await overlay.dispatchEvent('lostpointercapture');
+        } finally { await page.mouse.up(); }
+      }
+      if (edit === 'undo after receipt') {
+        await expect(submit).toBeEnabled();
+        await button(page, 'Undo mark').click();
+        await expect(submit).toBeDisabled();
+        await overlay.click();
+        await expect(submit).toBeEnabled();
+        await button(page, 'Undo mark').click();
+        await expect(submit).toBeDisabled();
+        await button(page, 'Undo mark').click();
+        await overlay.click();
+        await expect(submit).toBeEnabled();
+      } else if (edit === 'redraw') await expect(submit).toBeEnabled();
       else await expect(submit).toHaveCount(0);
     });
   });
@@ -434,6 +456,84 @@ test('an unconfirmed mask retries the original request after a new revision', as
   });
 });
 
+for (const state of ['cancelled', 'blocked', 'failed'] as const) {
+  test('a lost receipt for a ' + state + ' request keeps the draft until explicit retry', async ({ page }) => {
+    await withProject(page, async server => {
+      await button(page, 'Left lantern').click();
+      const mask = state === 'cancelled';
+      const overlay = page.getByRole('img', { name: 'Mark source' });
+      const prompt = page.getByLabel('Refinement prompt');
+      if (mask) {
+        await button(page, 'Refine cutout').click();
+        await overlay.click();
+      } else await prompt.fill('Amber');
+      const ids: string[] = [];
+      await page.route('**/refinements', async route => {
+        ids.push(route.request().postDataJSON().requestId);
+        if (ids.length > 1) return route.continue();
+        await route.fetch();
+        await route.abort();
+      });
+      const submit = button(page, mask ? 'Refine marked area' : 'Generate variant');
+      await submit.click();
+      await expect(page.getByText(/Request not confirmed/)).toBeVisible();
+      if (state === 'cancelled') {
+        await button(page, 'Cancel job').click();
+        await expect(button(page, 'Cancel job')).toHaveCount(0);
+      } else {
+        const ended = once(server, 'message');
+        server.send(state === 'blocked' ? 'block-old' : 'fail-job');
+        await ended;
+      }
+      await submit.click();
+      const outcome = state === 'failed' ? 'failed' : 'was ' + state;
+      await expect(page.getByText('The previous request ' + outcome + '. Submit again to start a new job.')).toBeVisible();
+      expect(ids).toEqual([ids[0], ids[0]]);
+      if (mask) await expect(overlay.locator('polyline')).toHaveCount(1);
+      else await expect(prompt).toHaveValue('Amber');
+      await submit.click();
+      if (mask) await expect(overlay).toHaveCount(0);
+      else await expect(prompt).toHaveValue('');
+      expect(ids).toHaveLength(3);
+      expect(ids[2]).not.toBe(ids[0]);
+    });
+  });
+}
+
+test('a lost upgrade receipt for a cancelled job requires a fresh confirmation', async ({ page }) => {
+  await withProject(page, async server => {
+    await button(page, 'Left lantern').click();
+    const first = page.waitForResponse('**/control');
+    await button(page, 'Retry element').click();
+    const original = (await (await first).json()).id;
+    const blocked = once(server, 'message');
+    server.send('block-old');
+    await blocked;
+    const ids: string[] = [];
+    await page.route('**/control', async route => {
+      const body = route.request().postDataJSON();
+      if (body.upgradeOf !== original) return route.continue();
+      ids.push(body.requestId);
+      if (ids.length > 1) return route.continue();
+      await route.fetch();
+      await route.abort();
+    });
+    const upgrade = button(page, 'Use latest workflow');
+    page.on('dialog', dialog => dialog.accept());
+    await upgrade.click();
+    await expect(page.getByText(/Request not confirmed/)).toBeVisible();
+    await expect(upgrade).toHaveCount(0);
+    await button(page, 'Cancel job').click();
+    await upgrade.click();
+    await expect(page.getByText(/The previous request was cancelled/)).toBeVisible();
+    expect(ids).toEqual([ids[0], ids[0]]);
+    await upgrade.click();
+    await expect(upgrade).toHaveCount(0);
+    expect(ids).toHaveLength(3);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+});
+
 for (const kind of ['mask', 'retry'] as const) {
   test('blocked ' + kind + ' upgrades the saved request beyond the first Chat page', async ({ page }) => {
     await withProject(page, async server => {
@@ -479,7 +579,15 @@ for (const kind of ['mask', 'retry'] as const) {
       await expect(button(page, 'Garden')).toBeVisible();
       await expect(page.getByText(/saved workflow is unavailable/)).toHaveCount(0);
       await expect(button(page, 'Use latest workflow')).toHaveCount(0);
+      if (kind === 'mask') await page.route('**/refinements/' + blockedId,
+        route => route.fulfill({ status: 503 }), { times: 1 });
       await button(page, 'Cancel job').click();
+      if (kind === 'mask') {
+        await expect(page.getByText(/saved workflow is unavailable/)).toBeVisible();
+        await expect(page.getByText(/Could not load the saved workflow/)).toBeVisible();
+        await expect(button(page, 'Use latest workflow')).toHaveCount(0);
+        await button(page, 'Retry loading workflow').click();
+      }
       await expect(button(page, 'Use latest workflow')).toBeEnabled();
       const replacement = page.waitForResponse(endpoint);
       page.once('dialog', dialog => dialog.accept());

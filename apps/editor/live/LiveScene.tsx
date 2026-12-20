@@ -7,7 +7,7 @@ import { denied } from '../home/http.ts';
 import type { SceneController } from '../scene/controller.ts';
 import { SceneEditor } from '../scene/SceneEditor.tsx';
 import { Candidate, inspect, type Comparison, type Mark } from './inspection.tsx';
-import { Blocked } from './Blocked.tsx';
+import { Blocked, endedWithoutResult } from './Blocked.tsx';
 import { resource, type Access, type DocumentSession } from './session.ts';
 
 type Props = Access & {
@@ -15,14 +15,22 @@ type Props = Access & {
   status: ReactNode; info: ReactNode; conceptId: string | undefined;
   offline: boolean; refresh: () => Promise<void>;
 };
+type Mask = { kind: 'mask'; id: string; marks: Mark[]; drawing?: boolean; confirmed?: Set<Mark> };
 type Mode = { kind: 'concept'; id: string; region?: Region } | { kind: 'candidate'; item: Candidate }
   | { kind: 'alternative'; item: Comparison }
-  | { kind: 'mask'; id: string; marks: Mark[]; stroke?: 'drawing' | 'confirmed' };
+  | Mask;
+
+// Marks are immutable and only appended or undone. Each last mark identifies
+// one exact prefix of this review, even when a redraw uses the same points.
+function submitted(mask: Mask) {
+  const last = mask.marks.at(-1);
+  return !!last && mask.confirmed?.has(last);
+}
 
 function cancelStroke(current: Mode | undefined): Mode | undefined {
-  if (current?.kind !== 'mask' || !current.stroke) return current;
-  if (current.stroke === 'confirmed') return;
-  return { kind: 'mask', id: current.id, marks: current.marks };
+  if (current?.kind !== 'mask' || !current.drawing) return current;
+  if (submitted(current)) return;
+  return { ...current, drawing: false };
 }
 
 export function LiveScene({ controller, document, project, snapshot, status, info, client, conceptId,
@@ -60,10 +68,10 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     : []);
   const marks = mode?.kind === 'mask' ? mode.marks : [];
   function paint(edit: (list: Mark[]) => Mark[]) {
-    review(current => current?.kind === 'mask' ? { kind: 'mask', id: current.id, marks: edit(current.marks) } : current);
+    review(current => current?.kind === 'mask' ? { ...current, drawing: false, marks: edit(current.marks) } : current);
   }
   const brush = { marks, mode: tool, radius,
-    begin: () => review(current => current?.kind === 'mask' ? { ...current, stroke: 'drawing' } : current),
+    begin: () => review(current => current?.kind === 'mask' ? { ...current, drawing: true } : current),
     cancel: useCallback(() => review(cancelStroke), []),
     commit: (mark: Mark) => paint(list => [...list, mark]),
   };
@@ -73,7 +81,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
 
   // An automatic replacement can remove the overlay before pointer-up.
   useEffect(() => {
-    if (!inspection && mode?.kind === 'mask' && mode.stroke) review(cancelStroke);
+    if (!inspection && mode?.kind === 'mask' && mode.drawing) review(cancelStroke);
   }, [inspection, mode]);
   useEffect(() => () => {
     generation.current++;
@@ -142,6 +150,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     try {
       const job = await resource(document.path, path, JobView, signal, account.csrfToken, command.data);
       requests.current.delete(key);
+      if (endedWithoutResult(job)) {
+        const outcome = job.state === 'failed' ? 'failed' : 'was ' + job.state;
+        fail('The previous request ' + outcome + '. Submit again to start a new job.');
+        return;
+      }
       return job.id;
     } catch (error) {
       if (denied(error)) expire();
@@ -167,9 +180,9 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         // Clear the exact submitted draft even if a privacy check interrupted
         // its preview. A stroke in progress can still commit a newer draft.
         review(current => {
-          if (current?.kind !== 'mask' || current.marks.length !== change.marks.length
-            || current.marks.some((mark, i) => mark !== change.marks[i])) return current;
-          return current.stroke ? { ...current, stroke: 'confirmed' } : undefined;
+          if (current?.kind !== 'mask' || change.marks.some((mark, i) => mark !== current.marks[i])) return current;
+          if (!current.drawing && current.marks.length === change.marks.length) return;
+          return { ...current, confirmed: new Set(current.confirmed).add(change.marks.at(-1)!) };
         });
         return;
       }
@@ -217,10 +230,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         <label>Radius · {radius} source px<input type="range" min="1" max="36" value={radius}
           onChange={e => resize(Number(e.target.value))} /></label>
         <div className="scene-row">
-          <Button disabled={!marks.length || !!mode.stroke} onClick={() => paint(list => list.slice(0, -1))}>Undo mark</Button>
-          <Button aria-busy={busy} disabled={!ready || !marks.length || !!mode.stroke} tone="primary"
+          <Button disabled={!marks.length || mode.drawing} onClick={() => paint(list => list.slice(0, -1))}>Undo mark</Button>
+          <Button aria-busy={busy} disabled={!ready || !marks.length || mode.drawing || submitted(mode)} tone="primary"
             onClick={() => refine({ kind: 'mask', marks })}>Refine marked area</Button>
         </div>
+        {!mode.drawing && submitted(mode) && <p>These marks were submitted. Change them to refine again.</p>}
       </>}
       {(item || mode?.kind === 'alternative') && <div className="scene-row">
         <Button aria-pressed={isolated} onClick={() => isolate(true)}>Isolated</Button>

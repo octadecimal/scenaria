@@ -79,6 +79,16 @@ function finish() {
 const worker = process.send ? undefined : setInterval(finish, 900);
 process.on('message', message => {
   if (message === 'finish') return finish();
+  if (message === 'fail-job') {
+    db.write(tx => {
+      const now = Date.now();
+      for (let i = 0; i < 3; i++) settle(tx, claimNext(tx, now)!, { kind: 'reject' }, {
+        canPublish: () => false, publish: () => undefined,
+      }, now);
+    });
+    process.send?.('failed');
+    return;
+  }
   if (message === 'block-old') {
     // Simulate reopening a project after a workflow version was retired.
     db.write(tx => {
