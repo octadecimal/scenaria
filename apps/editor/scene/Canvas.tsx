@@ -32,7 +32,12 @@ function samePlacement(drag: Drag, scene: BuiltScene) {
 function refreshDrag(drag: Drag, scene: BuiltScene): Drag | undefined {
   if (drag.base === scene) return drag;
   const pose = scene.layouts.landscape.placements[drag.target];
-  if (!pose || !sceneView(scene, drag.target).sprites.some(sprite => sprite.opacity > 0)) return;
+  if (!pose) return;
+  // Hidden subtrees lose their bounds. An already transparent effect still
+  // has a resize handle, even when a save replaces the scene object.
+  const { sprites } = sceneView(scene, drag.target);
+  if (!sprites.length || (!sprites.some(sprite => sprite.opacity > 0)
+    && sceneView(drag.base, drag.target).sprites.some(sprite => sprite.opacity > 0))) return;
   // A press has no movement to lose yet. Use the new pose for its full
   // pointer delta. A moved resize handle or an active drag needs a fresh start.
   if ((drag.change || drag.resize) && !samePlacement(drag, scene)) return;
@@ -76,9 +81,9 @@ function adjust(drag: Drag, start: Point, point: Point): Drag {
   return { ...drag, pose: { ...pose, position }, change: { target, edit: { type: 'MoveElement', position } } };
 }
 
-export function Canvas({ scene, artwork, selected, select, edit, localEdits, solo, before, editable, comparison }: {
+export function Canvas({ scene, artwork, selected, select, edit, localActions, solo, before, editable, comparison }: {
   scene: BuiltScene; artwork: Artwork; selected: string; select: (id: string) => void;
-  localEdits: number;
+  localActions: number;
   edit: (change: Change) => void; solo: boolean; before: BuiltScene | undefined; editable: boolean; comparison: string;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -90,10 +95,15 @@ export function Canvas({ scene, artwork, selected, select, edit, localEdits, sol
   const [drag, setDrag] = useState<Drag>();
   const [cancelled, setCancelled] = useState(false);
   const layout = scene.layouts.landscape;
-  useLayoutEffect(() => { setCancelled(false); }, [localEdits, selected]);
+  useLayoutEffect(() => { setCancelled(false); }, [localActions, selected]);
   useLayoutEffect(() => {
-    if (!drag || drag.invalid) return;
-    const next = editable && selected === drag.target && !error && refreshDrag(drag, scene);
+    if (!drag) return;
+    if (selected !== drag.target) {
+      setDrag(undefined);
+      return;
+    }
+    if (drag.invalid) return;
+    const next = editable && !error && refreshDrag(drag, scene);
     if (next) {
       if (next !== drag) setDrag(next);
     } else if (drag.change) {
@@ -156,6 +166,9 @@ export function Canvas({ scene, artwork, selected, select, edit, localEdits, sol
     setDrag({ resize, id: event.pointerId, base: scene, target, pose: layout.placements[target]!,
       clientX: event.clientX, clientY: event.clientY });
   }
+  function cancel(event: PointerEvent<HTMLDivElement>) {
+    if (drag?.id === event.pointerId) setDrag(undefined);
+  }
   const box = layout.placements[selected] && !before && !error && bounds(display, selected);
   return <div className="artboard">
     <div className="artboard-label"><strong>{before ? comparison : isolate ? 'Solo' : 'Landscape'}</strong>
@@ -168,6 +181,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localEdits, sol
       }}
       onPointerMove={event => {
         if (drag?.id !== event.pointerId) return;
+        // A native lock dialog can consume pointerup during field blur.
+        if (!(event.buttons & 1)) return cancel(event);
         if (!drag.change && Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) < 4) return;
         if (drag.invalid) {
           setDrag(undefined);
@@ -177,7 +192,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localEdits, sol
         // Map both ends through the current board rectangle after a refresh.
         setDrag(adjust(drag, point(drag), point(event)));
       }}
-      onPointerCancel={() => setDrag(undefined)}
+      onPointerCancel={cancel}
+      onLostPointerCapture={cancel}
       onPointerUp={event => {
         if (drag?.id !== event.pointerId) return;
         setDrag(undefined);

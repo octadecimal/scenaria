@@ -263,18 +263,23 @@ async function dragLantern(page: Page, pixels: number, halfway?: () => Promise<v
   await page.mouse.up();
 }
 
-test('a save receipt mid-drag keeps the original anchor', async ({ page }) => {
-  await button(page, 'Left lantern').click();
+async function delayReceipt(page: Page) {
   const gate = Promise.withResolvers<void>();
   await page.route('**/fixture/commands', async route => {
     const response = await route.fetch();
     await gate.promise;
     await route.fulfill({ response });
   }, { times: 1 });
+  return gate.resolve;
+}
+
+test('a save receipt mid-drag keeps the original anchor', async ({ page }) => {
+  await button(page, 'Left lantern').click();
+  const release = await delayReceipt(page);
   await set(page, 'Scale Y', '0.9');
   await expect(page.getByRole('status')).toHaveText('Saving…');
   await dragLantern(page, 40, async () => {
-    gate.resolve();
+    release();
     await expect(page.getByRole('status')).toHaveText('Saved');
   });
   await expect(page.getByRole('status')).toHaveText('Saved');
@@ -283,6 +288,114 @@ test('a save receipt mid-drag keeps the original anchor', async ({ page }) => {
   await button(page, 'Undo').click();
   await expect(page.getByLabel('Scale Y')).toHaveValue('0.9');
   await expect(page.getByRole('status')).toHaveText('Saved');
+});
+
+for (const started of [false, true]) {
+  test('a transparent glow keeps its resize across a receipt · ' + (started ? 'moving' : 'held'), async ({ page }) => {
+    await button(page, 'Glow').last().click();
+    const release = await delayReceipt(page);
+    await set(page, 'Opacity', '0');
+    await expect(page.getByRole('status')).toHaveText('Saving…');
+    const handle = (await button(page, 'Resize selection').boundingBox())!;
+    await page.mouse.move(handle.x + 6, handle.y + 6);
+    await page.mouse.down();
+    if (started) await page.mouse.move(handle.x + 16, handle.y + 6);
+    release();
+    await expect(page.getByRole('status')).toHaveText('Saved');
+    await page.mouse.move(handle.x + 36, handle.y + 6);
+    await page.mouse.up();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(page.getByRole('status')).toHaveText('Saved');
+    expect(Number(await page.getByLabel('Scale X').inputValue())).toBeGreaterThan(1);
+    await button(page, 'Undo').click();
+    await expect(page.getByLabel('Scale X')).toHaveValue('1');
+    await expect(page.getByLabel('Opacity')).toHaveValue('0');
+  });
+}
+
+for (const accept of [true, false]) {
+  test('a mouse release inside a lock prompt ends the press · ' + (accept ? 'accept' : 'dismiss'), async ({ page }) => {
+    await button(page, 'Left lantern').click();
+    await page.getByLabel('Protection').selectOption('layout');
+    await expect(page.getByRole('status')).toHaveText('Saved');
+    const box = (await page.locator('canvas').boundingBox())!;
+    const x = box.x + box.width * 26 / 320;
+    const y = box.y + box.height * 116 / 180;
+    const field = page.getByLabel('X', { exact: true });
+    await field.fill('35');
+    await page.mouse.move(x, y);
+    // Blurring the field opens a native dialog during pointerdown. Release
+    // before handling it so the canvas may lose capture without pointerup.
+    const opened = page.waitForEvent('dialog');
+    const down = page.mouse.down();
+    const dialog = await opened;
+    await page.mouse.up();
+    if (accept) await dialog.accept();
+    else await dialog.dismiss();
+    await down;
+    await expect(field).toHaveValue(accept ? '35' : '26');
+    const selection = page.locator('.scene-box');
+    const before = await selection.boundingBox();
+    let extra = 0;
+    page.on('dialog', async next => { extra++; await next.dismiss(); });
+    await page.mouse.move(x + 60, y);
+    const after = await selection.boundingBox();
+    await page.mouse.click(x + 60, y);
+    expect(extra).toBe(0);
+    expect(after).toEqual(before);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+}
+
+test('Escape during a drag goes up one layer without a scene change warning', async ({ page }) => {
+  await button(page, 'Left lantern').click();
+  await dragLantern(page, 40, () => page.keyboard.press('Escape'));
+  await expect(page.locator('.workspace-inspector h3')).toHaveText('Lantern pair');
+  await expect(button(page, 'Undo')).toBeDisabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('resolving a conflict clears the interrupted drag warning', async ({ page, context }) => {
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await button(other, 'Gilded frame').click();
+  await set(other, 'X', '162');
+  await expect(other.getByRole('status')).toHaveText('Saved');
+  await other.close();
+  await context.setOffline(true);
+  await button(page, 'Gilded frame').click();
+  await set(page, 'X', '148');
+  await button(page, 'Left lantern').click();
+  await dragLantern(page, 40, async () => {
+    await context.setOffline(false);
+    await expect(page.getByRole('status')).toHaveText('Conflict');
+  });
+  await expect(page.getByText(/Drag cancelled/)).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await button(page, 'Discard pending edits').click();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(button(page, 'Undo')).toBeDisabled();
+});
+
+test('restoring the scene clears the interrupted drag warning', async ({ page, context }) => {
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await button(other, 'Left lantern').click();
+  await button(page, 'Left lantern').click();
+  await dragLantern(page, 40, async () => {
+    await set(other, 'X', '35');
+    await expect(other.getByRole('status')).toHaveText('Saved');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(page.getByRole('alert')).toContainText('Drag cancelled');
+  });
+  await other.close();
+  await button(page, 'History').click();
+  await page.getByText('Prompt · Build').click();
+  page.once('dialog', dialog => dialog.accept());
+  await button(page, 'Restore scene').click();
+  await expect(page.getByText('Whole scene restored')).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
 test('a changed parent transform cancels a drag visibly through later lighting updates', async ({ page, context }) => {

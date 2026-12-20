@@ -75,7 +75,7 @@ export class SceneController {
   private version = 0;
   private mounted = false;
   offline = false;
-  localEdits = 0;
+  localActions = 0;
   error = '';
   snapshotName = '';
   snapshotError = '';
@@ -134,7 +134,7 @@ export class SceneController {
       this.stacks[direction === 'undo' ? 'redo' : 'undo'].push(result.inverse);
       this.scene = result.scene;
       this.queue.push(item);
-      this.localEdits++;
+      this.localActions++;
       this.error = '';
       this.emit();
       void this.drain();
@@ -209,6 +209,7 @@ export class SceneController {
     this.stacks = { undo, redo: [] };
     this.scene = next;
     this.queue = pending;
+    this.localActions++;
     this.error = '';
     this.retry();
   }
@@ -252,7 +253,10 @@ export class SceneController {
       this.snapshotName = '';
     }
     if (save.request.path === '/commands') this.queue.shift();
-    if (save.request.path === '/restore') this.stacks = { undo: [], redo: [] };
+    if (save.request.path === '/restore') {
+      this.stacks = { undo: [], redo: [] };
+      this.localActions++;
+    }
     if (saved) {
       this.base = saved;
       if (!this.queue.length) this.scene = saved;
