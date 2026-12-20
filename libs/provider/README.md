@@ -84,10 +84,11 @@ validation. Unknown recorded versions remain blocked by the worker probe.
 Use `selectLayerWorkflow(kind, recorded?, 'latest'?)` with an operation kind,
 or `'reconstruct'` to select localized inpainting. Omit the last argument
 unless the artist explicitly chooses an upgrade. Probe the saved version.
-Fresh builds select `reconstruct` (Local fill). For an independent
-reference-guided candidate choose `inpaint` (Regenerate entire background).
-Both have operation kind `inpaint`. The saved workflow identifies the
-strategy. A rerun retains its recorded strategy and version.
+A plate-first build explicitly records `flux-scenery/v1` for `inpaint` and
+`flux-artwork/v1` for `regenerate`. Pass each recorded workflow to the
+selector. Without a recorded workflow the selector keeps the reference-guided
+defaults, including Local fill under `reconstruct`. A rerun retains its
+recorded strategy and version.
 
 Dispatch once with the worker's `runOperation`. Its validated `result.layer`
 contains the original provider PNG, operation, processing versions, any
@@ -104,8 +105,25 @@ rejections fail. Never automatically resubmit an interrupted prompt.
 | reconstruct | flux-plate/v6 | Masked sampling with supported lines and smooth lighting across open gaps, denoise 0.48 |
 | inpaint | flux-empty/v2 | Full reference-guided generation, denoise 0.78, can change exterior scenery |
 | regenerate | flux-variant/v4 | Isolated prop at 768 long side, guidance 4, denoise 0.74, then BiRefNet-general and support recovery |
+| inpaint (explicit) | flux-scenery/v1 | Empty latent at scene dimensions, opaque output from written scenery direction |
+| regenerate (explicit) | flux-artwork/v1 | Empty latent at 768 long side, then BiRefNet-general and resize to the approved crop |
 
 The workflow version pins local processing as well as the ComfyUI graph.
+
+Both plate-first workflows still require resolver validation of the approved
+source. They send the worker's final prompt verbatim and use full denoise
+with an empty latent. The worker's frame and prop prompts describe a single
+isolated subject against a plain background. The provider uploads no raster.
+Scenery preserves the approved removal regions in the operation record and
+returns the whole generated plate without compositing or repair.
+
+Artwork segments the generated image and resizes its RGB and coverage
+separately. The output matches the approved source-space crop and retains
+unmasked generated RGB for later Keep strokes. The frame opening is punched
+after registration. Props receive separate shadow and glow masks. The original
+PNG, actual sampling dimensions, model, segmenter, seed and settings are
+available in layer evidence for artwork. Both workflows use existing installed
+nodes and weights.
 
 Local fill v6 (`plate-v8`) can retain scenery visible through the approved
 reel opening. The worker supplies the opening separately. Inset all four

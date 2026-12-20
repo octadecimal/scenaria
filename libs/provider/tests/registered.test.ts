@@ -3,6 +3,7 @@ import test from 'node:test';
 import sharp from 'sharp';
 import type { Region } from '../../contracts/index.ts';
 import { prepareLayer } from '../layers.ts';
+import { prepareUploadedLayer } from './upload.ts';
 import { selectLayerWorkflow } from '../workflows.ts';
 
 const dimensions = { width: 192, height: 128 };
@@ -28,7 +29,7 @@ const common = { dimensions, sourceId: 'concept' };
 const signal = new AbortController().signal;
 const scene = paint((x, y) => hidden(x, y) ? [255, 0, 0] : glass(x, y));
 function plate(id: string, source = scene, boxes = regions, version = 'v3') {
-  return prepareLayer({ requestId: 'plate', seed: 7, workflow: { id, version },
+  return prepareUploadedLayer({ requestId: 'plate', seed: 7, workflow: { id, version },
     operation: { ...common, kind: 'inpaint', regions: boxes, prompt: 'An empty glasshouse' } },
   'proof', async () => ({ source }), signal);
 }

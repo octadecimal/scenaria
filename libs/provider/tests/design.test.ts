@@ -3,6 +3,7 @@ import test from 'node:test';
 import sharp from 'sharp';
 import { designGuide } from '../design.ts';
 import { prepareLayer } from '../layers.ts';
+import { prepareUploadedLayer } from './upload.ts';
 import { lighting } from '../masks.ts';
 import { selectLayerWorkflow } from '../workflows.ts';
 
@@ -30,7 +31,7 @@ function scene(background: number) {
 }
 
 const prepare = (source: Buffer, workflow = selectLayerWorkflow('regenerate'), mask = prior) =>
-  prepareLayer({ requestId: 'design', seed: 42, workflow, operation }, 'proof',
+  prepareUploadedLayer({ requestId: 'design', seed: 42, workflow, operation }, 'proof',
     async () => ({ source, prior: mask }), signal);
 
 test('selected coverage isolates the raised instrument and foot from scenery at higher resolution', async () => {

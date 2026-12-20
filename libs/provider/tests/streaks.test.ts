@@ -4,7 +4,7 @@ import test from 'node:test';
 import sharp from 'sharp';
 import { composite } from '../../scene/index.ts';
 import { boundaryPlate } from '../boundary-plate.ts';
-import { prepareLayer } from '../layers.ts';
+import { prepareUploadedLayer } from './upload.ts';
 import { lightingGuide } from '../lighting-plate.ts';
 import { clearInterior } from '../plate-opening.ts';
 import { selectLayerWorkflow } from '../workflows.ts';
@@ -86,7 +86,7 @@ test('short edges cannot streak into overlapping frame and corner removals on ei
   const { source, sample } = landscape();
   const proof = process.env.SCENERRA_PLATE_PROOF;
   async function run(version: string) {
-    const job = await prepareLayer({ requestId: 'corners', seed: 37, workflow: { id: 'flux-plate', version },
+    const job = await prepareUploadedLayer({ requestId: 'corners', seed: 37, workflow: { id: 'flux-plate', version },
       operation: { kind: 'inpaint', sourceId: 'source', dimensions, regions, prompt: 'Open landscape' } },
     'test', async () => ({ source, opening }), new AbortController().signal);
     const guide = await sharp(job.upload.bytes).raw().toBuffer();
@@ -176,7 +176,7 @@ test('an isolated leaf tip is masked without discarding the clear shoreline or h
   const cropped = clearInterior(source, dimensions, regions, opening);
   assert.ok(cropped && (cropped.x + cropped.width <= 844 || cropped.y >= 201));
   shoreline(source);
-  const job = await prepareLayer({ requestId: 'coast', seed: 37, workflow: selectLayerWorkflow('reconstruct'),
+  const job = await prepareUploadedLayer({ requestId: 'coast', seed: 37, workflow: selectLayerWorkflow('reconstruct'),
     operation: { kind: 'inpaint', sourceId: 'source', dimensions, regions, prompt: 'Open landscape' } },
   'test', async () => ({ source, opening }), new AbortController().signal);
   const guide = await sharp(job.upload.bytes).raw().toBuffer();
@@ -218,7 +218,7 @@ test('opposite edge details leave one clean core without admitting rails or pain
   const core = { x: 335, y: 192, width: 482, height: 288 };
   assert.deepEqual(clearInterior(source, dimensions, regions, opening), core);
   shoreline(source);
-  const job = await prepareLayer({ requestId: 'both-edges', seed: 37, workflow: selectLayerWorkflow('reconstruct'),
+  const job = await prepareUploadedLayer({ requestId: 'both-edges', seed: 37, workflow: selectLayerWorkflow('reconstruct'),
     operation: { kind: 'inpaint', sourceId: 'source', dimensions, regions, prompt: 'Open landscape' } },
   'test', async () => ({ source, opening }), new AbortController().signal);
   const guide = await sharp(job.upload.bytes).raw().toBuffer();
@@ -299,7 +299,7 @@ test('the opening guard excludes props and falls back on painted symbols or intr
       }
     }
     const operation = { kind: 'inpaint', sourceId: 'source', dimensions: size, regions: [frame, prop], prompt: 'Empty' };
-    const job = await prepareLayer({ requestId: kind, seed: 1, workflow: selectLayerWorkflow('reconstruct'), operation },
+    const job = await prepareUploadedLayer({ requestId: kind, seed: 1, workflow: selectLayerWorkflow('reconstruct'), operation },
       'test', async () => ({ source: pixels, opening: gap }), new AbortController().signal);
     const guide = await sharp(job.upload.bytes).raw().toBuffer();
     assert.equal(guide[index(110, 100) + 3], 0);
