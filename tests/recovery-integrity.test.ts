@@ -8,6 +8,7 @@ import test, { type TestContext } from 'node:test';
 import { backupPoint, restorePoint, type PrivateStore } from '../apps/hosted/recovery.ts';
 import { recoveryFailure } from '../apps/hosted/r2.ts';
 import { ArtworkDigestMismatch, MissingArtworkFile } from '../libs/artwork/index.ts';
+import { publishResult } from '../libs/jobs/index.ts';
 import { appMigrations } from '../libs/migrations/index.ts';
 import { openDatabase } from '../libs/persistence/src/index.ts';
 import { createProject, insertAccount } from '../libs/projects/index.ts';
@@ -113,7 +114,7 @@ test('backup rejects a retry without a source job', async t => {
 
 test('restore rechecks project references even for a point with matching hashes', async t => {
   const f = await fixture(t);
-  f.result();
+  f.db.write(tx => publishResult(tx, f.projectId, f.job.id, { kind: 'build', revisionId: f.revisionId, previews: [] }));
   f.db.write(tx => enqueue(tx, f.projectId, 'refine', {
     kind: 'refine', revisionId: f.revisionId, elementId: 'left', variantId: 'left-1',
     change: { kind: 'prompt', prompt: 'synthetic' },
