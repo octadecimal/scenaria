@@ -27,6 +27,7 @@ const count = z.int().nonnegative();
 const Job = z.strictObject({
   id: Id, projectId: Id, requestId: Id, payload: z.json(),
   state: JobState, progress: z.number().min(0).max(1), checkpoint: z.json(),
+  retryContext: z.json().optional(),
   attempt: z.int().positive(), claim: Id.nullable(), pauseRequested: z.boolean(),
   retries: count, stepRetries: count, probes: count, readyAt: count,
 });
@@ -46,7 +47,7 @@ export function projectJobs(tx: Snapshot, project: string): Job[] {
     .map(row => parse(row)!);
 }
 
-function save(tx: Transaction, next: Job): Job {
+function save(tx: Transaction, next: Job, previousState?: Job['state']): Job {
   const job = Job.parse(next);
   const encoded = JSON.stringify(job);
   if (!isDeepStrictEqual(next, JSON.parse(encoded))) throw new Error('Job must round-trip through JSON');
@@ -55,6 +56,8 @@ function save(tx: Transaction, next: Job): Job {
     VALUES (?, (SELECT COALESCE(MAX(turn), 0) + 1 FROM worker_jobs))
     ON CONFLICT(id) DO UPDATE SET job = excluded.job, turn = excluded.turn`, encoded);
   const { id: jobId, projectId, state, progress } = job;
+  // Probe reservations and repeated offline backoff only change internal fields.
+  if (state === previousState) return job;
   const event = EventEnvelope.shape.event.parse({ type: 'job', jobId, state, progress });
   appendEvent(tx, projectId, JSON.stringify(event));
   return job;
@@ -85,7 +88,7 @@ export function controlJob(tx: Transaction, project: string, id: string, command
   switch (command.kind) {
     case 'pause':
       if (state === 'running') return save(tx, { ...job, pauseRequested: true });
-      if (state === 'queued' || state === 'waiting') return save(tx, { ...job, state: 'paused' });
+      if (state === 'queued' || state === 'waiting') return save(tx, { ...job, state: 'paused', claim: null });
       break;
     case 'resume':
       if (state === 'paused') return save(tx, { ...job, state: job.probes ? 'waiting' : 'queued' });
@@ -108,21 +111,34 @@ export function controlJob(tx: Transaction, project: string, id: string, command
   throw new Error(`Cannot ${command.kind} a ${state} job`);
 }
 
-export function claimNext(tx: Transaction, now: number): Claim | undefined {
+export function reserveNext(tx: Transaction, now: number): Claim | undefined {
   const job = parse(tx.get(`SELECT job FROM worker_jobs
-    WHERE state IN ('queued', 'waiting') AND ready_at <= ? ORDER BY turn LIMIT 1`, now));
+    WHERE state IN ('queued', 'waiting') AND ready_at <= ? AND (job ->> '$.claim') IS NULL
+    ORDER BY turn LIMIT 1`, now));
   if (!job) return;
   const claim = randomUUID();
-  return { ...save(tx, { ...job, state: 'running', claim }), claim };
+  return { ...save(tx, { ...job, claim }, job.state), claim };
 }
 
 export function currentClaim(tx: Snapshot, claimed: Claim) {
   const job = getJob(tx, claimed.projectId, claimed.id);
-  if (job?.state === 'running' && job.claim === claimed.claim && job.attempt === claimed.attempt) return job;
+  if (job && job.claim === claimed.claim && job.attempt === claimed.attempt) return job;
+}
+
+export function beginDispatch(tx: Transaction, reserved: Claim): Claim | undefined {
+  const job = currentClaim(tx, reserved);
+  if (!job || (job.state !== 'queued' && job.state !== 'waiting')) return;
+  return { ...save(tx, { ...job, state: 'running' }), claim: reserved.claim };
+}
+
+// Direct callers that need no probe may reserve and start in one transaction.
+export function claimNext(tx: Transaction, now: number): Claim | undefined {
+  const job = reserveNext(tx, now);
+  return job && beginDispatch(tx, job);
 }
 
 export type Advance = { kind: 'advance'; progress: number; checkpoint: Job['checkpoint'] };
-export type Decision = Advance | { kind: 'reject' | 'blocked' };
+export type Decision = Advance | { kind: 'reject'; retryContext?: Job['checkpoint'] } | { kind: 'blocked' };
 export type Outcome = Decision | { kind: 'offline' | 'interrupted' | 'yield' };
 export interface Publisher {
   canPublish(tx: Snapshot, job: Job, step: Advance): boolean;
@@ -135,6 +151,7 @@ export function settle(
 ) {
   const job = currentClaim(tx, claimed);
   if (!job) return;
+  if (job.state !== 'running' && (outcome.kind === 'advance' || outcome.kind === 'reject')) return;
   const released = { ...job, claim: null, pauseRequested: false, readyAt: 0, probes: 0 };
   const next = job.pauseRequested ? 'paused' : 'queued';
   switch (outcome.kind) {
@@ -143,18 +160,20 @@ export function settle(
     case 'offline': {
       const delay = Math.min(60_000, 1_000 * 2 ** job.probes);
       return save(tx, { ...released, state: job.pauseRequested ? 'paused' : 'waiting',
-        probes: job.probes + 1, readyAt: now + delay });
+        probes: job.probes + 1, readyAt: now + delay }, job.state);
     }
     case 'interrupted':
     case 'blocked':
       return save(tx, { ...released, state: outcome.kind });
     case 'reject':
+      if (outcome.retryContext !== undefined) released.retryContext = outcome.retryContext;
       if (job.stepRetries >= 2 || job.retries >= 6) return save(tx, { ...released, state: 'failed' });
       return save(tx, { ...released, state: next, retries: job.retries + 1, stepRetries: job.stepRetries + 1 });
     case 'advance': {
       if (outcome.progress < job.progress) throw new Error('Job progress cannot move backwards');
       if (publisher.canPublish(tx, job, outcome) !== true) return save(tx, { ...released, state: 'blocked' });
       publisher.publish(tx, job, outcome);
+      delete released.retryContext;
       return save(tx, { ...released, state: outcome.progress === 1 ? 'completed' : next,
         checkpoint: outcome.checkpoint, progress: outcome.progress, stepRetries: 0 });
     }
