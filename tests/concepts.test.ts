@@ -1,0 +1,270 @@
+import assert from 'node:assert/strict';
+import test, { type TestContext } from 'node:test';
+import { conceptFixture } from './concept-fixture.ts';
+import sharp from 'sharp';
+import { conceptHandler } from '../apps/worker/concepts.ts';
+import { runTurn, type Handler } from '../apps/worker/runner.ts';
+import { artworkStore, getArtwork } from '../libs/artwork/index.ts';
+import { currentApproval } from '../libs/concepts/index.ts';
+import {
+  ConceptApproval, ConceptDraft, ConceptState, StartedConcept, type ImageOperations,
+} from '../libs/contracts/index.ts';
+import { claimNext, settle } from '../libs/queue/index.ts';
+import { replay } from '../libs/jobs/index.ts';
+import { initialize } from '../libs/revisions/index.ts';
+import { seedArtwork } from './revision-fixture.ts';
+
+const payload = { kind: 'concept', prompt: '  A garden\n at sunset.  ',
+  dimensions: { width: 320, height: 192 }, references: [] };
+const command = { requestId: 'first', payload };
+async function setup(t: TestContext, enabled = true) {
+  const f = await conceptFixture(enabled);
+  t.after(f.close);
+  return f;
+}
+
+test('concurrent first prompts allocate one project, job and prompt per account', async t => {
+  const { request, signIn } = await setup(t);
+  const [first, replay] = await Promise.all([request('/concepts', command), request('/concepts', command)]);
+  assert.equal(first.statusCode, 201);
+  assert.deepEqual(first.json(), replay.json());
+  const { project, job } = first.json();
+  assert.equal(project.name, 'A garden at sunset.');
+  assert.deepEqual((await request('/projects')).json(), [project]);
+  const state = (await request('/projects/' + project.projectId + '/jobs')).json();
+  assert.deepEqual(state.jobs, [job]);
+  assert.equal(state.chat.entries.length, 1);
+  assert.equal(state.cursor, 2);
+  assert.equal(state.chat.entries[0].message.prompt, payload.prompt);
+  assert.equal((await request('/concepts', { ...command, payload: { ...payload, prompt: 'Blue' } })).statusCode, 409);
+  const other = await signIn('second');
+  assert.notEqual((await other.request('/concepts', command)).json().project.projectId, project.projectId);
+  assert.equal((await other.request('/projects/' + project.projectId + '/concepts')).statusCode, 404);
+});
+
+test('pre-enqueue failure rolls back the project and allows the same request', async t => {
+  const { request, worker } = await setup(t);
+  worker.write(tx => tx.run(`CREATE TRIGGER fail_job BEFORE INSERT ON worker_jobs
+    BEGIN SELECT RAISE(ABORT, 'injected failure'); END`));
+  assert.equal((await request('/concepts', command)).statusCode, 500);
+  assert.deepEqual((await request('/projects')).json(), []);
+  worker.write(tx => tx.run('DROP TRIGGER fail_job'));
+  assert.equal((await request('/concepts', command)).statusCode, 201);
+});
+
+const provider: ImageOperations = {
+  async available(workflow) { return workflow.id === 'flux-concept' && workflow.version === 'v1'; },
+  async run({ requestId, workflow, operation }) {
+    assert.equal(operation.kind, 'concept');
+    const { dimensions, prompt, references, instructions } = operation;
+    const rgba = new Uint8Array(dimensions.width * dimensions.height * 4).fill(255);
+    const png = await sharp(rgba, { raw: { ...dimensions, channels: 4 } })
+      .withExif({ IFD0: { ImageDescription: 'private graph' } }).png().toBuffer();
+    const ids = { requestId, workflow, dimensions, provider: 'fixture', model: 'test' };
+    return { ...ids, rgba, png, provenance: { ...ids, prompt, references, instructions, seed: 42, settings: {} } };
+  },
+};
+
+async function generate(f: Awaited<ReturnType<typeof setup>>, requestId = 'new') {
+  const started = StartedConcept.parse((await f.request('/concepts', { requestId, payload })).json());
+  const { projectId } = started.project;
+  const base = '/projects/' + projectId;
+  const route = base + '/concepts';
+  const read = async () => ConceptState.parse((await f.request(route)).json());
+  const handler = conceptHandler(f.worker, f.artworkRoot);
+  await runTurn(f.worker, provider, handler);
+  const { directions } = await read();
+  assert.equal(directions.length, 1);
+  return { draft: directions[0]!, read, route, base, projectId, handler };
+}
+
+function confirmation({ plan: { conceptId, planRevision, source } }: ConceptDraft, requestId = 'confirm') {
+  return { requestId, conceptId, planRevision, source };
+}
+
+test('reconnect, keep original evidence private and retain directions through failed generation', async t => {
+  const f = await setup(t);
+  const { draft, read, base, projectId, handler } = await generate(f);
+  const { plan } = draft;
+  assert.equal(plan.grid.symbols.length, 15);
+  assert.deepEqual(plan.source, payload.dimensions);
+  assert.ok(draft.uncertain.includes('reels'));
+  const restart = await f.disconnect();
+  await restart();
+  assert.deepEqual(await read(), { directions: [draft], current: null });
+  const saved = f.worker.read(tx => getArtwork(tx, projectId, plan.conceptId));
+  assert.equal(saved.prompt, payload.prompt);
+  assert.equal(saved.settings.seed, 42);
+  assert.match(String(saved.settings.instructions), /frame/);
+  const raw = await artworkStore(f.worker, f.artworkRoot).read(projectId, plan.conceptId);
+  assert.ok((await sharp(raw.bytes).metadata()).exif);
+  const view = await f.request(base + '/files/' + plan.conceptId);
+  assert.equal(view.statusCode, 200);
+  assert.equal((await sharp(view.rawPayload).metadata()).exif, undefined);
+  const failed = await f.request(base + '/jobs', { requestId: 'bad', payload });
+  const broken = { ...provider, async run() { throw { kind: 'failed' }; } };
+  for (let i = 0; i < 3; i++) await runTurn(f.worker, broken, handler);
+  assert.equal((await f.request(base + '/jobs/' + failed.json().id)).json().state, 'failed');
+  assert.deepEqual((await read()).directions, [draft]);
+  await f.request(base + '/jobs', { requestId: 'alternative', payload });
+  await runTurn(f.worker, provider, handler);
+  const { directions } = await read();
+  assert.equal(directions.length, 2);
+  assert.deepEqual(directions[0], draft);
+  assert.notEqual(directions[1]?.plan.conceptId, plan.conceptId);
+});
+
+test('validate project, source, references, geometry and revision before freezing a nested plan', async t => {
+  const f = await setup(t);
+  const { draft, route, read, projectId } = await generate(f);
+  const other = await generate(f, 'another');
+  const save = (input: ConceptDraft) => f.request(route + '/draft', input);
+  const approve = (input: ConceptDraft) => f.request(route + '/confirm', confirmation(input));
+  assert.equal((await save(other.draft)).statusCode, 404);
+  assert.equal((await approve(other.draft)).statusCode, 404);
+  assert.equal((await save({ ...draft, references: [other.draft.plan.conceptId] })).statusCode, 404);
+  const moved = structuredClone(draft);
+  moved.plan.grid.opening.x = 0;
+  assert.equal((await save(moved)).statusCode, 400);
+  const forged = { ...confirmation(draft), source: { width: 1, height: 1 } };
+  assert.equal((await f.request(route + '/confirm', forged)).statusCode, 409);
+  const nested = structuredClone(draft);
+  nested.plan.roots = ['pair', 'frame', 'reels', 'plate'];
+  nested.plan.elements.push({ kind: 'group', id: 'pair', children: ['right', 'left'], name: 'Pair' });
+  nested.references.push(draft.plan.conceptId);
+  const next = ConceptDraft.parse((await save(nested)).json());
+  assert.deepEqual((await save(nested)).json(), next);
+  assert.equal((await save(draft)).statusCode, 409);
+  assert.equal((await approve(draft)).statusCode, 409);
+  const approved = ConceptApproval.parse((await approve(next)).json());
+  assert.equal((await save(next)).statusCode, 409);
+  assert.deepEqual(approved.frozen.approval.elements.at(-1), nested.plan.elements.at(-1));
+  assert.deepEqual(approved.frozen.references, nested.references);
+  assert.deepEqual((await read()).current, approved);
+  assert.equal((await f.request(route + '/edit', { approvalId: next.plan.approvalId })).statusCode, 409);
+  const build: Handler = {
+    input: () => ({ async local() { return { kind: 'advance', progress: 1, checkpoint: null }; } }),
+    async prepare() { throw new Error('Unexpected operation'); },
+    canPublish(tx, job) { return !!currentApproval(tx, job); },
+    publish(tx, job) {
+      assert.deepEqual(currentApproval(tx, job), approved.frozen);
+      assert.equal(currentApproval(tx, { ...job, attempt: job.attempt + 1 }), undefined);
+      assert.equal(currentApproval(tx, { ...job, payload: {} }), undefined);
+    },
+  };
+  await runTurn(f.worker, undefined, build);
+  assert.equal((await read()).current?.job?.state, 'completed');
+  assert.ok(f.worker.read(tx => replay(tx, projectId, 0))?.some(row => row.event.type === 'concept'));
+});
+
+test('blocked or cancelled builds reopen a copy once and cannot publish after correction', async t => {
+  const f = await setup(t);
+  const { draft, route, read, base, handler } = await generate(f);
+  const confirm = (input: ConceptDraft, id: string) => f.request(route + '/confirm', confirmation(input, id));
+  const first = ConceptApproval.parse((await confirm(draft, 'build')).json());
+  const attempt = f.worker.write(tx => claimNext(tx, Date.now()))!;
+  assert.equal(attempt.id, first.job?.id);
+  f.worker.write(tx => settle(tx, attempt, { kind: 'blocked' }, handler, Date.now()));
+  assert.equal((await read()).current?.canEdit, true);
+  const edit = () => f.request(route + '/edit', { approvalId: draft.plan.approvalId });
+  const copy = ConceptDraft.parse((await edit()).json());
+  assert.notEqual(copy.plan.approvalId, draft.plan.approvalId);
+  assert.deepEqual(copy.plan.grid, draft.plan.grid);
+  assert.equal((await edit()).statusCode, 409);
+  assert.equal((await confirm(draft, 'build')).statusCode, 409);
+  copy.plan.grid.opening.x += 3;
+  const fixed = ConceptDraft.parse((await f.request(route + '/draft', copy)).json());
+  assert.equal((await confirm(fixed, 'build')).statusCode, 409);
+  const [a, b] = await Promise.all([confirm(fixed, 'replacement'), confirm(fixed, 'replacement')]);
+  const replacement = ConceptApproval.parse(a.json());
+  assert.deepEqual(a.json(), b.json());
+  assert.equal((await confirm(fixed, 'build')).statusCode, 409);
+  assert.equal((await confirm(fixed, 'new')).statusCode, 409);
+  assert.notEqual(replacement.job?.id, first.job?.id);
+  assert.deepEqual(replacement.frozen.approval.grid, copy.plan.grid);
+  assert.equal((await f.request(base + '/jobs')).json().jobs.length, 3);
+  assert.equal(f.worker.read(tx => currentApproval(tx, attempt)), undefined);
+  assert.equal((await f.request(base + '/jobs/' + attempt.id)).json().state, 'blocked');
+  await f.request(base + '/jobs/' + replacement.job!.id + '/control', { kind: 'cancel' });
+  assert.equal((await f.request(route + '/edit', { approvalId: fixed.plan.approvalId })).statusCode, 201);
+});
+
+test('approval waits for a build handler and starts once on explicit reconfirmation', async t => {
+  const f = await setup(t, false);
+  const { draft, route, base } = await generate(f);
+  const confirm = () => f.request(route + '/confirm', confirmation(draft));
+  const saved = ConceptApproval.parse((await confirm()).json());
+  assert.equal(saved.job, null);
+  assert.equal((await f.request(base + '/jobs')).json().jobs.length, 1);
+  await (await f.disconnect())(true);
+  const resumed = ConceptApproval.parse((await confirm()).json());
+  assert.equal(resumed.job?.state, 'queued');
+  assert.deepEqual(resumed.frozen, saved.frozen);
+  assert.deepEqual((await confirm()).json(), resumed);
+});
+
+test('a disabled approval reserves its request and cannot be displaced by another operation', async t => {
+  const f = await setup(t, false);
+  const { draft, route, base } = await generate(f);
+  const body = confirmation(draft);
+  assert.equal((await f.request(route + '/confirm', body)).statusCode, 201);
+  assert.equal((await f.request(base + '/jobs', { requestId: body.requestId, payload })).statusCode, 409);
+});
+
+test('an initialized scene cannot reopen a blocked build plan', async t => {
+  const f = await setup(t);
+  const { route, draft, projectId, handler, read } = await generate(f);
+  const { sceneId } = draft.plan;
+  const { plan, command } = await seedArtwork(f.worker, f.dir, projectId, sceneId);
+  const saved = ConceptDraft.parse((await f.request(route + '/draft', {
+    ...draft, plan: { ...draft.plan, roots: plan.roots, elements: plan.elements, grid: plan.grid },
+  })).json());
+  const { approvalId, planRevision } = saved.plan;
+  await f.request(route + '/confirm', confirmation(saved));
+  const attempt = f.worker.write(tx => claimNext(tx, Date.now()))!;
+  f.worker.write(tx => {
+    const current = currentApproval(tx, attempt)!;
+    const document = command.document;
+    document.layouts.landscape.size = saved.plan.source;
+    initialize(tx, { ownerId: f.owner, projectId }, current.approval,
+      { ...command, approvalId, planRevision, document }, 'scene');
+    settle(tx, attempt, { kind: 'blocked' }, handler, Date.now());
+  });
+  assert.equal((await read()).current?.canEdit, false);
+  assert.equal((await f.request(route + '/edit', { approvalId })).statusCode, 409);
+});
+
+test('a cancellation after staging leaves no public file, direction or result', async t => {
+  const f = await setup(t);
+  const { project, job } = StartedConcept.parse((await f.request('/concepts', command)).json());
+  const base = '/projects/' + project.projectId;
+  const handler = conceptHandler(f.worker, f.artworkRoot);
+  await runTurn(f.worker, provider, {
+    ...handler, async prepare(current, result) {
+      const step = await handler.prepare(current, result);
+      assert.equal((await f.request(base + '/jobs/' + job.id + '/control', { kind: 'cancel' })).statusCode, 200);
+      return step;
+    },
+  });
+  assert.deepEqual((await f.request(base + '/concepts')).json(), { directions: [], current: null });
+  assert.equal((await f.request(base + '/jobs/' + job.id)).json().result, null);
+  assert.equal(f.worker.read(tx => tx.get('SELECT 1 FROM artwork_files')), undefined);
+  assert.equal(await artworkStore(f.worker, f.artworkRoot).quarantineOrphans(), 1);
+});
+
+test('the worker probes the recorded concept workflow and never upgrades silently', async t => {
+  const f = await setup(t);
+  const { project, job } = StartedConcept.parse((await f.request('/concepts', command)).json());
+  const handler = conceptHandler(f.worker, f.artworkRoot);
+  f.worker.write(tx => tx.run('UPDATE concept_requests SET workflow = ? WHERE job = ?',
+    JSON.stringify({ id: 'flux-concept', version: 'archived' }), job.id));
+  let probed;
+  await runTurn(f.worker, {
+    ...provider, async probe(workflow) {
+      probed = workflow;
+      return 'unknown_workflow';
+    },
+  }, handler);
+  assert.deepEqual(probed, { id: 'flux-concept', version: 'archived' });
+  assert.equal((await f.request('/projects/' + project.projectId + '/jobs/' + job.id)).json().state, 'blocked');
+});
