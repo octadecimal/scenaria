@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { SceneDocument, type Element } from '../../libs/contracts/index.ts';
-import { syntheticImages } from '../../libs/testing/images.ts';
-import { approval, scene } from '../../libs/testing/scenes.ts';
+import { approval, scene, syntheticImages } from '../../libs/testing/index.ts';
 import { Button, Comparison, FieldError } from '../../libs/ui/index.tsx';
 import { Workspace } from './Workspace.tsx';
 import './workspace.css';

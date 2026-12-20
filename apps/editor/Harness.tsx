@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { SceneDocument, type Hierarchy } from '../../libs/contracts/index.ts';
-import { syntheticImages } from '../../libs/testing/images.ts';
-import { approval, scene, unbuilt } from '../../libs/testing/scenes.ts';
+import { approval, scene, syntheticImages, unbuilt } from '../../libs/testing/index.ts';
 
 const fixtures = new Map([
   ['five', SceneDocument.parse(scene())],

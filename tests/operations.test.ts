@@ -4,7 +4,8 @@ import sharp from 'sharp';
 import { OperationResult } from '../libs/contracts/index.ts';
 import { OperationInput } from '../apps/api/index.ts';
 import { runOperation } from '../apps/worker/index.ts';
-import { approval, fakeOperations, scene, syntheticImages } from '../libs/testing/index.ts';
+import { approval, scene, syntheticImages } from '../libs/testing/index.ts';
+import { fakeOperations } from '../libs/testing/operations.ts';
 
 test('rejects a truncated operation result before passing pixels to a consumer', () => {
   const result = {
