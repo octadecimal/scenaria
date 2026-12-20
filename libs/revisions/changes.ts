@@ -36,11 +36,10 @@ function incompatible(): never {
   throw new SceneConflict('This revision has a different scene structure');
 }
 
-// Produce the same plan for comparison and restore. No document replacement:
-// applyEdit checks each current lock before the repository publishes anything.
+// Comparison and restore preserve the artist's current locks. Only an
+// explicit SetLock command can change them. applyEdit checks each edit.
 export function changesBetween(current: BuiltScene, target: BuiltScene): Change[] {
   const changes: Change[] = [];
-  const locks: Change[] = [];
   const before = current.layouts.landscape;
   const after = target.layouts.landscape;
   const elements = new Map(current.hierarchy.elements.map(e => [e.id, e]));
@@ -85,8 +84,6 @@ export function changesBetween(current: BuiltScene, target: BuiltScene): Change[
       }
       if (old.variantId !== next.variantId) add({ type: 'SelectVariant', variantId: next.variantId });
     }
-    // Never unlock an element in order to apply a previously blocked edit.
-    if (old.lock !== next.lock) locks.push({ target: id, edit: { type: 'SetLock', lock: next.lock ?? null } });
   }
-  return [...changes, ...locks];
+  return changes;
 }

@@ -57,6 +57,21 @@ test('the session owner alone can read the scene, edit and access history', asyn
   const expectedRevision = first.revisionId;
   const name = { commandId: 'name', name: 'Garden', expectedRevision };
   const edit = { commandId: 'lock', expectedRevision, target: 'left', edit: { type: 'SetLock', lock: 'all' } };
+  const second = db.write(tx => createProject(tx, ownerId, { name: 'Forest', requestId: 'forest' }).project);
+  const foreign = await seedArtwork(db, dir, second.projectId, second.sceneId, 'forest-left');
+  const forest = db.write(tx => initialize(tx, { ownerId, projectId: second.projectId },
+    foreign.plan, foreign.command, 'forest')).scene;
+  const select = { type: 'SelectVariant', variantId: foreign.alternate.id };
+  const choose = { ...edit, commandId: 'foreign', edit: select };
+  const unknown = await post('/commands', { command: choose });
+  assert.equal(unknown.statusCode, 409);
+  assert.deepEqual(unknown.json().saved, first);
+  const supplied = await post('/commands', { command: { ...choose, edit: { ...select, variant: foreign.alternate } } });
+  assert.equal(supplied.statusCode, 404);
+  assert.equal((await app.inject({ url: url + '/history/' + forest.revisionId, headers: artist })).statusCode, 404);
+  assert.equal((await post('/restore', { commandId: 'foreign', expectedRevision,
+    revisionId: forest.revisionId })).statusCode, 404);
+  assert.deepEqual((await app.inject({ url, headers: artist })).json(), { scene: first, cursor: 1 });
   assert.equal((await post('/commands', { command: edit, actor: 'director' })).statusCode, 400);
   assert.equal((await post('/commands', { command: edit, ownerId }, stranger)).statusCode, 400);
   assert.equal((await post('/commands', { command: edit }, stranger)).statusCode, 404);

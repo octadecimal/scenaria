@@ -423,7 +423,8 @@ Rules:
 - Pass the current transaction and trusted owner and project to scene writes.
   Verify the worker claim and frozen approval in that same transaction.
 - Retry identical commands with their original IDs. Compare and restore
-  against the reviewed head. Keep manual undo and redo in the editor session.
+  against the reviewed head. Restore preserves current locks. Change locks
+  explicitly and keep manual undo and redo in the editor session.
 
 ### Slice 12: PixiJS scene and exact reels
 

@@ -5,7 +5,7 @@ import { getArtwork } from '../artwork/index.ts';
 import { ApprovedBreakdown, BuiltScene, EventEnvelope, Id, type SceneDocument } from '../contracts/index.ts';
 import { appendEvent, latestSequence, type Snapshot, type Transaction } from '../persistence/src/index.ts';
 import { ownedProject, type Project } from '../projects/index.ts';
-import { applyEdit, Edit, EditCommand, initializeScene, InitializeScene, SceneConflict } from '../scene/index.ts';
+import { applyEdit, Edit, EditCommand, initializeScene, InitializeScene, LockError, SceneConflict } from '../scene/index.ts';
 import { changesBetween, independent } from './changes.ts';
 
 export const manualIdleMs = 30_000;
@@ -85,6 +85,12 @@ function parsePoint(raw: unknown) {
   return point.parse(JSON.parse(String(raw)));
 }
 
+// Validated worker inputs may contain -0 or optional keys set to undefined.
+// Apply and compare the same JSON values that a receipt can store.
+function asJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value));
+}
+
 // The request includes trusted attribution. Compare before checking the head:
 // a retry after a lost response still gets its original revision and inverse.
 function replay(tx: Snapshot, project: Project, scope: Scope, commandId: string, request: unknown) {
@@ -122,8 +128,10 @@ export function initialize(tx: Transaction, scope: Scope, approval: ApprovedBrea
   input: InitializeScene, promptId: string) {
   const project = owned(tx, scope);
   const { projectId, sceneId } = project;
-  const command = InitializeScene.parse(input);
-  const request = { approval: ApprovedBreakdown.parse(approval), command, promptId: Id.parse(promptId) };
+  const request = asJson({
+    approval: ApprovedBreakdown.parse(approval), command: InitializeScene.parse(input), promptId: Id.parse(promptId),
+  });
+  const { command } = request;
   const prior = replay(tx, project, scope, command.commandId, request);
   if (prior) return prior.result;
   if (hasScene(tx, project)) throw new RevisionConflict(load(tx, project));
@@ -146,11 +154,15 @@ function canRebase(tx: Snapshot, saved: BuiltScene, command: EditCommand) {
   });
 }
 
-function checked<T>(saved: BuiltScene, apply: () => T) {
+function checked<T>(saved: BuiltScene, apply: () => T, reviewedRevision = saved.revisionId) {
   try {
     return apply();
   } catch (error) {
-    if (error instanceof SceneConflict) throw new RevisionConflict(saved);
+    // Confirmation must describe a head the artist has actually reviewed.
+    if (error instanceof SceneConflict
+      || (error instanceof LockError && error.confirmation && reviewedRevision !== saved.revisionId)) {
+      throw new RevisionConflict(saved);
+    }
     throw error;
   }
 }
@@ -158,7 +170,7 @@ function checked<T>(saved: BuiltScene, apply: () => T) {
 export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
   authority: Authority = { actor: 'artist' }) {
   const project = owned(tx, scope);
-  const command = EditCommand.parse(input);
+  const command = asJson(EditCommand.parse(input));
   const { commandId, target, edit } = command;
   const { actor } = authority;
   const attribution = authority.actor === 'artist'
@@ -173,7 +185,7 @@ export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
     throw new RevisionConflict(saved);
   }
   const { scene, inverse } = checked(saved, () => applyEdit(saved, { ...command, expectedRevision: saved.revisionId },
-    { actor, revisionId: randomUUID(), confirmation }));
+    { actor, revisionId: randomUUID(), confirmation }), command.expectedRevision);
   return commit(tx, project, scope, request, actor === 'artist' ? { scene, inverse } : { scene },
     { ...attribution, commandId, changes: [{ target, edit }] });
 }

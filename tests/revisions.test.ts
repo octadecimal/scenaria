@@ -44,6 +44,62 @@ async function fixture(t: TestContext) {
 const move = { type: 'MoveElement', position: { x: 10, y: 12 } } as const;
 const hide = { type: 'SetVisibility', visible: false } as const;
 
+test('initialization retries match the committed JSON document', async t => {
+  const { command, start, read } = await fixture(t);
+  command.document.layouts.landscape.placements.left!.position.x = -0;
+  const first = start();
+  assert.deepEqual(start(), first);
+  assert.deepEqual(read(), { scene: first.scene, cursor: 1 });
+});
+
+for (const [name, fields] of [
+  ['undefined optional field', { edit: move, expected: undefined }],
+  ['negative zero', { edit: { type: 'MoveElement', position: { x: -0, y: 1 } } }],
+] as const) {
+  test('replaying an edit matches its JSON receipt with ' + name, async t => {
+    const { db, scope, start, read } = await fixture(t);
+    const input = { commandId: 'move', expectedRevision: start().scene.revisionId, target: 'left', ...fields };
+    const apply = () => db.write(tx => editScene(tx, scope, input));
+    const first = apply();
+    assert.deepEqual(apply(), first);
+    assert.deepEqual(db.write(tx => editScene(tx, scope, JSON.parse(JSON.stringify(input)))), first);
+    assert.deepEqual(read(), { scene: first.scene, cursor: 2 });
+  });
+}
+
+test('a stale manual edit hitting a lock returns the saved scene before offering confirmation', async t => {
+  const { start, save, read } = await fixture(t);
+  const locked = save('lock', start().scene.revisionId, { type: 'SetLock', lock: 'all' }).scene;
+  const saved = save('right', locked.revisionId, move, 'right').scene;
+  assert.throws(() => save('late', locked.revisionId, move), (error: unknown) =>
+    error instanceof RevisionConflict && error.saved.revisionId === saved.revisionId);
+  assert.throws(() => save('reviewed', saved.revisionId, move), (error: unknown) =>
+    error instanceof LockError && !!error.confirmation);
+  assert.deepEqual(read(), { scene: saved, cursor: 3 });
+});
+
+test('restore preserves current locks and leaves lock changes to explicit artist commands', async t => {
+  const { db, scope, start, save, read } = await fixture(t);
+  const first = start().scene;
+  const moved = save('move', first.revisionId, move, 'right').scene;
+  const locked = save('lock', moved.revisionId, { type: 'SetLock', lock: 'all' }).scene;
+  const review = db.read(tx => compareRevision(tx, scope, first.revisionId));
+  assert.deepEqual(review.changes, [{ target: 'right', edit: {
+    type: 'MoveElement', position: first.layouts.landscape.placements.right!.position,
+  } }]);
+  const restored = db.write(tx => restore(tx, scope, {
+    commandId: 'restore', revisionId: first.revisionId, expectedRevision: locked.revisionId,
+  })).scene;
+  assert.deepEqual(restored, { ...first, hierarchy: locked.hierarchy, revisionId: restored.revisionId });
+  assert.throws(() => save('protected', restored.revisionId, hide), LockError);
+  const unlocked = save('unlock', restored.revisionId, { type: 'SetLock', lock: null }).scene;
+  const again = db.write(tx => restore(tx, scope, {
+    commandId: 'again', revisionId: locked.revisionId, expectedRevision: unlocked.revisionId,
+  })).scene;
+  assert.deepEqual(again, { ...moved, revisionId: again.revisionId });
+  assert.deepEqual(read(), { scene: again, cursor: 6 });
+});
+
 test('competing writers serialize on one head and return the winner to the loser', async t => {
   const { path, scope, start, read } = await fixture(t);
   const expectedRevision = start().scene.revisionId;

@@ -56,14 +56,22 @@ and mutation headers above. Scope pending edits to the signed-in account.
 
 Retry the same input with the same command ID after a lost response. A 409
 with `code: conflict` includes the saved scene. Stop replay and review it.
-A 409 with `code: locked` requires explicit consent to send the returned
-`confirmation` with that exact manual command. Restore cannot override locks.
-A missing scene revision, foreign artwork or inaccessible project returns 404.
+If a stale manual edit hits a lock, review the saved scene before issuing
+a new command. For a current manual command, a 409 with `code: locked`
+requires explicit consent to resend that command with its `confirmation`.
+
+Selecting an ID absent from the scene's variant catalog without supplying
+a variant record returns 409. A supplied record that passes scene validation
+but fails to match registered artwork in this project returns 404. A missing
+history target or inaccessible project also returns 404.
 
 Manual saves appear as one restore point after 30 seconds idle. A prompt,
 named point or restore closes a manual group immediately. Revisions remain
 available by ID, including those inside a group. A restore commits a new
-revision and retains newer artwork in the variant catalog.
+revision and retains newer artwork in the variant catalog. The comparison
+shows both documents, but the proposed changes and restore preserve current
+locks. A protected change blocks the entire restore. To change a lock, send
+an explicit `SetLock` edit and compare again against the new head.
 
 The worker calls [initialize or editScene](../../libs/revisions/index.ts)
 with its current transaction and trusted owner and project IDs. Check the

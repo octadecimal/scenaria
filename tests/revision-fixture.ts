@@ -6,12 +6,12 @@ import { syntheticImages } from '../libs/testing/images.ts';
 import type { openDatabase } from '../libs/persistence/src/index.ts';
 
 export async function seedArtwork(db: ReturnType<typeof openDatabase>, dir: string,
-  projectId: string, sceneId: string) {
+  projectId: string, sceneId: string, alternateId = 'left-2') {
   const store = artworkStore(db, join(dir, 'art'));
   const images = syntheticImages();
   const document = { ...scene(), projectId, sceneId };
   const plan = { ...approval, projectId, sceneId };
-  const alternate = { ...document.variants[0]!, id: 'left-2' };
+  const alternate = { ...document.variants[0]!, id: alternateId };
   const seen = new Set<string>();
   for (const variant of [...document.variants, alternate]) {
     const { id, sourceId, maskId, effects, crop } = variant;
