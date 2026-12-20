@@ -408,6 +408,17 @@ Cover HTTP requests and responses, streamed events, generation jobs,
 versioned scene documents and structured output from the art director.
 Keep these contracts independent of NestJS and the editor UI.
 
+**D66 · Typed scene commands.** The editor and art director use the same
+commands, such as `MoveElement`, `ReplaceArtwork`, `SetVisibility` and
+`ReorderElement`. Validate each command against its schema and the
+current scene, including locks and the artist's override rules (D29–30).
+Track who made each change so manual undo and prompt revert stay
+separate (D23–24). Save the resulting scene as versioned JSON (D60).
+
+If the artist moves a brazier during generation, replacing its artwork
+must preserve the new position. If the artist has already chosen different
+artwork, retain the late result as a variant (D2).
+
 **D55 · VPS hosting with private access to Desktop ComfyUI.** Follow
 Emotiona's VPS deployment model from the first hosted development build.
 Host the editor, NestJS API, TypeScript worker, database, persistent queue
@@ -584,8 +595,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide how the editor and art director apply changes to the same
-   scene while generation runs. The client direction is strict TypeScript, React,
+1. Decide how the editor handles unsaved manual commands when it loses
+   its connection to the VPS. The client direction is strict TypeScript, React,
    Tailwind, shadcn/Radix, Hookstate, TanStack Router and PixiJS.
 2. Define the minimum scene document, asset identity and layout rules.
    When adding the second layout, specify how to resolve an override if
