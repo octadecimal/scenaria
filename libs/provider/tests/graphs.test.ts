@@ -66,8 +66,8 @@ test('v1 reference graphs pin the mask connection, sampler and output alpha', as
   });
 });
 
-test('new plates prefer empty backgrounds while recorded reconstruction stays pinned', () => {
-  assert.equal(selectLayerWorkflow('inpaint').id, 'flux-empty');
+test('full generation remains independent while recorded reconstruction stays pinned', () => {
+  assert.deepEqual(selectLayerWorkflow('inpaint'), { id: 'flux-empty', version: 'v2' });
   const recorded = { id: 'flux-plate', version: 'v0' };
   assert.deepEqual(selectLayerWorkflow('inpaint', recorded), recorded);
   assert.deepEqual(selectLayerWorkflow('inpaint', recorded, 'latest'), { id: 'flux-plate', version: 'v3' });

@@ -219,6 +219,12 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   `regenerate` to request new frame artwork with the registered crop and
   clear reel opening. A blocked cell rejects the result. Suspected rail
   loss or a smooth background patch flags the new candidate for review.
+  New builds use Local fill (`flux-plate/v3`) to retain scenery outside
+  the removal rectangles. **Regenerate entire background** (`strategy`
+  set to `inpaint`) selects an independent reference-guided candidate
+  (`flux-empty/v2`) that can change the whole scene. Both strategies
+  store an `inpaint` operation. Check the frozen workflow to distinguish
+  them. Staying on the same strategy keeps the saved version unless upgraded.
 - GET `/refinements/:jobId` returns the job, frozen operation and workflow,
   base revision, element, `blockedReason`, `canUpgrade` and warning. For an
   element retry, `retry` holds the saved source job, issue, element and any

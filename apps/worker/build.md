@@ -11,8 +11,12 @@ If a probe blocks dispatch, `reservedApproval` checks the unexpired
 reservation and frozen plan before posting a stop message and any saved
 review findings. Only a running claim can publish artwork.
 
-The first local turn pins the selected workflows. The worker generates
-an independent plate, extracts the frame and props and regenerates rejected
+The first local turn pins the selected workflows. New builds use Local fill
+(`flux-plate/v3`, processing `plate-v5`) to preserve scenery outside the
+approved removal union. Retry with Regenerate entire background
+(`flux-empty/v2`, processing `plate-v4`) for an independent reference-guided
+plate. Saved checkpoints retain their workflow and version.
+The worker produces the plate, extracts the frame and props and regenerates rejected
 cutouts against the concept. Every asset is staged separately. Before
 initialization, `buildPreview.previews` lists immutable image IDs in plate,
 frame, then approved prop element order. The final required asset, the
@@ -46,9 +50,11 @@ four edges on builds and candidates. A narrow strip can hide a missing
 outer edge. This caution alone neither triggers regeneration nor assigns
 differences across the whole crop to the frame.
 Separately flag a smooth rectangular patch surrounded by textured
-scenery on the background. For plate-v4, check every removal rectangle
+scenery on the background. For `plate-v4` and `plate-v5`, check every removal rectangle
 identified by the zero-based indices in `layer.settings.repairedRegions`
-even if a texture repair hid the original seam. Builds and retry candidates
+even if a partial repair hid the original seam. For `plate-v5` also inspect
+`uncertainRegions` when the guide lacks reliable evidence for a repair.
+Neither warning triggers another generation. Builds and retry candidates
 remain available for comparison. Only the artist applies a candidate.
 
 Review renders the first saved revision with the shared CPU compositor.

@@ -68,7 +68,7 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
   if (parsed.data && parsed.data.id !== id) {
     throw new ProviderError('failed', 'Mismatched layer workflow');
   }
-  const version = id === 'guided-mask' || id === 'flux-variant' ? 'v2' : 'v3';
+  const version = id === 'flux-plate' || id === 'biref-cut' ? 'v3' : 'v2';
   return parsed.data && choice !== 'latest' ? parsed.data : { id, version };
 }
 
@@ -119,7 +119,6 @@ const layers = new Map<string, Entry & LocalProcessing>([
   ['flux-plate/v3', { ...reconstruct, settings: { ...settings, denoise: 0.52 }, processing: 'plate-v5' }],
   ['flux-empty/v1', { ...empty, processing: 'plate-v2' }],
   ['flux-empty/v2', { ...empty, processing: 'plate-v4' }],
-  ['flux-empty/v3', { ...reconstruct, settings: { ...settings, denoise: 0.7 }, processing: 'plate-v5' }],
   ['biref-cut/v1', { ...extract, processing: 'cutout-v1', lighting: 'silhouette-v1' }],
   ['biref-cut/v2', { ...extract, processing: 'cutout-v3', lighting: 'silhouette-v1' }],
   ['biref-cut/v3', { ...extract, processing: 'cutout-v5', lighting: 'silhouette-v1' }],

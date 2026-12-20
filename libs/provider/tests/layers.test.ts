@@ -69,10 +69,10 @@ test('explicit alternative conditions the whole plate on a cleared reference', a
 test('v3 requires masked sampling and keeps the original PNG separate from the registered result', async t => {
   const { origin, requests, submitted, fake } = await endpoint(t, black, model);
   const provider = createComfyProvider(origin, { resolve: async () => ({ source }) });
-  const workflow = selectLayerWorkflow('inpaint');
+  const workflow = selectLayerWorkflow('reconstruct');
   fake.missing = 'SetLatentNoiseMask';
   assert.equal(await provider.probe(workflow), 'missing_dependency');
-  assert.equal(await provider.probe({ ...workflow, version: 'v2' }), 'ready');
+  assert.equal(await provider.probe(selectLayerWorkflow('inpaint')), 'ready');
   assert.ok(requests.every(r => r.pathname !== '/prompt'));
   fake.missing = '';
   const result = await provider.run({ ...plate, workflow }, signal);

@@ -836,6 +836,25 @@ test('a lost Apply reply replays exactly once and the retained candidate can be 
   });
 });
 
+test('a plate warning offers independent regeneration alongside Local fill', async ({ page }) => {
+  await withProject(page, async () => {
+    await button(page, 'Inspect Garden').click();
+    const method = page.getByLabel('Retry method');
+    await expect(method).toHaveValue('');
+    await method.selectOption({ label: 'Local fill' });
+    await expect(method).toHaveValue('reconstruct');
+    await method.selectOption({ label: 'Regenerate entire background' });
+    const submitted = page.waitForResponse(r => r.url().endsWith('/control'));
+    await button(page, 'Retry element').click();
+    const response = await submitted;
+    expect(response.ok()).toBe(true);
+    expect(response.request().postDataJSON()).toMatchObject({ strategy: 'inpaint', elementId: 'plate' });
+    const job = await response.json();
+    const details = await page.request.get(response.url().split('/jobs/')[0] + '/refinements/' + job.id);
+    expect((await details.json()).workflow).toEqual({ id: 'flux-empty', version: 'v2' });
+  }, ['0', '--plate-warning']);
+});
+
 test('a missing rail can regenerate the frame for comparison without replacing it', async ({ page }) => {
   await withProject(page, async server => {
     await button(page, 'Inspect Gilded frame').click();

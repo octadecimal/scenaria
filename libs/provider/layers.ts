@@ -201,12 +201,13 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
           rgba[i + 3] = 255;
         }
       }
-      const { repairedRegions, pixels } = registered ? registeredPlate(registered, rgba, size, operation.regions)
+      const plate = registered ? registeredPlate(registered, rgba, size, operation.regions)
         : processing === 'plate-v4' ? repairFlatRegions(rgba, size, operation.regions)
-          : { pixels: rgba, repairedRegions: undefined };
+          : { pixels: rgba };
+      const { pixels, ...inspection } = plate;
       return {
         result: OperationResult.parse({ ...base, dimensions: size, rgba: pixels }),
-        provenance: { ...base, operation, seed, settings: { ...settings, ...(repairedRegions ? { repairedRegions } : {}) }, processing },
+        provenance: { ...base, operation, seed, settings: { ...settings, ...inspection }, processing },
         variant: undefined,
       };
     },

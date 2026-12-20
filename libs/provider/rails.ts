@@ -86,12 +86,13 @@ export function recoverRails(alpha: Uint8Array, source: Uint8Array, size: Dimens
       // promoting the intervening pixels or reaching beyond this edge.
       // Require two spans so an isolated cluster cannot seed a wall.
       const supported = (start: number) => {
-        let outer = 0, inner = 0;
+        let outer = 0, inner = 0, paired = 0;
         for (let k = start; k < start + 12 * step; k += step) {
+          if (alpha[k]! >= 192 && alpha[k + inward]! >= 192) paired++;
           if (matches(k)) outer++;
           if (matches(k + inward)) inner++;
         }
-        return outer >= 3 && inner >= 3;
+        return paired >= 9 && outer >= 3 && inner >= 3;
       };
       if (!supported(i) || !supported(i + 12 * step)) continue;
       seeds[i] = 1;
@@ -131,8 +132,9 @@ export function recoverRails(alpha: Uint8Array, source: Uint8Array, size: Dimens
   const missing = new Uint8Array(alpha.length);
   components(material.slice(), width, queue, pixels => {
     if (!pixels.some(i => !!seeds[i])) return;
-    let minX = width, maxX = -1, minY = height, maxY = -1;
+    let minX = width, maxX = -1, minY = height, maxY = -1, observed = 0;
     for (const i of pixels) {
+      if (alpha[i]! >= 192) observed++;
       const x = i % width, y = Math.floor(i / width);
       if (x >= left && x < right) {
         minX = Math.min(minX, x);
@@ -144,8 +146,30 @@ export function recoverRails(alpha: Uint8Array, source: Uint8Array, size: Dimens
       }
     }
     if (maxX - minX + 1 < opening.width * 0.65 && maxY - minY + 1 < opening.height * 0.65) return;
+    // A small fragment cannot justify borrowing across corners. Only
+    // complete its own short cross-sections where the source shows a
+    // distinct inner edge, never a uniform panel spanning the opening.
+    const sparse = ornamented && pixels.length > observed * 12;
+    function supportedSection(i: number) {
+      const x = i % width, y = Math.floor(i / width);
+      const row = y >= top && y < bottom;
+      if (!row && (x < left || x >= right)) return false;
+      const dx = row ? (x < left ? -1 : 1) : 0;
+      const dy = row ? 0 : (y < top ? -1 : 1);
+      const d = depth(x, y);
+      if (d > 12) return false;
+      const inner = i - d * (dx + dy * width);
+      if (allowed[bin(x - d * dx, y - d * dy)]) return false;
+      for (let k = 1; k <= 12; k++) {
+        const p = inner + k * (dx + dy * width);
+        if ((row && Math.floor(p / width) !== y) || !material[p]) break;
+        if (seeds[p]) return true;
+      }
+      return false;
+    }
     for (const i of pixels) {
       if (alpha[i]! >= 128) continue;
+      if (sparse && !supportedSection(i)) continue;
       // Preserve fractional coverage at silhouette boundaries.
       if (alpha[i] && (!(i % width) || i % width === width - 1 || !material[i - 1] || !material[i + 1]
         || !material[i - width] || !material[i + width])) continue;

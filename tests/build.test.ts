@@ -136,7 +136,7 @@ test('registered assembly publishes grouped artwork and exact reels before revie
   const w = worker(f);
   await w.until(() => w.calls.length === 3);
   assert.equal(w.scene().state, 'unbuilt');
-  assert.equal(w.calls[0]!.workflow.id, 'flux-empty');
+  assert.equal(w.calls[0]!.workflow.id, 'flux-plate');
   const result = f.state().jobs[0]!.result;
   assert.ok(result?.kind === 'buildPreview');
   assert.equal(result.previews.length, 3);
@@ -233,12 +233,36 @@ test('masked builds report texture fallback even when it removes every trace of 
     if (width === source.width) rgba.fill(Buffer.from([128, 128, 128, 255]));
   });
   await w.until(() => w.read().state === 'completed');
-  assert.deepEqual(w.calls[0]!.workflow, { id: 'flux-empty', version: 'v3' });
+  assert.deepEqual(w.calls[0]!.workflow, { id: 'flux-plate', version: 'v3' });
   const operation = w.calls[0]!.operation;
   assert.ok(operation.kind === 'inpaint');
   const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
-  assert.deepEqual(issues.filter(i => i.elementId === 'plate' && /texture/i.test(i.text)).map(i => i.region),
-    operation.regions);
+  const flags = issues.filter(i => i.elementId === 'plate' && /texture/i.test(i.text));
+  assert.deepEqual(flags.map(i => i.region), operation.regions);
+  const next = f.db.write(tx => {
+    const action = { kind: 'retryElement', elementId: 'plate', issueId: flags[0]!.issueId, strategy: 'inpaint' } as const;
+    const job = changeJob(tx, f.scope.projectId, f.id, { ...action, requestId: 'independent' });
+    freezeRetry(tx, f.scope, job.id, { ...action, jobId: f.id });
+    return frozen(tx, f.scope.projectId, job.id);
+  });
+  assert.deepEqual(next.workflow, { id: 'flux-empty', version: 'v2' });
+  assert.deepEqual(next.operation, operation);
+  assert.equal(w.calls.length, 4);
+});
+
+test('uncertain local fill flags a weak guide even without any substituted pixels', async t => {
+  const f = await fixture(t);
+  const w = worker(f);
+  damage(w, result => {
+    const layer = result.layer!;
+    if (layer.operation.kind === 'inpaint') layer.settings = { ...layer.settings, uncertainRegions: [1] };
+  });
+  await w.until(() => w.read().state === 'completed');
+  const op = w.calls[0]!.operation;
+  assert.ok(op.kind === 'inpaint');
+  const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
+  const warning = issues.find(i => i.elementId === 'plate' && /too little reliable scenery/.test(i.text));
+  assert.deepEqual(warning?.region, op.regions[1]);
   assert.equal(w.calls.length, 4);
 });
 

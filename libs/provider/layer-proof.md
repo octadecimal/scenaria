@@ -13,15 +13,19 @@ After `npm ci`, run `node libs/provider/layer-smoke.ts --dry-run` to validate
 the recorded requests, crops, masks and processing with synthetic pixels.
 Add `--latest` to exercise pixel-center guidance, masked sampling, frame
 recovery, texture guides and the revised variant conditioning. Neither
-dry run contacts ComfyUI. The observations below refer to the original
-engineering runs.
+dry run contacts ComfyUI. With `--latest`, broad and tight rectangles
+use Local fill (`flux-plate/v3`, the new build default). The empty
+comparison uses Regenerate entire background (`flux-empty/v2`), which
+can change scenery outside the rectangles. The observations below refer
+to the original engineering runs.
 
 Run `node --test libs/provider/tests/registered.test.ts` for v3 synthetic
 comparisons. The glasshouse fixture spans entire rows with three overlapping
 removals. Reversing their order and changing the hidden RGB leaves the
 uploaded guide and output unchanged. The checks cover exterior pixel
-identity, seam coverage, gray panels, directional streaks and a detailed
-control. Interrupted two-tone gold and silver frames recover without
+identity, seam coverage, tinted panels, wide and narrow streaks, supported
+directional features and a detailed control. The saved v1 and v2 graphs
+retain their earlier processing. Interrupted gold and silver frames recover without
 inventing the absent bottom rail. These tests use synthetic samples.
 They cannot establish how well the model continues a real horizon,
 whether fine ornaments survive, or whether the artist accepts a result.
@@ -168,8 +172,9 @@ A final `flux-plate/v1` run per theme used the same plate prompts and seeds,
 the narrower linear seam blend (`plate-v2`), and the rectangles below.
 This kept more of each horizon than the earlier broad interpolations
 (`plate-v1`), but both skies still show a faint frame outline and the deck
-and tiles have discontinuities. Prefer the independent background for new
-jobs. Use reconstruction explicitly when unchanged outside pixels matter.
+and tiles have discontinuities. These v1 findings originally favored the
+independent background. New builds now use registered Local fill. The
+independent background remains an explicit retry option.
 
 - Harbor (127,354,180,116), (0,457,240,21), (309,111,348,34),
   (308,140,30,295), (623,140,35,295), (306,425,354,39),
