@@ -15,7 +15,8 @@ import { prepareLayer } from '../libs/provider/layers.ts';
 import { controlJob, getJob, reserveNext, runningClaim, settle } from '../libs/queue/index.ts';
 import { editScene, openScene } from '../libs/revisions/index.ts';
 import 'tsx/esm';
-import { publishResult, replay, submitJob, snapshot } from '../libs/jobs/index.ts';
+import { changeJob, publishResult, replay, submitJob, snapshot } from '../libs/jobs/index.ts';
+import { freezeRetry, frozen } from '../libs/refinements/index.ts';
 import { concepts, confirm, currentApproval, editPlan, publishDirection, reservedApproval } from '../libs/concepts/index.ts';
 import { appMigrations } from '../libs/migrations/index.ts';
 import { openDatabase } from '../libs/persistence/src/index.ts';
@@ -79,7 +80,8 @@ test('previews are valid before there is a revision, with a separately committed
 });
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
-function worker(f: Fixture, guardOverride?: Parameters<typeof buildHandler>[2]) {
+function worker(f: Fixture, guardOverride?: Parameters<typeof buildHandler>[2],
+  sample?: (rgba: Buffer, width: number) => void) {
   const { db, root, scope, payload, id } = f;
   let current = payload;
   const guard: Parameters<typeof buildHandler>[2] = guardOverride ?? ((tx, job) =>
@@ -105,6 +107,7 @@ function worker(f: Fixture, guardOverride?: Parameters<typeof buildHandler>[2]) 
           }
         }
       }
+      sample?.(decoded, width);
       const original = await sharp(decoded, { raw }).png().toBuffer();
       const { result, provenance, variant } = await layer.finish(decoded);
       const { operation, processing, seed, settings } = provenance;
@@ -166,6 +169,7 @@ test('registered assembly publishes grouped artwork and exact reels before revie
   const messages = f.state().chat.entries.map(e => e.message);
   assert.equal(messages.at(-1)?.kind, 'summary');
   const issues = messages.filter(m => m.kind === 'issue');
+  assert.ok(!issues.some(i => i.elementId === 'frame' || i.text.includes('smooth')));
   assert.equal(new Set(issues.map(i => i.issueId)).size, issues.length);
   assert.deepEqual(issues.filter(i => i.text.includes('Visible difference')).map(i => i.region), [
     { x: 14, y: 92, width: 24, height: 64 }, { x: 282, y: 92, width: 24, height: 64 },
@@ -179,6 +183,72 @@ test('registered assembly publishes grouped artwork and exact reels before revie
     await writeFile(join(proof, 'review.json'), JSON.stringify({ scene, messages }, null, 2));
   }
 });
+
+for (const patterned of [false, true]) {
+  test('missing frame rails remain retriable over ' + (patterned ? 'a smooth patch' : 'a clean plate'), async t => {
+    const f = await fixture(t);
+    const w = worker(f, undefined, (rgba, width) => {
+      if (width === 216) {
+        // Segmentation kept only a short upper fragment and two corners.
+        rgba.fill(0);
+        for (let y = 0; y < 8; y++) {
+          for (const x of [0, 96, 104, 112, 208]) rgba.fill(255, 4 * (y * width + x), 4 * (y * width + x + 8));
+        }
+      }
+      if (patterned && width === source.width) {
+        for (let y = 0; y < source.height; y++) {
+          for (let x = 0; x < width; x++) {
+            const patch = x >= 79 && x < 238 && y >= 25 && y < 162;
+            const light = patch ? Math.max(0, 84 - Math.abs(x - 128) * 3) : 0;
+            const tone = patch ? 0 : (x + 3 * y) % 11 < 5 ? 31 : 60;
+            rgba.set([28 + light, 76 + tone, 67 + tone, 255], (y * width + x) * 4);
+          }
+        }
+      }
+    });
+    await w.until(() => w.read().state === 'completed');
+    assert.equal(w.calls.length, 4);
+    assert.equal(w.read().retries, 0);
+    const scene = w.scene();
+    assert.ok(scene.state === 'built');
+    const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
+    const rail = issues.find(i => i.elementId === 'frame' && /rail/i.test(i.text));
+    assert.ok(rail?.issueId && /retry/i.test(rail.text));
+    const patch = issues.find(i => i.elementId === 'plate' && /smooth/i.test(i.text));
+    assert.equal(Boolean(patch), patterned);
+    assert.ok(issues.some(i => i.elementId === 'plate' && i.text.includes('newly generated')));
+    if (!patterned) {
+      const difference = issues.find(i => i.text.includes('Visible difference') && i.region?.x === 52);
+      assert.equal(difference?.elementId, 'frame');
+    } else {
+      assert.ok(patch?.region && patch.region.x > 70 && patch.region.y < 35);
+      const proof = process.env.SCENERRA_BUILD_PROOF;
+      if (proof) {
+        const pixels = await renderBuild(f.store, scene);
+        await sharp(pixels.rgba, { raw: { ...source, channels: 4 } }).png().toFile(join(proof, 'fragment.png'));
+        for (const id of ['frame', 'plate']) {
+          const variant = scene.variants.find(v => v.assetId === id)!;
+          await writeFile(join(proof, id + '.png'), (await f.store.read(scene.projectId, variant.id)).bytes);
+        }
+        await writeFile(join(proof, 'warnings.json'), JSON.stringify({ rail, patch, retries: w.read().retries }, null, 2));
+      }
+    }
+    for (const warning of [rail, patch]) {
+      if (!warning) continue;
+      const { elementId, issueId } = warning;
+      const retry = { kind: 'retryElement', elementId, issueId } as const;
+      const spec: ReturnType<typeof frozen> = f.db.write(tx => {
+        const job = changeJob(tx, scene.projectId, f.id, { ...retry, requestId: 'repeat-' + elementId });
+        freezeRetry(tx, f.scope, job.id, { ...retry, jobId: f.id });
+        return frozen(tx, scene.projectId, job.id);
+      });
+      assert.deepEqual(spec.prior, scene.variants.find(v => v.assetId === elementId));
+      const request = w.calls[elementId === 'frame' ? 1 : 0]!;
+      assert.deepEqual(spec.operation, request.operation);
+      assert.deepEqual(spec.workflow, request.workflow);
+    }
+  });
+}
 
 function damage(w: ReturnType<typeof worker>, transform: (r: OperationResult) => void) {
   const run = w.provider.run;

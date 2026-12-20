@@ -82,6 +82,10 @@ export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: O
     const findings = assessPlate({ source, plate: result, concept, occluded, frame: { region: frame, opening: grid.opening } });
     for (const finding of findings) {
       if (finding.category === 'hole' || finding.category === 'unavailable') return;
+      if (finding.category === 'smooth-patch') {
+        flag('Check this unusually smooth rectangle in the background. Compare with the surrounding scenery or Retry element.', finding.region);
+        continue;
+      }
       if (finding.category === 'residual') {
         if (finding.evidence.insideOpening) {
           flag('Check the reel opening for possible painted symbols. These residual shapes may be scenery.', finding.region);
@@ -103,8 +107,12 @@ export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: O
     || variant.alpha.some((a, i) => a !== rgba[i * 4 + 3])) return;
   if (subject.kind === 'frame') {
     if (!equal(layer.opening, grid.opening)) return;
-    const advice = assessFrame({ crop: variant.crop, frame: result, grid });
-    if (!advice.pivot || advice.findings.length) return;
+    const advice = assessFrame({ crop: variant.crop, frame: result, grid, concept });
+    if (!advice.pivot || advice.findings.some(f => f.category !== 'rail-gap')) return;
+    if (advice.findings.length) {
+      flag('Frame rails may be missing. Compare with the concept or Retry element.',
+        advice.findings.length === 1 ? advice.findings[0]!.region : region);
+    }
     return { pivot: advice.pivot, issues };
   }
   if (!layer.lighting || !variant.effects) return;

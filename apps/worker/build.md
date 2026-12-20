@@ -36,6 +36,12 @@ A match flags the opening for inspection without triggering a retry or
 rejection. Painted symbols can show through transparent parts of runtime
 symbols, but scenery visible through the frame can also match.
 
+An empty opening can coexist with missing rails. Compare the registered
+frame with the concept on all four sides and report suspected loss on
+the frame itself. Separately flag a smooth rectangular patch surrounded
+by textured scenery on the background. Both warnings offer Retry element
+on the saved artwork and leave the initial build editable.
+
 Review renders the first saved revision with the shared CPU compositor.
 The job result continues to identify that revision even as edits advance
 the head. Compare differences outside the runtime grid. Chat issues carry
@@ -59,8 +65,10 @@ Automatic correction is off by default. Applying a verified correction
 clears the replaced prop's cutout and lighting warnings. Saving an
 alternative leaves those warnings intact. First-pass comparison regions
 remain available, including those inside a corrected crop. A region
-is linked to a cutout only when exactly one artwork mask covers its entire
-box opaquely. The plate carries mixed or ambiguous regions and overflow.
+is linked to a cutout when exactly one artwork mask covers its entire
+box opaquely. A difference inside the frame crop that overlaps a rail
+warning and no prop crop also links to the frame, even where the lost
+art is transparent. The plate carries mixed or ambiguous regions and overflow.
 Comparison alone cannot establish which layer caused a difference.
 Untagged findings in older checkpoints are retained.
 An exhausted correction leaves a warning and moves on to the next prop.
@@ -75,6 +83,11 @@ JSON and regression examples. The fixture uses the actual layer processor
 with synthetic sampling and segmentation rasters, temporary SQLite and
 the private artwork store.
 No live image service or browser participates in the build.
+
+The damaged-frame fixture also saves `frame.png`, `plate.png`,
+`fragment.png` and `warnings.json`. It retains three upper fragments and
+puts a smooth fill across the opening. Both warnings resolve to the
+original workflows and variants for manual retry, with no automatic retry.
 
 The two rectangular props are solid between x = 16–35 and 284–303 at
 y = 94–153. Visual inspection showed the two surrounding halos, the gold

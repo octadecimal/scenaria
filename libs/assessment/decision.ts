@@ -23,7 +23,8 @@ export const Finding = z.union([
     ...high, category: z.enum(['blocked-cell', 'missing', 'clipped']), action: z.literal('regenerate'),
   }),
   z.strictObject({
-    ...common, category: z.enum(['unavailable', 'uncertain', 'occluded', 'residual', 'seam', 'difference', 'hole', 'merged']),
+    ...common, category: z.enum(['unavailable', 'uncertain', 'occluded', 'residual', 'seam',
+      'difference', 'hole', 'merged', 'rail-gap', 'smooth-patch']),
     confidence: z.literal('low'), action: z.literal('review'),
     options: z.tuple([z.literal('compare'), z.literal('retry')]),
   }),
