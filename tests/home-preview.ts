@@ -47,7 +47,8 @@ export async function homePreview(port: number, beforeSignOut?: () => Promise<vo
       job.state = 'completed';
       job.progress = 1;
       concepts.directions.push({ jobId: job.id, references: [], uncertain: ['reels'],
-        plan: { ...approval, projectId: project.projectId, sceneId: project.sceneId, conceptId, approvalId: randomUUID() } });
+        plan: { ...structuredClone(approval), projectId: project.projectId, sceneId: project.sceneId,
+          conceptId, approvalId: randomUUID() } });
       publish(example, job);
     }, 350);
     return job;

@@ -548,6 +548,12 @@ test('an unsubmitted legacy approval with a flush opening explains how to correc
   await expect(page.getByRole('alert').filter({ hasText: /choose edit plan to adjust the opening/i })).toBeVisible();
   await expect(button(page, 'Edit plan')).toBeEnabled();
   await expect(button(page, 'Build Scene').first()).toBeDisabled();
+
+  await page.getByRole('link', { name: 'Scenerra Home' }).click();
+  await page.getByLabel('Scene prompt').fill('A fresh courtyard scene');
+  await button(page, 'Generate concept').click();
+  await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
+  await expect(button(page, 'Build Scene').first()).toBeEnabled();
 });
 
 async function confirmBuild(page: Page) {
@@ -587,10 +593,13 @@ test('paged Chat keeps seen messages and bridges disjoint snapshots after a burs
   }
   append(60);
   await page.reload();
+  const chat = page.getByRole('region', { name: 'Chat' });
+  await expect(button(page, 'Build Scene').first()).toBeEnabled();
   await page.route('**/chat?before=*', route => route.abort(), { times: 1 });
-  await button(page, 'Earlier messages').click();
-  await expect(page.getByRole('alert')).toContainText('Could not load earlier messages');
-  await button(page, 'Earlier messages').click();
+  await chat.getByRole('button', { name: 'Earlier messages' }).click();
+  await expect(chat.getByRole('alert')).toContainText('Could not load earlier messages');
+  await chat.getByRole('button', { name: 'Earlier messages' }).click();
+  await expect(chat.getByRole('alert')).toHaveCount(0);
   await expect(page.getByText('Update 2', { exact: true })).toBeVisible();
   for (const count of [63, 178]) {
     if (count === 178) await page.route('**/chat?before=*', route => route.abort(), { times: 1 });
