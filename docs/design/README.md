@@ -58,6 +58,11 @@ with sensible defaults. Avoid making people arrange a workspace before drawing.
   state preserves the previous direction on a branch. Each scene's conversation
   follows its branch and can reference the wider project.
 
+**D23 · Undo during production.** Ctrl+Z undoes the artist's last manual
+edit even if the art director has since updated another element. For example,
+undoing a reel frame move leaves a new brazier refinement intact. Artists
+can revert automatic changes separately through Chat or History.
+
 ## Creative workflow
 
 **D1 · Concept, production and refinement.** Start on a prompt-first home
@@ -228,8 +233,8 @@ Generating a faithful one from a flat concept remains an open challenge.
 
 ## Where to resume
 
-1. Decide what Undo reverses when a manual edit and an automatic refinement
-   happen in quick succession.
+1. Decide how artists can revert changes when one prompt affects several
+   parts of the scene.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
