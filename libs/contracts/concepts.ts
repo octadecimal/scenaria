@@ -1,0 +1,36 @@
+import { z } from 'zod';
+import { Id } from './geometry.ts';
+import { ApprovedBreakdown, SceneIdentity } from './scene.ts';
+import { FrozenApproval, JobView, ConceptRequest } from './jobs.ts';
+import { provisionalSymbols } from '../scene/symbols.ts';
+
+export const StartedConcept = z.strictObject({
+  project: SceneIdentity.extend({ name: z.string() }), job: JobView,
+});
+export type StartedConcept = z.infer<typeof StartedConcept>;
+
+export const ConceptDraft = z.strictObject({
+  jobId: Id, plan: ApprovedBreakdown, references: ConceptRequest.shape.references, uncertain: z.array(Id),
+}).refine(({ plan, uncertain }) => {
+  const frame = plan.elements.find(item => item.kind === 'frame');
+  if (frame?.kind !== 'frame') return false;
+  const { opening, columns, rows, symbols } = plan.grid;
+  const box = frame.region;
+  return opening.x >= box.x && opening.y >= box.y
+    && opening.x + opening.width <= box.x + box.width
+    && opening.y + opening.height <= box.y + box.height
+    && columns <= opening.width && rows <= opening.height
+    && symbols.every(id => provisionalSymbols.includes(id))
+    && uncertain.every(id => plan.elements.some(item => item.id === id));
+}, 'Check the opening, provisional symbols and regions');
+export type ConceptDraft = z.infer<typeof ConceptDraft>;
+
+export const ConceptApproval = z.strictObject({
+  frozen: FrozenApproval, job: JobView.nullable(), canEdit: z.boolean(),
+});
+export type ConceptApproval = z.infer<typeof ConceptApproval>;
+export const ConceptState = z.strictObject({
+  directions: z.array(ConceptDraft), current: ConceptApproval.nullable(),
+});
+export type ConceptState = z.infer<typeof ConceptState>;
+export const EditPlan = z.strictObject({ approvalId: Id });

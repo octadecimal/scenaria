@@ -22,6 +22,7 @@ export const ConfirmPlan = z.strictObject({
 export const FrozenApproval = z.strictObject({
   kind: z.literal('build'), approval: ApprovedBreakdown, references,
 });
+export type FrozenApproval = z.infer<typeof FrozenApproval>;
 export const Refinement = z.strictObject({
   kind: z.literal('refine'), ...target,
   change: z.discriminatedUnion('kind', [
@@ -84,6 +85,7 @@ export type JobSnapshot = z.infer<typeof JobSnapshot>;
 export const ProjectEvent = EventEnvelope.extend({
   event: z.discriminatedUnion('type', [
     ...EventEnvelope.shape.event.options,
+    z.strictObject({ type: z.literal('concept'), conceptId: Id, planRevision: z.int().positive() }),
     z.strictObject({ type: z.literal('chat'), jobId: Id, requestId: Id, attempt, message: ChatMessage }),
     z.strictObject({ type: z.literal('result'), jobId: Id, result: JobResult }),
   ]),

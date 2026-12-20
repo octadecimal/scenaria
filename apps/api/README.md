@@ -133,3 +133,46 @@ state on logout, project switch, denial or account change.
 
 See [executable examples](../../tests/jobs.test.ts) for the frozen approval,
 build progress, refinement, selection and restart contracts.
+
+## Persisted concepts
+
+Use the [concept schemas](../../libs/contracts/concepts.ts) and the session
+headers above. POST `/concepts` with a [SubmitJob](../../libs/contracts/jobs.ts)
+creates a project, unbuilt scene, initial prompt and job in one transaction.
+For example, send `{"requestId":"tea","payload":{"kind":"concept","prompt":"A floating tea garden","dimensions":{"width":1152,"height":672},"references":[]}}`.
+Retry with the same ID and inputs to recover the same project and job.
+Use the existing project jobs endpoint for alternatives. The current
+[text-only workflow](../../libs/provider/README.md) needs empty generation
+references and dimensions in multiples of 16.
+
+The following routes start with `/projects/:projectId/concepts`.
+
+- GET returns `ConceptState`. Keep each direction's draft separate. Read the
+  painting from the project file endpoint using `plan.conceptId`. Source
+  pixels omit provider metadata. Check the estimated regions in `uncertain`,
+  including the reel opening. Reload on concept or result events.
+- POST `/draft` with the complete `ConceptDraft` including the **stored**
+  revision, immutable identities and source dimensions. Use the returned
+  revision for further edits. References must be files in this project.
+- POST `/confirm` with `ConfirmPlan` after saving. A stale plan or competing
+  approval returns 409. Reload before retrying. Without a build handler
+  the approval is frozen with a null job. With `createApi({ …, buildEnabled:
+  true })`, confirming queues one build, including on explicit reconfirmation
+  of an approval saved while disabled. Reuse the same request ID.
+- POST `/edit` with `{ approvalId }` only when `current.canEdit` is true.
+  A blocked or cancelled build before initialization can reopen a new
+  draft. Correct it, save and confirm with a new request ID. Previous
+  attempts retain their results. After initialization use element retries.
+
+Dispatch concept jobs to [conceptHandler](../worker/concepts.ts) with the
+trusted concept provider. Use the layer provider only for layer operations.
+In the build handler call [currentApproval](../../libs/concepts/index.ts)
+with the running job in the publication transaction. An absent approval
+means the claim or snapshot is stale. Never initialize twice.
+
+Run `node --test tests/concepts.test.ts` for synthetic coverage. Outside CI,
+with an authorized, idle loopback ComfyUI origin in `SCENERRA_COMFY_ORIGIN`,
+`node tools/check-concept-recovery.mjs` submits one public tea-garden prompt,
+closes the API during generation, then verifies the same job, direction and
+original bytes on restart. It uses a disposable database and artwork root.
+ComfyUI retains its normal output and history.

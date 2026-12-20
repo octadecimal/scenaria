@@ -5,14 +5,16 @@ import {
   Param, Post, Req, Res, UnauthorizedException,
 } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import sharp from 'sharp';
 import { z } from 'zod';
 import { artworkStore, UnknownFile } from '../../libs/artwork/index.ts';
 import { Id, JobControl, SubmitJob } from '../../libs/contracts/index.ts';
+import { submitConcept } from '../../libs/concepts/index.ts';
 import {
-  changeJob, chatHistory, MissingReference, readJob, replay, snapshot, submitJob,
+  changeJob, chatHistory, MissingReference, readJob, replay, snapshot,
 } from '../../libs/jobs/index.ts';
 import type { openDatabase, Snapshot } from '../../libs/persistence/src/index.ts';
-import { ownedProject } from '../../libs/projects/index.ts';
+import { ownedProject, RequestConflict } from '../../libs/projects/index.ts';
 import { InvalidTransition } from '../../libs/queue/index.ts';
 
 const number = z.string().regex(/^(0|[1-9]\d*)$/).transform(Number).pipe(z.int().nonnegative());
@@ -21,16 +23,16 @@ const page = z.strictObject({
   limit: number.pipe(z.int().min(1).max(100)).optional(),
 });
 
-function parse<T>(schema: z.ZodType<T>, input: unknown) {
+export function parse<T>(schema: z.ZodType<T>, input: unknown) {
   const result = schema.safeParse(input);
   if (!result.success) throw new BadRequestException();
   return result.data;
 }
 
-function command<T>(work: () => T) {
+export function command<T>(work: () => T) {
   try { return work(); } catch (error) {
     if (error instanceof MissingReference) throw new NotFoundException();
-    if (error instanceof InvalidTransition) throw new ConflictException();
+    if (error instanceof InvalidTransition || error instanceof RequestConflict) throw new ConflictException();
     throw error;
   }
 }
@@ -55,10 +57,10 @@ export function jobController(
     @Post('jobs')
     submit(@Req() req: FastifyRequest, @Param('project') project: string) {
       db.read(tx => authorize(tx, req, project));
-      const { requestId, payload } = parse(SubmitJob, req.body);
+      const input = parse(SubmitJob, req.body);
       return command(() => db.write(tx => {
         authorize(tx, req, project);
-        return submitJob(tx, project, requestId, payload);
+        return submitConcept(tx, project, input);
       }));
     }
 
@@ -108,8 +110,12 @@ export function jobController(
       }
       try {
         const file = await store.read(project, id, check);
+        // ComfyUI can embed its graph and private generation settings in the PNG.
+        const concept = db.read(tx => tx.get(
+          'SELECT 1 FROM concept_drafts WHERE project = ? AND concept = ?', project, id));
+        const bytes = concept ? await sharp(file.bytes, { ignoreIcc: true }).png().toBuffer() : file.bytes;
         db.read(check);
-        return reply.type('image/' + file.format).send(file.bytes);
+        return reply.type('image/' + file.format).send(bytes);
       } catch (error) {
         if (error instanceof UnknownFile) throw new NotFoundException();
         throw error;
