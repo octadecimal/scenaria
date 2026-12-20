@@ -394,6 +394,15 @@ claims jobs remain open.
 API. Run the generation worker as a lightweight TypeScript process.
 Keep shared job and scene logic independent of the HTTP framework.
 
+**D68 · Worker-led Build Scene.** For the first milestone, the worker
+controls the sequence of production steps and enforces retry limits,
+cancellation and progress reporting. At defined points, the art director
+chooses whether to extract or regenerate an element, judges the result
+against the approved concept and can request a correction or retry
+(D15, D16, D31–32). For example, if a brazier cutout loses its flame,
+the art director can recommend a new extraction. The worker checks the
+retry limit and runs the next step. Scene edits follow D66.
+
 **D64 · HTTP commands and Server-Sent Events.** Send commands such as
 starting or cancelling generation over HTTP. Stream generation progress,
 Chat responses and art director updates from the NestJS API to the editor
@@ -606,8 +615,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide how the worker and art director divide responsibility for
-   Build Scene in the first milestone. The client direction is strict TypeScript, React,
+1. Decide how the ComfyUI adapter selects workflows for each image
+   operation. The client direction is strict TypeScript, React,
    Tailwind, shadcn/Radix, Hookstate, TanStack Router and PixiJS.
 2. Define the minimum scene document, asset identity and layout rules.
    When adding the second layout, specify how to resolve an override if
@@ -665,6 +674,11 @@ Reconcile that work with the saved scene before applying it.
 **WebSockets (D64).** Keep event payloads independent of SSE so future
 features such as live collaborative editing can use WebSockets for
 frequent two-way updates without changing how jobs are stored or run.
+
+**Greater art director autonomy (D68).** Keep individual production
+operations reusable so the art director can later choose which tool
+to call next as it evaluates the scene. Keep the worker responsible for
+enforcing limits, cancellation and the artist's locks.
 
 **Worker recovery and scaling (D43, D52).** Revisit recovery of interrupted
 jobs after a worker crash. Consider multiple worker pools and distributed
