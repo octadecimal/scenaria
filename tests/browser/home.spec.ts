@@ -845,9 +845,9 @@ test('held sign-out reply clears private Home in another tab and offers reconnec
   try {
     await button(tab, 'Sign out').click();
     await reply.committed;
-    await expect(project).toBeHidden(writeTimeout);
+    await expect(project).toBeHidden({ timeout: 1500 });
+    await expect(button(tab, 'Reconnect')).toBeEnabled(writeTimeout);
     await expect(button(page, 'Sign in')).toBeVisible();
-    await expect(button(tab, 'Reconnect')).toBeEnabled();
     expect(reply.count()).toBe(1);
   } finally {
     reply.release();
@@ -1003,5 +1003,174 @@ test('unanswered variation and Edit plan replies recover without automatic resub
   } finally {
     variation.release();
     edit.release();
+  }
+});
+
+for (const acknowledged of [true, false]) {
+  const outcome = acknowledged ? 'unlocks a confirmed correction' : 'protects an unsaved change';
+  test('direction identity ' + outcome + ' after two missed reopens', async ({ page, context }) => {
+    const row = await create(page, acknowledged ? 'missed-correction' : 'missed-conflict');
+    let offline = true;
+    await page.route('**/concepts', route => offline ? route.abort() : route.continue());
+    if (!acknowledged) await page.route('**/confirm', async route => {
+      await route.fetch();
+      await route.abort();
+    }, { times: 1 });
+    await button(page, 'Edit').click();
+    const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+    await x.fill('62');
+    await confirmBuild(page);
+    if (acknowledged) await expect(button(page, 'Scene approved').first()).toBeDisabled();
+    else {
+      await expect(page.getByText(/Could not submit/)).toBeVisible();
+      await x.fill('63');
+    }
+    const tab = await context.newPage();
+    await tab.goto(page.url());
+    await button(tab, 'Edit plan').click();
+    await button(tab, 'Edit').click();
+    await tab.getByRole('spinbutton', { name: 'X', exact: true }).fill('66');
+    await confirmBuild(tab);
+    await button(tab, 'Edit plan').click();
+    await expect(button(tab, 'Build Scene').first()).toBeEnabled();
+    expect(row.concepts.directions[0]!.plan.planRevision).toBe(5);
+    offline = false;
+    demo.publish(row, row.snapshot.jobs[0]!);
+    await expect(page.getByText('Reconnecting…')).toHaveCount(0);
+    if (!acknowledged) {
+      await expect(page.getByText(/plan changed elsewhere/)).toBeVisible();
+      await expect(x).toHaveValue('63');
+      await expect(button(page, 'Build Scene').first()).toBeDisabled();
+      await button(page, 'Use saved plan').click();
+    }
+    await expect(button(page, 'Build Scene').first()).toBeEnabled();
+    await expect(page.getByText(/plan changed elsewhere/)).toHaveCount(0);
+    await expect(button(page, 'Explore variations')).toBeEnabled();
+    await expect(x).toHaveValue('66');
+    await x.fill('65');
+    await expect(x).toHaveValue('65');
+    await tab.close();
+  });
+}
+
+test('direction identity keeps a newer correction when another direction fails to confirm', async ({ page }) => {
+  const row = await create(page, 'two-approvals');
+  await button(page, 'Explore variations').click();
+  await expect(button(page, 'Concept 2')).toBeVisible();
+  let offline = false;
+  await page.route('**/concepts', route => offline ? route.abort() : route.continue());
+  const attempts: string[] = [];
+  await page.route('**/confirm', async route => {
+    attempts.push(route.request().postDataJSON().conceptId);
+    if (attempts.length === 1) {
+      await route.fetch();
+      offline = true;
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await button(page, 'Edit').click();
+  const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+  await x.fill('62');
+  await confirmBuild(page);
+  await expect(page.getByText('Reconnecting…')).toBeVisible();
+  await x.fill('63');
+  await button(page, 'Concept 2').click();
+  await confirmBuild(page);
+  await expect(page.getByText(/Could not submit/)).toBeVisible();
+  expect(attempts).toEqual(['painting-0', 'painting-1']);
+  offline = false;
+  demo.publish(row, row.snapshot.jobs[0]!);
+  await button(page, 'Edit plan').click();
+  await button(page, 'Edit').click();
+  await expect(x).toHaveValue('63');
+  await expect(page.getByText(/plan changed elsewhere/)).toHaveCount(0);
+  await confirmBuild(page);
+  await expect(button(page, 'Edit plan')).toBeVisible();
+  expect(row.concepts.current!.frozen.approval.grid.opening.x).toBe(63);
+  expect(attempts).toEqual(['painting-0', 'painting-1', 'painting-0']);
+});
+
+test('direction identity reuses the same confirmation ID after alternating directions', async ({ page }) => {
+  await create(page, 'alternate-retry');
+  await button(page, 'Explore variations').click();
+  await expect(button(page, 'Concept 2')).toBeVisible();
+  const requests: string[] = [];
+  await page.route('**/confirm', route => {
+    requests.push(route.request().postDataJSON().requestId);
+    return requests.length < 3 ? route.abort() : route.continue();
+  });
+  for (const direction of [1, 2, 1]) {
+    await button(page, 'Concept ' + direction).click();
+    await confirmBuild(page);
+    await expect(button(page, 'Build Scene').first()).toBeEnabled();
+  }
+  await expect(button(page, 'Edit plan')).toBeVisible();
+  expect(requests).toHaveLength(3);
+  expect(requests[1]).not.toBe(requests[0]);
+  expect(requests[2]).toBe(requests[0]);
+});
+
+test('direction identity recognizes an earlier timed-out save delivered during its replacement', async ({ page }) => {
+  const row = await create(page, 'late-arrival');
+  const held = Promise.withResolvers<void>();
+  const writes: string[] = [];
+  await page.route('**/concepts/draft', async route => {
+    writes.push(route.request().postData()!);
+    if (writes.length === 1) {
+      await held.promise;
+      return route.abort();
+    }
+    if (writes.length === 2) {
+      // Deliver the earlier body upstream only after its client timed out and
+      // the next save reached the proxy. Both were based on revision 1.
+      const first = await route.fetch({ postData: writes[0]! });
+      expect(first.ok()).toBe(true);
+      const second = await route.fetch();
+      expect(second.status()).toBe(409);
+      return route.fulfill({ response: second });
+    }
+    return route.continue();
+  });
+  try {
+    await button(page, 'Edit').click();
+    const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+    await x.fill('62');
+    await confirmBuild(page);
+    await expect(page.getByText(/Could not submit/)).toBeVisible(writeTimeout);
+    expect(row.concepts.directions[0]!.plan.planRevision).toBe(1);
+    await x.fill('63');
+    await confirmBuild(page);
+    await expect(page.getByText(/Could not submit/)).toBeVisible();
+    expect(row.concepts.directions[0]!.plan.grid.opening.x).toBe(62);
+    await expect(x).toHaveValue('63');
+    await expect(page.getByText(/plan changed elsewhere/)).toHaveCount(0);
+    expect(row.concepts.current).toBeNull();
+    await confirmBuild(page);
+    await expect(button(page, 'Edit plan')).toBeVisible();
+    expect(row.concepts.current!.frozen.approval.grid.opening.x).toBe(63);
+    expect(writes.map(body => JSON.parse(body).plan.planRevision)).toEqual([1, 1, 2]);
+  } finally {
+    held.resolve();
+  }
+});
+
+test('direction identity clears private Home if the signing-out tab closes during DELETE', async ({ page, context }) => {
+  await create(page, 'closing');
+  await page.getByRole('link', { name: 'Scenerra Home' }).click();
+  const project = page.getByText('Paint the sky for closing');
+  await expect(project).toBeVisible();
+  const tab = await context.newPage();
+  await tab.goto(url);
+  await expect(button(tab, 'Sign out')).toBeVisible();
+  const reply = await holdReply(tab, '**/session', 'DELETE');
+  try {
+    await button(tab, 'Sign out').click();
+    await reply.committed;
+    await tab.close({ runBeforeUnload: true });
+    await expect(project).toBeHidden({ timeout: 1800 });
+    await expect(button(page, 'Sign in')).toBeVisible(writeTimeout);
+  } finally {
+    reply.release();
   }
 });

@@ -1,4 +1,4 @@
-import { Activity, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Activity, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Id } from '../../../libs/contracts/index.ts';
 import { Button, FieldError } from '../../../libs/ui/index.tsx';
@@ -125,6 +125,12 @@ export function Editor() {
   const [scope] = useState(() => new AbortController());
   const { signal } = scope;
   const [channel] = useState(() => new BroadcastChannel('scenerra-session'));
+  const signingOut = useRef(false);
+  const finishSignOut = useCallback(() => {
+    if (!signingOut.current) return;
+    signingOut.current = false;
+    channel.postMessage('changed');
+  }, [channel]);
   const [expire] = useState(() => () => {
     if (signal.aborted) return;
     scope.abort();
@@ -138,6 +144,7 @@ export function Editor() {
     }
     function leave() {
       scope.abort();
+      finishSignOut();
       channel.close();
       document.body.hidden = true;
     }
@@ -150,7 +157,7 @@ export function Editor() {
       channel.close();
       scope.abort();
     };
-  }, [channel, scope, signal]);
+  }, [channel, scope, signal, finishSignOut]);
 
   useEffect(() => {
     if (!session) return;
@@ -160,6 +167,7 @@ export function Editor() {
       if (signal.aborted) return;
       verification?.abort();
       clearTimeout(retry);
+      retry = undefined;
       verification = new AbortController();
       const active = AbortSignal.any([signal, verification.signal]);
       const deadline = AbortSignal.any([active, AbortSignal.timeout(5000)]);
@@ -176,12 +184,21 @@ export function Editor() {
       });
     }
     function check() {
-      if (!document.hidden && !verification) verify(false);
+      if (!document.hidden && !verification && !retry) verify(false);
     }
     // A delayed broadcast can belong to a previous login. Keep drafts hidden
     // until we verify this exact session, including in a background tab.
-    channel.onmessage = () => {
+    channel.onmessage = event => {
       if (session.account) flushSync(() => setChecking(true));
+      if (session.account && event.data === 'signing-out') {
+        // Hide immediately. A closing tab may disappear before either its
+        // response or pagehide notification, so verify independently as well.
+        verification?.abort();
+        verification = undefined;
+        clearTimeout(retry);
+        retry = setTimeout(() => verify(true), 5000);
+        return;
+      }
       verify(!!session.account);
     };
     const timer = setInterval(check, 30000);
@@ -207,6 +224,8 @@ export function Editor() {
 
   async function signOut() {
     if (!session || signal.aborted) return;
+    signingOut.current = true;
+    channel.postMessage('signing-out');
     scope.abort();
     setSession(undefined);
     try {
@@ -216,7 +235,7 @@ export function Editor() {
       setError('Could not verify sign-out. Reconnect and check your account.');
     } finally {
       // The server can revoke the session even if the reply never arrives.
-      channel.postMessage('changed');
+      finishSignOut();
     }
   }
   const status = <span className="user-menu">{session.account.username}

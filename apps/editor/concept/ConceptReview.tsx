@@ -7,7 +7,9 @@ import { Regions } from './Regions.tsx';
 import '../workspace.css';
 import './concept.css';
 
-export type Direction = { title: string; image: ReactNode; plan: Plan; conflict?: boolean };
+export type Direction = {
+  title: string; image: ReactNode; plan: Plan; conflict?: boolean; serverApprovalId?: string;
+};
 type Props = {
   directions: [Direction, ...Direction[]];
   project: ReactNode;
@@ -67,7 +69,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
   // A reopened direction has a new approval ID even if we missed the intervening
   // frozen snapshot. Only the submitted approval should stay locked.
   const [submitted, setSent] = useState<string>();
-  const sent = frozen || submitted === plan.approvalId;
+  const sent = frozen || submitted === (current.serverApprovalId ?? plan.approvalId);
   const complete = sent && !canReconfirm;
   const locked = useRef(false);
   const gridBase = useRef<Plan | null>(null);
