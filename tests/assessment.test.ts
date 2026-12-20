@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import sharp from 'sharp';
 import type { Dimensions, Region } from '../libs/contracts/index.ts';
 import { approval, scene, syntheticImages } from '../libs/testing/index.ts';
 import {
@@ -31,7 +32,7 @@ const concept = image('painting');
 const pair = { source, grid, concept, artistChanges: [] };
 
 test('prefers an intact lantern and anchors its base in output coordinates', () => {
-  const result = assessCutout({ crop, cutout: lantern(), reference });
+  const result = assessCutout({ crop, cutout: lantern(), reference, grounded: true });
   assert.equal(result.findings[0]?.action, 'extract');
   assert.deepEqual(result.pivot, { x: 20.5, y: 80 });
 });
@@ -59,7 +60,7 @@ test('distinguishes clipped, incomplete and multiple subjects', () => {
     [missing, 'missing', 'regenerate', { x: 11, y: 85, width: 31, height: 16 }],
     [merged, 'merged', 'review', { x: 8, y: 136, width: 10, height: 18 }],
   ] as const) {
-    const result = assessCutout({ crop, cutout, reference });
+    const result = assessCutout({ crop, cutout, reference, grounded: true });
     assert.equal(result.findings[0]?.category, category);
     assert.equal(result.findings[0]?.action, action);
     assert.deepEqual(result.findings[0]?.region, region);
@@ -159,7 +160,7 @@ test('unavailable, misregistered or sparse evidence requests Compare and Retry o
 });
 
 test('rejects unsafe decision payloads and invalid action combinations', () => {
-  const decision = assessCutout({ crop, cutout: lantern(), reference }).findings[0]!;
+  const decision = assessCutout({ crop, cutout: lantern(), reference, grounded: true }).findings[0]!;
   assert.ok(Finding.safeParse(decision).success);
   for (const patch of [{ action: 'execute' }, { action: 'inpaint' }, { confidence: 'low' },
     { region: { ...crop.region, x: -1 } }, { evidence: { pixels: -1 } }, { url: 'untrusted' }]) {
@@ -296,7 +297,7 @@ test('defers edge contact, erased glass and featureless extractions without inde
 test('expected disconnected parts use the grounded component for placement', () => {
   const cutout = lantern(), expected = image('left-cutout', crop.output);
   for (const target of [cutout, expected]) paint(target, { x: 0, y: 49, width: 40, height: 4 }, clear);
-  const result = assessCutout({ crop, cutout, reference: expected });
+  const result = assessCutout({ crop, cutout, reference: expected, grounded: true });
   assert.equal(result.findings[0]?.action, 'extract');
   assert.deepEqual(result.pivot, { x: 20.5, y: 80 });
 });
@@ -314,13 +315,20 @@ test('matching cropped top and side edges still need inspection', () => {
   }
 });
 
-test('tolerates a one-pixel matte fringe in either direction but detects loss of the glass', () => {
-  const output = { width: 48, height: 88 };
-  const padded = { ...crop, output };
-  const expected = { dimensions: output, rgba: new Uint8Array(48 * 88 * 4) };
-  for (let y = 0; y < 80; y++) {
-    expected.rgba.set(reference.rgba.subarray(y * 160, (y + 1) * 160), ((y + 4) * 48 + 4) * 4);
+function paddedLantern() {
+  const { width, height } = crop.output;
+  const output = { width: width + 8, height: height + 8 };
+  const expected = { dimensions: output, rgba: new Uint8Array(output.width * output.height * 4) };
+  for (let y = 0; y < height; y++) {
+    const row = reference.rgba.subarray(y * width * 4, (y + 1) * width * 4);
+    expected.rgba.set(row, ((y + 4) * output.width + 4) * 4);
   }
+  const region = { x: crop.region.x - 4, y: crop.region.y - 4, ...output };
+  return { crop: { ...crop, region, output }, reference: expected, cutout: structuredClone(expected) };
+}
+
+test('tolerates a one-pixel matte fringe in either direction but detects loss of the glass', () => {
+  const { crop: padded, reference: expected } = paddedLantern();
   for (const grow of [true, false]) {
     const cutout = structuredClone(expected);
     for (let y = 1; y < 87; y++) {
@@ -373,4 +381,121 @@ test('uses fractional source cell boundaries when the opening is not evenly divi
     { x: 60, y: 30, width: 40, height: 40 },
     { x: 99, y: 30, width: 41, height: 40 },
   ]);
+});
+
+for (const [width, height] of [[100, 63], [432, 272], [512, 322], [1024, 645]] as const) {
+  test(`Lanczos rim alpha at ${width}x${height} cannot trigger frame regeneration`, async () => {
+    const rgba = await sharp(images.get('frame-1')!, { raw: { ...frameCrop.output, channels: 4 } })
+      .resize(width, height, { fit: 'fill', kernel: 'lanczos3' }).raw().toBuffer();
+    const output = { width, height };
+    const input = { frame: { dimensions: output, rgba }, grid, crop: { ...frameCrop, output } };
+    const clean = assessFrame(input);
+    assert.ok(clean.findings.every(f => f.action === 'review'));
+    // An obstruction well inside the opening still blocks assembly.
+    rgba[(Math.floor(height / 2) * width + Math.floor(width / 2)) * 4 + 3] = 128;
+    const [issue] = assessFrame(input).findings;
+    assert.equal(issue?.category, 'blocked-cell');
+    assert.deepEqual(issue.region, { x: 140, y: 70, width: 40, height: 40 });
+  });
+}
+
+function expectInspection(input: Parameters<typeof assessCutout>[0]) {
+  const result = assessCutout(input);
+  assert.equal(result.pivot, null);
+  const [issue] = result.findings;
+  assert.equal(issue?.action, 'review');
+  assert.deepEqual(issue.options, ['compare', 'retry']);
+  return issue;
+}
+
+test('one fringe pixel cannot move the pivot off the reference base', () => {
+  const input = paddedLantern();
+  paint(input.cutout, { x: 35, y: 84, width: 1, height: 1 }, gold);
+  assert.deepEqual(assessCutout(input).pivot, { x: 24.5, y: 84 });
+});
+
+test('a lost contact row requires inspection even below the overall area threshold', () => {
+  const input = paddedLantern();
+  paint(input.cutout, { x: 0, y: 80, width: 48, height: 4 }, clear);
+  expectInspection(input);
+});
+
+test('both feet must support the reference pivot', () => {
+  const input = paddedLantern();
+  paint(input.reference, { x: 0, y: 0, ...input.crop.output }, clear);
+  paint(input.reference, { x: 6, y: 10, width: 34, height: 60 }, gold);
+  for (const x of [10, 33]) paint(input.reference, { x, y: 70, width: 3, height: 10 }, gold);
+  input.cutout = structuredClone(input.reference);
+  assert.deepEqual(assessCutout(input).pivot, { x: 23, y: 80 });
+  for (const x of [33, 10]) {
+    paint(input.cutout, { x, y: 70, width: 3, height: 10 }, clear);
+    expectInspection(input);
+  }
+});
+
+test('a missing or subthreshold first row cannot hide reference edge contact', () => {
+  for (const alpha of [0, 127]) {
+    const input = paddedLantern();
+    const stride = input.crop.output.width * 4;
+    for (const target of [input.cutout, input.reference]) {
+      target.rgba.copyWithin(0, 16 * stride);
+      target.rgba.fill(0, -16 * stride);
+    }
+    paint(input.cutout, { x: 0, y: 0, width: input.crop.output.width, height: 1 }, [0, 0, 0, alpha]);
+    expectInspection(input);
+  }
+});
+
+test('matching bottom contact needs independent confirmation of grounding', () => {
+  const input = paddedLantern();
+  const offset = 16 * input.crop.output.width * 4;
+  for (const target of [input.cutout, input.reference]) {
+    target.rgba.copyWithin(offset, 0);
+    target.rgba.fill(0, 0, offset);
+  }
+  expectInspection(input);
+  expectInspection({ crop, cutout: lantern(), reference });
+});
+
+for (const target of ['reference', 'cutout'] as const) {
+  test(`localizes a small detached flame present only in the ${target}`, () => {
+    const input = paddedLantern();
+    const flame = { x: 6, y: 60, width: 5, height: 8 };
+    paint(input[target], flame, gold);
+    paint(input[target], { x: 42, y: 67, width: 1, height: 1 }, gold);
+    const issue = expectInspection(input);
+    assert.deepEqual(issue.region, { ...flame, x: 8, y: 140 });
+    assert.equal(issue.evidence.pixels, 40);
+  });
+}
+
+test('a single unsupported corner speck is not clipping', () => {
+  const input = paddedLantern();
+  paint(input.cutout, { x: 0, y: 0, width: 1, height: 1 }, gold);
+  const result = assessCutout(input);
+  assert.equal(result.findings[0]?.action, 'extract');
+  assert.deepEqual(result.pivot, { x: 24.5, y: 84 });
+});
+
+test('a separable neighbour on the crop edge can be excluded without regeneration', () => {
+  const input = paddedLantern();
+  paint(input.cutout, { x: 44, y: 30, width: 4, height: 40 }, gold);
+  const [issue] = assessCutout(input).findings;
+  assert.equal(issue?.action, 'tighter-crop');
+  assert.ok(issue.suggestedCrop.x + issue.suggestedCrop.width <= issue.region.x);
+});
+
+test('a small detached neighbour at the margin requires review, not a new prop', () => {
+  const input = paddedLantern();
+  paint(input.cutout, { x: 44, y: 30, width: 4, height: 10 }, gold);
+  const issue = expectInspection(input);
+  assert.equal(issue.evidence.pixels, 40);
+});
+
+test('ambiguous rim evidence counts an interpolated pixel shared by two cells once', () => {
+  const frame = resizedFrame(100, 63);
+  paint(frame, { x: 22, y: 4, width: 1, height: 1 }, [240, 200, 120, 10]);
+  const [issue] = assessFrame({ frame, grid, crop: { ...frameCrop, output: frame.dimensions } }).findings;
+  assert.equal(issue?.action, 'review');
+  assert.equal(issue.evidence.pixels, 1);
 });

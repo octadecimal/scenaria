@@ -1,6 +1,6 @@
 import { contains, CropTransform, Grid, type Point, type Region } from '../contracts/index.ts';
 import { Finding, review } from './decision.ts';
-import { registered, type Image } from './pixels.ts';
+import { components, registered, type Image } from './pixels.ts';
 
 interface PlacementAdvice {
   pivot: Point | null;
@@ -46,8 +46,50 @@ function nearby(image: Image, x: number, y: number) {
   return false;
 }
 
+// After fringe tolerance, missing and extra pixels cannot be adjacent.
+// Inspect connected regions so isolated specks do not enlarge a defect or
+// turn a neighbouring subject into a high-confidence clipping diagnosis.
+const minimumPart = 8;
+function inspectDifferences(crop: CropTransform, mask: Uint8Array, cutout: Image,
+  candidatePixels: number, suggestedCrop: Region): Finding | null {
+  const { width, height } = crop.output;
+  let largest = bounds(crop), clipped = bounds(crop);
+  const extra = bounds(crop);
+  components(mask, crop.output, (_, part) => {
+    if (part.length < minimumPart) return;
+    const defect = bounds(crop), edge = bounds(crop);
+    const added = cutout.rgba[part[0]! * 4 + 3]! >= 128;
+    for (const p of part) {
+      const x = p % width, y = Math.floor(p / width);
+      defect.add(x, y);
+      if (added) {
+        extra.add(x, y);
+        if (x === 0 || x === width - 1 || y === 0 || y === height - 1) edge.add(x, y);
+      }
+    }
+    if (edge.pixels > clipped.pixels) clipped = edge;
+    if (defect.pixels > largest.pixels) largest = defect;
+  }, 8);
+  if (extra.pixels) {
+    const region = extra.source();
+    const separate = region.x >= suggestedCrop.x + suggestedCrop.width || suggestedCrop.x >= region.x + region.width
+      || region.y >= suggestedCrop.y + suggestedCrop.height || suggestedCrop.y >= region.y + region.height;
+    if (separate && extra.pixels > candidatePixels * 0.05) {
+      return { confidence: 'high', category: 'merged', action: 'tighter-crop', region,
+        suggestedCrop, evidence: { pixels: extra.pixels } };
+    }
+    if (separate) return review('uncertain', region, extra.pixels);
+  }
+  if (clipped.pixels >= 4) {
+    return { confidence: 'high', category: 'clipped', action: 'regenerate',
+      region: clipped.source(), evidence: { pixels: clipped.pixels } };
+  }
+  if (extra.pixels > candidatePixels * 0.05) return review('merged', extra.source(), extra.pixels);
+  return largest.pixels ? review('uncertain', largest.source(), largest.pixels) : null;
+}
+
 export function assessCutout(input: {
-  crop: CropTransform; cutout: Image | null; reference?: Image | null;
+  crop: CropTransform; cutout: Image | null; reference?: Image | null; grounded?: boolean;
 }): PlacementAdvice {
   const crop = CropTransform.parse(input.crop);
   const { output, region } = crop;
@@ -60,60 +102,63 @@ export function assessCutout(input: {
   if (!registered(reference, output)) return unavailable(region);
 
   const { width, height } = output;
-  const expected = bounds(crop), missing = bounds(crop), extra = bounds(crop);
-  const clipped = bounds(crop), ambiguous = bounds(crop);
-  let pixels = 0, translucent = 0;
-  let base = 0, contacts = 0, sum = 0;
+  const expected = bounds(crop), missing = bounds(crop);
+  const ambiguous = bounds(crop);
+  const differences = new Uint8Array(width * height);
+  let pixels = 0, translucent = 0, extraPixels = 0;
+  let base = 0;
   for (let p = 0; p < width * height; p++) {
     const x = p % width, y = Math.floor(p / width);
     const alpha = cutout.rgba[p * 4 + 3]!;
     const wanted = reference.rgba[p * 4 + 3]! >= 128;
-    if (wanted) expected.add(x, y);
+    const unconfirmedEdge = x === 0 || x === width - 1 || y === 0
+      || (y === height - 1 && input.grounded !== true);
+    if (wanted) {
+      expected.add(x, y);
+      base = y + 1;
+      if (unconfirmedEdge) ambiguous.add(x, y);
+    }
     if (alpha < 128) {
       if (alpha > 0) translucent++;
-      if (wanted && !nearby(cutout, x, y)) missing.add(x, y);
+      if (wanted && !nearby(cutout, x, y)) {
+        missing.add(x, y);
+        differences[p] = 1;
+      }
       continue;
     }
     pixels++;
-    const supported = wanted || nearby(reference, x, y);
-    const sideOrTop = x === 0 || x === width - 1 || y === 0;
-    if (!supported) {
-      extra.add(x, y);
-      if (sideOrTop || y === height - 1) clipped.add(x, y);
-      continue;
-    }
-    // Matching top or side contact cannot rule out a truncated source.
-    // A shared bottom contact can be a legitimate grounded base.
-    if (sideOrTop) ambiguous.add(x, y);
-    if (y + 1 > base) {
-      base = y + 1;
-      sum = contacts = 0;
-    }
-    contacts++;
-    sum += x + 0.5;
+    if (wanted) continue;
+    if (!nearby(reference, x, y)) {
+      extraPixels++;
+      differences[p] = 1;
+    } else if (unconfirmedEdge) ambiguous.add(x, y);
   }
 
   if (expected.pixels < 8 || translucent > pixels || pixels === width * height) {
     return result(review('uncertain', region, pixels));
   }
   if (ambiguous.pixels) return result(review('uncertain', ambiguous.source(), ambiguous.pixels));
+  // Only the reference defines placement. A tolerated fringe must neither
+  // move the anchor nor conceal a lost foot on the reference contact row.
+  let contacts = 0, sum = 0;
+  const lost = bounds(crop);
+  for (let x = 0; x < width; x++) {
+    const p = (base - 1) * width + x;
+    if (reference.rgba[p * 4 + 3]! < 128) continue;
+    if (differences[p]) lost.add(x, base - 1);
+    contacts++;
+    sum += x + 0.5;
+  }
+  if (lost.pixels) return result(review('uncertain', lost.source(), lost.pixels));
   const high = { confidence: 'high' } as const;
-  if (missing.pixels > expected.pixels * 0.05) {
+  if (missing.pixels >= minimumPart && missing.pixels > expected.pixels * 0.05) {
     return result({ ...high, category: 'missing', action: 'regenerate',
       region: missing.source(), evidence: { pixels: missing.pixels } });
   }
-  if (clipped.pixels) {
-    return result({ ...high, category: 'clipped', action: 'regenerate',
-      region: clipped.source(), evidence: { pixels: clipped.pixels } });
-  }
-  if (extra.pixels > pixels * 0.05) {
-    const defect = extra.source(), suggestedCrop = expected.source(1);
-    if (defect.x < suggestedCrop.x + suggestedCrop.width && suggestedCrop.x < defect.x + defect.width
-      && defect.y < suggestedCrop.y + suggestedCrop.height && suggestedCrop.y < defect.y + defect.height) {
-      return result(review('merged', defect, extra.pixels));
-    }
-    return result({ ...high, category: 'merged', action: 'tighter-crop', region: defect,
-      suggestedCrop, evidence: { pixels: extra.pixels } });
+  if (missing.pixels + extraPixels >= minimumPart) {
+    const defect = inspectDifferences(crop, differences, cutout, pixels, expected.source(1));
+    if (defect) return result(defect);
+    if (extraPixels > pixels * 0.05) return result(review('uncertain', region, extraPixels));
   }
   if (pixels < 8 || !contacts) return result(review('uncertain', region, pixels));
   return result({ ...high, category: 'silhouette', action: 'extract', region, evidence: { pixels } },
@@ -131,6 +176,9 @@ function cellSpans(count: number, extent: number, offset: number, sourceSize: nu
       origin, size: Math.ceil((i + 1) * extent / count) - origin,
       sampled: Math.ceil(start) < Math.floor(end),
       first: i === 0 ? Math.ceil(start) : Math.floor(start),
+      // A shared sample belongs to both obstruction checks, but only the
+      // preceding cell counts it towards the opening-wide review.
+      firstUnique: Math.ceil(start),
       limit: i === count - 1 ? Math.floor(end) : Math.ceil(end),
     };
   });
@@ -153,12 +201,24 @@ export function assessFrame(input: {
   const vertical = cellSpans(rows, opening.height, dy, region.height, output.height);
   if (horizontal.some(span => !span.sampled) || vertical.some(span => !span.sampled)) return unavailable(opening);
   const findings: Finding[] = [];
+  // Lanczos3 can spread partial alpha up to three samples from the rim.
+  // Its footprint expands in output pixels when enlarging, and in source
+  // pixels when shrinking. Opaque intrusions still count right up to the rim.
+  const bandX = sx === 1 ? 0 : 3 * Math.max(1, sx);
+  const bandY = sy === 1 ? 0 : 3 * Math.max(1, sy);
+  let uncertain = 0;
   for (const row of vertical) {
     for (const col of horizontal) {
       let pixels = 0;
       for (let y = row.first; y < row.limit; y++) {
         for (let x = col.first; x < col.limit; x++) {
-          if (frame.rgba[4 * (y * output.width + x) + 3]! > 0) pixels++;
+          const alpha = frame.rgba[4 * (y * output.width + x) + 3]!;
+          if (!alpha) continue;
+          const rimX = Math.min(x + 0.5 - dx * sx, (dx + opening.width) * sx - x - 0.5);
+          const rimY = Math.min(y + 0.5 - dy * sy, (dy + opening.height) * sy - y - 0.5);
+          if (alpha < 255 && (rimX < bandX || rimY < bandY)) {
+            if (x >= col.firstUnique && y >= row.firstUnique) uncertain++;
+          } else pixels++;
         }
       }
       if (pixels) findings.push(Finding.parse({
@@ -167,5 +227,6 @@ export function assessFrame(input: {
       }));
     }
   }
+  if (uncertain) findings.push(Finding.parse(review('uncertain', opening, uncertain)));
   return { pivot: { x: (dx + opening.width / 2) * sx, y: (dy + opening.height / 2) * sy }, findings };
 }
