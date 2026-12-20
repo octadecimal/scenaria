@@ -93,6 +93,7 @@ isolation from first prompt through reopen, using only the Scenerra UI.
 | Temple of the Sun repeat | Fresh engineering prompt with the v2 defaults | Completed the UI steps. The plate and prop contact improved. Frame and prompt fidelity still failed. |
 | Midnight Arctic Conservatory | Second engineering-selected theme with the v2 defaults | Completed the UI steps. Background, frame and prompt fidelity failed. |
 | Temple and Conservatory follow-up | Two fresh engineering projects with Local fill and separate direct color and design requests | Both completed the UI steps. The frames and direct color passed the observed checks. Local fill and generated design fidelity still failed. |
+| Temple and Conservatory boundary-fill follow-up | Two fresh engineering projects with Local fill v4 and registered design v3 | Both reopened with saved edits and color variants. Frame completeness, Local fill and requested design details failed the visual checks. |
 | Fresh owner theme | Owner supplies prompt at test time | Pending. |
 
 ### Temple of the Sun baseline · 20 December 2026
@@ -183,3 +184,49 @@ delay. The UI observations cover the visible assets and comparison
 views. The synthetic tests check mask bytes, exact plate pixels, and
 isolation outside the edited footprints. These rehearsals leave artistic
 acceptance open for both scenes.
+
+### Boundary fill and registered design rehearsals with base `38bea9b` · 20 December 2026
+
+Engineering created two fresh projects through the Scenerra UI on the isolated
+Desktop stack. Both concepts asked for a separate four-sided frame with a
+continuous bottom rail. The Conservatory remained an engineering-selected
+theme. The owner's fresh theme and hands-on acceptance are pending.
+
+| Step | Temple of the Sun | Midnight Arctic Conservatory |
+| --- | --- | --- |
+| Concept and approval | The first concept had four gold rails and two distinct foreground subjects. Its opening was tall and the plinths ran up to the side edges. One variation changed the courtyard palette and retained a tall opening. Approved the first concept after fitting all 15 cells and correcting the frame and both prop crops. | The first concept used the conservatory window as the opening and drew two urns. The first variation delivered a frame in daylight and omitted the telescope. The second variation supplied four silver rails, one urn and a slanted telescope with three feet. It changed the glass conservatory into a paneled room and clipped the telescope at the left edge. Approved it after fitting all 15 cells and correcting all three crops. |
+| Assembly and layout | The cells fit the saved opening, but the build retained only fragments of the frame. The cutouts lost both plinths. The background kept much of the turquoise masonry and paving. Solo exposed softened areas and visible breaks in the masonry lines and across the floor near the old prop sites. Moving and scaling the sphinx carried its glow. Hiding the falcon exposed a vertical patch. | The cells fit the opening, but the four rails were missing from the rendered scene. The telescope and urn remained selectable and separate. Solo showed dark rectangular transitions at the former subjects and softened or interrupted panel and baseboard lines. The telescope's glow moved with it, and hiding the urn exposed a patch across the baseboard and floor. |
+| Plate and frame retries | Compared one Local fill retry. It continued more of the block joints, but soft patches and a sharp shadow transition remained. Compared one Regenerate frame candidate. It restored a visible top and right rail, with a thin bottom edge that still failed the four-rail check. Kept the original plate and frame selected. | Compared one Local fill retry. It restored more molding detail but left dark seams at the old prop sites. The Regenerate frame job was blocked with an artwork or opening check failure. Kept the original plate and frame selected. |
+| Cutout correction | Keep recovered portions of the missing sandstone plinth. Reviewed the result in Isolated and In scene and applied it for the following steps. The recovered lower edge was scalloped, so the correction remained visually rough. | All three feet were visible before refinement. Deliberately removed a small section of one foot, then used a separate Keep correction on the same source to restore it. Reviewed both modes and applied the restored version. The eyepiece remained clipped at the source edge. |
+| Generated redesign | The candidate changed the sphinx's body and head, dropped the plinth entirely and left the statue visibly above the floor. The requested two steps were absent. | The candidate darkened the telescope and kept the main tube angled with three feet near its earlier contact. The generated fitting was too short to read as the requested parallel finder scope. |
+| Direct color | On the corrected original, cobalt recolored the statue and the recovered plinth. The visible outline, contact and effects held. | On the corrected original, red recolored the telescope and tripod. The three feet, tilt and visible surroundings held. |
+| Reopen and independence | Switched among the original, corrected and generated designs, then kept the separate cobalt variant selected. Closed the tab, reopened from Home and saved another move. The position, hidden falcon, variant selection, Chat, flags and summary were still present after editing the other project. | Switched among the original, corrected and generated designs, then kept the separate red variant selected. Closed the tab, reopened from Home and saved another move. The new position, hidden urn, variant selection, Chat, flags and summary survived another reopen. |
+
+In the Temple project, the grid overlay remained visible after switching
+concept directions and toggling it off. Reloading and selecting the first
+concept restored normal grid review before approval.
+
+The configured workflow path was `flux-concept/v1`, `flux-plate/v4`,
+`biref-cut/v3`, `guided-mask/v2`, `flux-variant/v3` for fresh masked
+designs and `guided-color/v1` for direct color. Each project requested
+one Local fill retry and one ordinary Regenerate frame retry
+(`flux-variant/v1`). Neither project requested an independent whole-background
+retry. Automatic layer retry counts were unavailable from the UI.
+
+| Observation from submission | Temple | Conservatory |
+| --- | --- | --- |
+| Concept and variations | ≤35 s, ≤30 s | ≤145 s, ≤165 s, ≤105 s |
+| Scene build | ≤75 s | ≤65 s |
+| Local fill retry | ≤165 s | ≤175 s |
+| Frame retry | Candidate ≤160 s | Blocked ≤175 s |
+| Guided correction | ≤25 s | Remove ≤30 s, Keep ≤35 s |
+| Generated redesign | ≤120 s | ≤50 s |
+| Direct color | ≤75 s | ≤15 s |
+
+These are rounded bounds from visible UI observations, including time spent
+on the other project and waiting in the shared queue. The live review
+checked visual separation and persistence. The synthetic journeys check
+exact pixels, masks, reel cells and isolation outside the edited footprints.
+Both live journeys reached a saved, reopened scene. Frame completeness,
+background continuity and prompted design fidelity still need improvement
+before artistic acceptance.
