@@ -224,31 +224,21 @@ Rules:
 
 ### Slice 3: Production review
 
-- **Status:** in progress
+- **Status:** merged in #18
 - **Depends on:** Slice 1
-- **Merge:** after testing
+- **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+Added a synthetic production review at `/production-review` with staged
+assembly, guided cutout correction and variant comparison. The artist can
+inspect a cutout alone or in place and restore the original.
 
-Mockup: [Study 3 · Aurora Palace revision 1](mockups/workspace/3.html)
+Rules:
 
-**Outcome** Production panels and canvas tools support review, correction
-and candidate selection in context (D16, D21–22, D31, D41, D49).
-
-Use 1's shell and divider. Present progress, individual previews, issue
-flags and focused comparison. Keep the existing canvas mounted. In Refine,
-show the unmasked source behind the registered prop, including missing edges.
-Invert viewport, ancestor, prop and crop transforms to map Keep and Remove
-strokes and brush footprints into full source pixels. Allow extending past
-the original crop within the source. Provide adjustable size, undo,
-clear and cancel. Offer isolated and in-scene previews, a removable target
-chip, prompt input, Compare in Detail or Scene, Apply and Variants.
-
-**Verify** Drive the screen with staged events and synthetic images. Check
-marks past a clipped edge after movement, resize and zoom, both preview
-modes, keyboard comparison and restoration of the original.
-Cancel preserves the active image. A changed selection
-cannot retarget an outstanding request.
+- Keep the canvas mounted and preserve the comparison split across views.
+- Map brush paths and footprints into full source pixels, including areas
+  outside the original crop. Preserve registration when previewing changes.
+- Bind each request to its submitted instance and artwork. Ignore cancelled
+  results and apply a candidate only on explicit selection.
 
 ### Slice 4: Executable contracts and test host
 
