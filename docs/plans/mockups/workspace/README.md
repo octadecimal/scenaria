@@ -70,6 +70,15 @@ Emotiona revision `865ef9b2` fixes the references to the versions used for this 
   3 and 4 cover navigation, actions and the Inspector. See 7 and 8 for symbols
   and reels, 10 for game settings and 13 for optimization.
 
+## Aurora Palace
+
+Study 3, revision 1 was approved on 20 December 2026. The artist can review
+assembly, mark a cutout with Keep and Remove, check it in isolation and in
+the scene, then compare and apply a replacement. The original stays in
+Variants. The approved offline HTML and study artwork are local to Strix.
+The Upshot workspace checkpoint records the location and verification.
+Generation and persistence are simulated.
+
 ## Decisions still open
 
 - The editor study gives Export the primary position when idle, with only a
@@ -86,5 +95,5 @@ resize handles, header Preview and Export are illustrative. Sidebars collapse
 but do not resize horizontally. Symbols, Assets and phone approvals are partial
 views. The outer screen, zoom and palette controls belong to the study.
 
-Later studies can explore the build in progress, queued or failed requests,
-history and branching, deeper canvas editing, asset updates and mobile review.
+Later studies can explore queued or failed requests, history and branching,
+deeper canvas editing, asset updates and mobile review.

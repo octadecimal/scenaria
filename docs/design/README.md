@@ -92,7 +92,8 @@ record the missing capability and repeat that run after addressing it.
 | --- | --- |
 | [Editor, Home and phone review](../plans/mockups/workspace/1.html) | The owner chose brighter Ember after the first palette felt too brown. Some editor controls remain proposals. |
 | [Concept review, revision 2](../plans/mockups/workspace/2.html) | Approved. Start with one concept, try Explore variations and Compare, then edit the build plan before confirming. |
-| [Study notes and pinned Emotiona references](../plans/mockups/workspace/README.md) | Visual rules, prototype limits and decisions still open. Both HTML files work offline. |
+| [Aurora Palace, study 3, revision 1](../plans/mockups/workspace/README.md#aurora-palace) | Approved. Refine a cutout on the canvas, compare a replacement in place and recover the original from Variants. The artwork is retained locally. |
+| [Study notes and pinned Emotiona references](../plans/mockups/workspace/README.md) | Visual rules, prototype limits and decisions still open. |
 
 **D7 · One suite.** Follow Emotiona Studio for type, density, surfaces, controls
 and interaction states. In Scenerra, warm charcoal and orange `#ff8a2b` take
@@ -109,8 +110,8 @@ with sensible defaults. Avoid making people arrange a workspace before drawing.
   Keep the plan visible and expanded initially. Toggle sections through their
   headings, with text hints on hover or focus and no permanent disclosure icon.
 - Use the draggable comparison divider for concepts, asset variants, edits
-  and snapshots. Keep the split when switching concepts. Only the concept
-  comparison has been prototyped in the review study.
+  and snapshots. Keep the split when switching concepts. Studies 2 and 3
+  demonstrate concept and variant comparisons.
 - Keep artwork variants independent of placement. Support undo and redo,
   prompt restore points, autosave and named snapshots. Editing an earlier
   state preserves the previous direction on a branch. Each scene's conversation
@@ -461,16 +462,10 @@ revision. Start with tokens, buttons, fields and common feedback states.
 Verify one real screen in each app before expanding the package. Check
 visual parity again after Studio's final redesign audit.
 
-The current mockups already establish the workspace and concept review.
-A focused study could test whether artists can correct a cutout, compare
-a regenerated variant in place and return to editing without losing
-their selection. Reuse the existing canvas and a study asset.
-
 ## Where to resume
 
-1. Decide whether to test correction and regeneration in a focused mockup
-   or during the editor build. Shared UI ownership and distribution remain
-   open.
+1. Decide where the shared UI library lives and how Emotiona and Scenerra
+   consume releases. The approved studies cover the first creative loop.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, job tracking and the backend. The client
