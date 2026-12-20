@@ -391,6 +391,12 @@ while waiting. Start queued work automatically when ComfyUI is available,
 even if the artist has closed the browser. Recovery of jobs interrupted
 mid-generation remains a separate decision (D43).
 
+**D57 · Private projects per account.** Each project starts with one
+owner. Only that account can view or edit the project, access its artwork
+or manage its generation jobs. Keep project identity separate from owner
+identity so a project can retain its scene, assets and history if ownership
+changes later.
+
 ## D10 · Decomposition evidence
 
 **Study 1, Temple of the Sun.** One fixed 1152 × 672 FLUX.1 dev FP8 render
@@ -515,8 +521,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Clarify who owns a project and who can access it. Use that decision
-   to guide project and artwork storage.
+1. Choose the VPS database for project data and the persistent job queue.
+   Decide how to store and back up artwork separately.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle how the editor receives progress and reconnects to the worker's
@@ -534,9 +540,14 @@ workspace discovery checks during migration.
 
 **Access outside Tailscale (D55).** Authorized users must eventually be
 able to open Scenerra without joining the tailnet. Use Emotiona's
-Cloudflare Tunnel setup as a reference for browser access. Decide who
-can sign in and which projects and artwork they can access. Keep the
-VPS worker's connection to Desktop ComfyUI private throughout.
+Cloudflare Tunnel setup as a reference for browser access. Decide how
+people get accounts and sign in. Preserve project privacy (D57) and keep
+the VPS worker's connection to Desktop ComfyUI private throughout.
+
+**Collaboration and team ownership (D57).** Later, let owners invite
+collaborators to specific projects. Also support team-owned projects
+where membership and roles govern access. Defer invitations, team
+management and permissions UI beyond the first milestone.
 
 **D54 · Optional Rust services.** Keep NestJS and the TypeScript worker
 for the first batch. Later, the backend could call a specialized Rust
