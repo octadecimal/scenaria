@@ -1,0 +1,230 @@
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
+import { expect, test, type Page } from '@playwright/test';
+
+function button(page: Page, name: string) {
+  return page.getByRole('button', { name, exact: true });
+}
+
+async function set(page: Page, name: string, value: string) {
+  const field = page.getByLabel(name, { exact: true });
+  await field.fill(value);
+  await field.press('Enter');
+  await expect(field).toHaveValue(value);
+}
+
+const servers = new Map<Page, ReturnType<typeof fork>>();
+test.afterEach(async ({ page }) => {
+  const server = servers.get(page);
+  if (server?.connected) {
+    const exit = once(server, 'exit');
+    server.disconnect();
+    await exit;
+  }
+  servers.delete(page);
+});
+
+test.beforeEach(async ({ page }) => {
+  const server = fork('tests/scene-preview.ts', [], { execArgv: ['--import', 'tsx'] });
+  servers.set(page, server);
+  const [url] = await Promise.race([once(server, 'message'), once(server, 'exit').then(() => { throw new Error('Preview failed'); })]);
+  await page.goto(String(url));
+  await expect(button(page, 'Lantern pair')).toBeVisible({ timeout: 4000 });
+});
+
+test('nested picking, locked adjustments, automatic revision, undo and reopen', async ({ page }) => {
+  const canvas = page.locator('canvas');
+  await expect(canvas).toHaveAttribute('width', '320');
+  const box = (await canvas.boundingBox())!;
+  const position = { x: box.width * 26 / 320, y: box.height * 116 / 180 };
+  const selected = (name: string) => expect(page.locator('.workspace-inspector h3')).toHaveText(name);
+  await canvas.click({ position });
+  await selected('Lantern pair');
+  await canvas.dblclick({ position });
+  await selected('Left lantern');
+  await canvas.click({ position, modifiers: ['Control'] });
+  await selected('Artwork');
+  await page.keyboard.press('Escape');
+  await selected('Left lantern');
+  await expect(page.locator('.workspace-chat')).toContainText('Left lantern');
+  await page.getByLabel('Protection').selectOption('layout');
+  page.once('dialog', dialog => dialog.dismiss());
+  await page.getByLabel('X', { exact: true }).fill('30');
+  await page.getByLabel('X', { exact: true }).press('Enter');
+  await expect(page.getByLabel('X', { exact: true })).toHaveValue('26');
+  page.once('dialog', dialog => dialog.accept());
+  await set(page, 'X', '35');
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await button(page, 'Update right glow').click();
+  await expect(page.getByText('Right glow updated')).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await page.keyboard.press('Control+z');
+  await expect(page.getByLabel('X', { exact: true })).toHaveValue('26');
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await expect(button(page, 'Redo')).toBeEnabled();
+  await page.reload();
+  await button(page, 'Left lantern').click();
+  await expect(page.getByLabel('Protection')).toHaveValue('layout');
+  await expect(page.getByLabel('X', { exact: true })).toHaveValue('26');
+  await button(page, 'Glow').last().click();
+  await expect(page.getByLabel('Opacity')).toHaveValue('0.35');
+  await expect(button(page, 'Undo')).toBeDisabled();
+  await expect(button(page, 'Redo')).toBeDisabled();
+});
+
+test('save a grouped snapshot, compare, preserve locks, restore and save after restore', async ({ page }) => {
+  await button(page, 'Left lantern').click();
+  await set(page, 'X', '45');
+  await set(page, 'Scale Y', '1.2');
+  await button(page, 'History').click();
+  await page.getByLabel('Snapshot name').fill('Twilight');
+  await button(page, 'Save snapshot').click();
+  await expect(page.getByText('Manual edits (2)')).toBeVisible();
+  await expect(page.getByText('Prompt · Build')).toBeVisible();
+  await button(page, 'History').click();
+  await set(page, 'X', '62');
+  await page.getByLabel('Protection').selectOption('artwork');
+  await button(page, 'History').click();
+  await page.getByText('Twilight').click();
+  await expect(page.getByText(/Move to 45, 164/)).toBeVisible();
+  await page.getByRole('separator', { name: 'Compare scenes' }).press('ArrowLeft');
+  await expect(page.getByRole('separator', { name: 'Compare scenes' })).toHaveAttribute('aria-valuenow', '45');
+  page.once('dialog', dialog => dialog.accept());
+  await button(page, 'Restore scene').click();
+  await expect(page.getByText('Whole scene restored')).toBeVisible();
+  await button(page, 'History').click();
+  await expect(button(page, 'Undo')).toBeDisabled();
+  await expect(button(page, 'Redo')).toBeDisabled();
+  await expect(page.getByLabel('X', { exact: true })).toHaveValue('45');
+  await expect(page.getByLabel('Protection')).toHaveValue('artwork');
+  await set(page, 'X', '37');
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await page.reload();
+  await button(page, 'Left lantern').click();
+  await expect(page.getByLabel('X', { exact: true })).toHaveValue('37');
+  await expect(page.getByLabel('Scale Y')).toHaveValue('1.2');
+});
+
+test('lost acknowledgment, queued edits and account changes never duplicate or cross accounts', async ({ page }) => {
+  const requests: string[] = [];
+  await page.route('**/fixture/commands', async route => {
+    requests.push(route.request().postData()!);
+    if (requests.length === 1) {
+      expect((await route.fetch()).status()).toBe(201);
+      await route.abort();
+    } else await route.continue();
+  });
+  await button(page, 'Left lantern').click();
+  await set(page, 'X', '48');
+  await expect(page.getByRole('status')).toHaveText('Offline · unsaved');
+  await expect(button(page, 'Update right glow')).toBeDisabled();
+  await page.context().setOffline(true);
+  await set(page, 'Scale X', '1.5');
+  await button(page, 'Hide').click();
+  const warned = await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  expect(warned).toBe(true);
+  await button(page, 'Switch demo account').click();
+  await page.context().setOffline(false);
+  await expect(page.getByRole('status')).toContainText('Account changed');
+  await expect(page.locator('canvas')).toHaveCount(0);
+  expect(requests).toHaveLength(1);
+  await button(page, 'Switch demo account').click();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  expect(requests).toHaveLength(4);
+  expect(requests[1]).toBe(requests[0]);
+  await page.reload();
+  await button(page, 'Left lantern').click();
+  await expect(page.getByLabel('X', { exact: true })).toHaveValue('48');
+  await expect(page.getByLabel('Scale X')).toHaveValue('1.5');
+  await expect(button(page, 'Show')).toBeVisible();
+});
+
+for (const reapply of [false, true]) {
+  test('conflict with a second editor · ' + (reapply ? 'selected reapply' : 'discard'), async ({ page, context }) => {
+    const other = await context.newPage();
+    await other.goto(page.url());
+    await button(other, 'Left lantern').click();
+    await set(other, 'X', '40');
+    await expect(other.getByRole('status')).toHaveText('Saved');
+    await other.close();
+    await context.setOffline(true);
+    await button(page, 'Left lantern').click();
+    await set(page, 'X', '63');
+    await button(page, 'Hide').click();
+    await context.setOffline(false);
+    await expect(page.getByRole('status')).toHaveText('Conflict');
+    await expect(page.getByRole('separator', { name: 'Compare scenes' })).toBeVisible();
+    const resolve = button(page, reapply ? 'Reapply selected' : 'Discard pending edits');
+    if (reapply) await page.getByRole('checkbox', { name: /Move to 63/ }).check();
+    page.once('dialog', dialog => dialog.dismiss());
+    await resolve.click();
+    await expect(page.getByRole('status')).toHaveText('Conflict');
+    page.once('dialog', dialog => dialog.accept());
+    await resolve.click();
+    await expect(page.getByRole('status')).toHaveText('Saved');
+    await expect(button(page, 'Hide')).toBeVisible();
+    const x = page.getByLabel('X', { exact: true });
+    await expect(x).toHaveValue(reapply ? '63' : '40');
+    if (reapply) {
+      await button(page, 'Undo').click();
+      await expect(x).toHaveValue('40');
+      await expect(page.getByRole('status')).toHaveText('Saved');
+    }
+    await expect(button(page, 'Undo')).toBeDisabled();
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    await expect(x).toHaveValue('40');
+  });
+}
+
+
+test('drag and resize, reorder, pivot, switch artwork and edit a linked glow at 1440 px', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button(page, 'Left lantern').click();
+  await expect(page.locator('canvas')).toHaveAttribute('width', '320');
+  const canvas = (await page.locator('canvas').boundingBox())!;
+  const start = { x: canvas.x + canvas.width * 26 / 320, y: canvas.y + canvas.height * 116 / 180 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + canvas.width / 10, start.y, { steps: 4 });
+  await page.mouse.up();
+  const x = page.getByLabel('X', { exact: true });
+  const moved = await x.inputValue();
+  expect(Number(moved)).toBeCloseTo(58, 0);
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  const handle = (await button(page, 'Resize selection').boundingBox())!;
+  await page.mouse.move(handle.x + 6, handle.y + 6);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + 26, handle.y + 6, { steps: 4 });
+  await page.mouse.up();
+  const scale = await page.getByLabel('Scale X').inputValue();
+  expect(Number(scale)).toBeGreaterThan(1);
+  await set(page, 'Pivot X', '16');
+  await page.getByLabel('Artwork variant').selectOption('left-2');
+  await expect(x).toHaveValue(moved);
+  await expect(page.getByLabel('Pivot X')).toHaveValue('20');
+  await button(page, 'Lower').click();
+  await button(page, 'Glow').last().click();
+  await set(page, 'Opacity', '0.4');
+  await set(page, 'Y', '-5');
+  await set(page, 'Scale X', '0.9');
+  await page.getByLabel('Color').fill('#2288ff');
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await button(page, 'Garden').click();
+  await button(page, 'Solo').click();
+  await expect(button(page, 'Solo')).toHaveAttribute('aria-pressed', 'true');
+  await page.reload();
+  await button(page, 'Glow').last().click();
+  await expect(page.getByLabel('Opacity')).toHaveValue('0.4');
+  await expect(page.getByLabel('Color')).toHaveValue('#2288ff');
+  await expect(page.getByLabel('Y', { exact: true })).toHaveValue('-5');
+  await expect(page.getByLabel('Scale X')).toHaveValue('0.9');
+  await button(page, 'Left lantern').click();
+  await expect(button(page, 'Lower')).toBeDisabled();
+  await expect(x).toHaveValue(moved);
+  await expect(page.getByLabel('Scale X')).toHaveValue(scale);
+  await expect(page.getByLabel('Artwork variant')).toHaveValue('left-2');
+  await page.getByLabel('Artwork variant').selectOption('left-1');
+  await expect(page.getByLabel('Pivot X')).toHaveValue('16');
+  await expect(page.getByRole('status')).toHaveText('Saved');
+});

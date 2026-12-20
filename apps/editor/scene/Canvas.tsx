@@ -1,0 +1,151 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import type { BuiltScene, Placement, Point } from '../../../libs/contracts/index.ts';
+import { createSceneRenderer, sceneView } from '../../../libs/renderer/index.ts';
+import { drawScene, transformPoint } from '../../../libs/scene/index.ts';
+import { Divider, FieldError } from '../../../libs/ui/index.tsx';
+import type { Change } from './revisions.ts';
+
+type Renderer = Awaited<ReturnType<typeof createSceneRenderer>>;
+export type Artwork = (scene: BuiltScene) => ReadonlyMap<string, Uint8Array>;
+type Drag = {
+  id: number; base: BuiltScene; target: string; start: Point; resize: boolean;
+  pose: Placement; change?: Change;
+};
+
+function bounds(scene: BuiltScene, target: string) {
+  const corners = sceneView(scene, target).sprites.flatMap(({ transform, size }) =>
+    [0, size.width].flatMap(x => [0, size.height].map(y => transformPoint(transform, { x, y }))));
+  if (!corners.length) return;
+  const xs = corners.map(p => p.x);
+  const ys = corners.map(p => p.y);
+  const { width, height } = scene.layouts.landscape.size;
+  return {
+    left: Math.min(...xs) / width * 100 + '%', top: Math.min(...ys) / height * 100 + '%',
+    width: (Math.max(...xs) - Math.min(...xs)) / width * 100 + '%',
+    height: (Math.max(...ys) - Math.min(...ys)) / height * 100 + '%',
+  };
+}
+
+function adjust(drag: Drag, point: Point): Drag {
+  const { base, start, target } = drag;
+  const pose = base.layouts.landscape.placements[target]!;
+  const { nodes } = drawScene(base);
+  const { tx, ty } = nodes.get(target)!.world;
+  if (drag.resize) {
+    const distance = (p: Point) => Math.hypot(p.x - tx, p.y - ty);
+    const factor = Math.max(0.01, distance(point) / Math.max(0.01, distance(start)));
+    const scaleX = pose.scaleX * factor;
+    const scaleY = pose.scaleY * factor;
+    return { ...drag, pose: { ...pose, scaleX, scaleY }, change: { target, edit: { type: 'ResizeElement', scaleX, scaleY } } };
+  }
+  const parent = base.hierarchy.elements.find(e => 'children' in e && e.children.includes(target));
+  const { a, b, c, d } = parent ? nodes.get(parent.id)!.world : { a: 1, b: 0, c: 0, d: 1 };
+  const dx = point.x - start.x;
+  const dy = point.y - start.y;
+  const position = {
+    x: pose.position.x + (d * dx - c * dy) / (a * d - b * c),
+    y: pose.position.y + (a * dy - b * dx) / (a * d - b * c),
+  };
+  return { ...drag, pose: { ...pose, position }, change: { target, edit: { type: 'MoveElement', position } } };
+}
+
+export function Canvas({ scene, artwork, selected, select, edit, solo, before, editable, comparison }: {
+  scene: BuiltScene; artwork: Artwork; selected: string; select: (id: string) => void;
+  edit: (change: Change) => void; solo: boolean; before: BuiltScene | undefined; editable: boolean; comparison: string;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const [renderer, setRenderer] = useState<Renderer>();
+  const [error, setError] = useState('');
+  const hit = useRef<ReturnType<Renderer['render']> | undefined>(undefined);
+  const [split, setSplit] = useState(50);
+  const [drag, setDrag] = useState<Drag>();
+  const layout = scene.layouts.landscape;
+  const display = drag?.change && drag.base === scene ? {
+    ...scene, layouts: { landscape: { ...layout, placements: { ...layout.placements, [drag.target]: drag.pose } } },
+  } : scene;
+  const isolate = solo && !before && selected ? selected : undefined;
+  useEffect(() => {
+    const canvas = document.createElement('canvas');
+    host.current!.append(canvas);
+    let disposed = false;
+    let instance: Renderer | undefined;
+    createSceneRenderer(canvas).then(value => {
+      if (disposed) return value.destroy();
+      instance = value;
+      setRenderer(value);
+    }, () => { if (!disposed) setError('WebGL is unavailable. Check graphics support and reopen.'); });
+    return () => {
+      disposed = true;
+      instance?.destroy();
+      canvas.remove();
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!renderer) return;
+    try {
+      const images = before ? new Map([...artwork(before), ...artwork(display)]) : artwork(display);
+      hit.current = renderer.render(sceneView(display, isolate), images,
+        before ? { compare: { before: sceneView(before), split: split / 100 } } : {});
+      setError('');
+    } catch {
+      hit.current = undefined;
+      setError('Artwork unavailable. Check the loaded scene.');
+    }
+  }, [renderer, display, isolate, before, split, artwork]);
+
+  function point(event: { clientX: number; clientY: number }) {
+    const rect = host.current!.getBoundingClientRect();
+    return { x: (event.clientX - rect.left) * layout.size.width / rect.width,
+      y: (event.clientY - rect.top) * layout.size.height / rect.height };
+  }
+
+  function start(event: PointerEvent<HTMLDivElement>) {
+    if (!editable || before || !hit.current || event.button !== 0 || drag) return;
+    const resize = event.target instanceof HTMLButtonElement;
+    const origin = point(event);
+    const path = hit.current.hitTest(origin);
+    const target = resize ? selected : event.ctrlKey ? path.at(-1) : path.includes(selected) ? selected : path[0];
+    select(target ?? '');
+    if (!target) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDrag({ start: origin, resize, id: event.pointerId, base: scene, target, pose: layout.placements[target]! });
+  }
+  const box = selected && !before && !error && bounds(display, selected);
+  return <div className="artboard">
+    <div className="artboard-label"><strong>{before ? comparison : isolate ? 'Solo' : 'Landscape'}</strong>
+      {layout.size.width} × {layout.size.height}</div>
+    <div className="artboard-image scene-board" style={{ '--split': split + '%' } as CSSProperties} onPointerDown={start}
+      onDoubleClick={event => {
+        if (before || !editable) return;
+        const path = hit.current?.hitTest(point(event)) ?? [];
+        select(path[path.indexOf(selected) + 1] ?? selected);
+      }}
+      onPointerMove={event => {
+        if (drag?.id === event.pointerId && drag.base === scene && (event.movementX || event.movementY)) {
+          setDrag(adjust(drag, point(event)));
+        }
+      }}
+      onPointerCancel={() => setDrag(undefined)}
+      onPointerUp={event => {
+        if (drag?.id !== event.pointerId) return;
+        setDrag(undefined);
+        if (drag.change && drag.base === scene && editable) edit(drag.change);
+      }}>
+      <div id={id} ref={host} hidden={!!error} />
+      {box && <div className="scene-box" style={box}><button aria-label="Resize selection" disabled={!editable}
+        onKeyDown={event => {
+          const direction = event.key === 'ArrowUp' ? 1 : event.key === 'ArrowDown' ? -1 : 0;
+          if (!direction) return;
+          event.preventDefault();
+          const { scaleX, scaleY } = layout.placements[selected]!;
+          const factor = 1.05 ** direction;
+          edit({ target: selected, edit: { type: 'ResizeElement', scaleX: scaleX * factor, scaleY: scaleY * factor } });
+        }} /></div>}
+      {before && <Divider label="Compare scenes" controls={id} axis="x" className="ember-comparison-divider"
+        value={split} min={0} max={100} step={5} unitsPerPixel={() => 100 / (host.current?.clientWidth || 1)}
+        onChange={setSplit} />}
+    </div>
+    {error && <FieldError id={id + '-error'}>{error}</FieldError>}
+  </div>;
+}

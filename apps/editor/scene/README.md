@@ -1,0 +1,33 @@
+# Saved scene editor
+
+After `npm run build`, use `node --import tsx tests/scene-preview.ts 4316`
+from the repository root. Open [Lantern garden](http://127.0.0.1:4316/scene.html).
+The standalone preview seeds temporary SQLite and artwork, signs in a synthetic
+owner internally and passes scene requests to the Nest revision endpoints.
+Two tabs share the scene. Reloading reopens it with fresh undo and redo.
+The ordinary static preview has no fixture API.
+
+The server prints its PID and a private stop file path. Use Ctrl+C or create
+that empty file to close just this instance and remove its temporary data.
+The preview has no operator data or external generation. **Update right glow**
+simulates a director edit. **Switch demo account** changes the injected
+identity and hides the workspace until the original account returns.
+
+## Integration
+
+- Create one `SceneController` per open document from `await session.api.open()`.
+  Bind `revisions(request)` to the authenticated owner and project scene URL.
+  The adapter supplies CSRF, JSON and a bounded request timeout. Reject on
+  uncertain delivery and return the HTTP response for definite outcomes.
+- Pass that same session to `SceneEditor`. Read the current stable account
+  synchronously and notify subscribers on identity changes and automatic
+  revisions. Keep immutable RGBA buffers available for the current and
+  compared scenes. The renderer owns a fresh canvas on every mount.
+- Use the Chat callback's selection and generation availability. Check
+  `controller.dirty` before any in-app navigation that unmounts the editor.
+  Closing or reloading loses unsaved work. The editor warns on browser exit.
+- Local revision IDs represent optimistic edits only. Each queued request
+  waits for its predecessor's real revision. Retry the identical request
+  after a lost response. Conflicts keep local edits visible until review.
+  Restore preserves locks, and a confirmed restore or conflict resolution
+  resets the manual stacks before any selected edits are applied.

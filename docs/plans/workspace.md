@@ -518,7 +518,7 @@ a second account never sees the first account's cached items.
 
 - **Status:** in progress
 - **Depends on:** Slice 1, Slice 11, Slice 12
-- **Merge:** after testing
+- **Merge:** on green
 
 Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
 
