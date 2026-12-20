@@ -98,13 +98,48 @@ rejections fail. Never automatically resubmit an interrupted prompt.
 | --- | --- | --- |
 | extract | biref-cut/v3 | BiRefNet-general on the source crop, with recovery for interrupted frame ornament |
 | refine | guided-mask/v2 | Sample Keep and Remove strokes at pixel centers over prior coverage |
-| reconstruct | flux-plate/v3 | Masked texture guide and seam blend, denoise 0.52 |
+| reconstruct | flux-plate/v4 | Masked sampling on a guide derived from visible edges, denoise 0.48 |
 | inpaint | flux-empty/v2 | Full reference-guided generation, denoise 0.78, can change exterior scenery |
 | regenerate | flux-variant/v2 | Prompt and reduced-saturation crop at 512 long side, guidance 4, denoise 0.74, then BiRefNet-general |
 
 The workflow version pins local processing as well as the ComfyUI graph.
 
-Local fill v3 (`plate-v5`) clears every subject before extending
+Local fill v4 (`plate-v6`) uses the same mask nodes as v3. The graph replaces
+the worker's stock exclusion phrase with a positive instruction to continue
+the surrounding surfaces, lighting, horizon and texture. It retains the
+scene description. The operation records the original text for replay.
+
+Each gap uses only contiguous strips outside the approved removal union.
+Interpolate colors across rows and columns, favoring agreement between
+opposite sides. At the join, continue the local gradient or a short,
+low-amplitude repeating texture. This avoids mirroring entire objects.
+Compare directional bands with the two projections separately. Keep
+supported structure and suppress unsupported stripes. Estimate the local
+color shift in an 11 × 11 window restricted to the mask. Retain small
+lighting changes and bounded fine detail, attenuating both when the
+sample disagrees with the guide. Fade these contributions in over twelve
+pixels using the shortest horizontal and vertical path to retained pixels
+across the whole mask. Smooth competing projections along inside corners
+while keeping the first masked pixel fixed. When one strip has fewer than
+eight pixels and its opposite has at least eight, use the longer one for
+the interior color. If neither reaches eight pixels, use that axis only
+within the twelve-pixel seam. Defer its contribution until after filling
+the interior from the other direction or from supported neighboring runs.
+Use neutral gray where neither supplies evidence. Keep the original
+exterior byte-for-byte and preserve sampler holes for rejection. With
+no exterior use the sampler and flag every region.
+
+Both inspection lists use zero-based removal indices. `uncertainRegions`
+flags unsupported bands, pixels without a direct row or column anchor,
+a lone strip of fewer than eight pixels, opposing strips differing by
+at least 24 levels when one is under eight pixels,
+or local mean drift of at least 48 levels in any channel.
+`repairedRegions` flags rectangles where more than 5% of pixels changed
+by at least 24 levels in a channel from the decoded sample. Compare
+perspective lines, lighting, texture and the revealed prop sites in Solo.
+See the [synthetic comparisons and limits](layer-proof.md#local-fill-v4).
+
+Saved Local fill v3 (`plate-v5`, denoise 0.52) clears every subject before extending
 visible texture along rows and columns. Where the side strips lack detail,
 the guide favors texture from above and below. The upload keeps that RGB
 under transparent pixels so LoadImage supplies the union to

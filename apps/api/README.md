@@ -244,7 +244,7 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   `regenerate` to request new frame artwork with the registered crop and
   clear reel opening. A blocked cell rejects the result. Suspected rail
   loss or a smooth background patch flags the new candidate for review.
-  New builds use Local fill (`flux-plate/v3`) to retain scenery outside
+  New builds use Local fill (`flux-plate/v4`) to retain scenery outside
   the removal rectangles. **Regenerate entire background** (`strategy`
   set to `inpaint`) selects an independent reference-guided candidate
   (`flux-empty/v2`) that can change the whole scene. Both strategies
