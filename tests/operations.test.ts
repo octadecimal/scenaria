@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import sharp from 'sharp';
 import { OperationResult } from '../libs/contracts/index.ts';
 import { OperationInput } from '../apps/api/index.ts';
 import { runOperation } from '../apps/worker/index.ts';
@@ -43,4 +44,30 @@ test('resolves every synthetic source, layer, cutout and effect to registered RG
     }
   }
   assert.notDeepEqual(images.get('painting'), images.get('plate-1'));
+});
+
+test('the fake concept carries matching provenance and its original through the worker', async () => {
+  const request = {
+    requestId: 'evidence', workflow: { id: 'garden', version: 'v1' }, seed: 42,
+    operation: { kind: 'concept', prompt: '  twilight  ', dimensions: approval.source, references: [] },
+  };
+  const { signal } = new AbortController();
+  const result = await runOperation(fakeOperations, request, signal);
+  assert.equal(result.provenance?.seed, 42);
+  assert.equal(result.provenance?.prompt, '  twilight  ');
+  assert.ok(result.png);
+  const decoded = await sharp(result.png).ensureAlpha().raw().toBuffer();
+  assert.deepEqual(new Uint8Array(decoded), result.rgba);
+  for (const patch of [
+    { png: undefined }, { provenance: undefined }, { png: new Uint8Array([1]) },
+    { provenance: { ...result.provenance, model: 'other' } },
+    { provenance: { ...result.provenance, seed: -1 } },
+    { provenance: { ...result.provenance, settings: null } },
+  ]) {
+    assert.equal(OperationResult.safeParse({ ...result, ...patch }).success, false);
+  }
+  for (const patch of [{ seed: 73 }, { operation: { ...request.operation, prompt: 'other' } }]) {
+    await assert.rejects(runOperation({ ...fakeOperations, run: async () => result }, { ...request, ...patch }, signal),
+      /mismatch/);
+  }
 });

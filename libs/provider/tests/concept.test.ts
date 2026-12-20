@@ -31,13 +31,14 @@ async function endpoint(t: TestContext) {
   const fake = {
     models: [model], image: png, status: 'success', missing: '', drop: false, redirect: false,
     pending: false, output: {}, otherClient: false, otherGraph: false, otherId: false,
-    rejection: 0, chunked: false, wrongPromptId: false,
+    rejection: 0, chunked: false, wrongPromptId: false, offline: false, viewStatus: 200, dropView: false,
   };
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, 'http://localhost');
     requests.push(url);
     res.setHeader('Content-Type', 'application/json');
     if (url.pathname.startsWith('/object_info/')) {
+      if (fake.offline) return req.socket.destroy();
       const name = url.pathname.split('/').at(-1)!;
       const required = { ckpt_name: [fake.models], sampler_name: [['euler']], scheduler: [['simple']] };
       res.end(JSON.stringify(name === fake.missing ? {} : { [name]: { input: { required } } }));
@@ -60,6 +61,8 @@ async function endpoint(t: TestContext) {
       };
       res.end(JSON.stringify(fake.pending ? {} : { [fake.otherId ? 'other' : promptId]: record }));
     } else if (url.pathname === '/view') {
+      if (fake.dropView) return req.socket.destroy();
+      res.statusCode = fake.viewStatus;
       if (fake.redirect) res.writeHead(302, { Location: '/untrusted' });
       else res.setHeader('Content-Type', 'image/png');
       if (fake.chunked) res.write(png);
@@ -77,13 +80,31 @@ async function endpoint(t: TestContext) {
 
 test('probes the pinned graph and model without dispatching work', async t => {
   const { provider, requests, fake } = await endpoint(t);
+  assert.equal(await provider.probe?.({ ...workflow, version: 'v0' }), 'unknown_workflow');
+  await assert.rejects(provider.probe(workflow, AbortSignal.abort()), { name: 'AbortError' });
+  assert.equal(requests.length, 0);
+  assert.equal(await provider.probe(workflow), 'ready');
   assert.equal(await provider.available(workflow), true);
   fake.models = [];
+  assert.equal(await provider.probe(workflow), 'missing_dependency');
   assert.equal(await provider.available(workflow), false);
   fake.models = [model];
   fake.missing = 'FluxGuidance';
+  assert.equal(await provider.probe(workflow), 'missing_dependency');
+  assert.equal(await provider.available(workflow), false);
+  fake.offline = true;
+  assert.equal(await provider.probe(workflow), 'offline');
   assert.equal(await provider.available(workflow), false);
   assert.ok(requests.every(url => url.pathname.startsWith('/object_info/')));
+});
+
+test('invalid recorded workflows and runtime choices cannot select the default or an upgrade', () => {
+  const invalid = { name: 'ProviderError', kind: 'failed' };
+  for (const version of ['', '../v1', 'v 1']) {
+    assert.throws(() => selectConceptWorkflow({ ...workflow, version }, 'latest'), invalid);
+  }
+  assert.throws(() => selectConceptWorkflow(null as never), invalid);
+  assert.throws(() => selectConceptWorkflow(workflow, 'automatic' as never), invalid);
 });
 
 test('a missing recorded version requires an explicit upgrade before dispatch', async t => {
@@ -115,16 +136,28 @@ test('renders only the declared graph and returns original bytes, RGBA and separ
   assert.equal(prompt['8']!.inputs.filename_prefix, 'scenerra_' + client_id);
   assert.equal(requests.at(-1)?.searchParams.get('filename'), 'scenerra_' + client_id + '_00001_.png');
   assert.deepEqual(Buffer.from(original), png);
-  assert.deepEqual(result, { requestId: 'sample', provider: 'comfyui', model, workflow, dimensions, rgba: pixels });
+  assert.deepEqual(result, {
+    requestId: 'sample', provider: 'comfyui', model, workflow, dimensions, rgba: pixels, provenance, png: original,
+  });
+  assert.equal(requests.filter(url => url.pathname === '/prompt').length, 1);
   assert.deepEqual(provenance, {
     requestId: 'sample', provider: 'comfyui', model, workflow, dimensions, seed: 73,
     prompt: '  glass garden\n', instructions: 'Side lanterns', references: [],
     settings: { steps: 20, guidance: 3.5, cfg: 1, sampler: 'euler', scheduler: 'simple', denoise: 1 },
   });
-  const next = await endpoint(t);
-  const second = await runOperation(next.provider, { ...input, seed: undefined }, signal);
-  assert.deepEqual(second.rgba, pixels);
-  assert.ok(Number.isSafeInteger((await next.submitted).prompt['6']!.inputs.seed));
+});
+
+test('the worker receives the generated seed, settings and original PNG from a single submission', async t => {
+  const { provider, submitted, requests } = await endpoint(t);
+  const result = await runOperation(provider, { ...input, seed: undefined }, signal);
+  const sampler = (await submitted).prompt['6']!.inputs;
+  assert.ok(Number.isSafeInteger(sampler.seed));
+  assert.equal(result.provenance?.seed, sampler.seed);
+  assert.equal(result.provenance?.settings.steps, sampler.steps);
+  assert.equal(result.provenance?.instructions, 'Side lanterns');
+  assert.deepEqual(result.rgba, pixels);
+  assert.deepEqual(result.png, png);
+  assert.equal(requests.filter(url => url.pathname === '/prompt').length, 1);
 });
 
 test('rejects graph, path and address injection, unsupported references and invalid sizes locally', async t => {
@@ -150,15 +183,23 @@ test('never fetches a different job, graph, client, file or failed result', asyn
 });
 
 test('rejects redirects, oversized bodies, malformed data, wrong formats and different dimensions', async t => {
-  for (const change of [{ redirect: true }, { image: Buffer.alloc(9 * 1024 * 1024) },
+  for (const change of [{ redirect: true }, { viewStatus: 404 }, { viewStatus: 503 },
+    { image: Buffer.alloc(9 * 1024 * 1024) },
     { image: Buffer.alloc(9 * 1024 * 1024), chunked: true },
     { image: png.subarray(0, 80) }, { image: await sharp(png).jpeg().toBuffer() },
     { image: await sharp(png).resize(16, 16).png().toBuffer() }]) {
     const { fake, provider, requests } = await endpoint(t);
     Object.assign(fake, change);
-    await assert.rejects(provider.run(input, signal), { kind: 'redirect' in change ? 'interrupted' : 'failed' });
+    await assert.rejects(provider.run(input, signal), { kind: 'failed' });
     assert.equal(requests.at(-1)?.pathname, '/view');
   }
+});
+
+test('a lost view reply remains interrupted even after the workflow completed', async t => {
+  const { provider, fake, requests } = await endpoint(t);
+  fake.dropView = true;
+  await assert.rejects(provider.run(input, signal), { kind: 'interrupted' });
+  assert.equal(requests.at(-1)?.pathname, '/view');
 });
 
 test('distinguishes a rejected workflow from an uncertain server failure without leaking the reply', async t => {
