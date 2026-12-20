@@ -1,0 +1,128 @@
+import { BufferImageSource, Container, Graphics, Matrix, Sprite, Texture, WebGLRenderer } from 'pixi.js';
+import { contains, Region, type Dimensions, type Point } from '../contracts/index.ts';
+import { symbolImage } from '../scene/index.ts';
+import { layerPath, type View } from './views.ts';
+
+export { conceptView, sceneView, type View } from './views.ts';
+
+export type RenderOptions = {
+  crop?: Region;
+  /** Show the previous view left of this fraction of the visible width. */
+  compare?: { before: View; split: number };
+};
+
+type Images = ReadonlyMap<string, Uint8Array>;
+type Hit = { sprite: Sprite; id: string; pixels: Uint8Array; cell: boolean };
+
+function buildLayer(view: View, images: Images, texture: (bytes: Uint8Array, size: Dimensions) => Texture,
+  symbols: Map<string, Uint8Array>) {
+  const layer = new Container();
+  const targets: Hit[] = [];
+  let reels: Container | undefined;
+  for (const item of view.sprites) {
+    const { elementId, imageId, size, transform: m } = item;
+    const cell = item.kind === 'reels';
+    if (cell && !reels) {
+      // Hide the baked-in symbols only for the exact concept overlay.
+      if (view.cover) {
+        const { x, y, width, height } = view.cover;
+        layer.addChild(new Graphics().rect(x, y, width, height).fill(0x221736));
+      }
+      reels = layer.addChild(new Container({ label: view.reelName ?? elementId }));
+    }
+    if (cell && !symbols.has(imageId)) symbols.set(imageId, symbolImage(imageId).rgba);
+    const pixels = (cell ? symbols : images).get(imageId);
+    if (!pixels || pixels.length !== size.width * size.height * 4) {
+      throw new RangeError('Missing or incorrectly sized RGBA image ' + imageId);
+    }
+    const parent = cell ? reels! : layer;
+    const sprite = parent.addChild(new Sprite({ texture: texture(pixels, size), label: cell ? imageId : elementId }));
+    sprite.setFromMatrix(new Matrix(m.a, m.b, m.c, m.d, m.tx, m.ty));
+    sprite.alpha = item.opacity;
+    sprite.tint = item.tint;
+    targets.push({ sprite, id: elementId, pixels, cell });
+  }
+
+  function hitTest(point: Point) {
+    for (let i = targets.length - 1; i >= 0; i--) {
+      const { sprite, id, pixels, cell } = targets[i]!;
+      if (!sprite.alpha) continue;
+      const { x, y } = sprite.toLocal(point);
+      const { width, height } = sprite.texture;
+      if (x < 0 || x >= width || y < 0 || y >= height) continue;
+      // A reel owns its full cell. Transparent artwork lets lower layers through.
+      if (cell || pixels[4 * (Math.floor(y) * width + Math.floor(x)) + 3]) return layerPath(view, id);
+    }
+    return [];
+  }
+  return { layer, reels, hitTest };
+}
+
+/** Supply immutable, straight RGBA buffers, keyed by registered variant or effect ID. */
+export async function createSceneRenderer(canvas: HTMLCanvasElement) {
+  const renderer = new WebGLRenderer();
+  await renderer.init({ canvas, backgroundAlpha: 0, antialias: false, resolution: 1 });
+  const symbols = new Map<string, Uint8Array>();
+  const textures = new Map<Uint8Array, Texture>();
+  let stage = new Container();
+
+  function render(view: View, images: Images, options: RenderOptions = {}) {
+    const { compare } = options;
+    const crop = Region.parse(options.crop ?? { x: 0, y: 0, ...view.size });
+    if (!contains(view.size, crop) || (compare && !contains(compare.before.size, crop))) {
+      throw new RangeError('Crop exceeds view');
+    }
+    if (compare && !(compare.split >= 0 && compare.split <= 1)) throw new RangeError('Invalid split');
+    const used = new Set<Uint8Array>();
+    function texture(bytes: Uint8Array, size: Dimensions) {
+      used.add(bytes);
+      const cached = textures.get(bytes);
+      if (cached) {
+        if (cached.width !== size.width || cached.height !== size.height) throw new RangeError('Image dimensions changed');
+        return cached;
+      }
+      const source = new BufferImageSource({ ...size, resource: bytes, format: 'rgba8unorm', scaleMode: 'nearest' });
+      const result = new Texture({ source });
+      textures.set(bytes, result);
+      return result;
+    }
+
+    const current = buildLayer(view, images, texture, symbols);
+    const previous = compare && buildLayer(compare.before, images, texture, symbols);
+    stage.destroy({ children: true });
+    stage = new Container();
+    const split = Math.round((compare?.split ?? 0) * crop.width);
+    function attach(layer: Container, x: number, width: number) {
+      stage.addChild(layer);
+      layer.position.set(-crop.x, -crop.y);
+      if (!width) layer.visible = false;
+      else if (width < crop.width) {
+        layer.mask = stage.addChild(new Graphics().rect(x, 0, width, crop.height).fill(0xffffff));
+      }
+    }
+    if (previous) attach(previous.layer, 0, split);
+    attach(current.layer, split, crop.width - split);
+    if (canvas.width !== crop.width || canvas.height !== crop.height) renderer.resize(crop.width, crop.height);
+    renderer.render(stage);
+    for (const [bytes, cached] of textures) {
+      if (used.has(bytes)) continue;
+      cached.destroy(true);
+      textures.delete(bytes);
+    }
+    return {
+      reels: current.reels,
+      hitTest(point: Point) {
+        if (point.x < 0 || point.y < 0 || point.x >= crop.width || point.y >= crop.height) return [];
+        return (previous && point.x < split ? previous : current).hitTest(point);
+      },
+    };
+  }
+
+  function destroy() {
+    stage.destroy({ children: true });
+    for (const texture of textures.values()) texture.destroy(true);
+    textures.clear();
+    renderer.destroy();
+  }
+  return { render, destroy };
+}

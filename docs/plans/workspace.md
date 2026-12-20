@@ -440,25 +440,23 @@ restores against locked and concurrently modified scenes.
 
 ### Slice 12: PixiJS scene and exact reels
 
-- **Status:** in progress
+- **Status:** merged in #21
 - **Depends on:** Slice 5
-- **Merge:** after testing
+- **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The [PixiJS renderer](../../libs/renderer/README.md) draws the exact concept
+overlay and editable scene with the same provisional symbols. The synthetic
+preview at `/renderer.html` exercises cropping, isolation, comparison and
+registered artwork changes.
 
-**Outcome** A UI-independent renderer displays the same grid and art
-placements in review and editing (D9, D11, D13, D17–20, D33, D46).
+Rules:
 
-Render 5's evaluated transforms and order with hit testing, safe area,
-clipping and registered pivots. Consume 5's sprites, provisional symbols
-and cell bounds for the overlay and named runtime container. Separate
-the frame from symbols. Expose scene, crop, isolated and comparison views
-to the editor without importing editor state.
-
-**Verify** Preview a 5 × 3 grid over a painting with two rows. Assert every
-cell fits and measure identical bounds and symbol IDs in both views. Use
-pixel fixtures for ordering, transformed hit tests, hiding a parent with
-effects and exchanging differently sized variants without anchor drift.
+- Supply immutable straight RGBA bytes by variant, effect or concept ID.
+  Use the evaluated sprite matrices directly for drawing and picking.
+- Use the latest render's hit test in canvas pixels. It returns the path
+  from root to leaf so the editor can choose the selection depth.
+- Keep the frame separate from the named reel container. Pass the same
+  grid to concept review and the built scene.
 
 ### Slice 13: Job commands and reconnection
 
