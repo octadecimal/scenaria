@@ -167,6 +167,12 @@ areas to keep or remove from an extraction. The art director uses those
 marks to refine the mask. Preserve the mask for a later workflow where
 artists can paint or erase it directly at pixel level.
 
+**D49 · Refine on the canvas.** Selecting **Refine** temporarily reveals
+**Keep** and **Remove** brushes on the existing canvas. Mark the source
+image to guide the extraction, then toggle between the isolated cutout and
+its placement in the scene. The artist can inspect fine edges and check
+the result against the surrounding artwork without opening another editor.
+
 **D22 · Progressive refinement.** Keep the approved concept on the canvas
 until the first usable composition is ready. Let artists preview individual
 assets as they become available. Switch to the editable scene as soon as
@@ -438,8 +444,9 @@ with the preserved original for generated replacements.
 
 ## Where to resume
 
-1. Decide how artists mark areas to keep or remove and check the resulting
-   cutout against the scene without leaving Scenerra.
+1. Review how Emotiona's ongoing Studio redesign affects Scenerra's start.
+   Identify which components can be shared, what can proceed independently
+   and which decisions depend on the redesign.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, job tracking and the backend. The client
