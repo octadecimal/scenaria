@@ -71,6 +71,12 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
   return parsed.data && choice !== 'latest' ? parsed.data : { id, version: 'v2' };
 }
 
+// Automatic repairs and strategy changes use preservation prompts.
+// Keep full reference color unless the artist requests the latest graph.
+export function selectRepairWorkflow(choice?: 'latest') {
+  return selectLayerWorkflow('regenerate', { id: 'flux-variant', version: 'v1' }, choice);
+}
+
 type Entry = {
   model: string;
   settings: typeof settings;

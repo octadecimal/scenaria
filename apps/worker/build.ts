@@ -7,7 +7,7 @@ import { assessCutout, compareComposition, type Image } from '../../libs/assessm
 import { FrozenApproval, Id, Region, Workflow, type ApprovedBreakdown, type OperationInput } from '../../libs/contracts/index.ts';
 import { appendChat, publishResult, readJob, reportIssue } from '../../libs/jobs/index.ts';
 import type { openDatabase, Snapshot, Transaction } from '../../libs/persistence/src/index.ts';
-import { ProviderError, selectLayerWorkflow } from '../../libs/provider/index.ts';
+import { ProviderError, selectLayerWorkflow, selectRepairWorkflow } from '../../libs/provider/index.ts';
 import { currentClaim, type Advance, type Job } from '../../libs/queue/index.ts';
 import { editScene, initialize, openRevision, openScene, RevisionConflict } from '../../libs/revisions/index.ts';
 import { LockError, provisionalSymbols } from '../../libs/scene/index.ts';
@@ -187,9 +187,7 @@ export function buildHandler(db: Database, root: string, guard: Guard,
       if (job.checkpoint === null) return { local: async () => {
         if (!validGeometry(approval)) return { kind: 'blocked' };
         return advance({ workflows: { inpaint: selectLayerWorkflow('inpaint'), extract: selectLayerWorkflow('extract'),
-          // Automatic repairs preserve the original palette. Keep the
-          // stronger redesign conditioning for artist-requested variants.
-          regenerate: { id: 'flux-variant', version: 'v1' } }, previews: [], issues: [], repairs: [] }, 0.01);
+          regenerate: selectRepairWorkflow() }, previews: [], issues: [], repairs: [] }, 0.01);
       } };
       const state = State.parse(job.checkpoint);
       if (state.previews.length < subjects(approval).length || state.repairs.length) {
@@ -218,8 +216,8 @@ export function buildHandler(db: Database, root: string, guard: Guard,
       const assessment = assessLayer(approval, subject, result, concept);
       if (!assessment) return { kind: 'reject' };
       // Lighting clearance belongs to this prop variant, just like its mask.
-      const origin = subject.kind === 'prop' ? 'cutout' : subject.kind === 'frame' ? 'rail' : 'layer';
-      for (const issue of assessment.issues) state.issues.push({ ...issue, origin });
+      const origin = subject.kind === 'prop' ? 'cutout' : 'layer';
+      for (const issue of assessment.issues) state.issues.push({ origin, ...issue });
       const index = subjects(approval).findIndex(e => e.id === subject.id);
       const parent = state.repairs.length ? db.read(tx => getArtwork(tx, job.projectId, state.previews[index]!).variant) : undefined;
       const { insert, variant } = await stageLayer(store, approval, subject, result, concept,

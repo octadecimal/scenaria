@@ -59,41 +59,53 @@ export function recoverRails(alpha: Uint8Array, source: Uint8Array, size: Dimens
   const similar = (a: number, b: number) => Math.abs((a >> 6) - (b >> 6)) <= 1
     && Math.abs(((a >> 3) & 7) - ((b >> 3) & 7)) <= 1 && Math.abs((a & 7) - (b & 7)) <= 1;
 
-  // Isolated confident pixels (even an adjacent handful) are poor seeds.
-  // Require a coherent run parallel to an opening edge.
+  // A long line of spill can follow a rail. Require matching, opaque
+  // runs at two neighboring depths before counting any color or depth.
   const seeds = new Uint8Array(alpha.length);
   const palette = new Uint8Array(512);
-  const depths = new Uint32Array(Math.max(width, height) + 1);
-  let total = 0;
+  const histogram = () => new Uint32Array(Math.max(width, height) + 1);
+  const west = histogram(), east = histogram(), north = histogram(), south = histogram();
   for (let i = 0; i < alpha.length; i++) {
     const x = i % width, y = Math.floor(i / width);
     const horizontal = x >= left && x < right && (y < top || y >= bottom);
     const vertical = y >= top && y < bottom && (x < left || x >= right);
-    if (!(horizontal || vertical) || alpha[i]! < 192 || !distinctive(colors[i]!)) continue;
-    const step = horizontal ? 1 : width;
-    if (horizontal ? x + 6 > right : y + 6 > bottom) continue;
-    let run = 1;
-    while (run < 6 && alpha[i + step * run]! >= 192 && similar(colors[i]!, colors[i + step * run]!)) run++;
-    if (run < 6) continue;
+    if (!(horizontal || vertical) || alpha[i]! < 192) continue;
     const d = depth(x, y);
+    if (d < 2 || (horizontal ? x + 6 > right : y + 6 > bottom)) continue;
+    const step = horizontal ? 1 : width;
+    const inward = horizontal ? (y < top ? width : -width) : (x < left ? 1 : -1);
+    const matches = (j: number) => alpha[j]! >= 192 && distinctive(colors[j]!) && similar(colors[i]!, colors[j]!);
+    const end = i + step * 6;
+    let j = i;
+    while (j < end && matches(j) && matches(j + inward)) j += step;
+    if (j !== end) continue;
+    const depths = horizontal ? (y < top ? north : south) : (x < left ? west : east);
     depths[d] = depths[d]! + 1;
-    total++;
-    for (let j = i; j < i + 6 * step; j += step) {
-      seeds[j] = 1;
-      palette[colors[j]!] = 1;
+    for (let k = i; k < end; k += step) {
+      seeds[k] = seeds[k + inward] = 1;
+      palette[colors[k]!] = palette[colors[k + inward]!] = 1;
     }
   }
-  if (!total) return 0;
-  // Allow a one-pixel fringe beyond the 90th percentile of observed
-  // depths. A distant speck cannot extend the band to the crop boundary.
-  let limit = 0, seen = 0;
-  while (seen < total * 0.9) seen += depths[++limit]!;
+  // A tall header must not inflate measured side widths. For missing
+  // edges borrow the opposite measurement, then the narrowest available.
+  function limit(depths: Uint32Array) {
+    const total = depths.reduce((a, b) => a + b, 0);
+    if (!total) return;
+    let d = 0, seen = 0;
+    while (seen < total * 0.9) seen += depths[++d]!;
+    return d + 1; // one pixel of fringe
+  }
+  const w = limit(west), e = limit(east), n = limit(north), s = limit(south);
+  const narrowest = Math.min(w ?? Infinity, e ?? Infinity, n ?? Infinity, s ?? Infinity);
+  if (!Number.isFinite(narrowest)) return 0;
+  const x0 = left - (w ?? e ?? narrowest), x1 = right + (e ?? w ?? narrowest);
+  const y0 = top - (n ?? s ?? narrowest), y1 = bottom + (s ?? n ?? narrowest);
   const allowed = surround.map((_, key) =>
     Number(distinctive(key) && palette.some((present, seed) => !!present && similar(key, seed))));
   const material = new Uint8Array(alpha.length);
   for (let i = 0; i < alpha.length; i++) {
-    const d = depth(i % width, Math.floor(i / width));
-    if (d && d <= limit + 1) material[i] = allowed[colors[i]!]!;
+    const x = i % width, y = Math.floor(i / width);
+    if (x >= x0 && x < x1 && y >= y0 && y < y1 && depth(x, y)) material[i] = allowed[colors[i]!]!;
   }
 
   const queue = new Int32Array(alpha.length);

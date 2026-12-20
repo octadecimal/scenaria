@@ -91,7 +91,7 @@ async function stage(store: Store, project: string, spec: Publication, record: A
     if (!equal(concept.dimensions, cut.crop.source)) return;
     const advice = inspectFrame({ crop: cut.crop, frame: result, grid: spec.grid, concept });
     if (!advice) return;
-    warnings.push(...advice.warnings);
+    for (const { region, text } of advice.warnings) warnings.push({ region, text });
   }
   if (role === 'prop' && (!cut?.effects || !layer.lighting || !cut.alpha.some(Boolean))) return;
   if (role === 'background') {

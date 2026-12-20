@@ -8,7 +8,7 @@ import {
 import { appendChat, MissingReference, readJob, submitJob } from '../jobs/index.ts';
 import type { Snapshot, Transaction } from '../persistence/src/index.ts';
 import { withinBrushBudget } from '../provider/masks.ts';
-import { lookupLayer, selectLayerWorkflow } from '../provider/workflows.ts';
+import { lookupLayer, selectLayerWorkflow, selectRepairWorkflow } from '../provider/workflows.ts';
 import { InvalidTransition, type Job } from '../queue/index.ts';
 import { editScene, openRevision, openScene, RevisionConflict } from '../revisions/index.ts';
 import { EditCommand } from '../scene/index.ts';
@@ -187,7 +187,7 @@ export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision
       ? 'Recreate the reference frame with complete rails around the clear reel opening. Preserve its placement, size and style. No symbols.'
       : record.prompt || 'Redesign this prop using the reference';
     operation = strategy === 'extract' ? { kind: strategy, ...source } : { kind: strategy, ...source, prompt };
-    selected = workflow(strategy, record, choice);
+    selected = strategy === 'regenerate' ? selectRepairWorkflow(choice) : workflow(strategy, record, choice);
   }
   // A repeat uses the original mask input. Earlier split-lineage records
   // named it maskVariantId. Both the 1900 writer and current writer read

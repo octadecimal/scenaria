@@ -2,7 +2,8 @@ import type { Dimensions, Region } from '../contracts/index.ts';
 
 // Continue visible texture into a gap from both edges. Mirror entire runs
 // so a wide gap cannot pull a removed subject back into the guide.
-function extend(image: Uint8Array, lines: number, length: number, stride: number, step: number, minimum = 1) {
+function extend(image: Uint8Array, lines: number, length: number, stride: number, step: number, minimum: number) {
+  let deferred = -1;
   for (let line = 0; line < lines; line++) {
     const offset = (x: number) => (line * stride + x * step) * 4;
     const known = (x: number) => image[offset(x) + 3] === 255;
@@ -15,6 +16,7 @@ function extend(image: Uint8Array, lines: number, length: number, stride: number
       while (x < length && known(x)) x++;
       const before = lo - start >= minimum ? lo - start : 0;
       const after = x - hi >= minimum ? x - hi : 0;
+      if (!before && !after) deferred = Math.max(deferred, lo - start, x - hi);
       start = hi;
       if (!before && !after) continue;
       for (let i = lo; i < hi; i++) {
@@ -30,6 +32,7 @@ function extend(image: Uint8Array, lines: number, length: number, stride: number
       }
     }
   }
+  return deferred;
 }
 
 function reflect(distance: number, length: number) {
@@ -44,15 +47,19 @@ export function sceneryGuide(source: Uint8Array, { width, height }: Dimensions, 
       guide.fill(0, (y * width + r.x) * 4, (y * width + r.x + r.width) * 4);
     }
   }
-  // Don't tile a sliver across an entire wall. Prefer vertical texture
-  // over a short horizontal run. Use short runs only as a last resort.
-  extend(guide, height, width, width, 1, 9);
-  extend(guide, width, height, 1, width);
-  extend(guide, height, width, width, 1);
-  if (!guide[3]) {
-    guide.fill(128);
-    for (let i = 3; i < guide.length; i += 4) guide[i] = 255;
+  // Prefer horizontal texture with sufficient context. For narrow margins
+  // try the longer axis first, skipping lengths absent from both passes.
+  let minimum = 9;
+  while (minimum > 0) {
+    const horizontal = extend(guide, height, width, width, 1, minimum);
+    if (horizontal < 0) return guide;
+    const vertical = extend(guide, width, height, 1, width, minimum);
+    if (vertical < 0) return guide;
+    minimum = Math.max(horizontal, vertical);
   }
+  // Neither axis had a single donor pixel.
+  guide.fill(128);
+  for (let i = 3; i < guide.length; i += 4) guide[i] = 255;
   return guide;
 }
 

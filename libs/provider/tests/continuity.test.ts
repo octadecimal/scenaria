@@ -39,7 +39,9 @@ test('fragmentary segmentation recovers connected rails without attached backgro
       return pattern(x, y);
     });
     const matte = new Uint8Array(frame.width * frame.height * 4);
-    for (let x = 24; x < 51; x++) matte[(10 * frame.width + x) * 4] = 255;
+    for (const y of [10, 11]) {
+      for (let x = 24; x < 51; x++) matte[(y * frame.width + x) * 4] = 255;
+    }
     matte[(22 * frame.width + 25) * 4] = 255; // painted mark inside opening
     const operation = { ...common, kind: 'extract', region: frame };
     for (const version of ['v1', 'v2']) {
@@ -62,7 +64,7 @@ test('fragmentary segmentation recovers connected rails without attached backgro
       else {
         assert.equal(lost, 0);
         assert.deepEqual(provenance.settings, {
-          restoredRailPixels: rim.width * rim.height - aperture.width * aperture.height - 27,
+          restoredRailPixels: rim.width * rim.height - aperture.width * aperture.height - 54,
         });
       }
     }
@@ -75,6 +77,7 @@ const gold = [220, 156, 49];
 function fragment() {
   const alpha = new Uint8Array(frame.width * frame.height);
   alpha.fill(255, local(65, 18), local(92, 18));
+  alpha.fill(255, local(65, 19), local(92, 19));
   return alpha;
 }
 
@@ -83,7 +86,7 @@ for (const [name, inset] of [['blue spill', [35, 65, 160]], ['sandstone', [176, 
     const source = pixels((x, y) => rail(x, y) ? gold.map(v => v - (x + y) % 24)
       : inside(frame, x, y) && !inside(rim, x, y) && y < 80 ? [...inset] : pattern(x, y));
     const alpha = fragment();
-    alpha.fill(255, local(65, 16), local(68, 16));
+    alpha.fill(255, local(65, 16), local(92, 16));
     const prior = alpha.slice();
     recoverRails(alpha, source, dimensions, frame, aperture);
     let spill = 0;
@@ -95,12 +98,41 @@ for (const [name, inset] of [['blue spill', [35, 65, 160]], ['sandstone', [176, 
   });
 }
 
-test('matching pixels cannot grow far beyond the thickness supported by the fragment', () => {
+test('a single opaque line cannot establish a rail palette or extend the supported thickness', () => {
+  const source = pixels((x, y) => inside(frame, x, y) && !inside(aperture, x, y)
+    ? y < 12 ? [35, 65, 160] : gold : pattern(x, y));
+  const alpha = new Uint8Array(frame.width * frame.height);
+  alpha.fill(255, local(61, 9), local(99, 9));
+  assert.equal(recoverRails(alpha, source, dimensions, frame, aperture), 0);
+  alpha.fill(255, local(65, 18), local(92, 18));
+  assert.equal(recoverRails(alpha, source, dimensions, frame, aperture), 0);
+  alpha.fill(255, local(65, 19), local(92, 19));
+  assert.ok(recoverRails(alpha, source, dimensions, frame, aperture) > 0);
+  assert.equal(alpha[local(52, 45)], 0);
+  assert.equal(alpha[local(75, 16)], 0);
+});
+
+test('a deep header cannot widen thinner side rails or the sill', () => {
   const source = pixels((x, y) => inside(frame, x, y) && !inside(aperture, x, y) ? gold : pattern(x, y));
-  const alpha = fragment();
+  const alpha = new Uint8Array(frame.width * frame.height);
+  for (const y of [12, 13]) alpha.fill(255, local(61, y), local(99, y));
+  for (let y = 35; y < 48; y++) alpha.fill(255, local(56, y), local(58, y));
+  for (const y of [82, 83]) alpha.fill(255, local(65, y), local(92, y));
   recoverRails(alpha, source, dimensions, frame, aperture);
+  assert.equal(alpha[local(77, 11)], 255);
   assert.equal(alpha[local(57, 45)], 255);
-  assert.equal(alpha[local(43, 45)], 0);
+  assert.equal(alpha[local(54, 45)], 0);
+  assert.equal(alpha[local(105, 45)], 0);
+  assert.equal(alpha[local(77, 85)], 0);
+});
+
+test('only restores the supported inner strip of wider side rails', () => {
+  const wide = { ...rim, x: 43, width: 74 };
+  const source = pixels((x, y) => inside(wide, x, y) && !inside(aperture, x, y) ? gold : pattern(x, y));
+  const alpha = fragment();
+  assert.ok(recoverRails(alpha, source, dimensions, frame, aperture) > 0);
+  for (const x of [53, 106]) assert.equal(alpha[local(x, 45)], 255);
+  for (const x of [52, 107]) assert.equal(alpha[local(x, 45)], 0);
 });
 
 test('a painted symbol in the center cannot veto the segmented frame palette', () => {
@@ -216,6 +248,17 @@ test('uses vertical texture when a horizontal donor is only one to eight pixels 
     const row = (y: number) => guide.subarray((y * width + 10) * 4, (y * width + 120) * 4);
     assert.ok(row(38).equals(row(37)), 'vertical donor at margin ' + margin);
     assert.ok(new Set(row(64).filter((_, i) => i % 4 === 1)).size > 1);
+  }
+});
+
+test('favors the longer donor when both axes have fewer than nine pixels of texture', async () => {
+  const { guide } = await plate([{ x: 8, y: 1, width: 144, height: 94 }], 'v2', [255, 0, 0]);
+  for (const y of [8, 25, 53, 80]) {
+    assert.equal(guide[(y * width + 8) * 4 + 1], pattern(7, y)[1]);
+  }
+  const vertical = await plate([{ x: 1, y: 8, width: 158, height: 80 }], 'v2', [255, 0, 0]);
+  for (const x of [8, 25, 53, 80]) {
+    assert.equal(vertical.guide[(8 * width + x) * 4 + 1], pattern(x, 7)[1]);
   }
 });
 

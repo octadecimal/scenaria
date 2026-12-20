@@ -227,6 +227,49 @@ test('texture repairs flag all recorded removal regions on build and retry even 
   assert.equal(w.calls.length, 5);
 });
 
+test('partial rail restoration prompts inspection on the build and its retry without automatic regeneration', async t => {
+  const wide = Buffer.from(concept);
+  const region = { x: 42, y: 22, width: 236, height: 136 };
+  for (let y = 22; y < 158; y++) {
+    for (const x of [42, 268]) wide.fill(Buffer.from([202, 157, 78, 255]), (y * 320 + x) * 4, (y * 320 + x + 10) * 4);
+  }
+  const f = await fixture(t, plan => {
+    for (const e of plan.elements) if (e.kind === 'frame') e.region = region;
+  }, await sharp(wide, { raw: { ...source, channels: 4 } }).png().toBuffer());
+  const w = worker(f, undefined, (rgba, width) => {
+    if (width !== region.width) return;
+    rgba.fill(0);
+    for (const y of [1, 2]) rgba.fill(255, (y * width + 96) * 4, (y * width + 123) * 4);
+  });
+  await w.until(() => w.calls.length === 2);
+  // A general caution cannot attribute every visible change in the crop
+  // to a missing rail, including changes to transparent scenery.
+  const checkpoint = w.read().checkpoint as { issues: { text: string; origin: string }[] };
+  assert.equal(checkpoint.issues.find(i => /restored/i.test(i.text))?.origin, 'layer');
+  await w.until(() => w.read().state === 'completed');
+  assert.equal(w.calls.length, 4);
+  assert.equal(w.read().retries, 0);
+  function retry(jobId: string, strategy?: 'regenerate') {
+    const issues = f.state().chat.entries.filter(e => e.jobId === jobId).map(e => e.message)
+      .filter(m => m.kind === 'issue').filter(m => m.elementId === 'frame' && /restored/i.test(m.text));
+    assert.equal(issues.length, 1);
+    assert.match(issues[0]!.text, /Regenerate frame/);
+    assert.deepEqual(issues[0]!.region, region);
+    const action = { kind: 'retryElement', elementId: 'frame', issueId: issues[0]!.issueId, ...(strategy && { strategy }) } as const;
+    return f.db.write(tx => {
+      const job = changeJob(tx, f.scope.projectId, jobId, { ...action, requestId: 'again-' + jobId });
+      freezeRetry(tx, f.scope, job.id, { ...action, jobId });
+      return job.id;
+    });
+  }
+  const candidate = retry(f.id);
+  await w.turn(refinementHandler(f.db, f.root));
+  assert.equal(w.calls.length, 5);
+  assert.equal(f.state().jobs.find(j => j.id === candidate)?.result?.kind, 'candidate');
+  const repair = retry(candidate, 'regenerate');
+  assert.deepEqual(f.db.read(tx => frozen(tx, f.scope.projectId, repair)).workflow, { id: 'flux-variant', version: 'v1' });
+});
+
 test('two missing rails leave a background change through an intact side on the plate', async t => {
   const f = await fixture(t);
   const w = worker(f, undefined, (rgba, width) => {
@@ -303,8 +346,10 @@ for (const patterned of [false, true]) {
       }
     }
     const handler = refinementHandler(f.db, f.root);
-    async function repeat(jobId: string, { elementId, issueId }: typeof issues[number], strategy?: 'regenerate' | 'extract') {
-      const retry = { kind: 'retryElement', elementId, issueId, ...(strategy && { strategy }) } as const;
+    async function repeat(jobId: string, { elementId, issueId }: typeof issues[number],
+      strategy?: 'regenerate' | 'extract', workflow?: 'latest') {
+      const retry = { kind: 'retryElement', elementId, issueId,
+        ...(strategy && { strategy }), ...(workflow && { workflow }) } as const;
       const id = f.db.write(tx => {
         const job = changeJob(tx, f.scope.projectId, jobId, { ...retry, requestId: 'repeat-' + elementId + w.calls.length });
         freezeRetry(tx, f.scope, job.id, { ...retry, jobId });
@@ -338,8 +383,16 @@ for (const patterned of [false, true]) {
       const op = next.spec.operation;
       assert.ok(op.kind === 'regenerate' && op.sourceId === conceptId);
       assert.match(op.prompt, /frame.*rail.*opening/i);
-      assert.equal(next.spec.workflow.id, 'flux-variant');
+      assert.deepEqual(next.spec.workflow, { id: 'flux-variant', version: 'v1' });
       assert.notEqual(next.artwork.variant.sourceId, conceptId);
+      const again = await repeat(next.id, next.report);
+      assert.deepEqual(again.spec.workflow, next.spec.workflow);
+      assert.deepEqual(again.spec.operation, op);
+      const upgrade = await repeat(again.id, again.report, 'regenerate', 'latest');
+      assert.deepEqual(upgrade.spec.workflow, { id: 'flux-variant', version: 'v2' });
+      const replayed = await repeat(upgrade.id, upgrade.report, 'regenerate');
+      assert.deepEqual(replayed.spec.workflow, upgrade.spec.workflow);
+      assert.deepEqual(replayed.spec.operation, op);
       const extracted = await repeat(next.id, next.report, 'extract');
       assert.match(extracted.report.text, /rail/i);
       assert.deepEqual(extracted.spec.prior, next.artwork.variant);
