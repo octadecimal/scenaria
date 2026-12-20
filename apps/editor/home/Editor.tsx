@@ -211,10 +211,12 @@ export function Editor() {
     setSession(undefined);
     try {
       await request('/session', new AbortController().signal, session.csrfToken);
-      channel.postMessage('changed');
       location.replace('/');
     } catch {
       setError('Could not verify sign-out. Reconnect and check your account.');
+    } finally {
+      // The server can revoke the session even if the reply never arrives.
+      channel.postMessage('changed');
     }
   }
   const status = <span className="user-menu">{session.account.username}

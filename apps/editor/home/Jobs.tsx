@@ -88,7 +88,9 @@ export function Chat({ snapshot, client, expire, renderIssue }: {
       const issue = entry.message.kind === 'issue' && renderIssue
         ? renderIssue({ ...entry, message: entry.message }) : null;
       return <Fragment key={entry.sequence}>
-        {issue ?? <p className={entry.message.kind === 'prompt' ? 'chat-prompt' : ''}>{messageText(entry.message)}</p>}
+        {issue == null || typeof issue === 'boolean'
+          ? <p className={entry.message.kind === 'prompt' ? 'chat-prompt' : ''}>{messageText(entry.message)}</p>
+          : issue}
       </Fragment>;
     })}
   </>;

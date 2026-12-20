@@ -10,6 +10,7 @@ export function useProject(id: string, csrf: string, signal: AbortSignal, expire
   const client = useMemo(() => jobClient(id, csrf, signal), [id, csrf, signal]);
   const [state, setState] = useState<State>();
   const [offline, setOffline] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const requestRefresh = useRef<(known?: JobSnapshot) => Promise<void>>(async () => {});
   const refresh = useCallback((known?: JobSnapshot) => requestRefresh.current(known), []);
 
@@ -59,7 +60,11 @@ export function useProject(id: string, csrf: string, signal: AbortSignal, expire
     }
     requestRefresh.current = schedule;
     jobClient(id, csrf, active).follow({
-      snapshot: schedule,
+      snapshot: snapshot => {
+        setReconnecting(false);
+        void schedule(snapshot);
+      },
+      reconnecting: () => setReconnecting(true),
       event: () => { void schedule(); },
       denied: expire,
     });
@@ -69,5 +74,5 @@ export function useProject(id: string, csrf: string, signal: AbortSignal, expire
     };
   }, [id, path, csrf, signal, expire]);
 
-  return { state, offline, client, refresh, path };
+  return { state, offline: offline || reconnecting, client, refresh, path };
 }

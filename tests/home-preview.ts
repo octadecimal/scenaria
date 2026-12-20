@@ -2,6 +2,7 @@
 // Never mounted by the production editor or the private API.
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { isDeepStrictEqual } from 'node:util';
 import { preview } from 'vite';
 import sharp from 'sharp';
 import { ConfirmPlan, JobControl, SubmitJob, type JobSnapshot, type JobView } from '../libs/contracts/index.ts';
@@ -147,8 +148,11 @@ export async function homePreview(port: number) {
     const draft = concepts.directions.find(row => row.plan.conceptId === (body.conceptId ?? body.plan?.conceptId));
     if (!draft || (concepts.current && (item !== 'confirm'
       || concepts.current.frozen.approval.conceptId !== draft.plan.conceptId))) return send({}, 409);
-    if (item === 'draft' && body.plan.planRevision === draft.plan.planRevision) {
-      draft.plan = { ...body.plan, planRevision: draft.plan.planRevision + 1 };
+    if (item === 'draft') {
+      const plan = { ...body.plan, planRevision: body.plan.planRevision + 1 };
+      if (isDeepStrictEqual({ ...body, plan }, draft)) return send(draft);
+      if (body.plan.planRevision !== draft.plan.planRevision) return send({}, 409);
+      draft.plan = plan;
       return send(draft);
     }
     if (item === 'confirm' && ConfirmPlan.parse(body).planRevision === draft.plan.planRevision) {

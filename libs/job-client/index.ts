@@ -13,6 +13,10 @@ function projectPath(id: string) {
   return '/projects/' + Id.parse(id);
 }
 
+function readDeadline(signal: AbortSignal) {
+  return AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+}
+
 async function read<T>(path: string, schema: z.ZodType<T>, init: RequestInit) {
   const response = await fetch(path, { ...init, cache: 'no-store', mode: 'same-origin' });
   if (!response.ok) throw new JobHttpError(response.status);
@@ -31,8 +35,8 @@ export function jobClient(project: string, csrf: string, signal: AbortSignal) {
     submit: (command: z.input<typeof SubmitJob>) => post('/jobs', SubmitJob.parse(command)),
     control: (id: string, action: JobControl) =>
       post('/jobs/' + Id.parse(id) + '/control', JobControl.parse(action)),
-    job: (id: string) => read(base + '/jobs/' + Id.parse(id), JobView, { signal }),
-    history: (before: number) => read(base + '/chat?before=' + before, ChatPage, { signal }),
+    job: (id: string) => read(base + '/jobs/' + Id.parse(id), JobView, { signal: readDeadline(signal) }),
+    history: (before: number) => read(base + '/chat?before=' + before, ChatPage, { signal: readDeadline(signal) }),
     file: (id: string) => base + '/files/' + Id.parse(id),
     follow: (sink: Sink) => followProject(project, sink, signal),
   };
@@ -42,6 +46,7 @@ interface Sink {
   snapshot(state: JobSnapshot): void;
   event(item: ProjectEvent): void;
   denied(): void;
+  reconnecting?(): void;
 }
 
 const browser = {
@@ -66,13 +71,14 @@ export function followProject(project: string, sink: Sink, signal: AbortSignal, 
     if (signal.aborted) return;
     let state: JobSnapshot;
     try {
-      state = await transport.read(base + '/jobs', signal);
+      state = await transport.read(base + '/jobs', readDeadline(signal));
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof JobHttpError && [401, 403, 404].includes(error.status)) {
         sink.denied();
         return;
       }
+      sink.reconnecting?.();
       timer = setTimeout(connect, 1500);
       return;
     }
@@ -92,6 +98,7 @@ export function followProject(project: string, sink: Sink, signal: AbortSignal, 
     source.onerror = () => {
       if (current !== source) return;
       close();
+      sink.reconnecting?.();
       timer = setTimeout(connect, 1000);
     };
     source.onmessage = message => {

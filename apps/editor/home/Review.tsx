@@ -112,12 +112,9 @@ function ProjectReview({ session, signal, expire, status, state, offline, client
     {error && <p role="alert">{error}</p>}
     {current && <p role="status">{current.job ? 'Scene approved' : 'Build unavailable · Approval saved. No job started.'}</p>}
     {current?.canEdit && <Button disabled={busy} onClick={() => run(async () => {
-      const draft = await read(base + '/edit', Draft, signal, csrf, { approvalId: current.frozen.approval.approvalId });
-      setEdits(previous => {
-        const next = new Map(previous);
-        next.delete(draft.plan.conceptId);
-        return next;
-      });
+      // Another tab may have approved this direction while we were editing it.
+      // Let the refreshed revision expose any conflict with the local correction.
+      await read(base + '/edit', Draft, signal, csrf, { approvalId: current.frozen.approval.approvalId });
     })}>Edit plan</Button>}
     {!current && directions.some(draft => draft.uncertain.length) &&
       <p>Check the proposed opening and subject positions before building.</p>}
@@ -165,17 +162,19 @@ function ProjectReview({ session, signal, expire, status, state, offline, client
       let saved = current?.frozen.approval ?? draft.plan;
       if (!current && edits.has(conceptId)) {
         const edit = edits.get(conceptId)!;
+        // run() refreshes after every attempt. Until a read succeeds, only
+        // replay the same draft, so one unresolved submission per direction suffices.
+        if (offline && edit.submitted && !stillCurrent(plan, edit.submitted)) {
+          throw new Error('Waiting for the previous save to be verified');
+        }
         setEdits(new Map(edits).set(conceptId, { ...edit, submitted: plan }));
         const updated = await read(base + '/draft', Draft, signal, csrf, {
           ...draft, plan: { ...plan, planRevision: saved.planRevision },
         });
         saved = updated.plan;
         if (!stillCurrent({ ...plan, planRevision: saved.planRevision }, saved)) throw new Error('Changed plan');
-        setEdits(previous => {
-          const next = new Map(previous);
-          next.delete(conceptId);
-          return next;
-        });
+        // Keep showing the correction until a snapshot acknowledges it, even
+        // when confirmation or the following refresh fails.
       }
       const key = JSON.stringify(saved);
       if (confirmation.current?.key !== key) confirmation.current = { key, requestId: crypto.randomUUID() };

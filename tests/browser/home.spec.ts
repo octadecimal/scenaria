@@ -583,6 +583,7 @@ test('Chat renders issue actions for earlier entries and keeps the plain text fa
   const action = button(page, 'Inspect the frame');
   await expect(action).toBeVisible();
   await button(page, 'Switch view').click();
+  await expect(page.locator('p')).toHaveText('Other report');
   await action.click();
   await expect(page.locator('output')).toHaveText('build/2/1/opening/frame');
   await expect(button(page, 'Earlier messages')).toHaveCount(0);
@@ -606,4 +607,208 @@ test('Edit plan reopens a failed build with a new approval before submitting a r
   expect(replacement.frozen.approval.planRevision).toBe(previous.frozen.approval.planRevision + 2);
   expect(replacement.frozen.approval.grid.opening.x).toBe(62);
   expect(row.snapshot.jobs).toHaveLength(3);
+});
+
+test('retry recovery keeps the newer edit after a second offline confirmation', async ({ page }) => {
+  const row = await create(page, 'offline-again');
+  let offline = false;
+  let confirms = 0;
+  const revisions: number[] = [];
+  page.on('request', r => { if (r.url().endsWith('/confirm')) confirms++; });
+  await page.route('**/concepts', route => offline ? route.abort() : route.continue());
+  await page.route('**/concepts/draft', async route => {
+    revisions.push(route.request().postDataJSON().plan.planRevision);
+    if (offline) return route.abort();
+    if (route.request().postDataJSON().plan.planRevision !== 1) return route.continue();
+    await route.fetch();
+    offline = true;
+    await route.abort();
+  });
+  await button(page, 'Edit').click();
+  const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+  await x.fill('62');
+  await confirmBuild(page);
+  await expect(page.getByText('Reconnecting…')).toBeVisible();
+  await x.fill('63');
+  await confirmBuild(page);
+  await expect(page.getByText(/Could not submit/)).toBeVisible();
+  offline = false;
+  demo.publish(row, row.snapshot.jobs[0]!);
+  await expect(page.getByText('Reconnecting…')).toHaveCount(0);
+  await expect(x).toHaveValue('63');
+  await expect(page.getByText(/plan changed elsewhere/)).toHaveCount(0);
+  expect(confirms).toBe(0);
+  await confirmBuild(page);
+  await expect(button(page, 'Edit plan')).toBeVisible();
+  expect(row.concepts.current!.frozen.approval.grid.opening.x).toBe(63);
+  expect(confirms).toBe(1);
+  expect(revisions).toEqual([1, 2]);
+});
+
+test('retry recovery retains a saved correction when confirmation and refresh both fail', async ({ page }) => {
+  const row = await create(page, 'accepted-draft');
+  let offline = false;
+  await page.route('**/concepts', route => offline ? route.abort() : route.continue());
+  await page.route('**/confirm', route => {
+    offline = true;
+    return route.abort();
+  }, { times: 1 });
+  await button(page, 'Edit').click();
+  const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+  await x.fill('62');
+  await confirmBuild(page);
+  await expect(page.getByText('Reconnecting…')).toBeVisible();
+  await expect(x).toHaveValue('62');
+  await page.getByRole('spinbutton', { name: 'Y', exact: true }).fill('32');
+  offline = false;
+  demo.publish(row, row.snapshot.jobs[0]!);
+  await expect(page.getByText('Reconnecting…')).toHaveCount(0);
+  await expect(page.getByText(/plan changed elsewhere/)).toHaveCount(0);
+  await confirmBuild(page);
+  await expect(button(page, 'Edit plan')).toBeVisible();
+  expect(row.concepts.current!.frozen.approval.grid.opening).toMatchObject({ x: 62, y: 32 });
+});
+
+test('retry recovery replays one unchanged draft and confirmation ID without a second job', async ({ page }) => {
+  const row = await create(page, 'identical');
+  row.buildEnabled = true;
+  let offline = false;
+  const requests: string[] = [];
+  await page.route('**/concepts', route => offline ? route.abort() : route.continue());
+  await page.route('**/confirm', route => {
+    requests.push(route.request().postDataJSON().requestId);
+    offline = requests.length === 1;
+    return offline ? route.abort() : route.continue();
+  });
+  await button(page, 'Edit').click();
+  await page.getByRole('spinbutton', { name: 'X', exact: true }).fill('62');
+  await confirmBuild(page);
+  await expect(page.getByText('Reconnecting…')).toBeVisible();
+  await confirmBuild(page);
+  await expect.poll(() => row.concepts.current?.job?.state).toBe('queued');
+  expect(requests).toEqual([requests[0], requests[0]]);
+  expect(row.snapshot.jobs).toHaveLength(2);
+  expect(row.concepts.current!.frozen.approval.planRevision).toBe(2);
+});
+
+test('retry recovery finds a committed build after its reply is lost without confirming again', async ({ page }) => {
+  const row = await create(page, 'lost-approval');
+  row.buildEnabled = true;
+  let offline = false;
+  let confirms = 0;
+  await page.route('**/concepts', route => offline ? route.abort() : route.continue());
+  await page.route('**/confirm', async route => {
+    confirms++;
+    await route.fetch();
+    offline = true;
+    await route.abort();
+  });
+  await button(page, 'Edit').click();
+  await page.getByRole('spinbutton', { name: 'X', exact: true }).fill('62');
+  await confirmBuild(page);
+  await expect(page.getByText('Reconnecting…')).toBeVisible();
+  await confirmBuild(page);
+  await expect(page.getByText(/Could not submit/)).toBeVisible();
+  offline = false;
+  demo.publish(row, row.concepts.current!.job!);
+  await expect(page.getByText('Reconnecting…')).toHaveCount(0);
+  expect(confirms).toBe(1);
+  expect(row.snapshot.jobs).toHaveLength(2);
+  expect(row.concepts.current!.frozen.approval.grid.opening.x).toBe(62);
+});
+
+test('retry recovery reconnects after a stalled subscription snapshot', async ({ page }) => {
+  const row = await create(page, 'rejoin');
+  const held = Promise.withResolvers<void>();
+  await page.route('**/jobs', async route => {
+    await held.promise;
+    await route.abort();
+  }, { times: 1 });
+  const reconnect = page.waitForRequest('**/jobs');
+  for (const stream of row.streams) stream.destroy();
+  await reconnect;
+  await expect(page.getByText('Reconnecting…')).toBeVisible();
+  const job = row.snapshot.jobs[0]!;
+  job.state = 'waiting';
+  demo.publish(row, job);
+  try {
+    await expect(page.getByText('Waiting', { exact: true })).toBeVisible({ timeout: 9500 });
+    await expect(page.getByText('Reconnecting…')).toHaveCount(0);
+    await expect.poll(() => row.streams.size).toBe(1);
+    job.state = 'running';
+    demo.publish(row, job);
+    await expect(page.getByText('Running', { exact: true })).toBeVisible();
+  } finally {
+    held.resolve();
+  }
+});
+
+test('retry recovery unsticks a stalled Chat page and catches up to newer messages', async ({ page }) => {
+  const row = await create(page, 'paused-chat');
+  const { snapshot } = row;
+  const job = snapshot.jobs[0]!;
+  const held = Promise.withResolvers<void>();
+  await page.route('**/chat?before=*', async route => {
+    await held.promise;
+    await route.abort();
+  }, { times: 1 });
+  function append(text: string) {
+    snapshot.chat.entries.push({ jobId: job.id, requestId: job.requestId, attempt: 1,
+      sequence: ++snapshot.cursor, message: { kind: 'director', text } });
+  }
+  for (let index = 0; index < 60; index++) append('Catch up ' + index);
+  const pending = page.waitForRequest('**/chat?before=*');
+  demo.publish(row, job);
+  await pending;
+  append('Latest message');
+  demo.publish(row, job);
+  try {
+    await expect(button(page, 'Retry Chat')).toBeVisible({ timeout: 8000 });
+    await button(page, 'Retry Chat').click();
+    await expect(page.getByText('Latest message')).toBeVisible();
+    await expect(page.getByText(/^Catch up /)).toHaveCount(60);
+  } finally {
+    held.resolve();
+  }
+});
+
+test('retry recovery keeps the local edit when a different tab approved the direction', async ({ page, context }) => {
+  const row = await create(page, 'coedit');
+  await button(page, 'Edit').click();
+  const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+  await x.fill('62');
+  const tab = await context.newPage();
+  await tab.goto(page.url());
+  await confirmBuild(tab);
+  await expect(button(tab, 'Edit plan')).toBeVisible();
+  demo.publish(row, row.snapshot.jobs[0]!);
+  await button(page, 'Edit plan').click();
+  await button(page, 'Edit').click();
+  await expect(x).toHaveValue('62');
+  await expect(page.getByText(/plan changed elsewhere/)).toBeVisible();
+  await expect(button(page, 'Build Scene').first()).toBeDisabled();
+  await button(page, 'Use saved plan').click();
+  await expect(x).toHaveValue('60');
+  await tab.close();
+});
+
+test('retry recovery hides other tabs after a revoked session loses its DELETE reply', async ({ page, context }) => {
+  await create(page, 'revoked');
+  await page.getByRole('link', { name: 'Scenerra Home' }).click();
+  const project = page.getByText('Paint the sky for revoked');
+  await expect(project).toBeVisible();
+  const tab = await context.newPage();
+  await tab.goto(url);
+  await expect(button(tab, 'Sign out')).toBeVisible();
+  await tab.route('**/session', async route => {
+    if (route.request().method() !== 'DELETE') return route.continue();
+    const response = await route.fetch();
+    expect(response.status()).toBe(204);
+    await route.abort();
+  });
+  await button(tab, 'Sign out').click();
+  await expect(tab.getByText(/Could not verify sign-out/)).toBeVisible();
+  await expect(project).toBeHidden({ timeout: 1500 });
+  await expect(button(page, 'Sign in')).toBeVisible();
+  await tab.close();
 });
