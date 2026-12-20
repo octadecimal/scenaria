@@ -153,6 +153,14 @@ of one linked instance, create a variant of the shared asset and use it
 only on that instance. Keep the asset link intact. Let the artist apply
 the variant to all linked instances in the project from the editor or Chat.
 
+**D20 · Editable pivots.** The art director identifies a meaningful pivot
+for each artwork variant. Artists can inspect and adjust it. When switching
+variants, keep that point in place in each layout. A brazier with taller
+flames stays planted at its base. A reel frame with different ornamentation
+stays aligned to the center of its opening.
+
+## Project guidance and runtime direction
+
 The art director maintains an editable project guide from explicit direction
 and recurring choices. Confirm significant inferred changes. A single darker
 character should not change the entire game's palette.
@@ -207,8 +215,8 @@ Generating a faithful one from a flat concept remains an open challenge.
 
 ## Where to resume
 
-1. Decide how to align a replacement variant when its silhouette or
-   transparent margins differ from the original.
+1. Decide how to present the editable scene and any remaining differences
+   from the approved concept when Build Scene finishes.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
