@@ -14,6 +14,18 @@ const noise = 16;
 const edge = 40;
 const regionLimit = 32;
 
+// Compare signed channel gradients at the same two pixels. A color cast
+// cancels out, while painting across the contour removes the step.
+function matchesEdge(original: Uint8Array, plate: Uint8Array, a: number, b: number, contrast: number) {
+  const tolerance = Math.max(24, contrast * 0.25);
+  for (let c = 0; c < 3; c++) {
+    const before = original[a + c]! - original[b + c]!;
+    const after = plate[a + c]! - plate[b + c]!;
+    if (Math.abs(before - after) > tolerance) return false;
+  }
+  return true;
+}
+
 export function assessPlate(input: Pair & { plate: Image | null; occluded: Region[] }): Finding[] {
   const source = Dimensions.parse(input.source);
   const { plate, concept } = input;
@@ -58,16 +70,21 @@ export function assessPlate(input: Pair & { plate: Image | null; occluded: Regio
           if (outside) {
             boundary++;
             if (after - before >= edge) seams++;
-          } else if (before >= edge) {
+          }
+          // A close crop can put the entire silhouette on its perimeter.
+          if (before >= edge) {
             edges++;
-            if (after >= edge && colorDelta(concept.rgba, a, plate.rgba, a) <= noise
-              && colorDelta(concept.rgba, b, plate.rgba, b) <= noise) retained++;
+            if (after >= edge / 2 && matchesEdge(concept.rgba, plate.rgba, a, b, before)) retained++;
           }
         });
       }
     }
     if (seams >= 4 && seams >= boundary * 0.15) findings.push(review('seam', region, seams));
-    if (retained >= 4 && retained >= edges * 0.5) findings.push(review('residual', region, retained));
+    if (retained >= 4 && retained >= edges * 0.5) {
+      const residual = review('residual', region);
+      residual.evidence = { pixels: retained, edgePixels: edges };
+      findings.push(residual);
+    }
   }
   return prioritize(findings);
 }

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Dimensions, Id, Point, Region } from './geometry.ts';
-import { ApprovedBreakdown } from './scene.ts';
+import { ApprovedBreakdown, VariantRef } from './scene.ts';
 import { EventEnvelope, JobState } from './operations.ts';
 
 const text = z.string().max(8192).regex(/\S/);
@@ -61,7 +61,14 @@ export type JobControl = z.infer<typeof JobControl>;
 export const JobResult = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('concept'), conceptId: Id, thumbnailId: Id.optional() }),
   z.strictObject({ kind: z.literal('buildPreview'), previews: z.array(Id).min(1) }),
-  z.strictObject({ kind: z.literal('build'), revisionId: Id, previews: z.array(Id) }),
+  z.strictObject({
+    kind: z.literal('build'), revisionId: Id, previews: z.array(Id),
+    alternatives: z.array(z.strictObject({ elementId: Id, variant: VariantRef })).optional(),
+  }).refine(({ previews, alternatives = [] }) =>
+    new Set(alternatives.map(a => a.variant.id)).size === alternatives.length
+    && new Set(alternatives.map(a => a.elementId)).size === alternatives.length
+    && alternatives.every(({ variant }) => variant.effects && previews.includes(variant.id)),
+  'Expected a distinct lit preview for each unapplied prop correction'),
   z.strictObject({ kind: z.literal('candidate'), elementId: Id, variantId: Id }),
 ]);
 export type JobResult = z.infer<typeof JobResult>;

@@ -20,10 +20,14 @@ initial revision, its `build` result and progress commit together. A stopped
 pre-initialization job keeps its previews for inspection. Correct the plan
 and confirm a fresh job. Element retry needs a saved scene.
 
-Reject a likely copy of the painting if at least 95% of pixels in each
-removal rectangle match within 16 levels per RGB channel, or if one such
-rectangle retains strong original contours. This heuristic can reject a
-legitimate repair of a very small subject in a large, uniform crop.
+Reject a likely copy of the painting if at least 95% of pixels in every
+removal rectangle match within 16 levels per RGB channel. Also check each
+rectangle independently for [surviving contours](../../libs/assessment/README.md#synthetic-calibration).
+Reject a residual when at least 16 edges and 85% of the original strong
+edges match, or when that rectangle also passes the 95% pixel test.
+Otherwise flag the residual for inspection. Small subjects in a uniform
+crop and strong scenery edges can cause false rejections. Faint or
+displaced outlines can escape detection.
 
 Review renders the first saved revision with the shared CPU compositor.
 The job result continues to identify that revision even as edits advance
@@ -36,9 +40,17 @@ area. Require exact reference alpha, agreement with visible concept RGB
 within 16 levels, and no lighting warning to select the replacement.
 Use the original revision and selection as edit preconditions. A concurrent
 move survives. A lock, incompatible edit or uncertain candidate leaves the
-new artwork available in the appended previews.
+new artwork available in the appended previews. For comparison, read
+`result.alternatives ?? []` from the build snapshot or result event.
+Each entry pairs an `elementId` with a full `variant` (`VariantRef`).
+Use its preview ID, crop, pivot and own glow and shadow IDs with the
+current placement. Its presence never selects it. Older builds omit
+this field. Publication and recovery validate the link against the first
+revision and the stored artwork, including its parent.
+
 Automatic correction is off by default. With a reference, an applied
-correction replaces that prop's old findings with a comparison invitation.
+correction clears only that prop's findings inside its crop. The plate
+keeps differences spanning layers and the whole-image overflow.
 An exhausted correction leaves a warning and moves on to the next prop.
 Each operation still has at most two retries and the job has six in total.
 
@@ -46,9 +58,10 @@ Each operation still has at most two retries and the job has six in total.
 
 Run `node --test tests/build.test.ts tests/layer-publication.test.ts`.
 Set `SCENERRA_BUILD_PROOF` to an existing empty test directory to also
-write the registered concept, first composition, artist edit and review
-JSON. The fixture uses the actual layer processor with synthetic sampling
-and segmentation rasters, temporary SQLite and the private artwork store.
+write the registered concept, first composition, artist edit, review
+JSON and regression examples. The fixture uses the actual layer processor
+with synthetic sampling and segmentation rasters, temporary SQLite and
+the private artwork store.
 No live image service or browser participates in the build.
 
 The two rectangular props are solid between x = 16–35 and 284–303 at
@@ -67,6 +80,16 @@ Ran the slice 17 checks offline on the saved 960 × 544 Harbor and Desert
 images from the [layer engineering runs](../../libs/provider/layer-proof.md).
 The comparisons below use the recorded visual observations from those runs.
 Human comparison of flags and misses remains open.
+
+Replayed the worker's plate check on the saved outputs using the original
+frame and two prop crops. Both independent plates passed. Exact copies
+and copies with 17 added to each RGB channel (clamped at 255) were blocked
+for both concepts. The shifted copies retained every measured strong edge
+in all three crops. **All six visually poor reconstructions also passed**
+the copy check. With the worker crops, only the full-denoise plates had
+seam flags, at the Harbor kettle and Desert cactus. Repeating with the
+historical removal rectangles gave the same pass and block decisions.
+The seam counts below use those historical rectangles.
 
 - With the actual frame and prop crops, both independent plates produced
   three occlusion reminders each and no other findings. Using the broad

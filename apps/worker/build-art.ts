@@ -72,7 +72,11 @@ export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: O
     const findings = assessPlate({ source, plate: result, concept, occluded: layer.operation.regions });
     for (const finding of findings) {
       if (finding.category === 'hole' || finding.category === 'unavailable') return;
-      if (finding.category === 'residual' && nearlyUnchanged(result, concept, finding.region)) return;
+      if (finding.category === 'residual') {
+        const { pixels: retained, edgePixels: total } = finding.evidence;
+        if (total && retained >= 16 && retained >= total * 0.85) return;
+        if (nearlyUnchanged(result, concept, finding.region)) return;
+      }
       flag(finding.category === 'occluded' ? 'Inspect the newly generated scenery behind this layer.'
         : 'Check the plate for a possible ' + finding.category + '.', finding.region);
     }

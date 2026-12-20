@@ -58,6 +58,12 @@ cell. Cells without a complete sample need review.
 Seams require a new contrast step along 15% of a
 repair perimeter and residuals require half the original strong edges to
 survive. Both need at least four samples and only suggest inspection.
+Check the perimeter as well as the interior for copied contours. Compare
+signed RGB steps across each original edge so a uniform color shift cancels
+out. The new contrast must reach 20 and each step can differ by at most
+24 levels or 25% of the original contrast, whichever is greater. For a
+residual, `evidence.pixels` counts matching pairs and `edgePixels` counts
+the original strong pairs. The build worker decides which matches to retry.
 
 Alpha at 128 defines the prop silhouette. Allow a one-pixel fringe in
 either direction. Connected differences of eight or more output pixels

@@ -99,6 +99,11 @@ function report(tx: Transaction, job: Job, issues: Issue[], summary: string) {
 }
 
 type Store = ReturnType<typeof artworkStore>;
+function encloses(outer: Region, inner: Region) {
+  return inner.x >= outer.x && inner.y >= outer.y
+    && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
+}
+
 async function review(store: Store, state: State, plan: ApprovedBreakdown,
   scene: ReturnType<typeof openRevision>, reference: Reference) {
   const concept = await readImage(store, plan.projectId, plan.conceptId);
@@ -107,7 +112,10 @@ async function review(store: Store, state: State, plan: ApprovedBreakdown,
   const changes = compareComposition({ concept, composition, source: plan.source, grid: plan.grid, artistChanges: [] });
   const [plate, frame, ...props] = subjects(plan);
   for (const { region, category } of changes) {
-    const layer = [...props, frame!].find(e => overlaps(e.region, region)) ?? plate!;
+    // Cross-layer differences and the full-canvas overflow belong to the
+    // plate. A prop repair cannot account for pixels outside its crop.
+    const layer = equal(region, plate!.region) ? plate!
+      : [...props, frame!].find(e => encloses(e.region, region)) ?? plate!;
     state.issues.push({ elementId: layer.id, region, text: category === 'unavailable'
       ? 'Comparison unavailable. Inspect this area.' : 'Visible difference from the concept. Compare this area.' });
   }
@@ -212,10 +220,14 @@ export function buildHandler(db: Database, root: string, guard: Guard,
               applied = true;
               // The first-pass cutout and difference findings describe the
               // replaced variant. Keep the comparison invitation in Chat.
-              state.issues = state.issues.filter(issue => issue.elementId !== subject.id);
+              state.issues = state.issues.filter(issue =>
+                issue.elementId !== subject.id || !encloses(subject.region, issue.region));
             } catch (error) {
               if (!(error instanceof RevisionConflict || error instanceof LockError)) throw error;
             }
+          }
+          if (!applied) {
+            saved.alternatives = [...(saved.alternatives ?? []), { elementId: subject.id, variant }];
           }
           publishResult(tx, job.projectId, job.id, { ...saved, previews: state.previews });
           appendChat(tx, job.projectId, job.id, { kind: 'director', text: (subject.name + (applied

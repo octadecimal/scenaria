@@ -107,6 +107,21 @@ test('checks repaired boundaries and copied silhouettes but always defers hidden
   assert.ok(assessPlate(input).some(f => f.category === 'seam'));
 });
 
+test('a tight crop still checks the subject boundary and ignores reversed contrast', () => {
+  const region = { x: 10, y: 20, width: 8, height: 12 };
+  const original = image('plate-1'), shifted = image('plate-1');
+  paint(original, { x: 0, y: 0, ...source }, [10, 20, 30, 255]);
+  paint(original, region, [95, 105, 115, 255]);
+  paint(shifted, { x: 0, y: 0, ...source }, [70, 80, 90, 255]);
+  paint(shifted, region, [155, 165, 175, 255]);
+  const check = () => assessPlate({ source, concept: original, plate: shifted, occluded: [region] })
+    .find(f => f.category === 'residual');
+  assert.deepEqual(check()?.evidence, { pixels: 40, edgePixels: 40 });
+  paint(shifted, { x: 0, y: 0, ...source }, [155, 165, 175, 255]);
+  paint(shifted, region, [70, 80, 90, 255]);
+  assert.equal(check(), undefined);
+});
+
 test('ignores the grid, known edits and small channel noise, including their boundaries', () => {
   const composition = image('painting');
   const edit = { x: 0, y: 0, width: 30, height: 80 };
