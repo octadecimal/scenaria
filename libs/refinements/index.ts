@@ -117,6 +117,12 @@ export function toneSource(tx: Snapshot, project: string, input: Artwork) {
   }
 }
 
+function sourcePoint(variant: VariantRef, pivot = variant.pivot) {
+  const { region, output } = variant.crop;
+  return { x: region.x + pivot.x * region.width / output.width,
+    y: region.y + pivot.y * region.height / output.height };
+}
+
 function mappedPivot({ parent, manual, role }: ReturnType<typeof registration>, variant: VariantRef,
   operation: Spec['operation'], registeredProp: boolean) {
   if (operation.kind === 'regenerate' && !registeredProp) return;
@@ -130,10 +136,8 @@ function mappedPivot({ parent, manual, role }: ReturnType<typeof registration>, 
   const plate = role === 'background' && !equal(parent.pivot, variant.pivot);
   const pivot = manual ?? (registeredProp || plate ? parent.pivot : undefined);
   if (!pivot) return;
-  const { region, output } = parent.crop;
   const { crop } = variant;
-  const x = region.x + pivot.x * region.width / output.width;
-  const y = region.y + pivot.y * region.height / output.height;
+  const { x, y } = sourcePoint(parent, pivot);
   const mapped = { x: (x - crop.region.x) * crop.output.width / crop.region.width,
     y: (y - crop.region.y) * crop.output.height / crop.region.height };
   if (!manual && equal(mapped, variant.pivot)) return;
@@ -371,46 +375,63 @@ export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision
 // Restore retains registered variants but restores earlier pivot choices.
 // Follow the restored history when distinguishing an artist adjustment
 // from an automatic mapping, even if the two coordinates happen to match.
-function artistPivot(tx: Snapshot, scene: BuiltScene, elementId: string, variantId: string) {
+function pivotHistory(tx: Snapshot, scene: BuiltScene, elementId: string, revisionId: string) {
   let through = Number.MAX_SAFE_INTEGER;
   const changes = [];
-  for (const row of tx.all(`SELECT v.seq, origin.seq AS restored, r.inverse,
-      CASE WHEN r.request ->> '$.command.edit.type'='SetPivot' THEN r.request -> '$.command' END AS pivot
+  for (const row of tx.all(`SELECT v.seq, origin.seq AS restored, r.inverse, r.request -> '$.command' AS command,
+      f.spec ->> '$.operation.kind'='regenerate' AND json_type(f.spec,'$.color') IS NULL AS design
     FROM scene_receipts r JOIN scene_revisions v ON v.id=r.revision
     LEFT JOIN scene_revisions origin ON origin.id=r.point ->> '$.restoredFrom' AND origin.scene=r.scene
-    WHERE r.scene=? AND (r.point ->> '$.kind'='restore' OR
-      (r.request ->> '$.command.target'=? AND r.request ->> '$.command.edit.variantId'=? AND
+    LEFT JOIN refinements f ON f.project=? AND f.candidate=r.request ->> '$.command.edit.variantId'
+    WHERE r.scene=? AND v.seq <= (SELECT seq FROM scene_revisions WHERE id=?) AND
+      (r.point ->> '$.kind'='restore' OR (r.request ->> '$.command.target'=? AND
        (r.request ->> '$.command.edit.type'='SetPivot' OR json_type(r.request,'$.command.edit.initialPivot') IS NOT NULL)))
-    ORDER BY v.seq DESC`, scene.sceneId, elementId, variantId)) {
+    ORDER BY v.seq DESC`, scene.projectId, scene.sceneId, revisionId, elementId)) {
     if (Number(row.seq) > through) continue;
     if (row.restored !== null) {
       through = Number(row.restored);
       continue;
     }
-    if (!row.pivot) break; // The most recent automatic registration.
     changes.push(row);
   }
-  // Receipts don't label Undo. Only an exact guarded inverse cancels the
-  // preceding effective adjustment. An unguarded reset is an artist choice.
-  const inverses: unknown[] = [];
+  const variants = new Map(scene.variants.map(v => [v.id, v]));
+  const history = new Map<string, { anchor: Point | undefined; inverses: unknown[] }>();
+  const artist = (id: string) => !!history.get(id)?.inverses.length;
+  const anchor = (id: string) => artist(id) ? undefined : history.get(id)?.anchor;
   for (const row of changes.reverse()) {
-    const { target, edit, expected } = EditCommand.parse(JSON.parse(String(row.pivot)));
-    if (expected && equal(inverses.at(-1), { target, edit, expected })) inverses.pop();
-    else inverses.push(row.inverse && JSON.parse(String(row.inverse)));
+    const { target, edit, expected } = EditCommand.parse(JSON.parse(String(row.command)));
+    if (edit.type === 'SetPivot') {
+      // Only an exact guarded inverse cancels an adjustment. An unguarded
+      // reset is an artist choice, even if it restores the original value.
+      const state = history.get(edit.variantId) ?? { anchor: undefined, inverses: [] };
+      const { inverses } = state;
+      if (expected && equal(inverses.at(-1), { target, edit, expected })) inverses.pop();
+      else inverses.push(row.inverse && JSON.parse(String(row.inverse)));
+      history.set(edit.variantId, state);
+    } else if (edit.type === 'SelectVariant') {
+      // A registered correction or color copies the previous anchor in
+      // source space. An artist adjustment starts a new baseline at the
+      // measured foot. Generated artwork starts its own coordinate system.
+      let point;
+      if (edit.initialPivot && expected?.type === 'SelectVariant') {
+        point = row.design ? sourcePoint(variants.get(edit.variantId)!, edit.initialPivot)
+          : anchor(expected.variantId) ?? sourcePoint(variants.get(expected.variantId)!);
+      }
+      history.set(edit.variantId, { anchor: point, inverses: [] });
+    }
   }
-  return inverses.length > 0;
+  return { artist, anchor };
 }
 
 // A correction can reveal a lower foot while its source pixels stay fixed.
 // Carry the automatic anchor offset in source units. The replacement has
 // its own silhouette, so neither crop origin is part of this displacement.
-function designPivot(tx: Snapshot, scene: BuiltScene, live: ReturnType<typeof registration>, variant: VariantRef) {
-  const { manual, parent, elementId } = live;
-  if (!manual || equal(manual, parent.pivot) || artistPivot(tx, scene, elementId, parent.id)) return;
-  const offset = (axis: 'x' | 'y', size: 'width' | 'height') =>
-    (manual[axis] - parent.pivot[axis]) * parent.crop.region[size] / parent.crop.output[size]
-      * variant.crop.output[size] / variant.crop.region[size];
-  return { x: variant.pivot.x + offset('x', 'width'), y: variant.pivot.y + offset('y', 'height') };
+function designPivot(parent: VariantRef, variant: VariantRef, anchor?: Point) {
+  const foot = sourcePoint(parent);
+  if (!anchor || equal(anchor, foot)) return;
+  const { output, region } = variant.crop;
+  return { x: variant.pivot.x + (anchor.x - foot.x) * output.width / region.width,
+    y: variant.pivot.y + (anchor.y - foot.y) * output.height / region.height };
 }
 
 function registrationEdit(tx: Snapshot, scene: BuiltScene, spec: Spec, artwork: Artwork) {
@@ -422,12 +443,21 @@ function registrationEdit(tx: Snapshot, scene: BuiltScene, spec: Spec, artwork: 
     && toneSource(tx, scene.projectId, artwork) === toneSource(tx, scene.projectId,
       getArtwork(tx, scene.projectId, live.parent.id));
   const design = live.role === 'prop' && operation.kind === 'regenerate' && !color;
-  if (design && live.parent.id !== spec.parent.id) return {};
-  const mapped = design ? designPivot(tx, scene, live, variant) : mappedPivot(live, variant, operation, registeredProp);
-  if (!scene.variants.some(v => v.id === variant.id)) return { variant, initialPivot: mapped };
+  const retained = scene.variants.some(v => v.id === variant.id);
+  // A late design still needs its submission anchor for comparison. An
+  // already registered alternative has its own saved pivot in this scene.
+  const late = design && live.parent.id !== spec.parent.id;
+  if (late && retained) return {};
+  const history = design ? pivotHistory(tx, scene, elementId, late ? spec.revisionId : scene.revisionId) : undefined;
+  const mapped = history ? designPivot(spec.parent, variant, history.anchor(spec.parent.id))
+    : mappedPivot(live, variant, operation, registeredProp);
+  if (!retained) return { variant, initialPivot: mapped };
   const pivots = target(scene, elementId).pivots;
   const existing = pivots && Object.hasOwn(pivots, variant.id) ? pivots[variant.id] : undefined;
-  if (equal(existing, mapped) || artistPivot(tx, scene, elementId, variant.id)) return {};
+  // Record a fresh source mapping even at the same coordinates. The parent
+  // may now have an artist-set pivot where it previously had an automatic one.
+  if (equal(existing, mapped) && !(registeredProp && mapped)) return {};
+  if ((history ?? pivotHistory(tx, scene, elementId, scene.revisionId)).artist(variant.id)) return {};
   return { initialPivot: mapped ?? null };
 }
 
