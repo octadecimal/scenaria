@@ -873,9 +873,7 @@ test('recovery checks the frozen request, revision, input files and candidate ag
     "spec=json_set(spec,'$.revisionId','gone')", "request=json_set(request,'$.requestId','other')",
     "spec=json_set(spec,'$.operation.marks[0].radius',3)"]) await damage(job.id, changes);
   await damage(job.id, "spec=json_set(spec,'$.workflow.version','gone')");
-  db.write(tx => tx.run("UPDATE refinements SET spec=json_set(spec,'$.workflow.version','v1') WHERE job=?", job.id));
   await backupPoint(dir, memoryStore());
-  db.write(tx => tx.run("UPDATE refinements SET spec=json_set(spec,'$.workflow.version','v2') WHERE job=?", job.id));
   await turn(await white(44, 80));
   await damage(job.id, "candidate='left-1'");
   await damage(job.id, 'original=NULL');
@@ -1535,7 +1533,9 @@ test('a selected candidate replays without classifying itself as superseded', as
 });
 
 test('only an explicit upgrade of the same blocked mask replaces its warning across recovery', async t => {
-  const { post, get, db, mask, dir, scope } = await fixture(t);
+  const { post, get, db, mask, dir, scope, target } = await fixture(t);
+  db.write(tx => tx.run(`UPDATE artwork_variants SET record=json_set(record,
+    '$.workflow.id','guided-mask','$.workflow.version','retired') WHERE id=?`, target.variantId));
   const send = (body: object) => post('/refinements', body);
   const original = (await send(mask)).json();
   const upgrade = { ...mask, requestId: randomUUID(), workflow: 'latest', upgradeOf: original.id };
@@ -1543,7 +1543,6 @@ test('only an explicit upgrade of the same blocked mask replaces its warning acr
   db.write(tx => {
     const now = Date.now();
     const job = claimNext(tx, now)!;
-    tx.run("UPDATE refinements SET spec=json_set(spec,'$.workflow.version','v1') WHERE job=?", original.id);
     settle(tx, job, { kind: 'blocked', reason: 'unknown_workflow' }, {
       canPublish: () => false, publish: () => undefined,
     }, now);
