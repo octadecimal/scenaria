@@ -61,7 +61,22 @@ test('private files and SSE survive reopening, pending edits and artwork stay wi
     await button(page, 'Sign out').click();
     expect(prompts).toEqual(['confirm']);
     await expect(page.getByText('Offline · unsaved')).toBeVisible();
-    await button(tab, 'Sign out').click();
+    // Hold sign-out before the server can respond. Other tabs must hide the
+    // draft immediately, including when the final HTTP response is lost.
+    const release = Promise.withResolvers<void>();
+    await tab.route('**/session', async route => {
+      if (route.request().method() !== 'DELETE') return route.continue();
+      await release.promise;
+      await route.fetch();
+      await route.abort();
+    });
+    try {
+      await button(tab, 'Sign out').click();
+      await expect(page.getByText('Connecting to Scenerra…')).toBeVisible({ timeout: 3000 });
+      await expect(page.locator('canvas')).toBeHidden();
+      await expect(button(page, 'Left lantern')).toBeHidden();
+    } finally { release.resolve(); }
+    await expect(tab.getByText(/Could not verify sign-out/)).toBeVisible();
     await expect(page.locator('canvas')).toHaveCount(0);
     await expect(button(page, 'Sign in')).toBeVisible();
     await signIn(page, 'other');
