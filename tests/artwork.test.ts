@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { crc32 } from 'node:zlib';
 import sharp from 'sharp';
 import { artworkMigrations, artworkStore, getArtwork } from '../libs/artwork/index.ts';
 import { openDatabase } from '../libs/persistence/src/index.ts';
@@ -47,6 +48,72 @@ async function png(width: number, height: number, color = 'red') {
   return sharp({ create: { width, height, channels: 4, background: color } }).png().toBuffer();
 }
 
+function original(id: string) {
+  const source = { width: 4, height: 3 };
+  return {
+    ...record, references: [] as string[], derivatives: [] as string[],
+    variant: {
+      id, sourceId: id, assetId: 'original', pivot: { x: 2, y: 1 },
+      crop: { source, region: { ...source, x: 0, y: 0 }, output: source },
+    },
+  };
+}
+
+function chunk(type: string, data: Buffer) {
+  const bytes = Buffer.alloc(data.length + 12);
+  bytes.writeUInt32BE(data.length);
+  bytes.write(type, 4, 'ascii');
+  data.copy(bytes, 8);
+  bytes.writeUInt32BE(crc32(bytes.subarray(4, -4)), bytes.length - 4);
+  return bytes;
+}
+
+test('rejects rotated and mirrored originals, preserving identity-oriented bytes', async t => {
+  const { store } = await fixture(t);
+  for (const format of ['jpeg', 'webp', 'png'] as const) {
+    for (const orientation of [1, 2, 6]) {
+      const id = format + orientation;
+      const bytes = await sharp(await png(4, 3)).withMetadata({ orientation }).toFormat(format).toBuffer();
+      const publish = store.publish('demo', original(id), [{ id, bytes }]);
+      if (orientation === 1) {
+        await publish;
+        assert.deepEqual((await store.read('demo', id)).bytes, bytes);
+      } else {
+        await assert.rejects(publish, /orientation/i);
+      }
+    }
+  }
+});
+
+test('rejects APNG chunks even when the decoder sees a single still image', async t => {
+  const { store } = await fixture(t);
+  const still = await png(4, 3);
+  const offset = still.indexOf('IDAT');
+  const data = still.subarray(offset + 4, offset + 4 + still.readUInt32BE(offset - 4));
+  const frame = (sequence: number) => {
+    const header = Buffer.alloc(26);
+    header.writeUInt32BE(sequence);
+    header.writeUInt32BE(4, 4);
+    header.writeUInt32BE(3, 8);
+    header.writeUInt16BE(1, 20);
+    return chunk('fcTL', header);
+  };
+  const control = chunk('acTL', Buffer.from([0, 0, 0, 2, 0, 0, 0, 0]));
+  const second = chunk('fdAT', Buffer.concat([Buffer.from([0, 0, 0, 2]), data]));
+  const header = still.subarray(0, offset - 4);
+  const end = still.subarray(-12);
+  const first = still.subarray(offset - 4, -12);
+  const animated = Buffer.concat([header, control, frame(0), first, frame(1), second, end]);
+  assert.equal((await sharp(animated).metadata()).pages ?? 1, 1);
+  for (const bytes of [animated, Buffer.concat([header, first, second, end])]) {
+    await assert.rejects(store.publish('demo', original('a'), [{ id: 'a', bytes }]), /animated/i);
+  }
+  const comment = chunk('tEXt', Buffer.from('Note\0acTL fcTL fdAT'));
+  const bytes = Buffer.concat([header, comment, first, end]);
+  await store.publish('demo', original('a'), [{ id: 'a', bytes }]);
+  assert.deepEqual((await store.read('demo', 'a')).bytes, bytes);
+});
+
 async function files() {
   const images = syntheticImages();
   const result = [];
@@ -58,6 +125,51 @@ async function files() {
   result.push({ id: 'thumbnail', bytes: await png(5, 10) });
   return result;
 }
+
+test('only an uncropped original can name itself as source, never as input or auxiliary output', async t => {
+  const { store, root } = await fixture(t);
+  const a = original('a');
+  const { crop } = a.variant;
+  const files = [{ id: 'a', bytes: await png(4, 3) }];
+  const cropped = { ...crop, region: { ...crop.region, width: 3, x: 1 } };
+  for (const input of [
+    { ...a, references: ['a'] },
+    { ...a, derivatives: ['a'] },
+    { ...a, variant: { ...a.variant, crop: cropped } },
+    { ...a, variant: { ...a.variant, maskId: 'a' } },
+    { ...a, variant: { ...a.variant, effects: { shadow: 'a', glow: 'a' } } },
+  ]) {
+    await assert.rejects(store.publish('demo', input, files), /lineage/i);
+  }
+  await assert.rejects(store.publish('demo', {
+    ...a, references: ['preview'], derivatives: ['preview'],
+  }, [...files, { id: 'preview', bytes: await png(1, 1) }]), /lineage/i);
+  assert.equal(existsSync(root), false);
+  await store.publish('demo', a, files);
+});
+
+test('rejects cyclic derivatives across saved sources and references but allows shared files', async t => {
+  const { store, db } = await fixture(t);
+  const bytes = await png(4, 3);
+  const file = (id: string) => ({ id, bytes });
+  const a = { ...original('a'), derivatives: ['preview'] };
+  await store.publish('demo', a, [file('a'), file('preview')]);
+  const b = original('b');
+  await store.publish('demo', {
+    ...b, variant: { ...b.variant, sourceId: 'preview', effects: { shadow: 'dark', glow: 'light' } },
+  }, [file('b'), file('dark'), file('light')]);
+  // a -> preview -> b -> c -> a, or b -> c -> b.
+  for (const derivative of ['a', 'b']) {
+    const cyclic = { ...original('c'), references: ['b'], derivatives: [derivative] };
+    await assert.rejects(store.publish('demo', cyclic, [file('c')]), /lineage/i);
+    assert.throws(() => db.read(tx => getArtwork(tx, 'demo', 'c')), /Unknown artwork/);
+  }
+  const c = { ...original('c'), references: ['a'], derivatives: ['preview'] };
+  await store.publish('demo', c, [file('c')]);
+  assert.deepEqual(db.read(tx => getArtwork(tx, 'demo', 'c')), c);
+  await store.publish('other', { ...original('c'), references: ['b'], derivatives: ['a'] },
+    [file('a'), file('b'), file('c')]);
+});
 
 test('moving the storage root preserves both variants, original bytes and generation records', async t => {
   const first = await fixture(t);
@@ -162,6 +274,25 @@ test('publication precedes the shared commit and rollback quarantines the whole 
   assert.equal(entries.length, 1);
   assert.match(entries[0]!, /^quarantine-/);
   assert.equal((await fs.readdir(join(root, entries[0]!))).length, 6);
+});
+
+test('a failed quarantine preserves both errors and leaves the batch recoverable', async t => {
+  const { store } = await fixture(t);
+  const stale = new Error('Stale job');
+  const denied = new Error('Quarantine unavailable');
+  const move = t.mock.method(fs, 'rename', async (from: string, to: string) => {
+    if (to.includes('quarantine-')) throw denied;
+    await rename(from, to);
+  });
+  await assert.rejects(store.publish('demo', record, await files(), () => { throw stale; }), error => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors[0], stale);
+    assert.equal(error.errors[1], denied);
+    return true;
+  });
+  move.mock.restore();
+  await assert.rejects(store.read('demo', variant.id), /Unknown artwork/);
+  assert.equal(await store.quarantineOrphans(), 1);
 });
 
 test('concurrent publications cannot overwrite the winner or leave mixed files', async t => {

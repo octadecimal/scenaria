@@ -9,14 +9,18 @@ to the project before calling the store. Project IDs scope every lookup.
   record and an array of `{ id, bytes }` for new files. Supply the output
   under `record.variant.id`. Its source, mask, effects, derivatives and
   generation references must come from this batch or the same project.
-  An uncropped original can use its own ID as its source. Supply the actual
-  workflow and settings used, and preserve the original prompt separately
-  from any instructions in settings.
+  Only an uncropped, unscaled original can use its own ID as its source.
+  Keep the output ID distinct from its references, mask, effects and
+  derivatives. A shared derivative is valid unless it leads back to the
+  source or a generation reference, directly or through earlier variants.
+  Supply the actual workflow and settings used, and preserve the original
+  prompt separately from any instructions in settings.
 - The store decodes single-image PNG, JPEG and WebP inputs up to 32 MiB,
   8192 pixels on either axis and 16,777,216 pixels total. Dimensions use
-  stored pixels. Keep source masks at source size or registered to the
-  cropped output. Shadow and glow use output size. Original bytes are
-  preserved without re-encoding.
+  stored pixels. Supply a still image with absent or identity EXIF
+  orientation so browser display agrees with those pixels. Keep source
+  masks at source size or registered to the cropped output. Shadow and
+  glow use output size. Original bytes are preserved without re-encoding.
 - After verifying staged bytes and renaming the batch, the store inserts
   file and variant metadata and calls the optional synchronous `commit(tx)`
   inside the same SQLite write. Recheck ownership and job state there and
@@ -30,7 +34,9 @@ to the project before calling the store. Project IDs scope every lookup.
 
 Keep the database and the whole artwork directory together when restoring.
 After relocating the directory, pass the new root to the adapter. Each
-failed write moves its batch into quarantine. **With all writers stopped**
+failed write attempts to quarantine its batch. If that fails, the
+`AggregateError` contains the publication error first and the quarantine
+error second. **With all writers stopped**
 run `await store.quarantineOrphans()` to quarantine interrupted staging and
 publication directories. It returns the number moved and never deletes
 files. Running this during publication could move a batch before its commit.
