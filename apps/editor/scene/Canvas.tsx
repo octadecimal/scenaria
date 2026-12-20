@@ -8,13 +8,12 @@ import type { Change } from './revisions.ts';
 type Renderer = Awaited<ReturnType<typeof createSceneRenderer>>;
 export type Artwork = (scene: BuiltScene) => ReadonlyMap<string, Uint8Array>;
 type Drag = {
-  id: number; base: BuiltScene; target: string; start: Point; resize: boolean;
+  id: number; base: BuiltScene; target: string; resize: boolean;
   clientX: number; clientY: number;
-  pose: Placement; change?: Change;
+  pose: Placement; change?: Change; invalid?: boolean;
 };
 
 function samePlacement(drag: Drag, scene: BuiltScene) {
-  if (drag.base === scene) return true;
   const before = drag.base.layouts.landscape;
   const after = scene.layouts.landscape;
   if (JSON.stringify(before.safeArea) !== JSON.stringify(after.safeArea)) return false;
@@ -28,6 +27,16 @@ function samePlacement(drag: Drag, scene: BuiltScene) {
     id = previous;
   }
   return true;
+}
+
+function refreshDrag(drag: Drag, scene: BuiltScene): Drag | undefined {
+  if (drag.base === scene) return drag;
+  const pose = scene.layouts.landscape.placements[drag.target];
+  if (!pose || !sceneView(scene, drag.target).sprites.some(sprite => sprite.opacity > 0)) return;
+  // A press has no movement to lose yet. Use the new pose for its full
+  // pointer delta. A moved resize handle or an active drag needs a fresh start.
+  if ((drag.change || drag.resize) && !samePlacement(drag, scene)) return;
+  return { ...drag, base: scene, pose: drag.change ? drag.pose : pose };
 }
 
 function bounds(scene: BuiltScene, target: string) {
@@ -44,8 +53,8 @@ function bounds(scene: BuiltScene, target: string) {
   };
 }
 
-function adjust(drag: Drag, point: Point): Drag {
-  const { base, start, target } = drag;
+function adjust(drag: Drag, start: Point, point: Point): Drag {
+  const { base, target } = drag;
   const pose = base.layouts.landscape.placements[target]!;
   const { nodes } = drawScene(base);
   const { tx, ty } = nodes.get(target)!.world;
@@ -67,8 +76,9 @@ function adjust(drag: Drag, point: Point): Drag {
   return { ...drag, pose: { ...pose, position }, change: { target, edit: { type: 'MoveElement', position } } };
 }
 
-export function Canvas({ scene, artwork, selected, select, edit, solo, before, editable, comparison }: {
+export function Canvas({ scene, artwork, selected, select, edit, localEdits, solo, before, editable, comparison }: {
   scene: BuiltScene; artwork: Artwork; selected: string; select: (id: string) => void;
+  localEdits: number;
   edit: (change: Change) => void; solo: boolean; before: BuiltScene | undefined; editable: boolean; comparison: string;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -80,17 +90,24 @@ export function Canvas({ scene, artwork, selected, select, edit, solo, before, e
   const [drag, setDrag] = useState<Drag>();
   const [cancelled, setCancelled] = useState(false);
   const layout = scene.layouts.landscape;
-  useLayoutEffect(() => { setCancelled(false); }, [scene.revisionId, selected]);
+  useLayoutEffect(() => { setCancelled(false); }, [localEdits, selected]);
   useLayoutEffect(() => {
-    if (drag && (!editable || !samePlacement(drag, scene))) {
+    if (!drag || drag.invalid) return;
+    const next = editable && selected === drag.target && !error && refreshDrag(drag, scene);
+    if (next) {
+      if (next !== drag) setDrag(next);
+    } else if (drag.change) {
       setDrag(undefined);
-      setCancelled(!!drag.change);
+      setCancelled(true);
+    } else {
+      // Keep the captured press until we can distinguish a click from a drag.
+      setDrag({ ...drag, invalid: true });
     }
-  }, [drag, editable, scene]);
+  }, [drag, editable, scene, selected, error]);
   const display = drag?.change ? {
     ...scene, layouts: { landscape: { ...layout, placements: { ...layout.placements, [drag.target]: drag.pose } } },
   } : scene;
-  const isolate = solo && !before && selected ? selected : undefined;
+  const isolate = solo && !before && layout.placements[selected] ? selected : undefined;
   useEffect(() => {
     const canvas = document.createElement('canvas');
     host.current!.append(canvas);
@@ -136,10 +153,10 @@ export function Canvas({ scene, artwork, selected, select, edit, solo, before, e
     select(target ?? '');
     if (!target) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    setDrag({ start: origin, resize, id: event.pointerId, base: scene, target, pose: layout.placements[target]!,
+    setDrag({ resize, id: event.pointerId, base: scene, target, pose: layout.placements[target]!,
       clientX: event.clientX, clientY: event.clientY });
   }
-  const box = selected && !before && !error && bounds(display, selected);
+  const box = layout.placements[selected] && !before && !error && bounds(display, selected);
   return <div className="artboard">
     <div className="artboard-label"><strong>{before ? comparison : isolate ? 'Solo' : 'Landscape'}</strong>
       {layout.size.width} × {layout.size.height}</div>
@@ -152,7 +169,13 @@ export function Canvas({ scene, artwork, selected, select, edit, solo, before, e
       onPointerMove={event => {
         if (drag?.id !== event.pointerId) return;
         if (!drag.change && Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) < 4) return;
-        setDrag(adjust(drag, point(event)));
+        if (drag.invalid) {
+          setDrag(undefined);
+          setCancelled(true);
+          return;
+        }
+        // Map both ends through the current board rectangle after a refresh.
+        setDrag(adjust(drag, point(drag), point(event)));
       }}
       onPointerCancel={() => setDrag(undefined)}
       onPointerUp={event => {
