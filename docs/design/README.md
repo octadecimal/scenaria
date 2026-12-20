@@ -248,6 +248,14 @@ Allow an orientation to override the order of siblings. Anubis can be in
 front of the reel assembly in Landscape and behind it in Portrait while
 both remain children of the scene. Preserve the override through export.
 
+**D63 · Override draw order per element.** In the D12 example, only
+Anubis has a Portrait override. Keep him behind the reels in Portrait
+when the shared order changes. All other siblings follow their shared
+order. Adding or removing an unrelated sibling leaves the override intact.
+Apply the placement review in D26 to new elements. Hiding a layer in one
+layout (D27) preserves its ordering for when it becomes visible again.
+This applies when the second layout arrives (D40).
+
 **D4 · Two layouts, one scene.** Either orientation can come first. Generate
 the other on request. Share artwork unless a layout pins a different variant.
 Position, scale, rotation and visibility belong to each layout. The safe
@@ -562,14 +570,13 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide how much of a group's draw order stays linked after a layout
-   overrides one sibling's position in the order (D12).
-2. Define the minimum scene document, asset identity and layout rules.
-   Cover additions and removals when a layout has a draw order override.
-3. Settle how the editor receives progress and reconnects to the worker's
+1. Settle how the editor receives progress and reconnects to the worker's
    jobs through the API. The client direction is strict TypeScript, React,
    Tailwind, shadcn/Radix, Hookstate, TanStack Router and PixiJS.
-4. When formal planning is requested, establish repository guidance, a pinned
+2. Define the minimum scene document, asset identity and layout rules.
+   When adding the second layout, specify how to resolve an override if
+   its reference sibling is deleted or moved to another parent (D63).
+3. When formal planning is requested, establish repository guidance, a pinned
    Upshot launcher, plan index and CI. If work lands in Scenerra's current
    repository, its protected `master` requires PRs. Require the stable CI
    check after its first successful run and before the first merge. For
