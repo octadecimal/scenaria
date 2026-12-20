@@ -52,7 +52,7 @@ export function History({ controller, api, review, compare }: {
 }) {
   const [entries, list] = useState<Entry[]>([]);
   const [name, setName] = useState('');
-  const [target, select] = useState('');
+  const [target, select] = useState<{ base: string; id: string }>();
   const [error, fail] = useState('');
   const ready = controller.ready;
   const revision = controller.scene.revisionId;
@@ -70,16 +70,17 @@ export function History({ controller, api, review, compare }: {
   }, [api, revision, ready]);
   useEffect(() => {
     if (!target || !ready) return;
+    if (target.base !== revision) { select(undefined); return; }
     let cancelled = false;
-    api.compare(target).then(value => {
+    api.compare(target.id).then(value => {
       if (cancelled) return;
       if (value.current.revisionId !== revision) {
-        select('');
+        select(undefined);
         fail('The scene changed. Review again.');
         controller.retry();
       } else compare(value);
     }, () => {
-      if (!cancelled) { select(''); fail('Could not compare this revision.'); }
+      if (!cancelled) { select(undefined); fail('Could not compare this revision.'); }
     });
     return () => { cancelled = true; };
   }, [target, api, revision, ready, compare, controller]);
@@ -93,12 +94,13 @@ export function History({ controller, api, review, compare }: {
       {!review.changes.length && <p>No restorable differences.</p>}
       <Button tone="primary" disabled={!ready || !review.changes.length}
         onClick={() => controller.restore(review)}>Restore scene</Button>
-      <Button onClick={() => { select(''); compare(); }}>Back to history</Button>
+      <Button onClick={() => { select(undefined); compare(); }}>Back to history</Button>
     </> : <>
       <label>Snapshot name<input value={name} maxLength={160} onChange={e => setName(e.target.value)} /></label>
       <Button disabled={!ready || !name.trim()} onClick={() => { controller.name(name); setName(''); }}>Save snapshot</Button>
       <p>Manual edits appear after 30 seconds idle.</p>
-      {entries.map(point => <Button key={point.commandId} disabled={!ready} onClick={() => select(point.revisionId)}>
+      {entries.map(point => <Button key={point.commandId} disabled={!ready}
+        onClick={() => select({ base: revision, id: point.revisionId })}>
         {title(point)}<small>{new Date(point.at).toLocaleString()}</small>
       </Button>)}
     </>}

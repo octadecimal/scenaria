@@ -20,6 +20,10 @@ export class Rejected extends Error {
   saved?: BuiltScene;
 }
 
+export class AccessUnavailable extends Error {
+  static readonly hint = 'Access unavailable. Check the original account and retry.';
+}
+
 // A session-bound client supplies credentials, CSRF and the project scene URL.
 // Transport failures (including an unreadable receipt) are safe to retry.
 export function revisions(request: (path: string, body?: object) => Promise<Response>) {
@@ -33,9 +37,9 @@ export function revisions(request: (path: string, body?: object) => Promise<Resp
       error.saved = BuiltScene.parse(data.saved);
       throw error;
     }
-    if ([400, 401, 403, 404].includes(response.status)) {
-      throw new Rejected(response.status === 400 ? 'Invalid request. Check the values and try again.'
-        : 'Access unavailable. Check the original account and retry.');
+    if (response.status === 400) throw new Rejected('Invalid request. Check the values and try again.');
+    if ([401, 403, 404].includes(response.status)) {
+      throw new AccessUnavailable(AccessUnavailable.hint);
     }
     throw new Error('Could not reach the scene service');
   }

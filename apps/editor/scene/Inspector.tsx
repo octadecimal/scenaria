@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Lock, type BuiltScene, type Element } from '../../../libs/contracts/index.ts';
 import type { Edit } from '../../../libs/scene/index.ts';
 import { Button, FieldError } from '../../../libs/ui/index.tsx';
@@ -24,6 +24,28 @@ function NumberField({ label, value, commit, min, max }: {
       }} />
     {invalid && <FieldError id={id}>Check the range</FieldError>}
   </label>;
+}
+
+function ColorField({ value, commit }: { value: string; commit: (tint: string) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const field = input.current!;
+    // Let the native picker hold its intermediate colors. React's onChange
+    // fires on every input, whereas native change ends one adjustment.
+    function finish() {
+      const tint = field.value;
+      if (tint === value.toLowerCase()) return;
+      field.value = value; // A cancelled lock override must revert the picker.
+      commit(tint);
+    }
+    field.addEventListener('change', finish);
+    field.addEventListener('blur', finish);
+    return () => {
+      field.removeEventListener('change', finish);
+      field.removeEventListener('blur', finish);
+    };
+  }, [value, commit]);
+  return <label>Color<input key={value} type="color" defaultValue={value} ref={input} /></label>;
 }
 
 export function Inspector({ scene, element, disabled, edit }: {
@@ -66,8 +88,7 @@ export function Inspector({ scene, element, disabled, edit }: {
     {'tint' in element && <div className="scene-grid">
       <NumberField label="Opacity" min={0} max={1} value={pose.opacity}
         commit={opacity => edit({ type: 'AdjustEffect', opacity })} />
-      <label>Color<input type="color" value={element.tint}
-        onChange={e => edit({ type: 'AdjustEffect', tint: e.target.value })} /></label>
+      <ColorField value={element.tint} commit={tint => edit({ type: 'AdjustEffect', tint })} />
     </div>}
     {variant && pivot && <>
       <label>Artwork variant<select value={variant.id}
