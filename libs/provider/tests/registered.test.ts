@@ -246,7 +246,7 @@ test('a neutral panel needs evidence of a mismatch, and detailed monochrome cont
   }
 });
 
-test('v3 leaves an unsupported inset alone even if segmentation touches it at two depths', async () => {
+test('an unsupported inset stays untouched even if segmentation touches it at two depths', async () => {
   const source = paint((x, y) => inside(crop, x, y) ? [31, 68, 152] : glass(x, y));
   const matte = new Uint8Array(crop.width * crop.height * 4);
   for (const y of [4, 5]) {
@@ -312,7 +312,7 @@ for (const color of [[230, 162, 65], [190, 194, 214]]) {
 test('only Local fill masks the sampler and explicit regeneration can replace exterior pixels', async () => {
   for (const kind of ['extract', 'inpaint', 'reconstruct'] as const) {
     const latest = selectLayerWorkflow(kind);
-    assert.equal(latest.version, kind === 'inpaint' ? 'v2' : kind === 'reconstruct' ? 'v4' : 'v3');
+    assert.equal(latest.version, kind === 'inpaint' ? 'v2' : 'v4');
     for (const version of ['v1', 'v2']) {
       const saved = { ...latest, version };
       assert.deepEqual(selectLayerWorkflow(kind, saved), saved);

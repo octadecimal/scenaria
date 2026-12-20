@@ -107,7 +107,7 @@ test('probes installed weights, rejects mismatches and only upgrades by explicit
   const old = { ...extract.workflow, version: 'v0' };
   assert.deepEqual(selectLayerWorkflow('extract', old), old);
   assert.equal(await provider.available(old), false);
-  assert.deepEqual(selectLayerWorkflow('extract', old, 'latest'), { id: 'biref-cut', version: 'v3' });
+  assert.deepEqual(selectLayerWorkflow('extract', old, 'latest'), { id: 'biref-cut', version: 'v4' });
   assert.throws(() => selectLayerWorkflow('regenerate', old, 'latest'));
   assert.throws(() => selectLayerWorkflow('extract', null as never, 'latest'), { kind: 'failed' });
   assert.throws(() => selectLayerWorkflow('extract', old, 'automatic' as never), { kind: 'failed' });

@@ -99,7 +99,7 @@ rejections fail. Never automatically resubmit an interrupted prompt.
 
 | Kind | Workflow | Processing |
 | --- | --- | --- |
-| extract | biref-cut/v3 | BiRefNet-general on the source crop, with recovery for interrupted frame ornament |
+| extract | biref-cut/v4 | BiRefNet-general on the source crop, with recovery for interrupted ornament and molded frames |
 | refine | guided-mask/v2 | Sample Keep and Remove strokes at pixel centers over prior coverage |
 | reconstruct | flux-plate/v4 | Masked sampling on a guide derived from visible edges, denoise 0.48 |
 | inpaint | flux-empty/v2 | Full reference-guided generation, denoise 0.78, can change exterior scenery |
@@ -163,6 +163,30 @@ It needs visible contrast on both sides inside the mask and can miss
 wider, irregular or low-contrast bands. Check for repetition, shifted
 horizons and softened edges. With no visible context the sampler gets
 a neutral guide and its output is used as-is with an inspection warning.
+
+Frame extraction v4 (`cutout-v6`) runs v3 first. A saliency mask can
+leave only a corner, or select the artwork inside the opening. When
+more than half of a measured frame is missing, v4 can use the original
+concept to recover coverage. Each of the four sides needs at least
+three separated parallel color transitions spanning most of the opening.
+The first step must be near the opening. A long gap ends the search.
+A continuous gradient counts once, even when rounding pushes some
+pixels below the edge threshold. A new step needs a low-contrast
+interval or a reversal in the same color channel. Each change must be stronger
+than its continuation beyond either end of the crop. At least one
+pair of opposite rails must show two distinct steps that continue
+in the same direction of contrast into both corners of each rail.
+Each side keeps its own measured depth. Only coverage below half opacity
+is raised. RGB and crop registration stay fixed, the opening is cleared
+last and the total restored pixel count still prompts inspection.
+
+Compare the isolated layer with the concept. Rectangular contours can
+include scenery around sculpted corners or mistake wall trim for a rail.
+Inspect the sill in particular. A nearby two-pixel stripe across the
+frame can look like a molded lip and bring in part of the floor.
+Curved, faint, cropped or widely spaced details may have too little
+evidence. A step can form a shallow sill. Regenerated artwork has a
+different silhouette and remains outside this source-based recovery.
 
 Frame extraction v3 (`cutout-v5`) also accepts a shade repeated in two
 adjacent twelve-pixel spans at two neighboring depths. Each span needs

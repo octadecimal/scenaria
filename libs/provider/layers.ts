@@ -4,6 +4,7 @@ import { OperationInput, OperationResult, Region, contains, type Dimensions } fr
 import { expandCrop, guidance, lighting, lightingClearance, punch, type PriorMask } from './masks.ts';
 import { lookupLayer, ProviderError, segmenter, selectLayerWorkflow } from './workflows.ts';
 import { recoverRails } from './rails.ts';
+import { recoverMolding } from './molding.ts';
 import { boundaryGuide, boundaryPlate } from './boundary-plate.ts';
 import { designGuide, designPrompt } from './design.ts';
 import { registeredGuide, registeredPlate } from './registered-plate.ts';
@@ -143,8 +144,11 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
           ? await sharp(coverage, { raw: { ...render, channels: 1 } })
             .resize({ ...output, fit: 'fill' }).greyscale().raw().toBuffer()
           : coverage;
-        const restoredRailPixels = opening && (processing === 'cutout-v3' || processing === 'cutout-v5')
-          ? recoverRails(alpha, source, size, region, opening, processing === 'cutout-v5') : undefined;
+        let restoredRailPixels: number | undefined;
+        if (opening && (processing === 'cutout-v3' || processing === 'cutout-v5' || processing === 'cutout-v6')) {
+          restoredRailPixels = recoverRails(alpha, source, size, region, opening, processing !== 'cutout-v3');
+          if (processing === 'cutout-v6') restoredRailPixels += recoverMolding(alpha, source, size, region, opening);
+        }
         if (opening) punch(alpha, region, opening);
         const rgba = new Uint8Array(unmasked);
         for (let i = 0; i < alpha.length; i++) rgba[i * 4 + 3] = alpha[i]!;
