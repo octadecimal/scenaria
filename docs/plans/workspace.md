@@ -489,30 +489,23 @@ opening, confirm twice and verify exactly one replacement job.
 
 ### Slice 15: Home to approval
 
-- **Status:** in progress
+- **Status:** merged in #44
 - **Depends on:** Slice 2, Slice 12, Slice 13
 - **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+Home lists the signed-in artist's projects and starts one direction from
+a prompt. The [editor](../../apps/editor/home/Review.tsx) reopens Chat and
+jobs, compares alternatives and previews exact reels before saving the
+adjusted plan and confirming its revision.
 
-**Outcome** The editor can sign in, open a recent project, submit a prompt
-and review a concept through the HTTP client (D1, D33, D45–46, D64).
+Rules:
 
-**Changes for members** Home shows only your projects. The exact grid can
-be checked against the original before confirming the scene.
-
-Own routing, session state, scoped subscriptions and the concept controller.
-Connect 2's screen to 12's exact preview and 13's job client. Use contract
-responses in browser tests until 14 is available. Save the adjusted plan
-before approval. Update the grid live as the opening moves. Show pending,
-failed, waiting and interrupted states. Offer explicit retry or dismissal
-with 8's warning. Reopening an existing project retrieves state and Chat
-without starting another request. Clear cached content and subscriptions
-on account changes.
-
-**Verify** Test sign-in failure, first prompt, reload, alternate selection,
-grid correction, repeated confirmation, cancel and session expiry. Verify
-a second account never sees the first account's cached items.
+- Keep both session cookies in the browser and replace the CSRF token on
+  sign-in. Abort project requests and streams on account or route changes.
+- Reconnect with reads only. Reconcile uncertain job controls against the
+  saved attempt and reuse the request ID for an explicit replay.
+- Keep local edits per direction. Invalidate stale confirmation and submit
+  the revision returned by the draft save with the original image size.
 
 ### Slice 16: Edits that survive reopening
 
