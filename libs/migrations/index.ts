@@ -8,4 +8,16 @@ import { revisionMigrations } from '../revisions/schema.ts';
 export const appMigrations = [
   ...projectMigrations, ...artworkMigrations, ...queueMigrations, ...revisionMigrations, ...jobMigrations,
   ...conceptMigrations,
+  {
+    id: 1900,
+    sql: `
+      CREATE TABLE refinements (
+        job TEXT PRIMARY KEY REFERENCES worker_jobs(id),
+        project TEXT NOT NULL REFERENCES projects(id),
+        request TEXT NOT NULL, spec TEXT NOT NULL, candidate TEXT,
+        UNIQUE (project, candidate),
+        FOREIGN KEY (project, candidate) REFERENCES artwork_variants(project, id)
+      ) STRICT;
+    `,
+  },
 ] as const;

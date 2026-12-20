@@ -16,6 +16,7 @@ import {
 import type { openDatabase, Snapshot } from '../../libs/persistence/src/index.ts';
 import { ownedProject, RequestConflict } from '../../libs/projects/index.ts';
 import { InvalidTransition } from '../../libs/queue/index.ts';
+import { freezeRetry } from '../../libs/refinements/index.ts';
 
 const number = z.string().regex(/^(0|[1-9]\d*)$/).transform(Number).pipe(z.int().nonnegative());
 const page = z.strictObject({
@@ -33,6 +34,7 @@ export function command<T>(work: () => T) {
   try { return work(); } catch (error) {
     if (error instanceof MissingReference) throw new NotFoundException();
     if (error instanceof InvalidTransition || error instanceof RequestConflict) throw new ConflictException();
+    if (error instanceof z.ZodError) throw new BadRequestException();
     throw error;
   }
 }
@@ -46,6 +48,7 @@ export function jobController(
   function authorize(tx: Snapshot, req: FastifyRequest, project: string) {
     const owner = requireAccount(tx, req);
     if (!Id.safeParse(project).success || !ownedProject(tx, owner.id, project)) throw new NotFoundException();
+    return owner.id;
   }
 
   @Controller('projects/:project')
@@ -86,8 +89,13 @@ export function jobController(
       db.read(tx => authorize(tx, req, project));
       const action = parse(JobControl, req.body);
       return command(() => db.write(tx => {
-        authorize(tx, req, project);
-        return changeJob(tx, project, id, action);
+        const ownerId = authorize(tx, req, project);
+        const job = changeJob(tx, project, id, action);
+        if (action.kind === 'retryElement') {
+          const { requestId: _, ...retry } = action;
+          freezeRetry(tx, { ownerId, projectId: project }, job.id, { ...retry, jobId: id });
+        }
+        return job;
       }));
     }
 

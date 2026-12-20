@@ -21,6 +21,7 @@ import { migrateApiDatabase } from './database.ts';
 import { revisionController } from './revisions.ts';
 import { jobController } from './jobs.ts';
 import { conceptController } from './concepts.ts';
+import { refinementController } from './refinements.ts';
 
 declare module '@fastify/secure-session' {
   interface SessionData {
@@ -96,6 +97,9 @@ export async function createApi({ db, origin, key, artworkRoot, buildEnabled = f
   // Cover 8192 escaped UTF-16 units and 32 bounded reference IDs.
   // Keep the smaller default limit for sessions and other commands.
   server.addHook('onRoute', route => {
+    if (route.method === 'POST' && route.url === '/projects/:project/refinements') {
+      route.bodyLimit = 1024 * 1024;
+    }
     if (route.method === 'POST' && ['/projects/:project/jobs', '/concepts',
       '/projects/:project/concepts/draft'].includes(route.url)) {
       route.bodyLimit = 96 * 1024;
@@ -194,6 +198,7 @@ export async function createApi({ db, origin, key, artworkRoot, buildEnabled = f
     SessionController, ProjectsController, revisionController(db, requireAccount),
     jobController(db, artworkRoot, requireAccount),
     conceptController(db, buildEnabled, requireAccount),
+    refinementController(db, requireAccount),
   ] })
   class ApiModule {}
 

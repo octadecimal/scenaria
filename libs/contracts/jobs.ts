@@ -33,8 +33,15 @@ export const Refinement = z.strictObject({
   ]),
 });
 export const SelectCandidate = z.strictObject({ requestId, ...target, candidateId: Id });
+export const SubmitRefinement = z.strictObject({
+  requestId, payload: Refinement, workflow: z.literal('latest').optional(),
+  sourceId: Id.optional(), maskId: Id.optional(),
+}).refine(({ payload, sourceId, maskId }) => payload.change.kind === 'mask'
+  ? !!sourceId && !!maskId : !sourceId && !maskId);
 export const RetryElement = z.strictObject({
   kind: z.literal('retryElement'), jobId: Id, elementId: Id, issueId: Id,
+  strategy: z.enum(['extract', 'regenerate', 'reconstruct', 'inpaint']).optional(),
+  workflow: z.literal('latest').optional(),
 });
 export const JobPayload = z.discriminatedUnion('kind', [
   ConceptRequest, FrozenApproval, Refinement, RetryElement,
@@ -44,7 +51,7 @@ export const JobControl = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.enum(['pause', 'resume', 'cancel']) }),
   z.strictObject({ kind: z.literal('dismiss'), attempt }),
   z.strictObject({ kind: z.literal('retry'), attempt, acknowledged: z.literal(true) }),
-  z.strictObject({ kind: z.literal('retryElement'), requestId, issueId: Id, elementId: Id }),
+  RetryElement.omit({ jobId: true }).extend({ requestId }),
 ]);
 export type JobControl = z.infer<typeof JobControl>;
 
