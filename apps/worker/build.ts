@@ -49,10 +49,11 @@ function authorized(tx: Snapshot, job: Job, guard: Guard) {
   return current && current.approval.projectId === job.projectId && equal(current, job.payload);
 }
 
-function validGeometry(plan: ApprovedBreakdown) {
+function validGeometry(plan: ApprovedBreakdown, independent: boolean) {
   const { source, grid: { opening, symbols, rows, columns } } = plan;
   const layers = subjects(plan);
   const frame = layers[1]!.region;
+  const margin = independent ? 1 : 0;
   const stack = [...plan.roots];
   const order: string[] = [];
   const byId = new Map(plan.elements.map(e => [e.id, e]));
@@ -65,8 +66,9 @@ function validGeometry(plan: ApprovedBreakdown) {
     && equal(layers[0]!.region, { ...source, x: 0, y: 0 })
     && source.width <= 2048 && source.height <= 2048 && source.width * source.height <= 1_572_864
     && source.width % 16 === 0 && source.height % 16 === 0
-    && opening.x >= frame.x && opening.y >= frame.y
-    && opening.x + opening.width <= frame.x + frame.width && opening.y + opening.height <= frame.y + frame.height
+    && opening.x >= frame.x + margin && opening.y >= frame.y + margin
+    && opening.x + opening.width <= frame.x + frame.width - margin
+    && opening.y + opening.height <= frame.y + frame.height - margin
     && opening.width >= columns && opening.height >= rows && symbols.every(id => provisionalSymbols.includes(id));
 }
 
@@ -75,7 +77,10 @@ function direction(subject: Subject, plan: ApprovedBreakdown, artDirection: stri
   const label = name.trim();
   const named = kind === 'background' ? !/^(background|scenery)$/i.test(label)
     : kind === 'frame' ? !/^(reel )?frame$/i.test(label) : !/^((left|right) )?(subject|prop)$/i.test(label);
-  const { width, height } = plan.grid.opening;
+  const { x, y, width, height } = plan.grid.opening;
+  const { region } = subject;
+  const left = x - region.x, top = y - region.y;
+  const right = region.width - left - width, bottom = region.height - top - height;
   const instruction = kind === 'background'
     ? 'Paint an empty, unobstructed scenic environment edge to edge, with continuous ground and open foreground. '
       + 'Use only the setting, palette, lighting and style from the concept direction. '
@@ -83,6 +88,9 @@ function direction(subject: Subject, plan: ApprovedBreakdown, artDirection: stri
     : kind === 'frame'
       ? 'Paint one isolated, straight-on rectangular reel frame with four complete rails and all outer edges in view. '
         + `Its single empty central opening has a ${width}:${height} width-to-height ratio. `
+        + `In a ${region.width} by ${region.height} crop, place the opening ${left} pixels from the left and ${top} from the top. `
+        + `Fit the rail thicknesses to the approved margins of ${top} top, ${right} right, ${bottom} bottom and ${left} left pixels. `
+        + 'Align all four inner rails to the opening edges. '
         + 'Use a plain solid backdrop. Keep the opening clear of reels, symbols and text.'
       : 'Paint one isolated foreground object on a plain solid backdrop, with a clean silhouette. '
         + 'Show the entire object and its base or feet with clear margin on every side. '
@@ -173,9 +181,6 @@ async function review(store: Store, state: State, plan: ApprovedBreakdown,
     state.issues.push({ elementId: layer.id, region, origin: 'comparison', text: category === 'unavailable'
       ? 'Comparison unavailable. Inspect this area.' : 'Visible difference in the first pass. Compare this area with the concept.' });
   }
-  // New artwork can differ by design. The legacy silhouette check can replace
-  // a failed extraction, so it applies only to builds that started with one.
-  if ('artDirection' in state) return;
   for (const { subject: prop, crop, rgba } of cutouts) {
     if (prop.kind !== 'prop') continue;
     if (!changes.some(c => c.category === 'difference' && overlaps(c.region, prop.region))) continue;
@@ -217,17 +222,19 @@ export function buildHandler(db: Database, root: string, guard: Guard,
   function finish(tx: Transaction, job: Job, state: State) {
     const names = FrozenApproval.parse(job.payload).approval.elements
       .filter(e => state.issues.some(issue => issue.elementId === e.id)).map(e => e.name).join(', ');
-    report(tx, job, state.issues, ('Scene ready for editing. Inspect the new background.'
-      + (names ? ` Compare flagged areas on ${names}. Use Refine or Retry for remaining differences.` : '')).slice(0, 8192));
+    const next = 'artDirection' in state ? ' Compare the assembly with the approved concept.' : '';
+    report(tx, job, state.issues, ('Scene ready for editing. Inspect the new background.' + next
+      + (names ? ` Inspect flagged areas on ${names} before refining or retrying.` : '')).slice(0, 8192));
   }
   return {
     input(job) {
       const { approval } = FrozenApproval.parse(job.payload);
       if (job.progress === 0) return { local: async () => {
-        if (!validGeometry(approval)) return { kind: 'blocked' };
-        return advance(job.checkpoint !== null ? State.parse(job.checkpoint) : {
+        const initial = job.checkpoint !== null ? State.parse(job.checkpoint) : {
           workflows: { inpaint: selectLayerWorkflow('reconstruct'), extract: selectLayerWorkflow('extract'),
-          regenerate: selectRepairWorkflow() }, previews: [], issues: [], repairs: [] }, 0.01);
+          regenerate: selectRepairWorkflow() }, previews: [], issues: [], repairs: [] };
+        if (!validGeometry(approval, 'artDirection' in initial)) return { kind: 'blocked' };
+        return advance(initial, 0.01);
       } };
       const state = State.parse(job.checkpoint);
       if (state.previews.length < subjects(approval).length || state.repairs.length) {
@@ -240,7 +247,9 @@ export function buildHandler(db: Database, root: string, guard: Guard,
           return openRevision(tx, scope(tx, job.projectId), result.revisionId);
         });
         if (!scene) return { kind: 'blocked' };
-        await review(store, state, approval, scene, reference);
+        // Differences from the concept are expected for independent artwork.
+        // Keep the concept and first revision available for manual comparison.
+        if (!('artDirection' in state)) await review(store, state, approval, scene, reference);
         return state.repairs.length ? advance(state, 0.9) : advance(state, 1, (tx, active) => finish(tx, active, state));
       } };
     },

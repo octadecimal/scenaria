@@ -351,7 +351,7 @@ for (const [theme, width, background, prop] of [
     expect(approved.grid).toEqual(original.grid);
     await button(page, 'Build Scene').first().click();
     await expect(dialog).toBeVisible();
-    await expect(dialog).not.toContainText(/background first/i);
+    await expect(dialog).toHaveAccessibleDescription(/background first.*frame.*props/i);
   });
 }
 
@@ -670,6 +670,7 @@ test('only explicit reconfirmation starts an available build from the frozen pla
   row.buildEnabled = true;
   await page.reload();
   await button(page, 'Build Scene').first().click();
+  await expect(page.getByRole('dialog')).toContainText(/background first/i);
   await button(page, 'Cancel').click();
   expect(commands).toHaveLength(2);
   expect(row.snapshot.jobs).toHaveLength(1);

@@ -15,11 +15,14 @@ New confirmations pin `flux-scenery/v1` for the clean background and
 `flux-artwork/v1` for the frame and props in the private checkpoint. It also
 retains the prompt from the approved concept's immutable artwork record.
 Each request combines that direction with the approved element's role and
-description. The frame request includes the measured opening aspect.
+description. The frame request includes the measured opening aspect, position
+and rail thicknesses. Leave room on all four sides of the approved opening.
 Approved regions register the generated layers and the exact runtime grid.
 The artwork records retain the final prompts, seeds, generated RGB, masks
-and effect files. Automatic retries keep the same method and vary the seed
-by retry count. An interrupted dispatch reuses its seed when resumed.
+and effect files. Keep strokes clip at the real bounds of the generated
+source, including after a saved correction or recolor. Automatic retries
+keep the same method and vary the seed by retry count. An interrupted
+dispatch reuses its seed when resumed.
 
 Saved legacy checkpoints retain their methods and versions. A legacy job
 queued before its first turn uses Local fill (`flux-plate/v6`, processing
@@ -60,7 +63,8 @@ reference-guided regeneration, compare the registered frame with the
 concept on all four sides and report each suspect band on the frame itself.
 Use the concept from the scene's initialization receipt after regeneration
 replaces the source. Independently generated frames are checked against the
-registered opening and runtime grid.
+registered opening and runtime grid. Visible gaps along an opening edge
+are reported against the generated frame itself.
 When extraction restores any rail pixels, ask the artist to inspect all
 four edges on builds and candidates. A narrow strip can hide a missing
 outer edge. This caution alone neither triggers regeneration nor assigns
@@ -77,9 +81,9 @@ remain available for comparison. Only the artist applies a candidate.
 Review renders the first saved revision with the shared CPU compositor.
 The job result continues to identify that revision even as edits advance
 the head. Compare differences outside the runtime grid. Chat issues carry
-source rectangles and unique IDs. Independent builds report differences for
-review and leave the generated art selected. An optional fourth argument to
-the handler can supply verified masks for legacy extraction builds.
+source rectangles and unique IDs. Independent builds report asset defects
+and keep the concept available for manual comparison. An optional fourth
+argument to the handler can supply verified masks for legacy extraction builds.
 Without that evidence, keep the approved placement and flag uncertain
 regions. Regenerate only a measured missing or clipped part in a changed
 area. Require exact reference alpha, agreement with visible concept RGB

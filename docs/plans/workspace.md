@@ -553,7 +553,7 @@ Rules:
 
 The [build worker](../../apps/worker/build.md) publishes layer previews
 and initializes the editable scene as soon as the approved composition
-fits. Headless comparison flags differences while artists continue editing.
+fits. The worker reports asset defects while artists continue editing.
 New builds save an independently generated clean plate first, then generate
 the frame and props separately using the approved theme, style and element
 roles. For existing flat artwork, use assisted decomposition. A future
@@ -564,6 +564,21 @@ The [Harbor and Desert checks](../../apps/worker/build.md#generated-image-assess
 missed faint frame outlines and lost rail material. Human comparison of
 flags and misses remains open. Automatic correction is off by default.
 
+The restored generation default follows Moonlit Cove. The recorded studies
+used different scenes and levels of assistance. Use them as feasibility
+baselines and keep the current synthetic checks separate from artist assessment.
+
+| Method and input | Manual steps in the study | Measured result and trade-off |
+| --- | --- | --- |
+| Study 3, independent text-to-image from a shared written brief | Choose a frame, measure its opening, reframe the plate, flip a prop and add contact effects. | The exact grid cleared all 15 cells. Moving and hiding props left intact scenery. The assembly differed from the concept. |
+| Studies 1 and 2, extraction and fill from flat images | Select and correct crop masks. In Study 1, combine fills and repair the paving and architecture by hand. | Retained visible artwork could be moved. In the controlled Study 2 image, both fills changed over 64% of the hidden pixels by more than 16 levels in at least one RGB channel. |
+| Study 4, reference-guided generation from approved concept crops | Select and correct masks and use concept pixels and a mirrored rail where visible detail mattered. | Reference guidance improved silhouette overlap for two props. Fine artwork still varied and the assembly needed manual work. |
+
+For a future change to the default, use the same approved directions and
+grid for both methods on the same scenes. Record the inputs and manual
+interventions. Inspect art fidelity against the concept, the exposed plate
+after the same prop moves, and which components remain independently editable.
+
 Rules:
 
 - Stage worker artwork before settlement and publish its references with
@@ -572,7 +587,7 @@ Rules:
 - Keep the first build revision for comparison and issue retries. A
   preview alone cannot authorize an element retry. Forward the worker's
   stopped callback so an exhausted build can return to Edit Plan.
-- Compare the initial composition before targeted review. Preserve
+- Keep the initial composition available for artist comparison. Preserve
   uncertain corrections as alternatives and respect later edits and locks.
 
 ### Slice 19: Guided correction and prompted variants

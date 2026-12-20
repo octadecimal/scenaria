@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import sharp from 'sharp';
 import { artworkStore, getArtwork } from '../libs/artwork/index.ts';
-import { FrozenApproval, JobResult, OperationResult, type ImageOperations, type OperationInput } from '../libs/contracts/index.ts';
+import { FrozenApproval, JobResult, OperationResult, type ImageOperations, type OperationInput, type Region } from '../libs/contracts/index.ts';
 import { buildHandler, buildResolver, renderBuild } from '../apps/worker/build.ts';
 import { refinementHandler, refinementResolver } from '../apps/worker/refinements.ts';
 import { RecoveryError, validateResult } from '../apps/hosted/links.ts';
@@ -18,12 +18,13 @@ import { claimNext, controlJob, getJob, reserveNext, runningClaim, settle } from
 import { editScene, openScene } from '../libs/revisions/index.ts';
 import 'tsx/esm';
 import { changeJob, publishResult, replay, reportIssue, submitJob, snapshot } from '../libs/jobs/index.ts';
-import { freezeRetry, frozen } from '../libs/refinements/index.ts';
+import { applyCandidate, freezeRetry, frozen, requestRefinement } from '../libs/refinements/index.ts';
 import { concepts, confirm, currentApproval, editPlan, publishDirection, reservedApproval } from '../libs/concepts/index.ts';
 import { appMigrations } from '../libs/migrations/index.ts';
 import { openDatabase } from '../libs/persistence/src/index.ts';
 import { createProject, insertAccount } from '../libs/projects/index.ts';
 import { approval } from '../libs/testing/scenes.ts';
+import { clearSampleOpening } from './live-provider.ts';
 
 const source = { width: 320, height: 192 };
 const full = { ...source, x: 0, y: 0 };
@@ -84,8 +85,21 @@ test('previews are valid before there is a revision, with a separately committed
 });
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
+async function recovered(f: Fixture) {
+  const objects = new Map<string, Buffer>();
+  const files: PrivateStore = {
+    async put(key, file) { objects.set(key, await readFile(file)); },
+    async get(key, file) { await writeFile(file, objects.get(key)!); },
+  };
+  const point = await backupPoint(f.directory, files);
+  const restored = join(f.directory, 'restored');
+  await mkdir(restored);
+  await restorePoint(point, restored, files);
+  return { root: join(restored, 'art'), db: openDatabase(join(restored, 'scenerra.sqlite')) };
+}
+
 function worker(f: Fixture, guardOverride?: Parameters<typeof buildHandler>[2],
-  sample?: (rgba: Buffer, width: number) => void) {
+  sample?: (rgba: Buffer, width: number, input: OperationInput) => void) {
   const { db, root, scope, payload, id } = f;
   let current = payload;
   const guard: Parameters<typeof buildHandler>[2] = guardOverride ?? ((tx, job) =>
@@ -100,9 +114,11 @@ function worker(f: Fixture, guardOverride?: Parameters<typeof buildHandler>[2],
       calls.push(input);
       const job = db.read(tx => runningClaim(tx, input.requestId))!;
       const resolver = job.id === id ? resolve : resolveRetry;
+      let opening: Region | undefined;
       const layer = await prepareLayer(input, 'fixture', async (op, abort) => {
         const resolved = await resolver(job, op, abort);
         if (op.kind === 'inpaint') plateOpenings.push(resolved.opening);
+        else opening = resolved.opening;
         return resolved;
       }, signal);
       const { width, height } = layer.size;
@@ -118,7 +134,10 @@ function worker(f: Fixture, guardOverride?: Parameters<typeof buildHandler>[2],
           }
         }
       }
-      sample?.(decoded, width);
+      if (input.workflow.id === 'flux-artwork' && opening && input.operation.kind === 'regenerate') {
+        clearSampleOpening(decoded, layer.size, input.operation.region, opening);
+      }
+      sample?.(decoded, width, input);
       const original = await sharp(decoded, { raw }).png().toBuffer();
       const { result, provenance, variant } = await layer.finish(decoded);
       const { operation, processing, seed, settings } = provenance;
@@ -865,13 +884,114 @@ test('a new confirmation dispatches the empty plate from the approved art direct
   assert.ok(Number.isInteger(input.seed));
 });
 
+test('a new build with an opening touching the frame edge stops before sampling', async t => {
+  const f = await confirmed(t, plan => { plan.grid.opening.x = 52; });
+  const w = worker(f, currentApproval);
+  await w.until(() => w.read().state === 'blocked');
+  assert.equal(w.calls.length, 0);
+  assert.equal(f.state().jobs.find(j => j.id === f.id)!.result, null);
+});
+
+test('an independent frame reports a gap at the approved opening without flagging artistic differences', async t => {
+  const f = await confirmed(t);
+  const w = worker(f, currentApproval);
+  damage(w, result => {
+    const layer = result.layer;
+    if (!layer?.opening || !layer.variant) return;
+    const { width } = result.dimensions;
+    for (let y = 0; y < 8; y++) for (let x = 60; x < 120; x++) {
+      const pixel = y * width + x;
+      layer.variant.alpha[pixel] = result.rgba[pixel * 4 + 3] = 0;
+    }
+  });
+  await w.until(() => w.read().state === 'completed');
+  const notes = f.state().chat.entries.map(entry => entry.message);
+  assert.ok(notes.some(note => note.kind === 'issue' && note.elementId === 'frame' && /top.*rail/i.test(note.text)));
+  assert.ok(!notes.some(note => note.kind === 'issue' && /Visible difference/.test(note.text)));
+  assert.equal(w.calls.length, 4);
+});
+
+test('an ambiguous independent frame exhausts its own retry budget while keeping the completed plate', async t => {
+  const f = await confirmed(t);
+  const w = worker(f, currentApproval, (rgba, _width, { operation }) => {
+    if (operation.kind === 'regenerate') rgba.fill(255);
+  });
+  await w.turn();
+  await w.turn();
+  const preview = f.state().jobs.find(j => j.id === f.id)!.result;
+  assert.ok(preview?.kind === 'buildPreview');
+  await w.until(() => w.read().state === 'blocked');
+  assert.deepEqual(f.state().jobs.find(j => j.id === f.id)!.result, preview);
+  assert.equal(w.scene().state, 'unbuilt');
+  assert.equal(w.read().retries, 2);
+  assert.equal(w.calls.length, 4);
+  const frames = w.calls.slice(1);
+  assert.ok(frames.every(({ workflow, operation }) => workflow.id === 'flux-artwork' && operation.kind === 'regenerate'
+    && operation.region.width === 216));
+  assert.equal(new Set(frames.map(call => call.seed)).size, 3);
+});
+
+test('Keep strokes stay inside independently generated pixels after applying and restoring a saved correction', async t => {
+  const f = await confirmed(t);
+  const w = worker(f, currentApproval);
+  await w.until(() => w.read().state === 'completed');
+  const { scope } = f;
+  async function keep(db: Fixture['db'], root: string, attempt: number) {
+    const scene = db.read(tx => openScene(tx, scope).scene);
+    assert.ok(scene.state === 'built');
+    const element = scene.hierarchy.elements.find(e => e.id === 'left');
+    assert.ok(element?.kind === 'prop');
+    const variant = scene.variants.find(v => v.id === element.variantId)!;
+    const { id } = db.write(tx => requestRefinement(tx, scope, { requestId: 'keep-' + attempt,
+      sourceId: variant.sourceId, maskId: variant.maskId!, payload: { kind: 'refine', elementId: element.id,
+        revisionId: scene.revisionId, variantId: variant.id,
+        change: { kind: 'mask', marks: [{ mode: 'keep', radius: 10, points: [{ x: 8, y: 95 }] }] },
+      },
+    }));
+    const active = db === f.db ? w : worker({ ...f, db, root }, currentApproval);
+    await active.turn(refinementHandler(db, root));
+    const result = db.read(tx => snapshot(tx, scope.projectId).jobs.find(j => j.id === id)!.result);
+    assert.ok(result?.kind === 'candidate');
+    const saved = db.read(tx => getArtwork(tx, scope.projectId, result.variantId));
+    assert.deepEqual(saved.variant.crop.region, { x: 6, y: 84, width: 40, height: 80 });
+    db.write(tx => applyCandidate(tx, scope, { requestId: 'apply-keep-' + attempt, elementId: element.id,
+      revisionId: scene.revisionId, variantId: variant.id, candidateId: result.variantId,
+    }));
+  }
+  await keep(f.db, f.root, 1);
+  const scene = w.scene();
+  assert.ok(scene.state === 'built');
+  const element = scene.hierarchy.elements.find(e => e.id === 'left');
+  assert.ok(element?.kind === 'prop');
+  const target = { elementId: element.id, revisionId: scene.revisionId, variantId: element.variantId };
+  const color = f.db.write(tx => requestRefinement(tx, scope, {
+    requestId: 'color', payload: { kind: 'refine', ...target, change: { kind: 'prompt', prompt: 'Make it blue' } },
+  }));
+  await w.turn(refinementHandler(f.db, f.root));
+  const result = f.state().jobs.find(j => j.id === color.id)!.result;
+  assert.ok(result?.kind === 'candidate');
+  assert.equal(f.db.read(tx => getArtwork(tx, scope.projectId, result.variantId)).provider, 'local');
+  f.db.write(tx => applyCandidate(tx, scope, { requestId: 'apply-color', ...target, candidateId: result.variantId }));
+  const restored = await recovered(f);
+  try { await keep(restored.db, restored.root, 2); }
+  finally { restored.db.close(); }
+});
+
 test('independent artwork builds the exact grid, reopens after recovery and keeps explicit repair methods', async t => {
   const f = await confirmed(t, plan => {
     plan.elements.find(e => e.id === 'right')!.name = 'Right subject';
   });
   const { db, store, scope, root } = f;
   const { projectId } = scope;
-  const w = worker(f, currentApproval);
+  let obscureOpening = true;
+  const w = worker(f, currentApproval, (rgba, _width, { workflow, operation }) => {
+    if (!obscureOpening || workflow.id !== 'flux-artwork' || operation.kind !== 'regenerate'
+      || operation.region.width !== 216) return;
+    // A fully opaque, uniform sample has neither an inner matte edge nor
+    // an RGB seam the provider can register as an opening.
+    rgba.fill(255);
+    obscureOpening = false;
+  });
   await w.turn();
   await w.turn();
   const preview = f.state().jobs.find(j => j.id === f.id)!.result;
@@ -885,16 +1005,10 @@ test('independent artwork builds the exact grid, reopens after recovery and keep
   const beforeFrame = w.read();
   const freshHandler = buildHandler(db, root, currentApproval, async () => { throw new Error('Unexpected extraction review'); });
   assert.deepEqual(freshHandler.input(beforeFrame), w.handler.input(beforeFrame));
-  const run = w.provider.run;
-  let rejectFrame = true;
-  w.provider.run = async (input, signal) => {
-    if (rejectFrame) {
-      rejectFrame = false;
-      w.calls.push(input);
-      throw Object.assign(new Error('sample rejected'), { kind: 'failed' });
-    }
-    return run(input, signal);
-  };
+  await w.turn(freshHandler);
+  assert.equal(w.read().state, 'queued');
+  assert.equal(w.read().stepRetries, 1);
+  assert.deepEqual(f.state().jobs.find(j => j.id === f.id)!.result, preview);
   await w.until(() => w.read().state === 'completed', freshHandler);
   const [, frameFailure, frame, left, right] = w.calls;
   for (const [index, input] of [frameFailure!, frame!, left!, right!].entries()) {
@@ -905,6 +1019,7 @@ test('independent artwork builds the exact grid, reopens after recovery and keep
     assert.match(input.operation.prompt, index < 2 ? /four complete rails.*200:120.*Gilded frame/si
       : index === 2 ? /entire object and its base.*Approved subject: Left lantern/si
       : /foreground subject described for the right side/i);
+    if (index < 2) assert.match(input.operation.prompt, /8 pixels from the left and 8 from the top.*8 top, 8 right, 8 bottom and 8 left/s);
   }
   assert.notEqual(frameFailure!.seed, frame!.seed);
   assert.deepEqual(frameFailure!.operation, frame!.operation);
@@ -964,21 +1079,12 @@ test('independent artwork builds the exact grid, reopens after recovery and keep
   assert.equal(fallback.spec.operation.kind, 'inpaint');
   assert.equal(fallback.spec.operation.sourceId, conceptId);
 
-  const objects = new Map<string, Buffer>();
-  const files: PrivateStore = {
-    async put(key, file) { objects.set(key, await readFile(file)); },
-    async get(key, file) { await writeFile(file, objects.get(key)!); },
-  };
-  const point = await backupPoint(f.directory, files);
-  const restored = join(f.directory, 'restored');
-  await mkdir(restored);
-  await restorePoint(point, restored, files);
-  const reopened = openDatabase(join(restored, 'scenerra.sqlite'));
+  const { db: reopened, root: restored } = await recovered(f);
   try {
     const saved = reopened.read(tx => openScene(tx, scope).scene);
     assert.deepEqual(saved, moved);
     assert.ok(saved.state === 'built');
-    assert.deepEqual((await renderBuild(artworkStore(reopened, join(restored, 'art')), saved)).rgba, after.rgba);
+    assert.deepEqual((await renderBuild(artworkStore(reopened, restored), saved)).rgba, after.rgba);
     assert.deepEqual(reopened.read(tx => getJob(tx, projectId, f.id))?.checkpoint, w.read().checkpoint);
     assert.deepEqual(reopened.read(tx => frozen(tx, projectId, fallback.id)), fallback.spec);
   } finally { reopened.close(); }

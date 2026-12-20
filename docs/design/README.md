@@ -178,6 +178,15 @@ scene, cut the frame aperture and place the exact runtime grid. Keep shadows
 and glow separate from each object's artwork. Use the concept to compare
 the result during review.
 
+This restores the independent generation workflow demonstrated in Moonlit Cove
+(D10, Study 3). Keeping the generated plate allowed repositioning without
+inventing hidden scenery. The study used shared written direction, and the
+artist still chose and adjusted the artwork and layout. Guided extraction
+can retain visible concept details more closely, as in Studies 1 and 4.
+Background reconstruction guesses what the flat image occluded. Study 2
+compared fills against a known plate and measured substantial drift in those
+hidden areas. These studies used different inputs and manual steps.
+
 For existing flat artwork, use assisted decomposition with extraction,
 local fill and reference-guided regeneration as appropriate. Keep those
 methods available as explicit repairs. Continue saved builds and retries
@@ -206,10 +215,9 @@ can work on the reel frame while the art director refines the braziers.
 Manual edits take priority throughout.
 
 **D21 · Review in the editor.** When Build Scene finishes, leave the scene
-open for editing. The art director summarizes meaningful differences from
-the approved concept in Chat. Let the artist compare the whole scene or
-select a change to focus the canvas and open the comparison slider over
-that region.
+open for editing. The art director summarizes build findings in Chat. Let
+the artist compare the whole scene with the approved concept or select a
+finding to focus the canvas and open the comparison slider over that region.
 
 **D32 · Retry priorities.** Retry issues that block assembly immediately,
 within the configured limits. For example, a reel frame that cannot fit

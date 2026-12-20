@@ -7,6 +7,7 @@ export interface PriorMask {
   maskId: string;
   sourceId: string;
   region: Region;
+  bounds?: Region;
   alpha: Uint8Array;
 }
 
@@ -16,19 +17,24 @@ export function expandCrop(op: Refine, prior?: PriorMask): Region {
     || !(prior.alpha instanceof Uint8Array) || prior.alpha.length !== prior.region.width * prior.region.height) {
     throw new ProviderError('failed', 'Missing or mismatched source mask');
   }
-  return expandedRegion(op, prior.region);
+  const { bounds, region } = prior;
+  if (bounds && (!Region.safeParse(bounds).success || !contains(op.dimensions, bounds)
+    || !contains(bounds, { ...region, x: region.x - bounds.x, y: region.y - bounds.y }))) {
+    throw new ProviderError('failed', 'Wrong brush source bounds');
+  }
+  return expandedRegion(op, region, bounds);
 }
 
-function expandedRegion(op: Refine, region: Region): Region {
+function expandedRegion(op: Refine, region: Region, bounds: Region = { x: 0, y: 0, ...op.dimensions }): Region {
   let { x, y } = region;
   let right = x + region.width, bottom = y + region.height;
   for (const { mode, points, radius } of op.marks) {
     if (mode !== 'keep') continue;
     for (const p of points) {
-      x = Math.max(0, Math.min(x, Math.floor(p.x - radius)));
-      y = Math.max(0, Math.min(y, Math.floor(p.y - radius)));
-      right = Math.min(op.dimensions.width, Math.max(right, Math.floor(p.x + radius) + 1));
-      bottom = Math.min(op.dimensions.height, Math.max(bottom, Math.floor(p.y + radius) + 1));
+      x = Math.max(bounds.x, Math.min(x, Math.floor(p.x - radius)));
+      y = Math.max(bounds.y, Math.min(y, Math.floor(p.y - radius)));
+      right = Math.min(bounds.x + bounds.width, Math.max(right, Math.floor(p.x + radius) + 1));
+      bottom = Math.min(bounds.y + bounds.height, Math.max(bottom, Math.floor(p.y + radius) + 1));
     }
   }
   return { x, y, width: right - x, height: bottom - y };
@@ -36,8 +42,8 @@ function expandedRegion(op: Refine, region: Region): Region {
 
 // Submission visits the same clipped bounds as rendering without allocating
 // a pixel buffer or painting. Costs include the first point of each stroke.
-export function withinBrushBudget(op: Refine, region: Region, processing: Processing) {
-  return brush(op, expandedRegion(op, region), processing);
+export function withinBrushBudget(op: Refine, region: Region, processing: Processing, bounds?: Region) {
+  return brush(op, expandedRegion(op, region, bounds), processing);
 }
 
 function brush(op: Refine, crop: Region, processing: Processing, data?: Uint8Array) {

@@ -103,6 +103,43 @@ export function inspectFrame(input: Parameters<typeof assessFrame>[0] & { frame:
       : region.x < opening.x ? 'left' : 'right';
     return { region, origin: 'rail', text: 'The ' + side + ' frame rail may be missing. Compare with the concept or retry using Regenerate frame.' };
   });
+  if (input.frame.workflow.id === 'flux-artwork') {
+    const { region } = input.crop;
+    const { x, y, width, height } = opening;
+    const horizontalDepth = Math.max(1, Math.ceil(height * .04));
+    const verticalDepth = Math.max(1, Math.ceil(width * .04));
+    const top = Math.min(horizontalDepth, y - region.y);
+    const bottom = Math.min(horizontalDepth, region.y + region.height - (y + height));
+    const left = Math.min(verticalDepth, x - region.x);
+    const right = Math.min(verticalDepth, region.x + region.width - (x + width));
+    const rails = [
+      { side: 'top', band: { x, y: y - top, width, height: top }, horizontal: true },
+      { side: 'bottom', band: { x, y: y + height, width, height: bottom }, horizontal: true },
+      { side: 'left', band: { x: x - left, y, width: left, height }, horizontal: false },
+      { side: 'right', band: { x: x + width, y, width: right, height }, horizontal: false },
+    ];
+    for (const { side, band, horizontal } of rails) {
+      const length = horizontal ? band.width : band.height;
+      const depth = horizontal ? band.height : band.width;
+      let gap = 0;
+      for (let along = 0; along < length; along++) {
+        let covered = false;
+        for (let across = 0; across < depth; across++) {
+          const x = band.x - region.x + (horizontal ? along : across);
+          const y = band.y - region.y + (horizontal ? across : along);
+          if (input.frame.rgba[(y * region.width + x) * 4 + 3]! >= 128) {
+            covered = true;
+            break;
+          }
+        }
+        gap = covered ? 0 : gap + 1;
+        if (gap < Math.min(length, Math.max(3, Math.ceil(length * .1)))) continue;
+        warnings.push({ origin: 'rail', region: depth ? band : opening,
+          text: `The ${side} frame rail may have a gap along the approved opening. Inspect this edge or retry the frame.` });
+        break;
+      }
+    }
+  }
   // Even a narrow restored strip can hide a missing side from the gap check.
   const restored = input.frame.layer?.settings?.restoredRailPixels;
   if (typeof restored === 'number' && restored > 0) {
@@ -223,7 +260,7 @@ export async function stageLayer(store: Store, plan: ApprovedBreakdown, subject:
   const insert = await store.stagePublication(projectId, {
     variant, workflow, provider, model, derivatives, references: [conceptId, ...(parent ? [parent.id] : [])],
     prompt: 'prompt' in evidence.operation ? evidence.operation.prompt : '',
-    settings: JSON.parse(JSON.stringify(evidence)),
+    settings: JSON.parse(JSON.stringify({ ...evidence, ...(pixels && !concept && { sourceBounds: crop.region }) })),
   }, files);
   return { insert, variant };
 }

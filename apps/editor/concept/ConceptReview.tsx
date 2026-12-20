@@ -46,7 +46,7 @@ function Confirmation({ plan, title, newBuild, cancel, approve }: {
     <p>{plan.source.width} × {plan.source.height} px · {plan.grid.columns} × {plan.grid.rows} reels</p>
     <p>{plan.elements.length} elements · Revision {plan.planRevision}</p>
     {newBuild && <p id="cr-build-guide">
-      New builds generate the background first, then the frame and two props as separate layers.
+      New builds generate the background first, then generate the frame and props as separate layers.
       The concept sets the visual direction. Final layers may differ.
     </p>}
     <div className="cr-row">

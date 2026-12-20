@@ -49,7 +49,7 @@ async function readPrior(store: Store, project: string, spec: Spec) {
   const { hasAlpha } = await image.metadata();
   const alpha = await image.extractChannel(hasAlpha ? 'alpha' : 0).raw().toBuffer();
   if (spec.designInput && !alpha.some(Boolean)) throw new DamagedFile('Empty design mask');
-  return { sourceId, maskId, region, alpha };
+  return { sourceId, maskId, region, alpha, ...(spec.sourceBounds && { bounds: spec.sourceBounds }) };
 }
 
 export function refinementResolver(db: Database, artworkRoot: string): JobLayerResolver {
@@ -164,6 +164,7 @@ async function stage(store: Store, project: string, spec: Publication, record: A
   // A 1900 API still reads inputVariantId to replay the original brush
   // strokes. Keep the corrected artwork that raised the issue separate.
   const settings = JSON.parse(JSON.stringify({ ...evidence, originalId, designVariantId: design?.id,
+    sourceBounds: independentArtwork ? crop.region : spec.sourceBounds,
     inputVariantId: (spec.maskInput ?? input).id, reportedVariantId: spec.maskInput && input.id }));
   const insert = await store.stagePublication(project, {
     variant, workflow, provider, model, settings, prompt: 'prompt' in operation ? operation.prompt : record.prompt,
@@ -234,6 +235,7 @@ async function stageColor(store: Store, project: string, spec: Publication, inpu
   const insert = await store.stagePublication(project, {
     variant, workflow, provider: 'local', model: 'none', prompt: operation.prompt,
     settings: { originalId, inputVariantId, operation, color, lighting: input.settings.lighting ?? 'retained',
+      ...(spec.sourceBounds && { sourceBounds: spec.sourceBounds }),
       lightingClearance: clearance },
     references: [...new Set([inputVariantId, id, sourceId, maskId, color.toneSourceId])], derivatives: [originalId],
   }, [

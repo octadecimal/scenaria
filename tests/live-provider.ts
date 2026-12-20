@@ -1,6 +1,6 @@
 import sharp from 'sharp';
 import type { JobLayerResolver } from '../apps/worker/layer-provider.ts';
-import { OperationResult, type ImageOperations } from '../libs/contracts/index.ts';
+import { OperationResult, type Dimensions, type ImageOperations, type Region } from '../libs/contracts/index.ts';
 import type { openDatabase } from '../libs/persistence/src/index.ts';
 import { prepareLayer } from '../libs/provider/layers.ts';
 import { prepareConcept } from '../libs/provider/workflows.ts';
@@ -8,6 +8,16 @@ import { runningClaim } from '../libs/queue/index.ts';
 import { approval, syntheticImages } from '../libs/testing/index.ts';
 
 export const steppedBasePrompt = 'Redesign the lantern with a two-step base';
+
+export function clearSampleOpening(rgba: Uint8Array, size: Dimensions, crop: Region, opening: Region) {
+  const left = Math.round((opening.x - crop.x) * size.width / crop.width);
+  const top = Math.round((opening.y - crop.y) * size.height / crop.height);
+  const right = Math.round((opening.x + opening.width - crop.x) * size.width / crop.width);
+  const bottom = Math.round((opening.y + opening.height - crop.y) * size.height / crop.height);
+  for (let y = top; y < bottom; y++) {
+    for (let x = left; x < right; x++) rgba[(y * size.width + x) * 4 + 3] = 0;
+  }
+}
 
 export function steppedBasePixels(width: number, height: number) {
   const decoded = Buffer.alloc(width * height * 4);
@@ -39,13 +49,14 @@ export function liveProvider(db: ReturnType<typeof openDatabase>, resolve: JobLa
           rgba: await image.clone().raw().toBuffer(), png: await image.png().toBuffer() });
       }
       const job = db.read(tx => runningClaim(tx, input.requestId))!;
-      let frame = false;
+      let opening: Region | undefined;
       const layer = await prepareLayer(input, 'fixture', async (operation, abort) => {
         const resolved = await resolve(job, operation, abort);
-        frame = operation.kind !== 'inpaint' && !!resolved.opening;
+        if (operation.kind !== 'inpaint') opening = resolved.opening;
         return resolved;
       }, signal);
       const { width, height } = layer.size;
+      const frame = !!opening;
       const stepped = op.kind === 'regenerate' && op.prompt === steppedBasePrompt;
       const decoded = stepped ? steppedBasePixels(width, height) : Buffer.alloc(width * height * 4);
       const color = op.kind !== 'regenerate' ? [255, 255, 255, 255]
@@ -61,6 +72,9 @@ export function liveProvider(db: ReturnType<typeof openDatabase>, resolve: JobLa
             decoded.set(color, (y * width + x) * 4);
           }
         }
+      }
+      if (input.workflow.id === 'flux-artwork' && opening && op.kind === 'regenerate') {
+        clearSampleOpening(decoded, layer.size, op.region, opening);
       }
       const original = await sharp(decoded, { raw: { width, height, channels: 4 } }).png().toBuffer();
       const { result, provenance, variant } = await layer.finish(decoded);

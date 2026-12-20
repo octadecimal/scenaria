@@ -172,9 +172,11 @@ A final `flux-plate/v1` run per theme used the same plate prompts and seeds,
 the narrower linear seam blend (`plate-v2`), and the rectangles below.
 This kept more of each horizon than the earlier broad interpolations
 (`plate-v1`), but both skies still show a faint frame outline and the deck
-and tiles have discontinuities. These v1 findings originally favored the
-independent background. New builds now use registered Local fill. The
-independent background remains an explicit retry option.
+and tiles have discontinuities. These historical v1 findings favored the
+reference-guided whole-background candidate. Later builds used registered
+Local fill. New builds generate their clean plate independently from written
+art direction (`flux-scenery/v1`). Local fill and reference-guided background
+generation remain explicit repair methods.
 
 - Harbor (127,354,180,116), (0,457,240,21), (309,111,348,34),
   (308,140,30,295), (623,140,35,295), (306,425,354,39),
