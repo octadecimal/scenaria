@@ -237,3 +237,11 @@ on a flat surface and from 38 to 7 with added texture. The two-pixel
 into either removal the guide reads 101 against a 100-level surface.
 Both rectangles prompt inspection. This limits color spread but can
 leave a visible transition close to the retained strip.
+
+Extending the prop removal to the left edge leaves only that strip on
+the horizontal axis. At y = 150, the guide and its decoded echo now
+read 100 at x = 76 and x = 20. Before the seam limit they read 112 and
+109 with the 114-pixel-high prop removal, or 147 and 139 when it also
+reached the bottom edge. In both cases the strip remains at 180 and
+both rectangles prompt inspection. A separate low-contrast check
+isolates the warning for a lone short vertical strip.

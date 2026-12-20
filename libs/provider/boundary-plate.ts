@@ -88,6 +88,7 @@ export function boundaryGuide(source: Uint8Array, { width, height }: Dimensions,
   const weak = new Uint8Array(area);
   const joins = new Uint8Array(area).fill(ramp);
   const weight = new Float32Array(area);
+  let seam: Float32Array | undefined;
   const rows = new Uint8Array(source.length), columns = new Uint8Array(source.length);
   function extend(lines: number, length: number, stride: number, step: number, fallback = false) {
     const input = fallback ? guide : source;
@@ -124,13 +125,31 @@ export function boundaryGuide(source: Uint8Array, { width, height }: Dimensions,
         // A sliver between two removals can carry the color of a cut
         // object. Honor it at the seam but let longer strips set the base.
         const reliable = !shortLeft && !shortRight;
+        const seamOnly = shortLeft && shortRight;
+        if (seamOnly && fallback) continue;
         const confidence = reliable ? 1 / (1 + (difference / 28) ** 2) : 0.12;
+        const uncertain = (seamOnly && (!left || !right)) || (!reliable && difference >= 24);
         for (let p = lo; p < hi; p++) {
           const i = index(p);
           const start = p - lo + 1, end = hi - p;
           const d = Math.min(left ? start : Infinity, right ? end : Infinity);
-          if (!reliable && difference >= 24) weak[i] = 1;
+          if (uncertain) weak[i] = 1;
           const t = start / (start + end);
+          // Without a long strip this axis can only supply the seam.
+          // Keep its votes separate so the perpendicular pass and the
+          // fallback cannot carry them back into the interior.
+          if (seamOnly) {
+            if (d > ramp) continue;
+            seam ??= new Float32Array(source.length);
+            const w = (ramp + 1 - d) / d;
+            for (let c = 0; c < 3; c++) {
+              const j = i * 4 + c;
+              const edge = a.continuation(start, c) * (1 - t) + b.continuation(end, c) * t;
+              seam[j] = seam[j]! + w * edge;
+            }
+            seam[i * 4 + 3] = seam[i * 4 + 3]! + w;
+            continue;
+          }
           const interior = shortLeft === shortRight ? t : Number(shortLeft);
           const near = 1 / (1 + ((d - 1) / 7) ** 2);
           const w = confidence + 10 * near / d;
@@ -163,6 +182,11 @@ export function boundaryGuide(source: Uint8Array, { width, height }: Dimensions,
   for (let i = 0; i < area; i++) {
     if (!depth[i]) continue;
     if (!weight[i]) guide.fill(128, i * 4, i * 4 + 3);
+    const w = seam?.[i * 4 + 3];
+    if (seam && w) {
+      const base = Math.max(1, weight[i]!);
+      for (let j = i * 4; j < i * 4 + 3; j++) guide[j] = byte((guide[j]! * base + seam[j]!) / (base + w));
+    }
     guide[i * 4 + 3] = 0;
   }
   smoothCorners(guide, depth, joins, width);

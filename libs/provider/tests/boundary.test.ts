@@ -89,6 +89,48 @@ test('a narrow donor between removals cannot color the interiors and prompts ins
   assert.deepEqual(provenance.settings.uncertainRegions, [0, 1]);
 });
 
+for (const h of [114, 136]) {
+  test('a lone two-pixel strip stays at the seam of an edge removal of height ' + h, async () => {
+    const boxes = [removals[0]!, { x: 0, y: 104, width: 96, height: h }];
+    const source = paint(x => gray(x === 96 || x === 97 ? 180 : 100));
+    const job = await prepare(source, 'v4', boxes);
+    const guide = await sharp(job.upload.bytes).raw().toBuffer();
+    const { result, provenance } = await job.finish(Uint8Array.from(guide, (v, i) => i % 4 === 3 ? 255 : v));
+    for (const data of [guide, result.rgba]) {
+      for (const x of [96, 97]) assert.equal(at(data, x, 150)[0], 180);
+      assert.ok(at(data, 95, 150)[0]! > 150, 'keep the join against the visible strip');
+      for (const x of [83, 76, 20, 0]) {
+        const level = at(data, x, 150)[0]!;
+        assert.ok(Math.abs(level - 100) <= 2, 'x=' + x + ' level=' + level);
+      }
+    }
+    assert.ok(provenance.settings && 'uncertainRegions' in provenance.settings);
+    assert.deepEqual(provenance.settings.uncertainRegions, [0, 1]);
+  });
+}
+
+test('one short vertical donor warns even when the sampler and the strip have similar colors', async () => {
+  const boxes = [{ x: 130, y: 0, width: 100, height: 96 }, { x: 130, y: 98, width: 100, height: 80 }];
+  const source = paint((_, y) => gray(y === 96 || y === 97 ? 116 : 100));
+  const job = await prepare(source, 'v4', boxes);
+  const { provenance } = await job.finish(paint(() => gray(100)));
+  const settings = provenance.settings;
+  assert.ok(settings && 'uncertainRegions' in settings && 'repairedRegions' in settings);
+  assert.deepEqual(settings.uncertainRegions, [0]);
+  assert.deepEqual(settings.repairedRegions, []);
+});
+
+test('a seam-only donor cannot become an interior fallback when both axes lack support', async () => {
+  const boxes = [{ x: 0, y: 0, width: 96, height }, { x: 98, y: 0, width: width - 98, height }];
+  const source = paint(x => gray(x === 96 || x === 97 ? 180 : 100));
+  const job = await prepare(source, 'v4', boxes);
+  const guide = await sharp(job.upload.bytes).raw().toBuffer();
+  for (const x of [0, 76, 117, width - 1]) assert.deepEqual(at(guide, x, 100), gray(128));
+  const { provenance } = await job.finish(paint(() => gray(128)));
+  assert.ok(provenance.settings && 'uncertainRegions' in provenance.settings);
+  assert.deepEqual(provenance.settings.uncertainRegions, [0, 1]);
+});
+
 test('repair threshold counts a 24-level change on strictly more than 5% independently of uncertainty', async () => {
   // One-pixel-high masks keep the blend at the boundary so every
   // submitted change is measured exactly against the same guide.

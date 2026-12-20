@@ -122,12 +122,17 @@ pixels using the shortest horizontal and vertical path to retained pixels
 across the whole mask. Smooth competing projections along inside corners
 while keeping the first masked pixel fixed. When one strip has fewer than
 eight pixels and its opposite has at least eight, use the longer one for
-the interior color. Keep the original exterior byte-for-byte and preserve sampler
-holes for rejection. With no exterior use the sampler and flag every region.
+the interior color. If neither reaches eight pixels, use that axis only
+within the twelve-pixel seam. Defer its contribution until after filling
+the interior from the other direction or from supported neighboring runs.
+Use neutral gray where neither supplies evidence. Keep the original
+exterior byte-for-byte and preserve sampler holes for rejection. With
+no exterior use the sampler and flag every region.
 
 Both inspection lists use zero-based removal indices. `uncertainRegions`
 flags unsupported bands, pixels without a direct row or column anchor,
-opposing strips differing by at least 24 levels when one is under eight pixels,
+a lone strip of fewer than eight pixels, opposing strips differing by
+at least 24 levels when one is under eight pixels,
 or local mean drift of at least 48 levels in any channel.
 `repairedRegions` flags rectangles where more than 5% of pixels changed
 by at least 24 levels in a channel from the decoded sample. Compare
