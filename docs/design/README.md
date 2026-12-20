@@ -1,0 +1,175 @@
+# Scenerra design brief
+
+**19 December 2026 · Brainstorming and feasibility**
+
+Scenerra turns a prompt into a scene that an artist can direct in conversation
+and edit on a canvas. Slot games are the first use case. Emotiona owns game
+math. Scenerra owns visual composition. The game engine supplies live behavior.
+
+Use this page to resume design. The owner chose the product direction below in
+the 19 December brainstorm and workspace reviews. The first milestone is
+narrower than the full product. The studies authorize design exploration only.
+Formal planning, implementation and publication remain separate decisions.
+
+## First milestone
+
+**D8 · Complete one creative loop.** Start from a prompt, generate a real
+concept, approve it, assemble editable elements on a PixiJS canvas, change an
+element, save and reopen. This tests whether the artwork survives the whole
+workflow. A convincing static preview alone cannot answer that question.
+
+**D9 · Start with a known structure.** Use a background, reel frame, named
+runtime reel container and two independent foreground objects. For the Temple
+of the Sun example, move one brazier, hide the other and inspect what was
+behind both. Switch a variant without losing placement. Reopen the scene and
+check the same edits, artwork references and draw order.
+
+The five elements describe the first test. The editor should also be able to
+accept a hierarchy proposed by the art director or corrected by a person.
+Treat the eleven elements shown in the concept mockup as sample data.
+
+## Design references
+
+| Reference | What to carry forward |
+| --- | --- |
+| [Editor, Home and phone review](../plans/mockups/workspace/1.html) | The owner chose brighter Ember after the first palette felt too brown. Some editor controls remain proposals. |
+| [Concept review, revision 2](../plans/mockups/workspace/2.html) | Approved. Start with one concept, try Explore variations and Compare, then edit the build plan before confirming. |
+| [Study notes and pinned Emotiona references](../plans/mockups/workspace/README.md) | Visual rules, prototype limits and decisions still open. Both HTML files work offline. |
+
+**D7 · One suite.** Follow Emotiona Studio for type, density, surfaces, controls
+and interaction states. In Scenerra, warm charcoal and orange `#ff8a2b` take
+the place of Studio's cooler palette and mint accent. Keep warnings distinct.
+The designs assume a future shared component library. It does not exist yet.
+
+**D3 · Workspace and history.** Use document tabs for scenes, symbol sets and
+assets. Remember each document's viewport, selection and context. Put Project
+and Hierarchy above Chat on the left, the infinite canvas in the center and
+the contextual Inspector on the right. Use resizable, collapsible sidebars
+with sensible defaults. Avoid making people arrange a workspace before drawing.
+
+- Before layers exist, show project references and the proposed build plan.
+  Keep the plan visible and expanded initially. Toggle sections through their
+  headings, with text hints on hover or focus and no permanent disclosure icon.
+- Use the draggable comparison divider for concepts, asset variants, edits
+  and snapshots. Keep the split when switching concepts. Only the concept
+  comparison has been prototyped in the review study.
+- Keep artwork variants independent of placement. Support undo and redo,
+  prompt restore points, autosave and named snapshots. Editing an earlier
+  state preserves the previous direction on a branch. Each scene's conversation
+  follows its branch and can reference the wider project.
+
+## Creative workflow
+
+**D1 · Concept, production and refinement.** Start on a prompt-first home
+screen with recent projects. Create the project automatically. Ask only when
+ambiguity materially affects the concept. Generate one direction by default
+and explore alternatives on demand. The approved concept guides composition,
+color and placement. Preview proposed improvements before applying them.
+
+Approve with **Build Scene** or in Chat. Show an adjustable breakdown. Isolate
+elements that need independent editing, reuse or movement. Keep incidental
+details together and allow later splits or grouping. Choose extraction,
+background reconstruction or reference-guided regeneration per element.
+
+**D2 · The artist has priority.** The art director can evaluate, retry and
+place artwork autonomously. Show concise progress with expandable detail.
+Support pause, resume, stop, immediate steering and queued follow-ups.
+Questions should leave production running. Preserve manual changes and locks.
+Keep superseded output as a variant instead of applying it over newer work.
+
+Selections become removable context chips. Support pasted or attached images
+and named references. Distinguish the edit target from its references. Infer
+each reference's role and influence with user overrides. Preserve manual
+prompts verbatim and offer reviewable enhancement. Keep provider, model,
+prompt, references, output and available settings with each variant. Expose
+seed and advanced controls only when the provider supports them.
+
+## Scene and runtime contracts
+
+**D11 · The hierarchy controls rendering.** Groups are transform containers.
+Children inherit transforms, visibility and opacity. Allow optional anchors,
+alignment constraints, clipping and masks. Nesting and sibling order drive
+draw order. The proposed panel shows the frontmost sibling first and reverses
+that list for PixiJS. Keep a single ordering mechanism.
+
+**D12 · Share order by default.** Landscape and Portrait share parentage.
+Allow an orientation to override the order of siblings. Anubis can be in
+front of the reel assembly in Landscape and behind it in Portrait while
+both remain children of the scene. Preserve the override through export.
+
+**D4 · Two layouts, one scene.** Either orientation can come first. Generate
+the other on request. Share artwork unless a layout pins a different variant.
+Position, scale, rotation and visibility belong to each layout. The safe
+area is the region guaranteed to remain visible. Dim the surrounding bleed
+and allow editing beyond it. Accept layout constraints through prompts and
+direct manipulation.
+
+**D5 · Reuse artwork deliberately.** Share linked assets within a project,
+with independent instance transforms and the option to detach. Promote chosen
+assets into a shared library. Across projects, keep the chosen version until
+an update is reviewed and accepted. Show thumbnails in the project tree and
+offer a searchable library. Keep prior generations inside variant history.
+
+The art director maintains an editable project guide from explicit direction
+and recurring choices. Confirm significant inferred changes. A single darker
+character should not change the entire game's palette.
+
+Start symbol sets with a concept sheet, then make individual transparent
+assets. Check visual hierarchy, distinctive silhouettes and legibility at
+actual reel size. Named runtime containers preview live content. Reel previews
+support manual placement, shuffle, locked cells and saved arrangements.
+Export artwork and a versioned scene definition first. Keep a path to a
+reusable PixiJS renderer separate from editing controls.
+
+**D6 · Runtime direction.** Start self-hosted with centralized project storage
+and background jobs. Use a desktop editor and a phone companion for review,
+Chat and approvals. Make notifications configurable. Keep routine retries
+quiet. Separate the primary art director, optional specialist agents and
+image providers. ComfyUI is the first image provider. Allow explicit provider
+preferences and spending limits.
+
+## D10 · Decomposition evidence
+
+**Study 1, Temple of the Sun.** One fixed 1152 × 672 FLUX.1 dev FP8 render
+on a 12 GB RTX 4070 Ti, seed 78219031, took about 172 seconds. Guided
+extraction produced movable props. Fully automatic recovery remains unproven.
+
+| Observation | Design implication |
+| --- | --- |
+| Whole-image segmentation found the reel panel and missed both braziers. Cropping each side and correcting edges produced usable masks. | Preserve masks and provide a way to correct the region of interest. |
+| Four fill trials changed architecture or paving. Combining two fills and correcting a column by hand produced a plausible continuous background. | Check the clean background by itself and expose changes to the artist. The true hidden pixels were unknown. |
+| Moving both braziers 248 pixels inward revealed no holes or duplicate flames. Glows and contact shadows were approximated. Nearby surfaces did not relight convincingly. | Evaluate lighting separately from the object's silhouette. |
+| The model drew 5 × 2 despite a 5 × 3 request. A separate preview put three rows inside a measured opening. | Define grid geometry explicitly. Keep the decorative frame separate from runtime content. |
+| Six saved assets reproduced byte for byte. Eight composites matched an independent assembly within two channel values out of 255. | Layer storage and placement were reproducible for this example. |
+
+The last comparison tests assembly correctness. Against the *original painting*,
+59.06% of pixels matched exactly and 16.96% differed by more than 16 in at
+least one RGB channel. The reel inset matched exactly. The main visible drift
+was in the paving, column bases and firelight. These figures describe one
+image and do not measure recovery of hidden content.
+
+**Study 2, known background.** The owner authorized a controlled test using a
+known clean background, overlapping objects and separate lighting and shadow
+layers. Compare recovery from the flattened input with the held-back layers.
+At this checkpoint, results are pending.
+
+## Where to resume
+
+1. Review the controlled study. Decide how much manual correction is acceptable
+   in the first milestone and when to generate separate assets from the start.
+2. Define the minimum scene document, asset identity and layout rules. Decide
+   how an orientation override behaves when a sibling is added or removed.
+3. Settle persistence, background job recovery and the backend. The client
+   direction is strict TypeScript, React, Tailwind, shadcn/Radix, Hookstate,
+   TanStack Router and PixiJS. NestJS remains an option.
+4. When formal planning is requested, establish repository guidance, a pinned
+   Upshot launcher, plan index and CI. The protected `master` branch requires
+   PRs. Require the stable CI check after its first successful run and before
+   the first merge. Decide licensing before distributing software or artwork.
+
+**Deferred.** Evaluate personal subscription-backed Chat through supported
+agent interfaces separately from hosted inference, credentials and billing.
+No integration was selected. Later work may include Emotiona imports, a
+runtime package, lightweight animation and Spine assets. Preserve pivots and
+hierarchy for that future use. Full animation authoring is outside the first
+milestone.
