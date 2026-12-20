@@ -96,6 +96,7 @@ isolation from first prompt through reopen, using only the Scenerra UI.
 | Temple and Conservatory boundary-fill follow-up | Two fresh engineering projects with Local fill v4 and registered design v3 | Both reopened with saved edits and color variants. Frame completeness, Local fill and requested design details failed the visual checks. |
 | Temple and Conservatory support-recovery follow-up | Two fresh engineering projects with frame extraction v4, Local fill v5 and registered design v4 | Both builds retained four visible rails. Direct color and saved edits survived reopen. Local fill and requested redesign details still need work. |
 | Independent background and redesign continuation | One independent background retry, one guided Keep and Remove correction, and one further prompted design per existing engineering project | Retained the Conservatory background and its separate finder. The Temple alternatives still fell short of the intended artwork. |
+| Named-background Temple rehearsal | A fresh engineering project with an explicitly named background and one independent retry | Retained a cleaner, thematically consistent courtyard alternative. The ramp redesign still missed the requested geometry. |
 | Fresh owner theme | Owner supplies prompt at test time | Pending. |
 
 ### Temple of the Sun baseline · 20 December 2026
@@ -309,3 +310,36 @@ These bounds include queueing and time spent comparing the other project.
 The Conservatory results passed the visible finder and background checks
 for this rehearsal. The Temple stairs, background and cutout edge still
 need work. Owner-supplied artistic acceptance remains pending.
+
+### Named-background Temple rehearsal · 20 December 2026
+
+Engineering created one new private Temple project on the same
+`74f1487` runtime. Before approval, the **Build plan** inspector
+exposed **Element name** after opening **Edit** and selecting
+**Background**. The name described the visible turquoise masonry,
+sandstone portal and paving, palms and warm sunlight. It persisted
+through approval and appeared in the background hierarchy, inspector
+and retry comparison. The generic field label gives no indication
+that the approved name supplies scenery guidance. The longer label
+wrapped in the hierarchy.
+
+| Step | Observed result |
+| --- | --- |
+| Concept and assembly | The first direction included a gold frame with four rails, two separate statues on complete bases, palms and a sandstone portal. Corrected the opening, frame and both prop crops. Exact grid fit all 15 cells. The assembled frame retained four visible rails, with less outer ornament along the sides. |
+| Local fill and reveal | Background Solo kept the palette, palms and broad paving lines. The former frame area became a smooth rectangle with streaked masonry and a hard light transition. Moving and scaling the sphinx and hiding the falcon exposed smearing around the old prop sites, especially on the right. |
+| Independent background | Compared one **Regenerate entire background** candidate in Solo and In scene. It kept turquoise and warm walls, palms, coherent sunlight and pale paving and cleared the original remnants and streaking. It changed the masonry facade into smoother surfaces and added an arched green door and sconces. The door appears behind the runtime symbols. Applied the cleaner plate on this engineering project and kept the original available. |
+| Prop and effects | The glow was visibly aligned with the moved sphinx in Solo. The linked Shadow layer could be hidden and shown independently, and visibility was restored. Its separate contribution was faint in the composite. Keep and Remove produced a candidate with small added fragments beside the lower plinth. Compared it in Isolated and In scene and kept the original cutout selected. |
+| Structural redesign | Requested a broad smooth ramp under the seated sphinx. The visible Mark source showed a light, flat-topped pedestal. The requested continuous incline was absent. The cutout retained the black platform and omitted the light stone beneath it. The result also turned the sphinx more sideways. Retained the candidate as an alternate and restored the original artwork selection. |
+| Saved reopen | The named independent background, moved sphinx, hidden falcon, retained variants, flags and prompt log returned from Home. The earlier Conservatory project retained its separate telescope pose and plate. |
+
+The concept was first observed within 25 seconds and the scene build
+within 80 seconds. The independent background, guided correction and
+redesign were first inspected within 90, 60 and 100 seconds, respectively.
+These bounds include queueing and time spent editing and inspecting the
+scene. No concept variation or additional plate or redesign retry was
+requested.
+
+This run used a fresh source image and a single background name. A
+matched comparison with the generic name would be needed to isolate
+the effect of naming. The earlier engineering failures still stand.
+The owner theme and artistic acceptance remain pending.
