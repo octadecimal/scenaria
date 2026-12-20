@@ -38,6 +38,14 @@ orientation. Keep shared artwork separate from layout-specific placement
 in the scene document so a second layout can reuse the same assets.
 Creating, switching and editing both orientations comes later (D4).
 
+**D41 · Targeted refinement.** In the first milestone, move, resize and
+hide elements, correct an extraction and switch variants. Select one prop
+and give a follow-up prompt such as “Make this brazier more ornate.”
+Generate a new variant, preserve the original and keep the prop's placement
+and the rest of the scene intact. After reopening, verify that both variants
+remain available. Multi-element prompts, conversation branches and repeated
+autonomous refinement can follow later.
+
 ## Design references
 
 | Reference | What to carry forward |
@@ -361,8 +369,8 @@ technique for each source remains a recommendation.
 
 ## Where to resume
 
-1. Decide whether the first creative loop includes generating a new variant
-   from a follow-up prompt on a selected element.
+1. Decide whether the first batch ends with saving and reopening in the
+   editor or also includes a portable export for use outside Scenerra.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
