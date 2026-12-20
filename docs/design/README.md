@@ -369,6 +369,15 @@ Use a persistent queue so the worker can continue during an API restart
 (D43). Prefer the application database for the first queue to keep local
 setup simple. The database and queue implementation remain open.
 
+**D53 · NestJS API and TypeScript worker.** Use NestJS to organize the
+API. Run the generation worker as a lightweight TypeScript process.
+Keep shared job and scene logic independent of the HTTP framework.
+
+**Performance consideration.** The studies in D10 measured generation and
+image processing, without comparing backend languages. Measure provider
+wait time separately from local processing. Consider Rust for a specific
+CPU-intensive operation if profiling shows it delays edits or generation.
+
 ## D10 · Decomposition evidence
 
 **Study 1, Temple of the Sun.** One fixed 1152 × 672 FLUX.1 dev FP8 render
@@ -493,13 +502,12 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Choose the TypeScript framework for the API and how to structure
-   the separate worker in D52.
+1. Decide how the API and worker persist project data and coordinate jobs.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
-3. Settle persistence and job tracking. The client
-   direction is strict TypeScript, React, Tailwind, shadcn/Radix, Hookstate,
-   TanStack Router and PixiJS.
+3. Settle how the editor receives progress and reconnects to the worker's
+   jobs through the API. The client direction is strict TypeScript, React,
+   Tailwind, shadcn/Radix, Hookstate, TanStack Router and PixiJS.
 4. When formal planning is requested, establish repository guidance, a pinned
    Upshot launcher, plan index and CI. If work lands in Scenerra's current
    repository, its protected `master` requires PRs. Require the stable CI
