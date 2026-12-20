@@ -173,6 +173,12 @@ result feels cramped or obscures important content, offer a separate
 composition that rearranges unlocked elements. Let the artist compare it
 with the current layout before applying it. Respect locks in both attempts.
 
+**D29 · Artwork and layout locks.** A single lock in the Hierarchy protects
+the whole element. In the Inspector, **Lock artwork** preserves the image
+while allowing repositioning. **Lock layout** preserves placement while
+allowing artwork refinement. **Lock all** protects both. Leave room for
+per-property locks, such as position, scale or rotation, in a later release.
+
 **D27 · Configurable Delete behavior.** When an element appears in both
 layouts, Delete defaults to **Ask each time**. Offer **Hide in Portrait**
 (or **Hide in Landscape**) to preserve the element in the other layout,
@@ -267,8 +273,8 @@ Generating a faithful one from a flat concept remains an open challenge.
 
 ## Where to resume
 
-1. Decide what an artist can lock on an element when the art director
-   is refining its artwork or adjusting its placement.
+1. Decide how locks affect direct edits by the artist and whether an
+   artist can make a one-time adjustment while keeping a lock in place.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
