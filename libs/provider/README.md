@@ -95,11 +95,11 @@ rejections fail. Never automatically resubmit an interrupted prompt.
 
 | Kind | Workflow | Processing |
 | --- | --- | --- |
-| extract | biref-cut/v1 | BiRefNet-general on the source crop |
+| extract | biref-cut/v2 | BiRefNet-general on the source crop, with frame rail recovery |
 | refine | guided-mask/v2 | Sample Keep and Remove strokes at pixel centers over prior coverage |
 | reconstruct | flux-plate/v2 | Clear the union, mask latent sampling, denoise 0.48 and blend inside each local span |
-| inpaint | flux-empty/v1 | New full image from a cleared reference, denoise 0.78 |
-| regenerate | flux-variant/v1 | Prompt and reference crop at 512 long side, denoise 0.68, then BiRefNet-general |
+| inpaint | flux-empty/v2 | Full image from a texture guide, denoise 0.78 |
+| regenerate | flux-variant/v2 | Prompt and reduced-saturation crop at 512 long side, guidance 4, denoise 0.74, then BiRefNet-general |
 
 The workflow version pins local processing as well as the ComfyUI graph.
 Mask v1 retains corner sampling (`cutout-v1`), while v2 uses `cutout-v2`.
@@ -110,8 +110,32 @@ changes reuse the same remote nodes, models and settings. The earlier
 `plate-v1` in the proof was a pre-release experiment. It is not a
 supported replay target. Keep those original outputs for comparison.
 
-All FLUX graphs use the concept checkpoint and sampler settings except for
-denoise. Use ComfyUI 0.25.0 with the existing ComfyUI-RMBG
+For the other three operations, v1 remains available for replay.
+
+- Extraction v1 (`cutout-v1`) only clears the opening in the returned
+  matte. For frames, v2 (`cutout-v3`) also looks for connected material
+  continuing a confident fragment along the opening. It compares shades
+  with the surrounding scenery before restoring low coverage, records
+  `restoredRailPixels` in settings and clears the opening last. Similar
+  wall colors and fragmented ornament can still confuse this heuristic.
+  Prop masks and manual corrections bypass rail recovery.
+- Full generation v1 (`plate-v2`) interpolates colors along each row.
+  V2 (`plate-v4`) mirrors texture from both sides of each missing span,
+  then fills fully hidden rows vertically. A completely hidden canvas
+  still has only a neutral guide. If a generated rectangle has a sustained
+  edge step and loses texture, v2 fills it from generated scenery alone.
+  Settings list zero-based removal indices in `repairedRegions`.
+  Check for repeated detail and changed perspective.
+- Variants v1 (`cutout-v1`) keep full reference color, guidance 3.5 and
+  denoise 0.68. V2 (`cutout-v4`) records `referenceSaturation` of 0.25
+  alongside the sampler settings. The prompt is verbatim. Less reference
+  color and stronger conditioning can also change the silhouette.
+  Check the base, contact point, colors and materials before applying.
+
+These three v2 workflows have synthetic coverage only. No live quality
+or artist acceptance has been established for them.
+
+All FLUX graphs use the concept checkpoint. Use ComfyUI 0.25.0 with the existing ComfyUI-RMBG
 `BiRefNetRMBG` node and pre-provisioned BiRefNet-general weights and support
 files. The adapter checks the node menu and local file inventory. Do not
 enable downloads on the worker. The trusted host retains randomly named

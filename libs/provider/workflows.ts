@@ -68,8 +68,7 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
   if (parsed.data && parsed.data.id !== id) {
     throw new ProviderError('failed', 'Mismatched layer workflow');
   }
-  const version = id === 'guided-mask' || id === 'flux-plate' ? 'v2' : 'v1';
-  return parsed.data && choice !== 'latest' ? parsed.data : { id, version };
+  return parsed.data && choice !== 'latest' ? parsed.data : { id, version: 'v2' };
 }
 
 type Entry = {
@@ -78,9 +77,10 @@ type Entry = {
   nodes: string[];
   graph: (input: FluxInputs, prefix: string) => Graph;
 };
+export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v3' | 'cutout-v4';
 type LocalProcessing =
-  | { processing: 'plate-v2' | 'plate-v3' }
-  | { processing: 'cutout-v1' | 'cutout-v2'; lighting: 'silhouette-v1' };
+  | { processing: 'plate-v2' | 'plate-v3' | 'plate-v4' }
+  | { processing: CutoutProcessing; lighting: 'silhouette-v1' };
 
 const reconstruct: Entry = {
   model, settings: { ...settings, denoise: 0.48 },
@@ -92,25 +92,33 @@ const refine: Entry = {
   graph: (_, prefix) => maskGraph(prefix, true),
 };
 const concept = { model, settings, graph: fluxV1, nodes: [...fluxNodes, 'EmptySD3LatentImage'] };
+const empty: Entry = {
+  model, settings: { ...settings, denoise: 0.78 }, nodes: [...fluxNodes, 'LoadImage', 'VAEEncode'],
+  graph: (record, prefix) => referenceGraph(record, prefix, false),
+};
+const extract: Entry = {
+  model: segmenter, settings, nodes: ['LoadImage', 'BiRefNetRMBG', 'MaskToImage', 'SaveImage'],
+  graph: (_, prefix) => maskGraph(prefix, false),
+};
+const variant: Entry = {
+  model, settings: { ...settings, denoise: 0.68 }, graph: variantGraph,
+  nodes: [...fluxNodes, 'LoadImage', 'VAEEncode', 'BiRefNetRMBG', 'InvertMask', 'JoinImageWithAlpha'],
+};
 
 // Workflow versions pin both the remote graph and the local pixel algorithms.
 const layers = new Map<string, Entry & LocalProcessing>([
   ['flux-plate/v1', { ...reconstruct, processing: 'plate-v2' }],
   ['flux-plate/v2', { ...reconstruct, processing: 'plate-v3' }],
-  ['flux-empty/v1', {
-    model, settings: { ...settings, denoise: 0.78 }, nodes: [...fluxNodes, 'LoadImage', 'VAEEncode'],
-    graph: (record, prefix) => referenceGraph(record, prefix, false), processing: 'plate-v2',
-  }],
-  ['biref-cut/v1', {
-    model: segmenter, settings, nodes: ['LoadImage', 'BiRefNetRMBG', 'MaskToImage', 'SaveImage'],
-    graph: (_, prefix) => maskGraph(prefix, false), processing: 'cutout-v1', lighting: 'silhouette-v1',
-  }],
+  ['flux-empty/v1', { ...empty, processing: 'plate-v2' }],
+  ['flux-empty/v2', { ...empty, processing: 'plate-v4' }],
+  ['biref-cut/v1', { ...extract, processing: 'cutout-v1', lighting: 'silhouette-v1' }],
+  ['biref-cut/v2', { ...extract, processing: 'cutout-v3', lighting: 'silhouette-v1' }],
   ['guided-mask/v1', { ...refine, processing: 'cutout-v1', lighting: 'silhouette-v1' }],
   ['guided-mask/v2', { ...refine, processing: 'cutout-v2', lighting: 'silhouette-v1' }],
-  ['flux-variant/v1', {
-    model, settings: { ...settings, denoise: 0.68 }, graph: variantGraph,
-    nodes: [...fluxNodes, 'LoadImage', 'VAEEncode', 'BiRefNetRMBG', 'InvertMask', 'JoinImageWithAlpha'],
-    processing: 'cutout-v1', lighting: 'silhouette-v1',
+  ['flux-variant/v1', { ...variant, processing: 'cutout-v1', lighting: 'silhouette-v1' }],
+  ['flux-variant/v2', {
+    ...variant, settings: { ...settings, guidance: 4, denoise: 0.74 },
+    processing: 'cutout-v4', lighting: 'silhouette-v1',
   }],
 ]);
 

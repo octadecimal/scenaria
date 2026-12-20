@@ -88,7 +88,7 @@ test('probes installed weights, rejects mismatches and only upgrades by explicit
   const old = { ...extract.workflow, version: 'v0' };
   assert.deepEqual(selectLayerWorkflow('extract', old), old);
   assert.equal(await provider.available(old), false);
-  assert.deepEqual(selectLayerWorkflow('extract', old, 'latest'), extract.workflow);
+  assert.deepEqual(selectLayerWorkflow('extract', old, 'latest'), { id: 'biref-cut', version: 'v2' });
   assert.throws(() => selectLayerWorkflow('regenerate', old, 'latest'));
   assert.throws(() => selectLayerWorkflow('extract', null as never, 'latest'), { kind: 'failed' });
   assert.throws(() => selectLayerWorkflow('extract', old, 'automatic' as never), { kind: 'failed' });
@@ -274,7 +274,7 @@ test('the worker retains variant evidence and a frame remains open after regener
       assert.equal(OperationResult.safeParse({ ...rendered, layer: { ...layer, ...invalid } }).success, false);
     }
     assert.deepEqual(layer.operation, input.operation);
-    assert.equal(layer.processing, 'cutout-v1');
+    assert.equal(layer.processing, 'cutout-v4');
     assert.equal(layer.variant.unmasked.length, rgba.length);
     assert.deepEqual(layer.variant.crop.region, region);
     assert.equal(rgba[(4 * 20 + 4) * 4 + 3], frame ? 0 : 255);
