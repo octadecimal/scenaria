@@ -9,9 +9,10 @@ import { appendChat, MissingReference, readJob, submitJob } from '../jobs/index.
 import type { Snapshot, Transaction } from '../persistence/src/index.ts';
 import { withinBrushBudget } from '../provider/masks.ts';
 import { lookupLayer, selectLayerWorkflow, selectRepairWorkflow } from '../provider/workflows.ts';
-import { InvalidTransition, type Job } from '../queue/index.ts';
+import { getJob, InvalidTransition, type Job } from '../queue/index.ts';
 import { editScene, openRevision, openScene, RevisionConflict } from '../revisions/index.ts';
 import { EditCommand } from '../scene/index.ts';
+import { ColorEdit, colorTarget, colorWorkflow } from './color.ts';
 
 type Scope = { ownerId: string; projectId: string };
 type Request = z.infer<typeof SubmitRefinement>;
@@ -19,7 +20,7 @@ type Retry = z.infer<typeof RetryElement>;
 const Spec = z.strictObject({
   revisionId: Id, elementId: Id, role: z.enum(['prop', 'frame', 'background']),
   parent: VariantRef, prior: VariantRef.optional(), maskInput: VariantRef.optional(), manual: Point.optional(), grid: Grid,
-  workflow: Workflow, operation: OperationInput.shape.operation,
+  workflow: Workflow, operation: OperationInput.shape.operation, color: ColorEdit.optional(),
 });
 export type Spec = z.infer<typeof Spec>;
 
@@ -36,19 +37,71 @@ function registration(scene: BuiltScene, elementId: string) {
   return { elementId, revisionId: scene.revisionId, grid: scene.grid, role: kind, parent, manual };
 }
 
+// A 1900 retry could record the live selection as inputVariantId while
+// extracting the artwork from the issue report. Only those receipts may
+// name either input, and only the report supplies registered pixels.
+function extractionInput(tx: Snapshot, project: string, record: Artwork, operation: Spec['operation']) {
+  const row = tx.get(`SELECT r.job, r.request, w.refinement_version AS version, r.spec ->> '$.prior.id' AS prior
+    FROM refinements r JOIN worker_jobs w ON w.project=r.project AND w.id=r.job
+    WHERE r.project=? AND r.candidate=?`, project, record.variant.id);
+  const job = row && getJob(tx, project, String(row.job));
+  if (!row || !job || !equal(job.payload, JSON.parse(String(row.request)))) throw new MissingReference();
+  const spec = publicationInputs(tx, job);
+  const input = record.settings.inputVariantId;
+  const legacy = row.version === 1900 && row.prior === null && input === spec.parent.id;
+  if (!spec.prior || !equal(spec.operation, operation) || (!legacy && input !== spec.prior.id)
+    || record.settings.maskVariantId !== undefined || record.settings.reportedVariantId !== undefined) {
+    throw new MissingReference();
+  }
+  return spec.prior.id;
+}
+
+// Follow only operations that preserve full-source coordinates. A generated
+// design starts a fresh registration, even if its reference has the same crop.
+export function toneSource(tx: Snapshot, project: string, input: Artwork) {
+  const seen = new Set<string>();
+  let record = input;
+  let expected: string | undefined;
+  for (;;) {
+    const { variant, settings } = record;
+    if (seen.has(variant.id)) throw new MissingReference();
+    seen.add(variant.id);
+    const color = record.workflow.id === colorWorkflow.id && settings.color
+      ? ColorEdit.parse(settings.color) : undefined;
+    const previous = color?.variantId ?? settings.maskVariantId ?? settings.inputVariantId;
+    if (previous === undefined && settings.originalId !== undefined) throw new MissingReference();
+    // Build artwork has no refinement input. Its source is already the
+    // registered image, as is a later independently generated replacement.
+    const operation = previous === undefined ? undefined : OperationInput.shape.operation.parse(settings.operation);
+    if (!operation || (!color && operation.kind === 'regenerate')) {
+      if (expected && expected !== variant.sourceId) throw new MissingReference();
+      return variant.sourceId;
+    }
+    const parentId = operation.kind === 'extract' ? extractionInput(tx, project, record, operation) : Id.parse(previous);
+    const parent = getArtwork(tx, project, parentId);
+    if (parent.variant.assetId !== variant.assetId || !equal(parent.variant.crop.source, variant.crop.source)
+      || operation.kind === 'concept' || operation.sourceId !== parent.variant.sourceId) throw new MissingReference();
+    if (color) {
+      if (operation.kind !== 'regenerate' || (expected && expected !== color.toneSourceId)) throw new MissingReference();
+      expected = color.toneSourceId;
+    } else if ((operation.kind !== 'refine' && operation.kind !== 'extract')
+      || variant.sourceId !== parent.variant.sourceId) throw new MissingReference();
+    record = parent;
+  }
+}
+
 function mappedPivot({ parent, manual, role }: ReturnType<typeof registration>, variant: VariantRef,
-  operation: Spec['operation']) {
-  // A prompted design uses the source as a reference, not as registered pixels.
-  if (operation.kind === 'regenerate') return;
+  operation: Spec['operation'], registeredProp: boolean) {
+  if (operation.kind === 'regenerate' && !registeredProp) return;
   // Built plates are their own sources. Replacement plates use the concept,
   // but both are registered to the same full frame. A 1900 plate may have
   // the submission pivot baked in. After reset, map the live default too.
-  if (role !== 'background' && parent.sourceId !== variant.sourceId) return;
+  if (role === 'prop' && !registeredProp) return;
+  if (role === 'frame' && parent.sourceId !== variant.sourceId) return;
   // A saved prop may predate the current contact rule. Keep the same
   // source pixels in place even if the new crop infers a different foot.
-  const correction = role === 'prop' && (operation.kind === 'refine' || operation.kind === 'extract');
   const plate = role === 'background' && !equal(parent.pivot, variant.pivot);
-  const pivot = manual ?? (correction || plate ? parent.pivot : undefined);
+  const pivot = manual ?? (registeredProp || plate ? parent.pivot : undefined);
   if (!pivot) return;
   const { region, output } = parent.crop;
   const { crop } = variant;
@@ -133,7 +186,7 @@ export function requestRefinement(tx: Transaction, scope: Scope, request: Reques
   return job;
 }
 
-export function refinementInputs(tx: Snapshot, scene: BuiltScene, request: Request): Spec {
+export function refinementInputs(tx: Snapshot, scene: BuiltScene, request: Request, recorded?: Workflow): Spec {
   const { payload } = request;
   const { change, elementId } = payload;
   if (scene.revisionId !== payload.revisionId) throw new RevisionConflict(scene);
@@ -146,6 +199,17 @@ export function refinementInputs(tx: Snapshot, scene: BuiltScene, request: Reque
   const operation = change.kind === 'mask'
     ? { kind: 'refine' as const, ...source, maskId: maskId!, marks: change.marks }
     : { kind: 'regenerate' as const, ...source, region: crop.region, prompt: change.prompt };
+  // Restore and explicit upgrades both stay in the original workflow family.
+  const family = recorded?.id ?? (request.upgradeOf && tx.get(
+    "SELECT spec ->> '$.workflow.id' AS family FROM refinements WHERE project=? AND job=?",
+    scene.projectId, request.upgradeOf)?.family);
+  if (operation.kind === 'regenerate' && (!family || family === colorWorkflow.id) && maskId && base.parent.effects
+    && crop.region.width === crop.output.width && crop.region.height === crop.output.height) {
+    const hex = colorTarget(operation.prompt, target(scene, elementId).name);
+    const selected = record.workflow.id === colorWorkflow.id && !request.workflow ? record.workflow : colorWorkflow;
+    if (hex) return { ...base, operation, workflow: selected,
+      color: { variantId: id, hex, toneSourceId: toneSource(tx, scene.projectId, record) } };
+  }
   return { ...base, operation, workflow: workflow(operation.kind, record, request.workflow) };
 }
 
@@ -207,13 +271,20 @@ export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision
   const { strategy, workflow: choice } = request;
   if (saved.kind === 'concept') throw new MissingReference();
   let operation = saved;
-  let selected = selectLayerWorkflow(saved.kind, record.workflow, choice);
+  const local = record.workflow.id === colorWorkflow.id;
+  if (local && !strategy) {
+    if (saved.kind !== 'regenerate' || base.role !== 'prop') throw new InvalidTransition();
+    const color = ColorEdit.parse(record.settings.color);
+    if (color.toneSourceId !== toneSource(tx, projectId, record)) throw new MissingReference();
+    return { ...base, prior: record.variant, operation, workflow: choice ? colorWorkflow : record.workflow, color };
+  }
+  let selected = selectLayerWorkflow(saved.kind, local ? undefined : record.workflow, choice);
   if (base.role === 'background') {
     if (saved.kind !== 'inpaint' || (strategy && strategy !== 'inpaint' && strategy !== 'reconstruct')) {
       throw new InvalidTransition();
     }
     if (strategy && selectLayerWorkflow(strategy).id !== selected.id) selected = selectLayerWorkflow(strategy);
-  } else if (strategy && saved.kind !== strategy) {
+  } else if (strategy && (local || saved.kind !== strategy)) {
     if (strategy !== 'extract' && strategy !== 'regenerate') throw new InvalidTransition();
     const { sourceId, crop } = record.variant;
     const source = { sourceId, dimensions: crop.source, region: crop.region };
@@ -265,10 +336,15 @@ function artistPivot(tx: Snapshot, scene: BuiltScene, elementId: string, variant
   return inverses.length > 0;
 }
 
-function registrationEdit(tx: Snapshot, scene: BuiltScene, elementId: string, variant: VariantRef,
-  operation: Spec['operation']) {
+function registrationEdit(tx: Snapshot, scene: BuiltScene, spec: Spec, artwork: Artwork) {
+  const { elementId, operation, color } = spec;
+  const { variant } = artwork;
   const live = registration(scene, elementId);
-  const mapped = mappedPivot(live, variant, operation);
+  const registeredProp = live.role === 'prop' && variant.assetId === live.parent.assetId
+    && (!!color || operation.kind === 'refine' || operation.kind === 'extract')
+    && toneSource(tx, scene.projectId, artwork) === toneSource(tx, scene.projectId,
+      getArtwork(tx, scene.projectId, live.parent.id));
+  const mapped = mappedPivot(live, variant, operation, registeredProp);
   if (!scene.variants.some(v => v.id === variant.id)) return { variant, initialPivot: mapped };
   const pivots = target(scene, elementId).pivots;
   const existing = pivots && Object.hasOwn(pivots, variant.id) ? pivots[variant.id] : undefined;
@@ -281,12 +357,13 @@ function comparison(tx: Snapshot, scope: Scope, id: string) {
   const row = tx.get('SELECT job FROM refinements WHERE project=? AND candidate=?', projectId, id);
   if (!row) throw new MissingReference();
   const jobId = String(row.job);
-  const { elementId, revisionId, parent, operation } = frozen(tx, projectId, jobId);
+  const spec = frozen(tx, projectId, jobId);
+  const { elementId, revisionId, parent } = spec;
   const { scene } = openScene(tx, scope);
   if (scene.state !== 'built') throw new MissingReference();
   const { variantId: current, pivots } = target(scene, elementId);
   const artwork = getArtwork(tx, projectId, id);
-  const edit = registrationEdit(tx, scene, elementId, artwork.variant, operation);
+  const edit = registrationEdit(tx, scene, spec, artwork);
   const pivot = edit.initialPivot === undefined && pivots && Object.hasOwn(pivots, id)
     ? pivots[id]! : edit.initialPivot ?? artwork.variant.pivot;
   const item = { jobId, elementId, revisionId, variantId: parent.id, current, currentRevision: scene.revisionId,

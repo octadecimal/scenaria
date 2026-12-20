@@ -665,6 +665,41 @@ test('a blocked workflow upgrade requires explicit choice and uses a new request
   });
 });
 
+test('whole-prop color keeps the same pivot across comparison, Apply and reopening', async ({ page }) => {
+  await withProject(page, async server => {
+    await button(page, 'Left lantern').click();
+    const x = page.getByLabel('Pivot X', { exact: true });
+    await x.fill('13');
+    await x.press('Enter');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    const prompt = page.getByLabel('Refinement prompt');
+    await prompt.fill('Make this cobalt blue');
+    await button(page, 'Generate variant').click();
+    await expect(prompt).toHaveValue('');
+    server.send('finish');
+    const compare = button(page, 'Compare candidate 1');
+    await expect(compare).toBeVisible({ timeout: 8000 });
+    const response = page.waitForResponse(r => r.url().includes('/candidates/') && r.request().method() === 'GET');
+    await compare.click();
+    const item = await (await response).json();
+    expect(item).toMatchObject({ pivot: { x: 13 }, artwork: {
+      workflow: { id: 'guided-color', version: 'v1' }, variant: { maskId: 'left-cutout' },
+    } });
+    await button(page, 'Isolated').click();
+    await button(page, 'In scene').click();
+    await button(page, 'Apply candidate').click();
+    const variant = page.getByLabel('Artwork variant');
+    await expect(variant).toHaveValue(item.artwork.variant.id);
+    await expect(x).toHaveValue('13');
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    await expect(variant).toHaveValue(item.artwork.variant.id);
+    await expect(x).toHaveValue('13');
+    await variant.selectOption('left-1');
+    await expect(x).toHaveValue('13');
+  });
+});
+
 test('source corrections and prompted candidates follow the selected instance at both zoom levels', async ({ page }) => {
   test.setTimeout(75000);
   await withProject(page, async server => {
