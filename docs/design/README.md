@@ -52,6 +52,12 @@ same artwork, variants, hierarchy and placements. Keep scene data and
 asset references independent of the editor interface so a later batch
 can package the artwork with a versioned JSON scene definition.
 
+**D43 · Background generation.** Closing the browser leaves Build Scene
+running on the server. When the artist reopens the project, reconnect to
+the existing job and show its progress or completed scene. The first batch
+assumes the server and generation services stay running. Automatic recovery
+of interrupted jobs after a server restart or crash comes later.
+
 ## Design references
 
 | Reference | What to carry forward |
@@ -406,11 +412,11 @@ with the preserved original for generated replacements.
 
 ## Where to resume
 
-1. Decide what the first batch should preserve if the artist closes the
-   editor while Build Scene is running.
+1. Decide whether the first batch includes phone access to background
+   progress and results or keeps review in the desktop editor.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
-3. Settle persistence, background job recovery and the backend. The client
+3. Settle persistence, job tracking and the backend. The client
    direction is strict TypeScript, React, Tailwind, shadcn/Radix, Hookstate,
    TanStack Router and PixiJS. NestJS remains an option.
 4. When formal planning is requested, establish repository guidance, a pinned
