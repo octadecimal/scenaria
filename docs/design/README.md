@@ -128,6 +128,13 @@ scene revisions, prompt history, restore points and artwork variants.
 For example, after reopening, Ctrl+Z cannot undo yesterday's prop move,
 but the artist can still switch back to an earlier version of the prop.
 
+**D62 · Group manual edits in History.** Autosave while the artist works.
+After a pause in editing, create one restore point for the group of
+manual changes. For example, moving and resizing a prop several times
+can produce one History entry. Keep individual edits available to Undo
+during the session (D61). Preserve automatic prompt restore points and
+manually named snapshots as distinct entries.
+
 **D24 · Selective revert.** Show one expandable entry per prompt in Chat
 and History. Artists can revert the whole prompt or inspect and revert
 individual changes. For example, “Keep everything except the cracks” restores
@@ -555,10 +562,10 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide when autosaved manual edits should create a restore point in
-   History (D3, D60, D61).
-2. Define the minimum scene document, asset identity and layout rules. Decide
-   how an orientation override behaves when a sibling is added or removed.
+1. Decide how much of a group's draw order stays linked after a layout
+   overrides one sibling's position in the order (D12).
+2. Define the minimum scene document, asset identity and layout rules.
+   Cover additions and removals when a layout has a draw order override.
 3. Settle how the editor receives progress and reconnects to the worker's
    jobs through the API. The client direction is strict TypeScript, React,
    Tailwind, shadcn/Radix, Hookstate, TanStack Router and PixiJS.
