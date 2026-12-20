@@ -1,4 +1,4 @@
-import { useRef, type ButtonHTMLAttributes } from 'react';
+import { useEffect, useRef, useState, type ButtonHTMLAttributes } from 'react';
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   tone?: 'primary' | 'quiet';
@@ -15,11 +15,28 @@ export function PanelToggle({ label, expanded, controls, onToggle }: {
   onToggle: () => void;
 }) {
   const action = `${expanded ? 'Hide' : 'Show'} ${label}`;
-  return <span className="panel-toggle">
-    <Button tone="quiet" aria-label={action} aria-controls={controls} aria-expanded={expanded} onClick={onToggle}>
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const open = !dismissed && (hovered || focused);
+  useEffect(() => {
+    if (!open) return;
+    function dismiss(event: KeyboardEvent) {
+      if (event.key === 'Escape') setDismissed(true);
+    }
+    window.addEventListener('keydown', dismiss);
+    return () => window.removeEventListener('keydown', dismiss);
+  }, [open]);
+  return <span className="panel-toggle"
+    onMouseEnter={() => { setHovered(true); setDismissed(false); }}
+    onMouseLeave={() => setHovered(false)}>
+    <Button tone="quiet" aria-label={action} aria-controls={controls} aria-expanded={expanded}
+      onFocus={() => { setFocused(true); setDismissed(false); }}
+      onBlur={() => setFocused(false)}
+      onClick={onToggle}>
       {label}
     </Button>
-    <span className="panel-hint" role="tooltip">{action}</span>
+    {open && <span className="panel-hint" role="tooltip">{action}</span>}
   </span>;
 }
 

@@ -119,13 +119,14 @@ body:has(.scenerra) { margin: 0; }
   padding: 11px 14px;
   border-bottom: 1px solid var(--line);
 }
-.workspace-upper { flex: 0 1 auto; max-height: 77%; overflow: auto; min-height: 0; }
+.workspace-upper { flex: 0 0 auto; overflow: auto; min-height: 0; }
 .workspace-upper > section + section { border-top: 1px solid var(--line); }
 .project-info, .panel-copy, .chat-content { padding: 10px 14px; }
 .project-info p, .panel-copy, .chat-content { color: var(--muted); }
 .workspace-body > .ember-divider { flex: 0 0 9px; border-inline: 1px solid var(--line); }
 .workspace-side > .ember-divider { flex: 0 0 9px; border-block: 1px solid var(--line); }
 .workspace-chat, .workspace-inspector { overflow: auto; }
+.workspace-chat { flex: 1 1 0; min-height: 0; }
 .chat-content { display: grid; gap: 10px; }
 .chat-prompt {
   padding: 8px 10px;
