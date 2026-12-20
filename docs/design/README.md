@@ -479,6 +479,12 @@ or manage its generation jobs. Keep project identity separate from owner
 identity so a project can retain its scene, assets and history if ownership
 changes later.
 
+**D71 · Independent accounts first.** Scenerra manages its own accounts
+and sign-in for the first milestone. Keep project ownership tied to a
+stable Scenerra account ID (D57) so a future shared sign-in can link to
+the same account. Moving both products into the Nx workspace (D50) does
+not require changing how users sign in.
+
 **D58 · SQLite on the VPS.** Start with SQLite for project data, artwork
 metadata and the persistent job queue. The NestJS API and the single
 TypeScript worker share the database. Keep database access behind
@@ -631,8 +637,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide whether Scenerra and Emotiona should share user accounts, and
-   when. The client direction is strict TypeScript, React,
+1. Decide how to create Scenerra accounts for the first milestone.
+   The client direction is strict TypeScript, React,
    Tailwind, shadcn/Radix, Hookstate, TanStack Router and PixiJS.
 2. Define the minimum scene document, asset identity and layout rules.
    When adding the second layout, specify how to resolve an override if
@@ -651,11 +657,16 @@ workspace discovery checks during migration.
 manual edits to retain across sessions. Preserve the distinction between
 manual undo and reverting art director changes (D23).
 
+**Shared sign-in (D71).** Move toward one account and sign-in experience
+across Emotiona and Scenerra. Keep access to each product separately
+controlled. Preserve existing project ownership and privacy when linking
+Scenerra accounts to the shared identity.
+
 **Access outside Tailscale (D55).** Authorized users must eventually be
 able to open Scenerra without joining the tailnet. Use Emotiona's
-Cloudflare Tunnel setup as a reference for browser access. Decide how
-people get accounts and sign in. Preserve project privacy (D57) and keep
-the VPS worker's connection to Desktop ComfyUI private throughout.
+Cloudflare Tunnel setup as a reference for browser access. Preserve
+project privacy (D57) and keep the VPS worker's connection to Desktop
+ComfyUI private throughout.
 
 **Collaboration and team ownership (D57).** Later, let owners invite
 collaborators to specific projects. Also support team-owned projects
