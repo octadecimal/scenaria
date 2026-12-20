@@ -70,7 +70,7 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
   }
   if (parsed.data && choice !== 'latest') return parsed.data;
   if (id === 'biref-cut') return { id, version: 'v4' };
-  const version = id === 'flux-plate' ? 'v4' : id === 'flux-variant' ? 'v3' : 'v2';
+  const version = id === 'flux-plate' ? 'v5' : id === 'flux-variant' ? 'v3' : 'v2';
   return { id, version };
 }
 
@@ -88,7 +88,7 @@ type Entry = {
 };
 export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v3' | 'cutout-v4' | 'cutout-v5' | 'cutout-v6' | 'design-v1';
 type LocalProcessing =
-  | { processing: 'plate-v2' | 'plate-v3' | 'plate-v4' | 'plate-v5' | 'plate-v6' }
+  | { processing: 'plate-v2' | 'plate-v3' | 'plate-v4' | 'plate-v5' | 'plate-v6' | 'plate-v7' }
   | { processing: CutoutProcessing; lighting: 'silhouette-v1' };
 
 const reconstruct: Entry = {
@@ -114,20 +114,23 @@ const variant: Entry = {
   nodes: [...fluxNodes, 'LoadImage', 'VAEEncode', 'BiRefNetRMBG', 'InvertMask', 'JoinImageWithAlpha'],
 };
 
+const localFill: Entry = {
+  ...reconstruct,
+  graph: (record, prefix) => {
+    const scenery = record.prompt.replace(/^Empty scenery only, no props, frame, reels or symbols\. /, '');
+    const prompt = 'Continuous empty background scenery. Extend the surrounding surfaces, lighting, horizon and fine texture. '
+      + scenery;
+    return referenceGraph({ ...record, prompt }, prefix, true);
+  },
+};
+
 // Workflow versions pin both the remote graph and the local pixel algorithms.
 const layers = new Map<string, Entry & LocalProcessing>([
   ['flux-plate/v1', { ...reconstruct, processing: 'plate-v2' }],
   ['flux-plate/v2', { ...reconstruct, processing: 'plate-v3' }],
   ['flux-plate/v3', { ...reconstruct, settings: { ...settings, denoise: 0.52 }, processing: 'plate-v5' }],
-  ['flux-plate/v4', {
-    ...reconstruct, processing: 'plate-v6',
-    graph: (record, prefix) => {
-      const scenery = record.prompt.replace(/^Empty scenery only, no props, frame, reels or symbols\. /, '');
-      const prompt = 'Continuous empty background scenery. Extend the surrounding surfaces, lighting, horizon and fine texture. '
-        + scenery;
-      return referenceGraph({ ...record, prompt }, prefix, true);
-    },
-  }],
+  ['flux-plate/v4', { ...localFill, processing: 'plate-v6' }],
+  ['flux-plate/v5', { ...localFill, processing: 'plate-v7' }],
   ['flux-empty/v1', { ...empty, processing: 'plate-v2' }],
   ['flux-empty/v2', { ...empty, processing: 'plate-v4' }],
   ['biref-cut/v1', { ...extract, processing: 'cutout-v1', lighting: 'silhouette-v1' }],

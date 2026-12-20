@@ -153,8 +153,8 @@ test('v4 masks only the approved union, excludes hidden RGB, preserves holes and
   const boxes = [...removals, { x: 0, y: 110, width, height: 26 }];
   boxes.push({ x: 112, y: 0, width: 8, height });
   const other = paint((x, y) => boxes.some(r => inside(r, x, y)) ? [220, 0, 90] : at(source, x, y));
-  const workflow = selectLayerWorkflow('reconstruct');
-  assert.deepEqual(workflow, { id: 'flux-plate', version: 'v4' });
+  const workflow = { id: 'flux-plate', version: 'v4' };
+  assert.deepEqual(selectLayerWorkflow('inpaint', workflow), workflow);
   const job = await prepare(source, workflow.version, boxes);
   assert.deepEqual(job.upload.bytes, (await prepare(other, 'v4', boxes.toReversed())).upload.bytes);
   const mask = await sharp(job.upload.bytes).raw().toBuffer();
@@ -181,7 +181,7 @@ test('v4 masks only the approved union, excludes hidden RGB, preserves holes and
   for (const version of ['v1', 'v2', 'v3']) {
     const saved = { ...workflow, version };
     assert.deepEqual(selectLayerWorkflow('inpaint', saved), saved);
-    assert.deepEqual(selectLayerWorkflow('inpaint', saved, 'latest'), workflow);
+    assert.deepEqual(selectLayerWorkflow('inpaint', saved, 'latest'), selectLayerWorkflow('reconstruct'));
     const pinned = await prepare(source, version);
     assert.match(String(pinned.graph['2']!.inputs.text), /no props, frame/);
     assert.equal(pinned.graph['6']!.inputs.denoise, version === 'v3' ? 0.52 : 0.48);
@@ -288,7 +288,7 @@ function score(truth: Uint8Array, output: Uint8Array) {
 }
 
 for (const name of ['courtyard', 'greenhouse', 'estuary']) {
-  test(name + ' held-out gradient, color and duplicated vessel against v3', async () => {
+  test(name + ' held-out gradient, color and duplicated vessel across local fill revisions', async () => {
     const truth = scene(name);
     const source = paint((x, y) => occluded(x, y) ? [230, 22, 190] : at(truth, x, y));
     // Identical adverse sample for both workflows, independent of their
@@ -308,7 +308,7 @@ for (const name of ['courtyard', 'greenhouse', 'estuary']) {
     // returned the exact scene. It is never used to form either guide.
     for (const mode of ['echo', 'adverse', 'oracle'] as const) {
       const results = [];
-      for (const version of ['v3', 'v4']) {
+      for (const version of ['v3', 'v4', 'v5']) {
         const job = await prepare(source, version);
         const sample = mode === 'echo' ? await sharp(job.upload.bytes).raw().toBuffer()
           : mode === 'oracle' ? truth.slice() : adverse.slice();
@@ -316,12 +316,19 @@ for (const name of ['courtyard', 'greenhouse', 'estuary']) {
         const { result } = await job.finish(sample);
         const metrics = score(truth, result.rgba);
         results.push(metrics);
-        images.push(result.rgba);
+        if (version !== 'v5') images.push(result.rgba);
+        else if (name === 'estuary') assert.deepEqual(result.rgba, images.at(-1));
         if (process.env.SCENERRA_PLATE_PROOF) console.log(name, mode, version, metrics);
       }
-      const [old, current] = results;
-      assert.ok(old && current);
-      const evidence = JSON.stringify({ mode, old, current });
+      const [old, current, latest] = results;
+      assert.ok(old && current && latest);
+      const evidence = JSON.stringify({ mode, old, current, latest });
+      if (name !== 'estuary') {
+        assert.ok(latest.seam < current.seam * 0.85, evidence);
+        assert.ok(latest.propSeam < current.propSeam, evidence);
+        assert.ok(latest.error <= current.error, evidence);
+        assert.equal(latest.copies, 0);
+      }
       if (mode === 'oracle') {
         assert.equal(current.copies, 0);
         assert.ok(current.propSeam < old.propSeam, evidence);

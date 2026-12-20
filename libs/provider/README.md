@@ -101,13 +101,32 @@ rejections fail. Never automatically resubmit an interrupted prompt.
 | --- | --- | --- |
 | extract | biref-cut/v4 | BiRefNet-general on the source crop, with recovery for interrupted ornament and molded frames |
 | refine | guided-mask/v2 | Sample Keep and Remove strokes at pixel centers over prior coverage |
-| reconstruct | flux-plate/v4 | Masked sampling on a guide derived from visible edges, denoise 0.48 |
+| reconstruct | flux-plate/v5 | Masked sampling with a guide for parallel edges under varying light, denoise 0.48 |
 | inpaint | flux-empty/v2 | Full reference-guided generation, denoise 0.78, can change exterior scenery |
 | regenerate | flux-variant/v3 | Isolated prop at 768 long side, guidance 4, denoise 0.74, then BiRefNet-general |
 
 The workflow version pins local processing as well as the ComfyUI graph.
 
-Local fill v4 (`plate-v6`) uses the same mask nodes as v3. The graph replaces
+Local fill v5 (`plate-v7`) starts from the saved v4 guide. For each
+rectangle, compare adjacent rows and columns in the nearest 8 to 20
+retained pixels on each side. At a canvas edge, require a continuous
+run a quarter as long as the gap, rounded up and bounded to 16–96
+pixels. Divide it into consecutive strips at least eight pixels wide.
+Trim the outer fifth of each channel's differences at each end of the
+sorted samples. Look for brightness steps of at least 16 levels on
+one strip. Reject strong channel changes that reverse or fade below
+eight levels on any other strip.
+
+Continue lines only with matching steps at least four pixels apart and
+at least two matches per conflict on that axis. An unsupported axis
+can contribute gentle lighting changes only. Subtract the local
+profiles, smooth the remaining light within the rectangle at several
+scales, then restore the lines. Use this same evidence when evaluating
+sampler bands. Where an adjacent removal or narrow strip blocks the
+comparison, or neither axis qualifies, keep the v4 guide for that gap.
+Saved v4 jobs always use the original guide.
+
+Both v5 and v4 (`plate-v6`) use the same mask nodes as v3. The graph replaces
 the worker's stock exclusion phrase with a positive instruction to continue
 the surrounding surfaces, lighting, horizon and texture. It retains the
 scene description. The operation records the original text for replay.
@@ -136,11 +155,14 @@ Both inspection lists use zero-based removal indices. `uncertainRegions`
 flags unsupported bands, pixels without a direct row or column anchor,
 a lone strip of fewer than eight pixels, opposing strips differing by
 at least 24 levels when one is under eight pixels,
-or local mean drift of at least 48 levels in any channel.
+or local mean drift of at least 48 levels in any channel. V5 also flags
+blocked continuations, repeated local conflicts and distant edges lacking
+local support. Conflicts and distant edges must span at least four pixels
+to trigger inspection. Distant edges never supply color.
 `repairedRegions` flags rectangles where more than 5% of pixels changed
 by at least 24 levels in a channel from the decoded sample. Compare
 perspective lines, lighting, texture and the revealed prop sites in Solo.
-See the [synthetic comparisons and limits](layer-proof.md#local-fill-v4).
+See the [comparisons and limits](layer-proof.md#local-fill-v5).
 
 Saved Local fill v3 (`plate-v5`, denoise 0.52) clears every subject before extending
 visible texture along rows and columns. Where the side strips lack detail,

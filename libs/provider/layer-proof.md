@@ -14,7 +14,7 @@ the recorded requests, crops, masks and processing with synthetic pixels.
 Add `--latest` to exercise pixel-center guidance, masked sampling, frame
 recovery, texture guides and the revised variant conditioning. Neither
 dry run contacts ComfyUI. With `--latest`, broad and tight rectangles
-use Local fill (`flux-plate/v4`, the new build default). The empty
+use Local fill (`flux-plate/v5`, the new build default). The empty
 comparison uses Regenerate entire background (`flux-empty/v2`), which
 can change scenery outside the rectangles. The observations below refer
 to the original engineering runs.
@@ -182,6 +182,74 @@ independent background remains an explicit retry option.
 - Desert (75,291,136,138), (0,414,168,29), (339,114,290,32),
   (338,141,32,253), (594,140,34,257), (337,386,294,42),
   (804,188,100,255), (691,433,193,22).
+
+## Local fill v5
+
+Run `node --test libs/provider/tests/lighting-plate.test.ts libs/provider/tests/boundary.test.ts`.
+Set `SCENERRA_PLATE_PROOF` to an existing scratch directory to save the
+synthetic wall, occluded input and both echo results alongside the older
+comparison sheets. The wall has a lighting gradient, a baseboard and a
+floor step. A frame and two props hide parts of all three, with the left
+prop reaching the edge. Even an echo of the v4 guide breaks the baseboard.
+Mean contrast at the left crop falls to 5.88 levels against a target of 18.
+With v5 it reaches 17.99. The largest vertical step error across the three
+repairs in the measured band falls within two levels.
+
+Using the seam measure below, courtyard echo error falls from 3.47 to
+2.66 and greenhouse from 3.30 to 2.65. The checks also compare the adverse
+sample and intact reference. The sloping estuary retains byte-identical
+v4 results in all three cases. A separate test holds back a two-pixel
+strip on the lit wall to verify the narrow-donor fallback.
+
+A 1152-pixel wall puts 60-level shelf bands on its left half. The first
+v5 prototype raised a plain-wall pixel inside a right-hand removal from
+100 to 119. The local check keeps that gap byte-identical to v4 and flags
+the disagreement even when the sampler echoes the guide. A gap crossing
+the shelves retains their contrast. The tests also cover conflicting
+ends, vertical slats, and a separate two-pixel strip. At the canvas edge,
+supported four-pixel slats survive without a repair or warning.
+
+Two adjacent samples can both come from the same ornament. Against a
+145-pixel edge gap, the earlier prototype extended 14- and 28-pixel
+ornaments into the plain wall. At x=4, y=132 their guide values were
+120 and 131. Requiring 37 contiguous pixels now keeps the v4 guide
+(106 at that point) and flags the gap. This fallback can still carry
+some of the ornament's color. The checks also cover a doubled gap and
+ornament, an interrupted right-side run, and a rejected molding crossing
+supported perpendicular slats. A single stray row or a consistent
+three-pixel molding alone no longer triggers the conflict warning.
+
+### Offline engineering comparison
+
+Visible discontinuities already appeared in the isolated background and
+retry views of both engineering scenes. The provider receives rectangular
+frame and prop removals, including the opening. Neither the composited
+cutouts nor their lighting sprites are needed to reproduce the break.
+The original sampler outputs and exact masks were unavailable for this
+comparison. The screenshots alone cannot establish the sampler's share
+of the error.
+
+Locally resample the engineering concept views to 1152 × 672 and estimate
+the removal union conservatively. Expand the rectangles by 8, 12 and 20
+pixels to hide additional visible scenery. Echo each guide through the
+normal finishing pass. Score the RGB gradient normal to each expanded
+edge within the withheld strip, including the join, only where both
+pixels lie outside the estimated original union. Lower is better.
+
+| Scene | 8 pixels, v4 → v5 | 12 pixels, v4 → v5 | 20 pixels, v4 → v5 |
+| --- | ---: | ---: | ---: |
+| Temple | 4.12 → 4.12 | 4.11 → 4.11 | 4.54 → 4.54 |
+| Arctic | 2.32 → 2.17 | 2.30 → 2.23 | 2.32 → 2.32 |
+
+The stricter check retains the v4 results in all three Temple comparisons
+and the widest Arctic strip. The Temple seams remain a known limitation.
+Mean seam error can hide individual defects. At eight pixels on Arctic,
+peak step error rose from 42 to 44 even as mean channel error fell from
+5.51 to 4.82.
+Exterior shadows remain fixed. The guide can still misread perspective
+and smooth texture. These measurements cover only the visible strips.
+The scenery behind the subjects is unknown. No new live generation or artist
+acceptance was performed. Inspect the background in Solo before applying.
 
 ## Frame extraction v4
 

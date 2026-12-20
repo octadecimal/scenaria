@@ -1,0 +1,229 @@
+import type { Dimensions, Region } from '../contracts/index.ts';
+import { boundaryGuide } from './boundary-plate.ts';
+
+type Axis = {
+  length: number; across: number; step: number; stride: number;
+};
+
+// A distant repeated edge is only a reason to inspect an unsupported
+// continuation. Never use it as a source of color for a different gap.
+function distantEdges(source: Uint8Array, mask: Uint8Array, axis: Axis) {
+  const { length, across, step, stride } = axis;
+  const light = (p: number) => source[p * 4]! + 2 * source[p * 4 + 1]! + source[p * 4 + 2]!;
+  const edges = new Uint8Array(length);
+  for (let line = 1; line < length; line++) {
+    let count = 0, rise = 0, fall = 0;
+    for (let j = 0; j < across; j++) {
+      const p = line * step + j * stride;
+      if (mask[p] || mask[p - step]) continue;
+      const d = light(p) - light(p - step);
+      if (d >= 4 * 16) rise++;
+      if (d <= -4 * 16) fall++;
+      count++;
+    }
+    if (count >= Math.max(8, across / 10) && Math.max(rise, fall) >= count / 2) edges[line] = 1;
+  }
+  return edges;
+}
+
+// Measure a row or column change only where both pixels are retained
+// and contiguous with this gap. Stop at the next removal or canvas edge.
+function donor(source: Uint8Array, mask: Uint8Array, start: number, step: number, stride: number, limit: number) {
+  const values: number[][] = [[], [], []];
+  let count = 0;
+  for (; count < Math.min(20, limit); count++) {
+    const p = start + count * stride;
+    if (mask[p] || mask[p - step]) break;
+    for (let c = 0; c < 3; c++) values[c]!.push(source[4 * p + c]! - source[4 * (p - step) + c]!);
+  }
+  if (count < 8) return;
+  const rgb = values.map(channel => {
+    channel.sort((a, b) => a - b);
+    const trim = Math.floor(count / 5);
+    let sum = 0;
+    for (let i = trim; i < count - trim; i++) sum += channel[i]!;
+    return sum / (count - 2 * trim);
+  });
+  return { count, rgb, light: (rgb[0]! + 2 * rgb[1]! + rgb[2]!) / 4 };
+}
+
+// Require a sustained run on a one-sided gap. Divide a quarter of the
+// gap width (16–96 pixels) into consecutive strips at least eight wide.
+function strips(lo: number, hi: number, across: number) {
+  if (lo && hi < across) return [
+    { start: lo - 1, direction: -1, limit: lo },
+    { start: hi, direction: 1, limit: across - hi },
+  ];
+  const span = Math.min(96, Math.max(16, Math.ceil((hi - lo) / 4)));
+  const count = Math.floor(span / 8);
+  const direction = lo ? -1 : 1;
+  return Array.from({ length: count }, (_, i) => {
+    const offset = Math.floor(span * i / count);
+    const start = (lo ? lo - 1 : hi) + direction * offset;
+    const end = Math.floor(span * (i + 1) / count);
+    const limit = end <= (lo || across - hi) ? end - offset : 0;
+    return { start, direction, limit };
+  });
+}
+
+// The two edges of a thin molding count as a single feature.
+function separated(lines: number[]) {
+  return lines.length >= 2 && lines.at(-1)! - lines[0]! >= 4;
+}
+
+function profile(source: Uint8Array, mask: Uint8Array, axis: Axis, distant: Uint8Array,
+  from: number, to: number, lo: number, hi: number) {
+  const { length, across, step, stride } = axis;
+  const begin = Math.max(0, from - 1), end = Math.min(length, to + 1);
+  const rgb = Array.from({ length: 3 }, () => new Float32Array(end - begin));
+  const edges = new Uint8Array(end - begin);
+  const samples = strips(lo, hi, across);
+  const oneSided = lo === 0 || hi === across;
+  const matches: number[] = [], conflicts: number[] = [], remote: number[] = [];
+  let blocked = false;
+  for (let line = begin + 1; line < end; line++) {
+    const i = line - begin;
+    const inside = line > from && line < to;
+    if (inside && distant[line]) remote.push(line);
+    const values = [];
+    for (const { start, direction, limit } of samples) {
+      const sample = donor(source, mask, line * step + start * stride, step, direction * stride, limit);
+      if (!sample || (oneSided && sample.count < limit)) break;
+      values.push(sample);
+    }
+    const strong = values.some(v => Math.abs(v.light) >= 16);
+    const missing = values.length !== samples.length;
+    if (missing) blocked = true;
+    let disagree = missing && strong;
+    for (let c = 0; c < 3; c++) {
+      let min = Infinity, max = -Infinity, sum = 0;
+      for (const v of values) {
+        const d = v.rgb[c]!;
+        min = Math.min(min, d);
+        max = Math.max(max, d);
+        sum += d;
+      }
+      if ((max >= 16 && min < 8) || (min <= -16 && max > -8)) disagree = true;
+      if (max >= 16 || min <= -16) edges[i] = 1;
+      if (!missing) rgb[c]![i] = sum / values.length;
+    }
+    if (disagree) {
+      for (const channel of rgb) channel[i] = 0;
+      if (inside) conflicts.push(line);
+    } else if (inside && strong) matches.push(line);
+  }
+  const supported = separated(matches) && matches.length >= 2 * conflicts.length;
+  // Keep gentle lighting changes, but never integrate a rejected edge
+  // just because the perpendicular direction has enough support.
+  for (const channel of rgb) {
+    for (let i = 1; i < channel.length; i++) {
+      channel[i] = channel[i - 1]! + (!supported && edges[i] ? 0 : channel[i]!);
+    }
+  }
+  return { begin, length: end - begin, rgb, supported, blocked,
+    weak: separated(conflicts) || (!supported && separated(remote)) };
+}
+
+// Extend the remaining illumination as a harmonic field with fixed
+// exterior values. Start coarse so opposite edges influence even a large
+// opening, then resolve the actual mask and its corners at full size.
+function extend(field: Float32Array, mask: Uint8Array, width: number, height: number, levels: number) {
+  // Keep at least twenty samples along each axis at the coarsest scale
+  // so the solve does not flatten small scenes into a single light patch.
+  if (levels && width >= 40 && height >= 40) {
+    const w = Math.ceil(width / 2), h = Math.ceil(height / 2);
+    const low = new Float32Array(w * h), holes = new Uint8Array(w * h);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x;
+        const j = (y >> 1) * w + (x >> 1);
+        low[j]! += field[i]!;
+        if (mask[i]) holes[j]!++;
+      }
+    }
+    for (let i = 0; i < low.length; i++) {
+      const n = Math.min(width - 2 * (i % w), 2) * Math.min(height - 2 * Math.floor(i / w), 2);
+      low[i]! /= n;
+      holes[i] = Number(holes[i] === n);
+    }
+    extend(low, holes, w, h, levels - 1);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x;
+        if (mask[i]) field[i] = low[(y >> 1) * w + (x >> 1)]!;
+      }
+    }
+  }
+  for (let pass = 0; pass < 8; pass++) {
+    for (let k = 0; k < field.length; k++) {
+      const i = pass % 2 ? field.length - 1 - k : k;
+      if (!mask[i]) continue;
+      const x = i % width, v = field[i]!;
+      field[i] = ((x ? field[i - 1]! : v) + (x < width - 1 ? field[i + 1]! : v)
+        + (field[i - width] ?? v) + (field[i + width] ?? v)) / 4;
+    }
+  }
+}
+
+export function lightingGuide(source: Uint8Array, size: Dimensions, regions: Region[]) {
+  const input = boundaryGuide(source, size, regions);
+  const { depth, guide, weak } = input;
+  const { width, height } = size;
+  const horizontal = { length: height, across: width, step: width, stride: 1 };
+  const vertical = { length: width, across: height, step: 1, stride: width };
+  const distantRows = distantEdges(source, depth, horizontal);
+  const distantColumns = distantEdges(source, depth, vertical);
+  const seen = new Set<string>();
+  for (const { x, y, width: w, height: h } of regions) {
+    const key = [x, y, w, h].join(',');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const rows = profile(source, depth, horizontal, distantRows, y, y + h, x, x + w);
+    const columns = profile(source, depth, vertical, distantColumns, x, x + w, y, y + h);
+    // A touching/overlapping removal or sliver blocks the immediate donor.
+    // Leave this rectangle on v4 without disabling unrelated gaps.
+    const supported = rows.supported || columns.supported;
+    const blocked = rows.blocked || columns.blocked;
+    if (rows.weak || columns.weak || (blocked && supported)) weak[y * width + x] = 1;
+    if (blocked || !supported) continue;
+    const pitch = columns.length;
+    const field = new Float32Array(pitch * rows.length);
+    const mask = new Uint8Array(field.length);
+    const origin = rows.begin * width + columns.begin;
+    for (let j = y; j < y + h; j++) {
+      const start = (j - rows.begin) * pitch + x - columns.begin;
+      mask.fill(1, start, start + w);
+    }
+    const projections = [];
+    if (rows.supported) projections.push(input.rows);
+    if (columns.supported) projections.push(input.columns);
+    for (let c = 0; c < 3; c++) {
+      let low = Infinity, high = -Infinity;
+      const base = (i: number) => rows.rgb[c]![Math.floor(i / pitch)]! + columns.rgb[c]![i % pitch]!;
+      for (let i = 0; i < field.length; i++) {
+        const p = origin + Math.floor(i / pitch) * width + i % pitch;
+        field[i] = guide[4 * p + c]! - base(i);
+        if (!mask[i]) {
+          low = Math.min(low, field[i]!);
+          high = Math.max(high, field[i]!);
+        }
+      }
+      // A blurred v4 guide can leave a tint even after the solve.
+      // Bound the residual light by the actual perimeter.
+      for (let i = 0; i < field.length; i++) field[i] = Math.max(low, Math.min(high, field[i]!));
+      extend(field, mask, pitch, rows.length, 4);
+      for (let i = 0; i < field.length; i++) {
+        if (!mask[i]) continue;
+        const p = origin + Math.floor(i / pitch) * width + i % pitch;
+        const value = Math.max(0, Math.min(255, Math.round(field[i]! + base(i))));
+        guide[4 * p + c] = value;
+        // Use the same evidence when the sampler returns supported slats.
+        for (const projection of projections) {
+          projection[4 * p + c] = value;
+          projection[4 * p + 3] = 255;
+        }
+      }
+    }
+  }
+  return input;
+}
