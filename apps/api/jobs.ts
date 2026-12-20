@@ -1,0 +1,165 @@
+import { Readable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  BadRequestException, ConflictException, Controller, Get, HttpCode, NotFoundException,
+  Param, Post, Req, Res, UnauthorizedException,
+} from '@nestjs/common';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { artworkStore, UnknownFile } from '../../libs/artwork/index.ts';
+import { Id, JobControl, SubmitJob } from '../../libs/contracts/index.ts';
+import {
+  changeJob, chatHistory, MissingReference, readJob, replay, snapshot, submitJob,
+} from '../../libs/jobs/index.ts';
+import type { openDatabase, Snapshot } from '../../libs/persistence/src/index.ts';
+import { ownedProject } from '../../libs/projects/index.ts';
+import { InvalidTransition } from '../../libs/queue/index.ts';
+
+const number = z.string().regex(/^(0|[1-9]\d*)$/).transform(Number).pipe(z.int().nonnegative());
+const page = z.strictObject({
+  before: number.pipe(z.int().positive()).optional(),
+  limit: number.pipe(z.int().min(1).max(100)).optional(),
+});
+
+function parse<T>(schema: z.ZodType<T>, input: unknown) {
+  const result = schema.safeParse(input);
+  if (!result.success) throw new BadRequestException();
+  return result.data;
+}
+
+function command<T>(work: () => T) {
+  try { return work(); } catch (error) {
+    if (error instanceof MissingReference) throw new NotFoundException();
+    if (error instanceof InvalidTransition) throw new ConflictException();
+    throw error;
+  }
+}
+
+export function jobController(
+  db: ReturnType<typeof openDatabase>, artworkRoot: string | undefined,
+  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string },
+) {
+  const store = artworkRoot && artworkStore(db, artworkRoot);
+  const streams = new Set<AbortController>();
+  function authorize(tx: Snapshot, req: FastifyRequest, project: string) {
+    const owner = requireAccount(tx, req);
+    if (!Id.safeParse(project).success || !ownedProject(tx, owner.id, project)) throw new NotFoundException();
+  }
+
+  @Controller('projects/:project')
+  class JobsController {
+    beforeApplicationShutdown() {
+      for (const stream of streams) stream.abort();
+    }
+
+    @Post('jobs')
+    submit(@Req() req: FastifyRequest, @Param('project') project: string) {
+      db.read(tx => authorize(tx, req, project));
+      const { requestId, payload } = parse(SubmitJob, req.body);
+      return command(() => db.write(tx => {
+        authorize(tx, req, project);
+        return submitJob(tx, project, requestId, payload);
+      }));
+    }
+
+    @Get('jobs')
+    current(@Req() req: FastifyRequest, @Param('project') project: string) {
+      return db.read(tx => {
+        authorize(tx, req, project);
+        return snapshot(tx, project);
+      });
+    }
+
+    @Get('jobs/:id')
+    job(@Req() req: FastifyRequest, @Param('project') project: string, @Param('id') id: string) {
+      return command(() => db.read(tx => {
+        authorize(tx, req, project);
+        return readJob(tx, project, id);
+      }));
+    }
+
+    @Post('jobs/:id/control')
+    @HttpCode(200)
+    control(@Req() req: FastifyRequest, @Param('project') project: string, @Param('id') id: string) {
+      db.read(tx => authorize(tx, req, project));
+      const action = parse(JobControl, req.body);
+      return command(() => db.write(tx => {
+        authorize(tx, req, project);
+        return changeJob(tx, project, id, action);
+      }));
+    }
+
+    @Get('chat')
+    chat(@Req() req: FastifyRequest, @Param('project') project: string) {
+      const { before, limit } = parse(page, req.query);
+      return db.read(tx => {
+        authorize(tx, req, project);
+        return chatHistory(tx, project, before, limit);
+      });
+    }
+
+    @Get('files/:id')
+    async file(@Req() req: FastifyRequest, @Res() reply: FastifyReply,
+      @Param('project') project: string, @Param('id') id: string) {
+      if (!store || !Id.safeParse(id).success) throw new NotFoundException();
+      const check = (tx: Snapshot) => authorize(tx, req, project);
+      try {
+        const file = await store.read(project, id, check);
+        db.read(check);
+        return reply.type('image/' + file.format).send(file.bytes);
+      } catch (error) {
+        if (error instanceof UnknownFile) throw new NotFoundException();
+        throw error;
+      }
+    }
+
+    @Get('events')
+    events(@Req() req: FastifyRequest, @Res() reply: FastifyReply, @Param('project') project: string) {
+      const { after } = parse(z.strictObject({ after: number.optional() }), req.query);
+      let cursor = req.headers['last-event-id'] === undefined ? after ?? 0 : parse(number, req.headers['last-event-id']);
+      db.read(tx => authorize(tx, req, project));
+      const controller = new AbortController();
+      const { signal } = controller;
+      streams.add(controller);
+      reply.raw.once('close', () => {
+        controller.abort();
+        streams.delete(controller);
+      });
+      async function* tail() {
+        yield ': connected\n\n';
+        let heartbeat = Date.now();
+        while (!signal.aborted) {
+          let batch;
+          try {
+            batch = db.read(tx => {
+              authorize(tx, req, project);
+              return replay(tx, project, cursor);
+            });
+          } catch (error) {
+            if (error instanceof UnauthorizedException || error instanceof NotFoundException) return;
+            throw error;
+          }
+          if (!batch || batch.some((item, i) => item.sequence !== cursor + i + 1)) {
+            yield 'event: reset\ndata: {}\n\n';
+            return;
+          }
+          for (const item of batch) {
+            if (signal.aborted) return;
+            cursor = item.sequence;
+            yield 'id: ' + cursor + '\ndata: ' + JSON.stringify(item) + '\n\n';
+          }
+          if (Date.now() - heartbeat >= 15000) {
+            yield ': heartbeat\n\n';
+            heartbeat = Date.now();
+          }
+          if (batch.length < 64) await delay(250, undefined, { signal }).catch(error => {
+            if (!signal.aborted) throw error;
+          });
+        }
+      }
+      return reply.type('text/event-stream').header('X-Accel-Buffering', 'no')
+        .send(Readable.from(tail(), { objectMode: false }));
+    }
+  }
+  return JobsController;
+}

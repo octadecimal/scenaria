@@ -19,6 +19,7 @@ import {
 } from '../../libs/projects/index.ts';
 import { appMigrations } from '../../libs/migrations/index.ts';
 import { revisionController } from './revisions.ts';
+import { jobController } from './jobs.ts';
 
 declare module '@fastify/secure-session' {
   interface SessionData {
@@ -69,12 +70,13 @@ function validCsrf(req: FastifyRequest) {
 }
 
 interface ApiOptions {
+  artworkRoot?: string;
   db: ReturnType<typeof openDatabase>;
   origin: string;
   key: Buffer;
 }
 
-export async function createApi({ db, origin, key }: ApiOptions) {
+export async function createApi({ db, origin, key, artworkRoot }: ApiOptions) {
   const url = new URL(origin);
   if (url.origin !== origin || (url.protocol !== 'https:' && !origin.startsWith('http://127.0.0.1:'))) {
     throw new Error('Expected an HTTPS origin or a loopback test origin');
@@ -178,7 +180,10 @@ export async function createApi({ db, origin, key }: ApiOptions) {
     }
   }
 
-  @Module({ controllers: [SessionController, ProjectsController, revisionController(db, requireAccount)] })
+  @Module({ controllers: [
+    SessionController, ProjectsController, revisionController(db, requireAccount),
+    jobController(db, artworkRoot, requireAccount),
+  ] })
   class ApiModule {}
 
   const app = await NestFactory.create(ApiModule, adapter, { logger: false, abortOnError: false });

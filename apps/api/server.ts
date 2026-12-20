@@ -8,7 +8,8 @@ if (!path || !origin?.startsWith('https://') || !secret || !/^[0-9a-f]{64}$/i.te
 
 const db = openDatabase(path);
 try {
-  const app = await createApi({ db, origin, key: Buffer.from(secret, 'hex') });
+  const app = await createApi({ db, origin, key: Buffer.from(secret, 'hex'),
+    artworkRoot: process.env.SCENERRA_ARTWORK_ROOT ?? path + '.artwork' });
   app.getHttpAdapter().getInstance().addHook('onClose', async () => db.close());
   app.enableShutdownHooks();
   await app.listen(Number(process.env.PORT ?? 3000), '127.0.0.1');

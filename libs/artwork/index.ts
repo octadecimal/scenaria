@@ -170,6 +170,12 @@ function save(tx: Transaction, project: string, record: Artwork, files: Map<stri
     project, record.variant.id, JSON.stringify(record));
 }
 
+export class UnknownFile extends Error {}
+
+export function hasFile(tx: Snapshot, project: string, id: string) {
+  return !!tx.get('SELECT 1 FROM artwork_files WHERE project = ? AND id = ?', project, id);
+}
+
 export function artworkStore(db: ReturnType<typeof openDatabase>, directory: string) {
   const root = resolve(directory);
 
@@ -178,11 +184,14 @@ export function artworkStore(db: ReturnType<typeof openDatabase>, directory: str
     await syncDirectory(root);
   }
 
-  async function read(project: string, id: string) {
-    const row = db.read(tx => tx.get(`SELECT batch, slot, format, width, height, sha256
-      FROM artwork_files WHERE project = ? AND id = ?`,
-      Id.parse(project), Id.parse(id)));
-    if (!row) throw new Error('Unknown artwork file');
+  async function read(project: string, id: string, authorize?: (tx: Snapshot) => void) {
+    const row = db.read(tx => {
+      authorize?.(tx);
+      return tx.get(`SELECT batch, slot, format, width, height, sha256
+        FROM artwork_files WHERE project = ? AND id = ?`,
+        Id.parse(project), Id.parse(id));
+    });
+    if (!row) throw new UnknownFile('Unknown artwork file');
     const { batch, slot, ...info } = FileInfo.parse(row);
     const folder = join(root, batch);
     const path = join(folder, String(slot));

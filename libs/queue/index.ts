@@ -64,9 +64,13 @@ function save(tx: Transaction, next: Job, previousState?: Job['state']): Job {
   return job;
 }
 
-export function enqueue(tx: Transaction, projectId: string, requestId: string, payload: Job['payload']) {
-  const existing = parse(tx.get(
+export function jobByRequest(tx: Snapshot, projectId: string, requestId: string) {
+  return parse(tx.get(
     'SELECT job FROM worker_jobs WHERE project = ? AND request = ?', projectId, requestId));
+}
+
+export function enqueue(tx: Transaction, projectId: string, requestId: string, payload: Job['payload']) {
+  const existing = jobByRequest(tx, projectId, requestId);
   if (existing) {
     if (!isDeepStrictEqual(existing.payload, payload)) throw new Error('Request ID reused with different payload');
     return existing;
@@ -82,6 +86,8 @@ export const retryWarning = 'Previous work may still be running. Retrying can ru
 export type Control =
   | { kind: 'cancel' | 'pause' | 'resume' | 'dismiss' }
   | { kind: 'retry'; attempt: number; acknowledged: boolean };
+
+export class InvalidTransition extends Error {}
 
 export function controlJob(tx: Transaction, project: string, id: string, command: Control) {
   const job = getJob(tx, project, id);
@@ -112,7 +118,7 @@ export function controlJob(tx: Transaction, project: string, id: string, command
       }
       break;
   }
-  throw new Error(`Cannot ${command.kind} a ${state} job`);
+  throw new InvalidTransition(`Cannot ${command.kind} a ${state} job`);
 }
 
 // Only a probe reservation expires. Replacing its token and checking it at
