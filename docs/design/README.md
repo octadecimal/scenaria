@@ -229,6 +229,12 @@ assets into a shared library. Across projects, keep the chosen version until
 an update is reviewed and accepted. Show thumbnails in the project tree and
 offer a searchable library. Keep prior generations inside variant history.
 
+**D34 · Link selected groups across scenes.** Artists can choose which
+groups share layout changes across related scenes. For example, moving a
+linked reel assembly in Base Game also updates its placement in Free Spins.
+Unlinked groups keep their own layouts. Leave room for a future option
+where a scene inherits the full base layout except for explicit overrides.
+
 **D19 · Edit the selection by default.** When an artist edits the artwork
 of one linked instance, create a variant of the shared asset and use it
 only on that instance. Keep the asset link intact. Let the artist apply
@@ -316,8 +322,8 @@ technique for each source remains a recommendation.
 
 ## Where to resume
 
-1. Decide how related scenes such as Base Game and Free Spins share
-   layout changes after the artist creates the second scene.
+1. Decide what happens when an artist adjusts a linked group in Free Spins
+   to accommodate a scene-specific element.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
