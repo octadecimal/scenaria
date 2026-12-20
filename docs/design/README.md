@@ -365,9 +365,9 @@ coordinates generation and image processing, checks for cancellation and
 records progress and results. ComfyUI runs separately on the Desktop
 behind an image provider adapter.
 
-Use a persistent queue so the worker can continue during an API restart
-(D43). Prefer the application database for the first queue to keep local
-setup simple. The database and queue implementation remain open.
+Use a persistent queue in the application database (D58) so the worker
+can continue during an API restart (D43). The details of how the worker
+claims jobs remain open.
 
 **D53 · NestJS API and TypeScript worker.** Use NestJS to organize the
 API. Run the generation worker as a lightweight TypeScript process.
@@ -396,6 +396,13 @@ owner. Only that account can view or edit the project, access its artwork
 or manage its generation jobs. Keep project identity separate from owner
 identity so a project can retain its scene, assets and history if ownership
 changes later.
+
+**D58 · SQLite on the VPS.** Start with SQLite for project data, artwork
+metadata and the persistent job queue. The NestJS API and the single
+TypeScript worker share the database. Keep database access behind
+repositories so scene and generation logic stay independent of SQLite.
+Use Emotiona's Litestream backups to Cloudflare R2 as a reference for
+database recovery. Decide how to store and recover image files separately.
 
 ## D10 · Decomposition evidence
 
@@ -521,8 +528,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Choose the VPS database for project data and the persistent job queue.
-   Decide how to store and back up artwork separately.
+1. Decide where to store artwork and how to restore the files alongside
+   the project records that reference them.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle how the editor receives progress and reconnects to the worker's
@@ -556,6 +563,10 @@ local processing separately from provider wait time. A service is worth
 considering when a workload needs dedicated hardware, independent scaling
 or failure isolation. For a CPU bottleneck alone, first compare a local
 native library with the cost of transferring artwork to a service.
+
+**PostgreSQL migration (D58).** Revisit PostgreSQL if concurrent edits or
+additional workers cause persistent write contention. Preserve project and
+asset IDs, scene history and queued jobs through any migration.
 
 **Worker recovery and scaling (D43, D52).** Revisit recovery of interrupted
 jobs after a worker crash. Consider multiple worker pools and distributed
