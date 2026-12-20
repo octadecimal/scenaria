@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { renderBuild } from '../../apps/worker/build.ts';
 import { getArtwork } from '../../libs/artwork/index.ts';
-import { BuiltScene, type VariantRef } from '../../libs/contracts/index.ts';
+import { BuiltScene, FrozenApproval, type VariantRef } from '../../libs/contracts/index.ts';
 import { snapshot } from '../../libs/jobs/index.ts';
 import { selectLayerWorkflow } from '../../libs/provider/index.ts';
 import { projectJobs } from '../../libs/queue/index.ts';
@@ -118,6 +118,51 @@ async function withoutLeft(stack: Stack, scene: BuiltScene) {
   return (await renderBuild(stack.store, hidden)).rgba;
 }
 
+test('all four descriptive artwork names survive approval and guide independent generation', async ({ page, context }) => {
+  test.setTimeout(65_000);
+  const stack = await journeyPreview();
+  const names = [
+    { id: 'left', role: 'Left subject prop', name: 'Tall copper lantern with amber glass and a dark iron handle' },
+    { id: 'right', role: 'Right subject prop', name: 'Low blue ceramic jar with a brass rim and a round base' },
+    { id: 'frame', role: 'Reel frame frame', name: 'Dark carved oak frame with four brass-edged rails and leaf ornament' },
+    { id: 'plate', role: 'Background background',
+      name: 'Empty tidal courtyard with weathered stone paving, a clear foreground, and distant waves in warm sunset light' },
+  ];
+  try {
+    await signIn(page, stack);
+    await page.getByLabel('Scene prompt').fill(themes[0].prompt);
+    await button(page, 'Generate concept').click();
+    await button(page, 'Edit').click();
+    for (const { role, name } of names) {
+      await button(page, role).click();
+      const input = page.getByLabel('Element name');
+      await expect(input).toBeEditable();
+      await input.fill(name);
+    }
+    await button(page, 'Done').click();
+    for (const { name } of names) {
+      await expect(page.getByRole('button', { name: new RegExp('^' + name) })).toBeVisible();
+    }
+    await button(page, 'Build Scene').first().click();
+    await button(page, 'Confirm build').click();
+    await expect(page.getByText(/Scene ready for editing/)).toBeVisible({ timeout: 35_000 });
+    const project = new URL(page.url()).pathname.split('/').at(-1)!;
+    const build = stack.db.read(tx => projectJobs(tx, project)).at(-1)!;
+    const { approval } = FrozenApproval.parse(build.payload);
+    const scene = getScene(stack, project);
+    for (const { id, name } of names) {
+      expect(approval.elements.find(element => element.id === id)?.name).toBe(name);
+      const variant = scene.variants.find(item => item.assetId === id)!;
+      expect(stack.db.read(tx => getArtwork(tx, project, variant.id)).prompt).toContain(name);
+    }
+    await page.reload();
+    for (const { name } of names) await expect(button(page, name)).toBeVisible();
+  } finally {
+    await context.close();
+    await stack.close();
+  }
+});
+
 test('two independent concepts become editable scenes with isolated, preserved refinements', async ({ page, context }) => {
   test.setTimeout(150_000);
   const stack = await journeyPreview();
@@ -131,6 +176,20 @@ test('two independent concepts become editable scenes with isolated, preserved r
       const nodes = initial.hierarchy.elements;
       expect(initial.hierarchy.roots.map(key => nodes.find(node => node.id === key)?.kind))
         .toEqual(['prop', 'prop', 'frame', 'reels', 'background']);
+      const variants = stack.db.read(tx => initial.variants.map(variant => getArtwork(tx, id, variant.id)));
+      expect(variants.map(artwork => artwork.workflow.id))
+        .toEqual(['flux-scenery', 'flux-artwork', 'flux-artwork', 'flux-artwork']);
+      expect(new Set(variants.slice(1).map(artwork => artwork.workflow.version)).size).toBe(1);
+      const frame = initial.variants.find(variant => variant.assetId === 'frame')!;
+      const frameMask = await stack.store.read(id, frame.maskId!);
+      const alpha = await sharp(frameMask.bytes).greyscale().raw().toBuffer();
+      const opening = initial.grid.opening;
+      const openingX = opening.x - frame.crop.region.x;
+      const openingY = opening.y - frame.crop.region.y;
+      for (let row = openingY; row < openingY + opening.height; row++) {
+        const start = row * frameMask.width + openingX;
+        expect(alpha.subarray(start, start + opening.width).every(value => value === 0)).toBe(true);
+      }
       await button(page, 'Background').click();
       await button(page, 'Solo').click();
       await expect.poll(async () => sample(await canvasPixels(page), 105, 410)).toEqual([...theme.plate, 255]);
@@ -309,6 +368,7 @@ test('provider outage, API restart during work, and browser disconnection preser
     test.setTimeout(90_000);
     const stack = await journeyPreview();
     const provider = stack.fixture!;
+    const redesigns = () => provider.calls.filter(call => call.workflow.startsWith('flux-variant/'));
     const writes: string[] = [];
     let navigations = 0;
     page.on('framenavigated', frame => { if (frame === page.mainFrame()) navigations++; });
@@ -340,10 +400,14 @@ test('provider outage, API restart during work, and browser disconnection preser
       await page.getByRole('button', { name: /Copper lanterns/ }).click();
       await built(page);
       await button(page, 'Left ornament').click();
-      await edit(page, 'X', '240');
+      const initial = getScene(stack, id);
+      const left = initial.variants.find(item => item.assetId === 'left')!;
+      // Keep the unscaled artwork on whole scene pixels for CPU/Pixi parity.
+      const colorX = 240 + left.pivot.x % 1;
+      await edit(page, 'X', String(colorX));
       await saved(page);
       const beforeColor = getScene(stack, id);
-      expect(beforeColor.layouts.landscape.placements.left!.position.x).toBe(240);
+      expect(beforeColor.layouts.landscape.placements.left!.position.x).toBe(colorX);
       const variant = page.getByLabel('Artwork variant');
       const originalId = await variant.inputValue();
       const original = beforeColor.variants.find(v => v.id === originalId)!;
@@ -370,19 +434,19 @@ test('provider outage, API restart during work, and browser disconnection preser
         withoutLeft(stack, beforeColor), withoutLeft(stack, afterColor),
       ]);
       expect(maxError(beforeScenery, afterScenery)).toBe(0);
-      expect(sample(await comparePixels(page, stack, afterColor), 240, 410)).toEqual([0, 71, 171, 255]);
-      expect(provider.calls.filter(op => op.operation === 'regenerate')).toHaveLength(0);
+      expect(sample(await comparePixels(page, stack, afterColor), colorX, 410)).toEqual([0, 71, 171, 255]);
+      expect(redesigns()).toHaveLength(0);
 
       await page.getByLabel('Refinement prompt').fill(ornamentRedesignPrompt);
       await button(page, 'Generate variant').click();
       await expect.poll(() => state().at(-1)?.state).toBe('waiting');
-      expect(provider.calls.filter(op => op.operation === 'regenerate')).toHaveLength(0);
+      expect(redesigns()).toHaveLength(0);
       const waiting = state().at(-1)!;
       const beforeOffline = navigations;
       await context.setOffline(true);
       await edit(page, 'X', '248');
       await expect(page.getByText('Offline · unsaved')).toBeVisible();
-      expect(getScene(stack, id).layouts.landscape.placements.left!.position.x).toBe(240);
+      expect(getScene(stack, id).layouts.landscape.placements.left!.position.x).toBe(colorX);
       provider.setOnline(true);
       await expect.poll(() => state().at(-1)?.state, { timeout: 35_000 }).toBe('completed');
       await expect(button(page, 'Compare candidate 2')).toHaveCount(0);
@@ -392,7 +456,7 @@ test('provider outage, API restart during work, and browser disconnection preser
       expect(navigations).toBe(beforeOffline);
       expect(getScene(stack, id).layouts.landscape.placements.left!.position.x).toBe(248);
       expect(state().at(-1)).toMatchObject({ id: waiting.id, state: 'completed', attempt: 1 });
-      expect(provider.calls.filter(op => op.operation === 'regenerate')).toHaveLength(1);
+      expect(redesigns()).toHaveLength(1);
 
       const attempts: { request: string; status: number }[] = [];
       let firstRevision: string | undefined;

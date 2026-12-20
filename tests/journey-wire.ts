@@ -47,9 +47,14 @@ export async function journeyWire() {
         if (inputNode?.class_type === 'LoadImage' && !upload) throw new Error('Missing routed upload');
         const { width, height } = upload ? await sharp(upload).metadata() : prompt['5']!.inputs;
         const size = Dimensions.parse({ width, height });
-        const kind = !upload ? 'concept' : prompt['12']?.class_type === 'JoinImageWithAlpha' ? 'variant'
-          : prompt['9'] ? 'plate' : prompt['6']?.class_type === 'MaskComposite' ? 'marks'
-          : size.width > 160 ? 'frame' : 'prop';
+        const text = String(prompt['2']?.inputs.text);
+        const segmented = prompt['12']?.class_type === 'JoinImageWithAlpha';
+        const kind = upload
+          ? segmented ? 'variant' : prompt['9'] ? 'plate'
+            : prompt['6']?.class_type === 'MaskComposite' ? 'marks' : size.width > 160 ? 'frame' : 'prop'
+          : segmented
+            ? text.startsWith('Paint one isolated, straight-on rectangular reel frame') ? 'studio-frame' : 'studio-prop'
+            : text.startsWith('Paint an empty, unobstructed scenic environment') ? 'plate' : 'concept';
         const sample = await paintSample(kind, size, themes[0], upload);
         const file = { filename: name + '_00001_.png', type: 'output', subfolder: '' };
         images.set(file.filename, await png(sample, size));

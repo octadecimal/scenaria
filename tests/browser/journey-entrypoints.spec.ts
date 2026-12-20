@@ -117,7 +117,8 @@ test('packaged API and worker route creative jobs against the loopback provider 
     change: { kind: 'prompt', prompt: ornamentRedesignPrompt },
   } });
   await expect.poll(async () => (await jobs()).at(-1)?.result?.kind, { timeout: 25_000 }).toBe('candidate');
-  expect(wire.sampled).toEqual(['concept', 'plate', 'frame', 'prop', 'prop', 'variant']);
-  expect(wire.uploads).toBe(5);
+  expect(wire.sampled).toEqual(['concept', 'plate', 'studio-frame', 'studio-prop', 'studio-prop', 'variant']);
+  // Only the follow-up reference-guided redesign needs an uploaded raster.
+  expect(wire.uploads).toBe(1);
   expect((await jobs()).map(job => job.attempt)).toEqual([1, 1, 1]);
 });

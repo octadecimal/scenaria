@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { isDeepStrictEqual } from 'node:util';
 import type { JobLayerResolver } from '../apps/worker/layer-provider.ts';
 import { JobPayload, OperationResult, type Dimensions, type ImageOperations } from '../libs/contracts/index.ts';
 import type { openDatabase } from '../libs/persistence/src/index.ts';
@@ -41,13 +42,26 @@ export function paintConcept(size: Dimensions, theme: typeof themes[number]) {
   });
 }
 
-type Sample = 'concept' | 'plate' | 'frame' | 'prop' | 'marks' | 'variant';
+type Sample = 'concept' | 'plate' | 'frame' | 'prop' | 'studio-frame' | 'studio-prop' | 'studio-accent' | 'marks' | 'variant';
 export async function paintSample(kind: Sample, size: Dimensions, theme: typeof themes[number], upload?: Buffer) {
   if (kind === 'concept') return paintConcept(size, theme);
   if (kind === 'plate') return raster(size, () => theme.plate);
+  if (kind === 'studio-frame') return raster(size, (x, y) => {
+    const rail = x >= .04 && x < .96 && y >= .06 && y < .94 &&
+      (x < .15 || x >= .85 || y < .2 || y >= .8);
+    return rail ? gold : [42, 48, 59, 0];
+  });
+  if (kind === 'studio-prop' || kind === 'studio-accent') {
+    // The right accent reaches low enough for the real lighting assessment
+    // to report a crop issue that the journey can check after reopen.
+    const bottom = kind === 'studio-accent' ? .92 : .77;
+    return raster(size, (x, y) => x > .29 && x < .7 && y > .18 && y < bottom
+      ? theme.prop : [91, 79, 69, 0]);
+  }
   if (kind === 'variant') return raster(size, (x, y) => (x > .27 && x < .69 && y > .17 && y < .76)
     ? cobalt : [0, 0, 0, 0]);
-  const pixels = await sharp(upload!).ensureAlpha().raw().toBuffer();
+  if (!upload) throw new Error('Expected image input for ' + kind);
+  const pixels = await sharp(upload).ensureAlpha().raw().toBuffer();
   const ink = kind === 'frame' ? gold : theme.prop;
   return raster(size, (x, y) => {
     const i = (Math.round(y * size.height) * size.width + Math.round(x * size.width)) * 4;
@@ -83,18 +97,33 @@ export function journeyProvider(db: ReturnType<typeof openDatabase>, resolve: Jo
       if (operation.kind === 'inpaint' && holdBuild) {
         await holdBuild;
       }
-      const layer = await prepareLayer({ ...input, seed: 123 }, 'fixture', (op, abort) => resolve(job, op, abort), signal);
+      const layer = await prepareLayer({ ...input, seed: input.seed ?? 123 }, 'fixture',
+        (op, abort) => resolve(job, op, abort), signal);
       const { size } = layer;
-      const kind = operation.kind === 'inpaint' ? 'plate' : operation.kind === 'regenerate' ? 'variant'
-        : operation.kind === 'refine' ? 'marks'
-        : operation.region.width > operation.dimensions.width / 2 ? 'frame' : 'prop';
-      const decoded = await paintSample(kind, size, theme, layer.upload.bytes);
+      const payload = JobPayload.parse(job.payload);
+      let kind: Sample;
+      switch (operation.kind) {
+        case 'inpaint': kind = 'plate'; break;
+        case 'refine': kind = 'marks'; break;
+        case 'extract': kind = operation.region.width > operation.dimensions.width / 2 ? 'frame' : 'prop'; break;
+        case 'regenerate': {
+          kind = 'variant';
+          if (workflow.id === 'flux-artwork' && payload.kind === 'build') {
+            const element = payload.approval.elements.find(element =>
+              'region' in element && isDeepStrictEqual(element.region, operation.region));
+            kind = element?.kind === 'frame' ? 'studio-frame' : element?.id === 'right' ? 'studio-accent' : 'studio-prop';
+          }
+          break;
+        }
+      }
+      const decoded = await paintSample(kind, size, theme, layer.upload?.bytes);
       const original = await png(decoded, size);
       const { result, provenance, variant } = await layer.finish(decoded);
       const { processing, seed, settings } = provenance;
       return OperationResult.parse({ ...result, provider: 'synthetic', layer: {
         operation, processing, original, variant, seed, settings,
-        ...('crop' in provenance ? { opening: provenance.opening, lighting: provenance.lighting,
+        ...('crop' in provenance ? { render: provenance.render, segmenter: provenance.segmenter,
+          opening: provenance.opening, lighting: provenance.lighting,
           lightingClearance: provenance.lightingClearance } : {}),
       } });
     },

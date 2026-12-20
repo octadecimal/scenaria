@@ -6,8 +6,11 @@ With dependencies and Chromium installed, run `npm run build` and
 `npm run test:browser -- tests/browser/journeys.spec.ts tests/browser/journey-entrypoints.spec.ts`.
 The browser tests create
 two projects from public fixture prompts. The fixtures generate different
-colors through the real concept, build, and refinement handlers. They use
-temporary SQLite, isolated artwork, real HTTP and SSE, and no image service.
+colors through the real concept, build, and refinement handlers. A fresh build
+uses an independent background, frame and two prop images. The tests check
+the recorded workflow family for each role and verify that the registered
+frame mask leaves the entire approved opening clear. They use temporary
+SQLite, isolated artwork, real HTTP and SSE, and no image service.
 
 The browser compares the live Pixi canvas at native resolution with the
 worker's CPU composite. The fixtures use integer texel scaling to keep
@@ -19,7 +22,8 @@ props, linked effects, both opposing mask changes and both old and new
 variant footprints. The cobalt replacement's visible center and bottom
 edge are also checked against the saved placement. The synthetic plate
 verifies complete coverage and registration with known background pixels.
-Its output does not model ComfyUI reconstruction quality.
+The fixture checks registration and composition. Real background cleanliness
+and art direction still require inspection.
 
 The outage test stops and restarts the Nest API while an independent worker
 connection finishes a build. The same tab reconnects and catches up from the
@@ -36,10 +40,11 @@ not create a second revision.
 The packaged entry point test starts the built API and worker as separate
 processes. A local HTTP double returns correlated workflow history and
 synthetic PNGs to the real ComfyUI adapter. The worker handles a concept,
-an approved build and a prompted candidate. The test holds the plate response
-while restarting the API process and uses the existing session to check the
-same running job. Releasing the response lets the original worker finish the
-scene.
+an approved build and a prompted candidate. Concept, background, frame
+and props render without a raster upload. The prompted reference-guided
+candidate submits the sole upload. The test holds the plate response while
+restarting the API process and uses the existing session to check the same
+running job. Releasing the response lets the original worker finish the scene.
 
 To try these fixtures from Home, run
 `node --import tsx tests/journey-preview.ts synthetic` after building.
@@ -61,10 +66,12 @@ the generated evidence in its private directory.
 1. From Home, submit a Temple of the Sun prompt. Check the generated painting,
    then toggle Exact grid. Adjust the opening and crop regions until the
    5 × 3 cells fit the painted frame. Approve Build Scene.
-2. Solo Background and inspect the areas previously covered by the props and
-   frame. Put all five roles back on the canvas and inspect each cell and the
-   frame. Move and resize one prop and hide the other. Check the revealed
-   scenery and whether the glow and shadow follow the moved prop.
+2. Solo Background. Check that the independent scenery has continuous ground
+   and does not contain painted props, a frame or symbols. Put all five roles
+   back on the canvas. Inspect all four frame rails, the opening and every
+   cell. Compare both props with the approved direction for identity, size
+   and contact. Move and resize one prop and hide the other. Check the
+   revealed scenery and whether the glow and shadow follow the moved prop.
 3. On the moved prop, use Refine cutout with Keep and Remove. Compare the
    candidate in Isolated and In scene views, then apply. Prompt for a design
    change such as a new pedestal shape and compare the generated candidate.
@@ -84,6 +91,21 @@ retries, manual corrections and visible differences. Keep private prompts
 and imagery in the trusted stack. Both themes need acceptable artwork and
 isolation from first prompt through reopen, using only the Scenerra UI.
 
+For a separately recorded directed rehearsal, keep the original Home prompt.
+After reviewing the concept, open **Edit** in **Build plan**. Select each prop,
+the frame and the background, and set **Element name** for each role. Describe
+the depicted props' identity, color and material, the frame's material and
+ornament, and the empty environment. Set the artwork crops and the exact
+opening, then choose **Done**, **Build Scene** and **Confirm build** before
+leaving the page. Record the manual direction and placement separately from
+the results with default names. The synthetic journey checks that all four
+names reach the frozen approval and the saved generation requests.
+The name field requires a nonblank value after trimming and has no
+per-element character cap. The draft request uses a 96 KiB body limit,
+and the worker clips each final generation prompt to 8,192 UTF-16
+code units. **Done** closes editing. Approval is the step that saves the
+draft, so reloading before confirmation can discard the changes.
+
 ## Acceptance report
 
 | Journey | Evidence | Result |
@@ -97,6 +119,7 @@ isolation from first prompt through reopen, using only the Scenerra UI.
 | Temple and Conservatory support-recovery follow-up | Two fresh engineering projects with frame extraction v4, Local fill v5 and registered design v4 | Both builds retained four visible rails. Direct color and saved edits survived reopen. Local fill and requested redesign details still need work. |
 | Independent background and redesign continuation | One independent background retry, one guided Keep and Remove correction, and one further prompted design per existing engineering project | Retained the Conservatory background and its separate finder. The Temple alternatives still fell short of the intended artwork. |
 | Named-background Temple rehearsal | A fresh engineering project with an explicitly named background and one independent retry | Retained a cleaner, thematically consistent courtyard alternative. The ramp redesign still missed the requested geometry. |
+| Independent-layer builds | Engineering used fresh isolated projects with an independent plate, frame and two props | The editable scenes and runtime grids reopened with saved moves and visibility. Background isolation and artwork fidelity remained open. |
 | Fresh owner theme | Owner supplies prompt at test time | Pending. |
 
 ### Temple of the Sun baseline · 20 December 2026
@@ -343,3 +366,26 @@ This run used a fresh source image and a single background name. A
 matched comparison with the generic name would be needed to isolate
 the effect of naming. The earlier engineering failures still stand.
 The owner theme and artistic acceptance remain pending.
+
+### Independent-layer engineering rehearsals · 20 December 2026
+
+Fresh approvals after #89 request an independent plate with `flux-scenery/v1`
+and separate frame and prop artwork with `flux-artwork/v1`. Saved builds retain
+their recorded workflows. A scoped UI rehearsal completed with one automatic
+frame retry after its initial aperture could not be registered. All four rails
+and 15 runtime cells were visible. The independent plate had continuous ground
+and no visible removal streaks. The frame retained pale backing along the upper
+inner edge, and the props were too small to read at normal editor scale.
+
+A separate engineering rehearsal of the pre-merge `flux-artwork/v2` candidate
+completed on the first attempt for each layer. The opening had four visible rails
+and a clear upper inside edge. The two independently editable props had more
+visible coverage, with similar color and silhouette. They differed in identity
+from the concept. Background Solo exposed foreground objects painted into the
+plate. They remained visible after hiding the separate artwork layer. The plate
+showed continuous scenery without visible streaks at the inspected scale.
+
+Both completed rehearsals verified the runtime grid, Background Solo, prop
+movement and visibility, and saved state after reopening from Home. They did
+not repeat the entire refinement and redesign checklist. These are engineering
+observations. The two artist acceptance journeys remain pending.
