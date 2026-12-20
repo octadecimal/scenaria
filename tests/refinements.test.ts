@@ -160,7 +160,8 @@ test('an edge correction and a new design follow the moved anchor and survive re
   for (let i = 0; i < 40 * 80; i++) coverage[Math.floor(i / 40) * 44 + 4 + i % 40] = original[i * 4 + 3]!;
   coverage[9 * 44 + 2] = 255;
   coverage[20 * 44 + 24] = 0;
-  const matte = await sharp(coverage, { raw: { width: 44, height: 80, channels: 1 } }).png().toBuffer();
+  const matte = await sharp(coverage, { raw: { width: 44, height: 80, channels: 1 } })
+    .withMetadata().png().toBuffer();
   await turn(matte, async () => {
     await edit('left', { type: 'MoveElement', position: { x: 81, y: 144 } });
   });
@@ -178,6 +179,9 @@ test('an edge correction and a new design follow the moved anchor and survive re
   } });
   assert.equal(bypass.statusCode, 404);
   assert.equal(item.artwork.settings.lightingClearance, 'tight');
+  const originalFile = await get('/files/' + item.artwork.settings.originalId);
+  assert.equal(originalFile.statusCode, 200);
+  assert.equal((await sharp(originalFile.rawPayload).metadata()).exif, undefined);
   assert.ok((await get('/jobs')).json().chat.entries.some((e: { message: { kind: string } }) => e.message.kind === 'issue'));
   assert.equal(item.artwork.variant.crop.region.x, 2);
   assert.deepEqual(item.artwork.variant.pivot, { x: 17, y: 75 });

@@ -14,8 +14,9 @@ export const appMigrations = [
       CREATE TABLE refinements (
         job TEXT PRIMARY KEY REFERENCES worker_jobs(id),
         project TEXT NOT NULL REFERENCES projects(id),
-        request TEXT NOT NULL, spec TEXT NOT NULL, candidate TEXT,
-        UNIQUE (project, candidate),
+        request TEXT NOT NULL, spec TEXT NOT NULL, candidate TEXT, original TEXT,
+        UNIQUE (project, candidate), UNIQUE (project, original),
+        FOREIGN KEY (project, original) REFERENCES artwork_files(project, id),
         FOREIGN KEY (project, candidate) REFERENCES artwork_variants(project, id)
       ) STRICT;
     `,

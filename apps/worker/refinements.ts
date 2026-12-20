@@ -135,7 +135,7 @@ async function stage(store: Store, project: string, spec: Spec, record: Artwork,
     references: [...new Set([parent.id, operation.sourceId, ...parent.maskId ? [parent.maskId] : []])],
     derivatives: [originalId],
   }, files);
-  return { insert, variant, tight: layer.lightingClearance === 'tight' };
+  return { insert, variant, originalId, tight: layer.lightingClearance === 'tight' };
 }
 
 export function refinementHandler(db: Database, artworkRoot: string): Handler {
@@ -156,7 +156,8 @@ export function refinementHandler(db: Database, artworkRoot: string): Handler {
       prepared.set(step, { claim: job.claim, insert(tx) {
         const { elementId } = spec;
         staged.insert(tx);
-        tx.run('UPDATE refinements SET candidate=? WHERE project=? AND job=?', staged.variant.id, projectId, job.id);
+        tx.run('UPDATE refinements SET candidate=?, original=? WHERE project=? AND job=?',
+          staged.variant.id, staged.originalId, projectId, job.id);
         publishResult(tx, projectId, job.id, { kind: 'candidate', elementId, variantId: staged.variant.id });
         if (staged.tight) reportIssue(tx, projectId, job.id, {
           elementId, text: 'Tight crop. Inspect the shadow and glow at the edges.',

@@ -119,9 +119,11 @@ export function jobController(
       try {
         const file = await store.read(project, id, check);
         // ComfyUI can embed its graph and private generation settings in the PNG.
-        const concept = db.read(tx => tx.get(
-          'SELECT 1 FROM concept_drafts WHERE project = ? AND concept = ?', project, id));
-        const bytes = concept ? await sharp(file.bytes, { ignoreIcc: true }).png().toBuffer() : file.bytes;
+        const providerOriginal = db.read(tx => tx.get(`
+          SELECT 1 FROM concept_drafts WHERE project = ? AND concept = ?
+          UNION ALL SELECT 1 FROM refinements WHERE project = ? AND original = ?
+        `, project, id, project, id));
+        const bytes = providerOriginal ? await sharp(file.bytes, { ignoreIcc: true }).png().toBuffer() : file.bytes;
         db.read(check);
         return reply.type('image/' + file.format).send(bytes);
       } catch (error) {
