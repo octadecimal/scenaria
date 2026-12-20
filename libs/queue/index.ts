@@ -29,6 +29,7 @@ const Job = z.strictObject({
   state: JobState, progress: z.number().min(0).max(1), checkpoint: z.json(),
   retryContext: z.json().optional(),
   attempt: z.int().positive(), claim: Id.nullable(), pauseRequested: z.boolean(),
+  reservedUntil: count.default(0),
   retries: count, stepRetries: count, probes: count, readyAt: count,
 });
 export type Job = Readonly<z.infer<typeof Job>>;
@@ -72,7 +73,8 @@ export function enqueue(tx: Transaction, projectId: string, requestId: string, p
   }
   return save(tx, {
     id: randomUUID(), projectId, requestId, payload, state: 'queued', progress: 0, checkpoint: null,
-    attempt: 1, claim: null, pauseRequested: false, retries: 0, stepRetries: 0, probes: 0, readyAt: 0,
+    attempt: 1, claim: null, reservedUntil: 0, pauseRequested: false,
+    retries: 0, stepRetries: 0, probes: 0, readyAt: 0,
   });
 }
 
@@ -88,7 +90,9 @@ export function controlJob(tx: Transaction, project: string, id: string, command
   switch (command.kind) {
     case 'pause':
       if (state === 'running') return save(tx, { ...job, pauseRequested: true });
-      if (state === 'queued' || state === 'waiting') return save(tx, { ...job, state: 'paused', claim: null });
+      if (state === 'queued' || state === 'waiting') {
+        return save(tx, { ...job, state: 'paused', claim: null, reservedUntil: 0 });
+      }
       break;
     case 'resume':
       if (state === 'paused') return save(tx, { ...job, state: job.probes ? 'waiting' : 'queued' });
@@ -96,7 +100,7 @@ export function controlJob(tx: Transaction, project: string, id: string, command
       break;
     case 'cancel':
       if (['queued', 'waiting', 'running', 'paused'].includes(state)) {
-        return save(tx, { ...job, state: 'cancelled', claim: null, pauseRequested: false });
+        return save(tx, { ...job, state: 'cancelled', claim: null, reservedUntil: 0, pauseRequested: false });
       }
       break;
     case 'dismiss':
@@ -111,30 +115,42 @@ export function controlJob(tx: Transaction, project: string, id: string, command
   throw new Error(`Cannot ${command.kind} a ${state} job`);
 }
 
-export function reserveNext(tx: Transaction, now: number): Claim | undefined {
+// Only a probe reservation expires. Replacing its token and checking it at
+// dispatch both run under BEGIN IMMEDIATE, so at most one worker may start.
+export function reserveNext(tx: Transaction, now: number, probeTimeoutMs = 5000): Claim | undefined {
   const job = parse(tx.get(`SELECT job FROM worker_jobs
-    WHERE state IN ('queued', 'waiting') AND ready_at <= ? AND (job ->> '$.claim') IS NULL
-    ORDER BY turn LIMIT 1`, now));
+    WHERE state IN ('queued', 'waiting') AND ready_at <= ?
+      AND COALESCE(job ->> '$.reservedUntil', 0) <= ?
+    ORDER BY turn LIMIT 1`, now, now));
   if (!job) return;
   const claim = randomUUID();
-  return { ...save(tx, { ...job, claim }, job.state), claim };
+  // Leave room for four SQLite lock waits after a slow probe.
+  const reservedUntil = now + probeTimeoutMs + 10_000;
+  return { ...save(tx, { ...job, claim, reservedUntil }, job.state), claim };
 }
 
-export function currentClaim(tx: Snapshot, claimed: Claim) {
+export function currentClaim(tx: Snapshot, claimed: Claim, now?: number) {
   const job = getJob(tx, claimed.projectId, claimed.id);
-  if (job && job.claim === claimed.claim && job.attempt === claimed.attempt) return job;
+  if (!job || job.claim !== claimed.claim || job.attempt !== claimed.attempt) return;
+  if (job.state === 'running' || now === undefined || now < job.reservedUntil) return job;
 }
 
-export function beginDispatch(tx: Transaction, reserved: Claim): Claim | undefined {
+export function releaseReservation(tx: Transaction, reserved: Claim) {
   const job = currentClaim(tx, reserved);
   if (!job || (job.state !== 'queued' && job.state !== 'waiting')) return;
-  return { ...save(tx, { ...job, state: 'running' }), claim: reserved.claim };
+  save(tx, { ...job, claim: null, reservedUntil: 0 }, job.state);
+}
+
+export function beginDispatch(tx: Transaction, reserved: Claim, now = Date.now()): Claim | undefined {
+  const job = currentClaim(tx, reserved, now);
+  if (!job || (job.state !== 'queued' && job.state !== 'waiting')) return;
+  return { ...save(tx, { ...job, state: 'running', reservedUntil: 0 }), claim: reserved.claim };
 }
 
 // Direct callers that need no probe may reserve and start in one transaction.
 export function claimNext(tx: Transaction, now: number): Claim | undefined {
   const job = reserveNext(tx, now);
-  return job && beginDispatch(tx, job);
+  return job && beginDispatch(tx, job, now);
 }
 
 export type Advance = { kind: 'advance'; progress: number; checkpoint: Job['checkpoint'] };
@@ -149,10 +165,10 @@ export function settle(
   tx: Transaction, claimed: Claim, outcome: Outcome,
   publisher: Publisher, now: number,
 ) {
-  const job = currentClaim(tx, claimed);
+  const job = currentClaim(tx, claimed, now);
   if (!job) return;
   if (job.state !== 'running' && (outcome.kind === 'advance' || outcome.kind === 'reject')) return;
-  const released = { ...job, claim: null, pauseRequested: false, readyAt: 0, probes: 0 };
+  const released = { ...job, claim: null, reservedUntil: 0, pauseRequested: false, readyAt: 0, probes: 0 };
   const next = job.pauseRequested ? 'paused' : 'queued';
   switch (outcome.kind) {
     case 'yield':
