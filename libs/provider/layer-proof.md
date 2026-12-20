@@ -1,0 +1,140 @@
+# Layer engineering runs, 20 December 2026
+
+These are automated engineering runs and full-size visual observations.
+No human judgments were collected. Neither run counts toward artist
+acceptance. Only original test prompts went to a trusted ComfyUI 0.25.0
+host outside CI. ComfyUI-RMBG exposed BiRefNet-general with its support
+files. The node API did not report a package revision. See the
+[registry and dependencies](README.md#layers-and-revisions).
+
+## Inputs
+
+Use `flux-concept/v1` at 960 × 544, no references and these common
+instructions appended on a new line.
+
+> Front view, large empty white rectangular picture frame standing upright in the middle between the objects, landscape visible through it. Wide composition, no lettering.
+
+For rectangles the order is x, y, width, height in source pixels.
+Use the same removal union and plate prompt for both strategies.
+
+### Harbor
+
+Concept seed 718203, one attempt.
+
+> Flat screen print in turquoise and navy of an arctic harbor, distant snowy mountains across a calm sea, sunlit pale boardwalk planks across the foreground. One bright red kettle on the far left and one yellow rubber duck on the far right standing on the boards.
+
+Plate seed 718205. Remove (0,349,312,134), (303,108,359,360) and
+(651,385,145,96).
+
+> An empty pale wooden boardwalk, straight weathered floorboards receding in perspective, calm turquoise sea, distant snowy mountains, cyan sky, bright sunlight, minimalist screen print landscape, completely empty deck.
+
+Extract (112,340,198,143), (675,378,125,110) and (300,101,370,371)
+with opening (335,143,292,285) on the frame. Regenerate the first
+crop with seed 718207.
+
+> One ornate golden enamel kettle with a curved spout, red floral pattern, side view on simple teal backdrop.
+
+### Desert
+
+Concept seed 718204, one attempt.
+
+> Photorealistic cinematic desert mesa at sunset, sandstone cliffs in the distance, smooth ochre tiled plaza in the foreground. One turquoise ceramic vase at far left and one dark green cactus in a blue pot at far right on the tiles.
+
+Plate seed 718206. Remove (0,284,218,163), (330,105,309,340) and
+(640,180,282,285).
+
+> Empty smooth sandstone tiled patio at sunset, straight grout lines, distant red mesas and sunlit desert, photorealistic warm cinematic landscape, completely empty plaza.
+
+Extract (59,273,171,170), (786,170,136,293) and (326,101,317,332)
+with opening (366,142,232,248) on the frame. Regenerate the first
+crop with seed 718208.
+
+> A single rounded cobalt blue porcelain vase with delicate gold leaf inlay, sunset light, terracotta ground.
+
+## Plate comparison
+
+Both initial concepts included the two subjects and an open frame.
+The harbor has more rounded highlights than a flat print. Two preflight
+checks initially returned unavailable. Fresh probes succeeded before
+submission. No failed submission was retried.
+
+- The initial masked experiment used VAEEncodeForInpaint and full denoise
+  once per theme. It cut a new pier across the harbor horizon. The desert
+  acquired a sun, walls and misaligned paving inside sharp rectangular seams.
+- The replacement `flux-plate/v1` ran once per theme using the same seeds.
+  It preserved pixels outside the union and removed both props and frame.
+  Horizontal interpolation and lower denoise reduced scene changes but
+  stretched the harbor planks and smeared desert scrub and tiles. Reject
+  these reconstructions for the supplied large rectangles.
+- `flux-empty/v1` ran once per theme. Both are usable engineering candidates
+  with no visible prop or frame ghosts. Planks recede continuously under
+  both placements in the bright harbor, with changed mountains and clouds.
+  The desert retains a continuous warmly lit tile grid and mesa silhouette
+  but adds low walls and a central sun. Inspect these differences in context
+  before choosing an alternative.
+
+## Registered cutouts
+
+At full size against dark violet, one `biref-cut/v1` run per crop
+preserved the kettle handle hole, duck bill, vase lip and fine cactus
+spines. A small pale fringe remains on the kettle and some sky color
+around the cactus. Both frames lost material, along the lower rail
+in the harbor and at the lower right in the desert.
+
+Use `guided-mask/v1` once per first prop. Relative to its crop origin,
+Keep from (2,10) to (6,10) with radius 2 and Remove at (95,76) with
+radius 3. Both produced the intended isolated patch and small hole.
+These deliberately visible marks test polarity. Neither mask operation
+uses randomness.
+
+One additional guided pass on each original frame restored continuous
+rails with zero nontransparent pixels in either specified opening.
+The harbor still has a small step in the lower bevel and the desert
+has a rounded lower right corner. Keep strokes in source coordinates
+were as follows.
+
+| Frame | Radius | From | To |
+| --- | ---: | --- | --- |
+| Harbor | 11 | 356,443 | 611,443 |
+| Harbor | 3 | 364,432 | 610,432 |
+| Desert | 10 | 614,246 | 614,403 |
+| Desert | 10 | 478,402 | 614,402 |
+| Desert | 3 | 601,242 | 601,400 |
+| Desert | 3 | 478,393 | 614,393 |
+
+Each `flux-variant/v1` ran once. The kettle gained gold floral decoration
+but remained red. The vase became rounder with a gold motif but stayed
+turquoise instead of cobalt. Both held their crop and retained unmasked
+RGB. The two new shadows followed the lower contours, with soft exterior
+halos visible separately. These samples demonstrate revision and partial
+prompt adherence. They do not establish a reliable color change.
+
+## Additional checks after review
+
+Both frames ran through `flux-variant/v1` once on their original crops,
+with seed 718209 for harbor and 718210 for desert.
+
+> One complete rectangular brass picture frame with intricate engraved ornament, straight sides, front view with empty open center.
+
+Both variants had zero nontransparent pixels in the specified opening.
+The desert frame acquired ornate corners and kept four complete rails.
+The harbor variant's pale wood gained small decorative details, but the
+mask dropped part of the lower rail. A single `guided-mask/v1` correction
+on the regenerated unmasked RGB with the harbor strokes above restored
+that rail and left zero blocked pixels. Neither matched brass closely.
+Color and material changes need visual review. No human judgment or waiver
+has been recorded.
+
+A final `flux-plate/v1` run per theme used the same plate prompts and seeds,
+the narrower linear seam blend (`plate-v2`), and the rectangles below.
+This kept more of each horizon than the earlier broad interpolations
+(`plate-v1`), but both skies still show a faint frame outline and the deck
+and tiles have discontinuities. Prefer the independent background for new
+jobs. Use reconstruction explicitly when unchanged outside pixels matter.
+
+- Harbor (127,354,180,116), (0,457,240,21), (309,111,348,34),
+  (308,140,30,295), (623,140,35,295), (306,425,354,39),
+  (692,389,88,82), (660,457,111,16).
+- Desert (75,291,136,138), (0,414,168,29), (339,114,290,32),
+  (338,141,32,253), (594,140,34,257), (337,386,294,42),
+  (804,188,100,255), (691,433,193,22).

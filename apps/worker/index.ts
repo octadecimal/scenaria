@@ -11,7 +11,11 @@ export async function runOperation(provider: ImageOperations, raw: unknown, sign
     throw new Error('Operation response mismatch');
   }
   const { operation, seed } = input;
-  const { provenance } = result;
+  const { provenance, layer } = result;
+  if (layer && (!isDeepStrictEqual(layer.operation, operation)
+    || (seed !== undefined && 'prompt' in operation && layer.seed !== seed))) {
+    throw new Error('Layer evidence mismatch');
+  }
   if (provenance && ((seed !== undefined && seed !== provenance.seed)
     || ('prompt' in operation && provenance.prompt !== operation.prompt))) {
     throw new Error('Operation evidence mismatch');

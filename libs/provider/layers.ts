@@ -1,0 +1,164 @@
+import { randomInt } from 'node:crypto';
+import sharp from 'sharp';
+import { OperationInput, OperationResult, Region, contains, type Dimensions } from '../contracts/index.ts';
+import { expandCrop, guidance, lighting, punch, type PriorMask } from './masks.ts';
+import { lookup, ProviderError, segmenter, selectLayerWorkflow } from './workflows.ts';
+
+type Layer = Exclude<OperationInput['operation'], { kind: 'concept' }>;
+export type LayerResolver = (operation: Layer, signal: AbortSignal) => Promise<{
+  source: Uint8Array;
+  prior?: PriorMask;
+  opening?: Region;
+}>;
+
+function reject(message: string): never {
+  throw new ProviderError('failed', message);
+}
+
+// Build a single removal mask. ComfyUI LoadImage treats transparent as selected.
+function plateReference(source: Uint8Array, { width, height }: Dimensions, regions: Region[], clear: boolean) {
+  const data = new Uint8Array(source);
+  for (const r of regions) {
+    for (let y = r.y; y < r.y + r.height; y++) {
+      for (let x = r.x; x < r.x + r.width; x++) data[(y * width + x) * 4 + 3] = 0;
+    }
+  }
+  // Interpolate across each missing span before full-frame image-to-image.
+  // The reference supplies palette and horizon without conditioning on the props.
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width;) {
+      const start = x;
+      while (x < width && !data[(y * width + x) * 4 + 3]) x++;
+      if (start === x) { x++; continue; }
+      const left = start ? start - 1 : x;
+      const right = x === width ? left : x;
+      for (let i = start; i < x; i++) {
+        const t = left === right ? 0 : (i - left) / (right - left);
+        const offset = (y * width + i) * 4;
+        for (let c = 0; c < 3; c++) {
+          data[offset + c] = left === width ? 128 : Math.round(
+            source[(y * width + left) * 4 + c]! * (1 - t) + source[(y * width + right) * 4 + c]! * t);
+        }
+        if (clear) data[offset + 3] = 255;
+      }
+    }
+  }
+  return data;
+}
+
+export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerResolver | undefined, signal: AbortSignal) {
+  const parsed = OperationInput.safeParse(raw);
+  if (!parsed.success || parsed.data.operation.kind === 'concept') reject('Invalid layer request');
+  const { workflow, operation, requestId } = parsed.data;
+  const entry = lookup(workflow);
+  if (!entry || !resolve) {
+    throw new ProviderError('unavailable', 'Layer workflow or source resolver unavailable');
+  }
+  selectLayerWorkflow(operation.kind, workflow); // Reject an ID from a different operation.
+  const size = operation.dimensions;
+  const { width, height } = size;
+  if (width > 2048 || height > 2048 || width * height > 1_572_864
+    || ('prompt' in operation && operation.prompt.length > 8192)
+    || (operation.kind === 'inpaint' && (width % 16 || height % 16 || operation.regions.length > 64))
+    || (operation.kind === 'refine' && operation.marks.reduce((n, m) => n + m.points.length, 0) > 16384)) {
+    reject('Unsupported layer inputs');
+  }
+  const { source, opening, prior } = await resolve(structuredClone(operation), signal);
+  if (!(source instanceof Uint8Array) || source.length !== width * height * 4
+    || source.some((v, i) => i % 4 === 3 && v !== 255)) reject('Expected an opaque source');
+  signal.throwIfAborted();
+  const seed = parsed.data.seed ?? randomInt(2 ** 32);
+  const { model, settings } = entry;
+  const base = { requestId, workflow, provider: 'comfyui', model };
+  const image = prefix + '.png';
+  if (operation.kind !== 'inpaint') {
+    const region = operation.kind === 'refine' ? expandCrop(operation, prior) : operation.region;
+    const output = { width: region.width, height: region.height };
+    if (opening && (!Region.safeParse(opening).success || opening.x < region.x || opening.y < region.y
+      || !contains(output, { ...opening, x: opening.x - region.x, y: opening.y - region.y }))) {
+      reject('Opening must fit inside the crop');
+    }
+    const original = await sharp(source, { raw: { ...size, channels: 4 } })
+      .extract({ ...output, left: region.x, top: region.y }).raw().toBuffer();
+    const crop = { source: size, region, output };
+    const sampling = operation.kind === 'regenerate';
+    const scale = 512 / Math.max(output.width, output.height);
+    const render = sampling ? {
+      width: 16 * Math.max(1, Math.round(output.width * scale / 16)),
+      height: 16 * Math.max(1, Math.round(output.height * scale / 16)),
+    } : output;
+    const bytes = operation.kind === 'refine'
+      ? await sharp(guidance(operation, prior!, region), { raw: { ...output, channels: 3 } }).png().toBuffer()
+      : await sharp(original, { raw: { ...output, channels: 4 } }).resize({ ...render, fit: 'fill' }).png().toBuffer();
+    const graph = entry.graph({
+      seed, dimensions: render, model, settings, prompt: sampling ? operation.prompt : '',
+    }, prefix);
+    const provenance = {
+      ...base, operation, crop, opening, processing: 'cutout-v1', lighting: opening ? undefined : 'silhouette-v1',
+      ...(sampling ? { seed, settings: { ...settings }, render, segmenter } : {}),
+    };
+    return {
+      workflow, graph, output: '8', size: render, upload: { image, bytes },
+      async finish(decoded: Uint8Array) {
+        // Resize straight RGB and coverage independently. Premultiplication
+        // would erase hidden source pixels needed by a later Keep stroke.
+        const coverage = decoded.filter((_, i) => i % 4 === (sampling ? 3 : 0));
+        if (sampling) {
+          for (let i = 3; i < decoded.length; i += 4) decoded[i] = 255;
+        }
+        const unmasked = sampling
+          ? await sharp(decoded, { raw: { ...render, channels: 4 } })
+            .resize({ ...output, fit: 'fill' }).raw().toBuffer()
+          : original;
+        const alpha = sampling
+          ? await sharp(coverage, { raw: { ...render, channels: 1 } })
+            .resize({ ...output, fit: 'fill' }).greyscale().raw().toBuffer()
+          : coverage;
+        if (opening) punch(alpha, region, opening);
+        const rgba = new Uint8Array(unmasked);
+        for (let i = 0; i < alpha.length; i++) rgba[i * 4 + 3] = alpha[i]!;
+        const effects = opening ? undefined : await lighting(alpha, output);
+        return {
+          result: OperationResult.parse({ ...base, dimensions: output, rgba }),
+          provenance, variant: { crop, unmasked, alpha, effects },
+        };
+      },
+    };
+  }
+  const masked = workflow.id === 'flux-plate';
+  const data = plateReference(source, size, operation.regions, !masked);
+  const bytes = await sharp(data, { raw: { ...size, channels: 4 } }).png().toBuffer();
+  // Blend generated pixels towards the cleared guide at the seam, never
+  // towards the removed subject. Do not touch the outside of the union.
+  const feather = Math.min(width, height) < 128 ? 0 : Math.min(4,
+    ...operation.regions.map(r => Math.floor(Math.min(r.width, r.height) / 2)));
+  function guideWeight(i: number) {
+    if (data[i + 3]) return 1;
+    const x = (i / 4) % width, y = Math.floor(i / 4 / width);
+    for (let d = 1; d < feather; d++) {
+      if ((x >= d && data[i + 3 - d * 4]) || (x + d < width && data[i + 3 + d * 4])
+        || (y >= d && data[i + 3 - d * width * 4]) || (y + d < height && data[i + 3 + d * width * 4])) {
+        return 1 - d / feather;
+      }
+    }
+    return 0;
+  }
+  const graph = entry.graph({ seed, dimensions: size, model, settings, prompt: operation.prompt }, prefix);
+  return {
+    workflow, graph, output: '8', size, upload: { image, bytes },
+    async finish(rgba: Uint8Array) {
+      if (masked) {
+        for (let i = 0; i < data.length; i += 4) {
+          const mix = guideWeight(i);
+          for (let c = i; c < i + 3; c++) rgba[c] = Math.round(data[c]! * mix + rgba[c]! * (1 - mix));
+          rgba[i + 3] = 255;
+        }
+      }
+      return {
+        result: OperationResult.parse({ ...base, dimensions: size, rgba }),
+        provenance: { ...base, operation, seed, settings: { ...settings }, processing: 'plate-v2' },
+        variant: undefined,
+      };
+    },
+  };
+}

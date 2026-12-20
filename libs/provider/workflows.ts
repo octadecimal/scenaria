@@ -31,7 +31,8 @@ export const ConceptProvenance = GenerationProvenance.extend({
 export type ConceptProvenance = z.infer<typeof ConceptProvenance>;
 
 // Only this module defines graph structure. Text is always a literal input.
-function fluxV1(record: ConceptProvenance, prefix: string) {
+type FluxInputs = Pick<ConceptProvenance, 'prompt' | 'instructions' | 'seed' | 'dimensions' | 'settings' | 'model'>;
+function fluxV1(record: FluxInputs, prefix: string): Graph {
   const { prompt, instructions, seed, dimensions, settings } = record;
   return {
     '1': { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: record.model } },
@@ -51,13 +52,98 @@ function fluxV1(record: ConceptProvenance, prefix: string) {
   };
 }
 
-const registry = new Map([
+export type Graph = Record<string, { class_type: string; inputs: Record<string, unknown> }>;
+const fluxNodes = ['CheckpointLoaderSimple', 'CLIPTextEncode', 'FluxGuidance', 'KSampler', 'VAEDecode', 'SaveImage'];
+export const segmenter = 'BiRefNet-general';
+const layerIds = { extract: 'biref-cut', refine: 'guided-mask', regenerate: 'flux-variant',
+  inpaint: 'flux-empty', reconstruct: 'flux-plate' } as const;
+
+export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Workflow, choice?: 'latest'): Workflow {
+  const parsed = Workflow.optional().safeParse(recorded);
+  if (!Object.hasOwn(layerIds, kind) || !parsed.success || (choice !== undefined && choice !== 'latest')) {
+    throw new ProviderError('failed', 'Invalid layer workflow or upgrade choice');
+  }
+  const id = kind === 'inpaint' && parsed.data?.id === layerIds.reconstruct
+    ? layerIds.reconstruct : layerIds[kind];
+  if (parsed.data && parsed.data.id !== id) {
+    throw new ProviderError('unavailable', 'Mismatched layer workflow');
+  }
+  return parsed.data && choice !== 'latest' ? parsed.data : { id, version: 'v1' };
+}
+
+type Entry = {
+  model: string;
+  settings: typeof settings;
+  nodes: string[];
+  graph: (input: FluxInputs, prefix: string) => Graph;
+};
+const registry = new Map<string, Entry>([
   ['flux-concept/v1', {
-    graph: fluxV1, model, settings, output: '8',
-    nodes: ['CheckpointLoaderSimple', 'CLIPTextEncode', 'FluxGuidance', 'EmptySD3LatentImage',
-      'KSampler', 'VAEDecode', 'SaveImage'],
+    model, settings, graph: fluxV1,
+    nodes: [...fluxNodes, 'EmptySD3LatentImage'],
+  }],
+  ['flux-plate/v1', {
+    model, settings: { ...settings, denoise: 0.48 },
+    nodes: [...fluxNodes, 'LoadImage', 'VAEEncode', 'SetLatentNoiseMask'],
+    graph: (record, prefix) => referenceGraph(record, prefix, true),
+  }],
+  ['flux-empty/v1', {
+    model, settings: { ...settings, denoise: 0.78 }, nodes: [...fluxNodes, 'LoadImage', 'VAEEncode'],
+    graph: (record, prefix) => referenceGraph(record, prefix, false),
+  }],
+  ['biref-cut/v1', {
+    model: segmenter, settings, nodes: ['LoadImage', 'BiRefNetRMBG', 'MaskToImage', 'SaveImage'],
+    graph: (_, prefix) => maskGraph(prefix, false),
+  }],
+  ['guided-mask/v1', {
+    model: 'mask-composite', settings, nodes: ['LoadImage', 'ImageToMask', 'MaskComposite', 'MaskToImage', 'SaveImage'],
+    graph: (_, prefix) => maskGraph(prefix, true),
+  }],
+  ['flux-variant/v1', {
+    model, settings: { ...settings, denoise: 0.68 }, graph: variantGraph,
+    nodes: [...fluxNodes, 'LoadImage', 'VAEEncode', 'BiRefNetRMBG', 'InvertMask', 'JoinImageWithAlpha'],
   }],
 ]);
+
+function segment(id: string) {
+  return { class_type: 'BiRefNetRMBG', inputs: { image: [id, 0], model: segmenter,
+    mask_blur: 0, mask_offset: 0, invert_output: false, refine_foreground: false, background: 'Alpha' } };
+}
+
+function maskGraph(prefix: string, refine: boolean): Graph {
+  const channel = (channel: string) => ({ class_type: 'ImageToMask', inputs: { image: ['1', 0], channel } });
+  const combine = (operation: string, a: string, b: string) => ({ class_type: 'MaskComposite',
+    inputs: { operation, destination: [a, 0], source: [b, 0], x: 0, y: 0 } });
+  return {
+    '1': { class_type: 'LoadImage', inputs: { image: prefix + '.png' } },
+    ...(refine ? {
+      '2': channel('red'), '3': channel('green'), '4': channel('blue'),
+      '5': combine('add', '2', '3'), '6': combine('subtract', '5', '4'),
+    } : { '2': segment('1') }),
+    '7': { class_type: 'MaskToImage', inputs: { mask: refine ? ['6', 0] : ['2', 1] } },
+    '8': { class_type: 'SaveImage', inputs: { images: ['7', 0], filename_prefix: prefix } },
+  };
+}
+
+function variantGraph(record: FluxInputs, prefix: string) {
+  const graph = referenceGraph(record, prefix, false);
+  graph['10'] = segment('7');
+  graph['11'] = { class_type: 'InvertMask', inputs: { mask: ['10', 1] } };
+  graph['12'] = { class_type: 'JoinImageWithAlpha', inputs: { image: ['7', 0], alpha: ['11', 0] } };
+  graph['8']!.inputs.images = ['12', 0];
+  return graph;
+}
+
+function referenceGraph(record: FluxInputs, prefix: string, masked: boolean) {
+  const graph = fluxV1(record, prefix);
+  graph['9'] = { class_type: 'LoadImage', inputs: { image: prefix + '.png' } };
+  graph['5'] = { class_type: 'VAEEncode', inputs: { pixels: ['9', 0], vae: ['1', 2] } };
+  if (masked) {
+    graph['10'] = { class_type: 'SetLatentNoiseMask', inputs: { samples: ['5', 0], mask: ['9', 1] } };
+    graph['6']!.inputs.latent_image = ['10', 0];
+  }
+  return graph;
+}
 
 export function lookup(workflow: Workflow) {
   return registry.get(workflow.id + '/' + workflow.version);
@@ -81,7 +167,7 @@ export function prepareConcept(raw: unknown, prefix: string) {
   }
   const { requestId, workflow, operation, seed } = parsed.data;
   const entry = lookup(workflow);
-  if (!entry) {
+  if (!entry || workflow.id !== latest.id) {
     throw new ProviderError('unavailable', 'Recorded workflow unavailable. Choose latest explicitly to upgrade.');
   }
   const record = ConceptProvenance.safeParse({
@@ -90,5 +176,5 @@ export function prepareConcept(raw: unknown, prefix: string) {
     dimensions: operation.dimensions, references: operation.references,
   });
   if (!record.success) throw new ProviderError('failed', 'Unsupported concept inputs');
-  return { provenance: record.data, graph: entry.graph(record.data, prefix), output: entry.output };
+  return { provenance: record.data, graph: entry.graph(record.data, prefix), output: '8' };
 }
