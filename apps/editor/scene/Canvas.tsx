@@ -7,6 +7,8 @@ import { Divider, FieldError } from '../../../libs/ui/index.tsx';
 import type { Change } from './revisions.ts';
 
 type Renderer = Awaited<ReturnType<typeof createSceneRenderer>>;
+// Capture and bubble share the native event, even across a synchronous render.
+const pickPoints = new WeakMap<Event, Point>();
 export type Artwork = (scene: BuiltScene) => ReadonlyMap<string, Uint8Array>;
 type Drag = {
   id: number; base: BuiltScene; target: string; resize: boolean;
@@ -158,8 +160,9 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     if (!editable || before || event.button !== 0 || event.target instanceof HTMLButtonElement) return;
     const field = event.currentTarget.ownerDocument.activeElement;
     if (field instanceof HTMLInputElement && field.closest('.workspace-inspector')) {
-      // Selection can unmount the draft. Finish blur (including any lock
-      // prompt) in capture so the bubbling handler sees the new hit map.
+      // Committing the draft can remove a warning and shift the board.
+      // Keep the original scene point but pick against the updated hit map.
+      pickPoints.set(event.nativeEvent, point(event));
       flushSync(() => field.blur());
     }
   }
@@ -168,7 +171,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     // After a native dialog, the next down may precede any hover or loss of capture.
     if (drag && drag.id !== event.pointerId) return;
     const resize = event.target instanceof HTMLButtonElement;
-    const origin = point(event);
+    const origin = pickPoints.get(event.nativeEvent) ?? point(event);
     setCancelled(false);
     const path = hit.current.hitTest(origin);
     const target = resize ? selected : event.ctrlKey ? path.at(-1) : path.includes(selected) ? selected : path[0];
@@ -189,7 +192,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   const box = layout.placements[selected] && !before && !error && bounds(display, selected);
   return <div className="artboard">
     <div className="artboard-label"><strong>{before ? comparison : isolate ? 'Solo' : 'Landscape'}</strong>
-      {layout.size.width} × {layout.size.height}</div>
+      {cancelled ? <FieldError id={id + '-drag'}>Drag cancelled. Try again.</FieldError>
+        : <span>{layout.size.width} × {layout.size.height}</span>}</div>
     <div className="artboard-image scene-board" style={{ '--split': split + '%' } as CSSProperties}
       onPointerDownCapture={prepareSelection} onPointerDown={start}
       onDoubleClick={event => {
@@ -229,6 +233,5 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
         onChange={setSplit} />}
     </div>
     {error && <FieldError id={id + '-error'}>{error}</FieldError>}
-    {cancelled && <FieldError id={id + '-drag'}>Drag cancelled because the scene changed. Try again.</FieldError>}
   </div>;
 }

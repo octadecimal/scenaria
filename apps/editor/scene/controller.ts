@@ -269,6 +269,22 @@ export class SceneController {
     }
   }
 
+  private async readCurrent() {
+    // Opening a scene can include artwork preparation after the network read.
+    // Bound the whole refresh so a stalled adapter cannot hold the writer.
+    this.reading = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Scene refresh timed out')), 30_000);
+      });
+      return await Promise.race([this.session.api.open(), deadline]);
+    } finally {
+      clearTimeout(timer);
+      this.reading = false;
+    }
+  }
+
   private async drain() {
     if (this.running) return;
     this.running = true;
@@ -279,9 +295,8 @@ export class SceneController {
           // Keep generation and history writes paused until the notified
           // revision is in view, even if another invalidation arrives.
           this.refresh = false;
-          this.reading = true;
           const previous = this.base;
-          const current = await this.session.api.open().finally(() => { this.reading = false; });
+          const current = await this.readCurrent();
           if (!this.owner || !this.mounted) break;
           if (this.error === AccessUnavailable.hint) this.error = '';
           if (!this.dirty && previous === this.base) this.base = this.scene = current;

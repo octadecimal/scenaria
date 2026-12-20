@@ -141,10 +141,18 @@ test('lost acknowledgment, queued edits and account changes never duplicate or c
 
 for (const reapply of [false, true]) {
   test('conflict with a second editor · ' + (reapply ? 'selected reapply' : 'discard'), async ({ page, context }) => {
+    // Finish the first editor's initial refresh before creating the competing revision.
+    await expect(button(page, 'Update right glow')).toBeEnabled();
     const other = await context.newPage();
     await other.goto(page.url());
     await button(other, 'Left lantern').click();
+    // A write can queue behind the second editor's refresh. Observe its
+    // actual receipt before checking that the UI acknowledged the save.
+    const saved = other.waitForResponse('**/fixture/commands');
     await set(other, 'X', '40');
+    const receipt = await saved;
+    expect(receipt.status()).toBe(201);
+    expect((await receipt.json()).scene.layouts.landscape.placements.left.position.x).toBe(40);
     await expect(other.getByRole('status')).toHaveText('Saved');
     await other.close();
     await context.setOffline(true);
@@ -330,6 +338,47 @@ test('selecting the frame on the canvas saves the focused Inspector draft', asyn
   await expect(field).toHaveValue('35');
 });
 
+async function prepareAccessWarning(page: Page) {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await button(page, 'Left lantern').click();
+  await page.route('**/fixture/commands', route => route.fulfill({ status: 403 }), { times: 1 });
+  await set(page, 'X', '30');
+  await expect(page.getByRole('alert')).toContainText('Access unavailable');
+  await page.context().setOffline(true);
+  await page.getByLabel('X', { exact: true }).fill('35');
+  const canvas = page.locator('canvas');
+  const box = (await canvas.boundingBox())!;
+  // Just inside the top edge of the frame, two scene pixels above the reels.
+  return { canvas, box, x: box.x + box.width / 2, y: box.y + box.height * 28 / 180 };
+}
+
+test('clearing an access warning keeps the original canvas pick and drag distance', async ({ page, context }) => {
+  const { box, x, y } = await prepareAccessWarning(page);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.mouse.move(x + 40, y);
+  await page.mouse.up();
+  await expect(page.locator('.workspace-inspector h3')).toHaveText('Gilded frame');
+  await context.setOffline(false);
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  const field = page.getByLabel('X', { exact: true });
+  expect(Number(await field.inputValue())).toBeCloseTo(160 + 40 * 320 / box.width, 0);
+  await expect(page.getByLabel('Y', { exact: true })).toHaveValue('90');
+  await button(page, 'Left lantern').click();
+  await expect(field).toHaveValue('35');
+});
+
+test('a double-click stays on the frame when the access warning clears', async ({ page, context }) => {
+  const { canvas, box, x, y } = await prepareAccessWarning(page);
+  await page.mouse.dblclick(x, y);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.locator('.workspace-inspector h3')).toHaveText('Gilded frame');
+  expect(await canvas.boundingBox()).toEqual(box);
+  await context.setOffline(false);
+  await expect(page.getByRole('status')).toHaveText('Saved');
+});
+
 for (const accept of [true, false]) {
   test('canvas picking follows the protected draft decision · ' + (accept ? 'accept' : 'dismiss'), async ({ page }) => {
     await button(page, 'Left lantern').click();
@@ -473,6 +522,41 @@ test('restoring the scene clears the interrupted drag warning', async ({ page, c
   await button(page, 'Restore scene').click();
   await expect(page.getByText('Whole scene restored')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('resizing after a cancelled drag keeps the handle aligned with its pivot', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await button(other, 'Left lantern').click();
+  await button(page, 'Left lantern').click();
+  const canvas = page.locator('canvas');
+  await expect(canvas).toHaveAttribute('width', '320');
+  const box = (await canvas.boundingBox())!;
+  await dragLantern(page, 40, async () => {
+    await set(other, 'X', '35');
+    await expect(other.getByRole('status')).toHaveText('Saved');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(page.getByRole('alert')).toContainText('Drag cancelled');
+  });
+  await other.close();
+  const withWarning = await canvas.boundingBox();
+  const handle = (await button(page, 'Resize selection').boundingBox())!;
+  const x = handle.x + handle.width / 2;
+  const y = handle.y + handle.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.mouse.move(x, y + 20);
+  await page.mouse.up();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  // The handle starts 20 scene pixels to the right of the lantern's bottom pivot.
+  const factor = Math.hypot(20, 20 * 180 / box.height) / 20;
+  for (const label of ['Scale X', 'Scale Y']) {
+    expect(Number(await page.getByLabel(label).inputValue())).toBeCloseTo(factor, 2);
+  }
+  expect(withWarning).toEqual(box);
+  expect(await canvas.boundingBox()).toEqual(box);
 });
 
 test('a changed parent transform cancels a drag visibly through later lighting updates', async ({ page, context }) => {

@@ -85,13 +85,15 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     <header className="app-bar">
       <strong className="brand"><span className="brand-mark" />Scenerra</strong>
       {owner && <span className="app-location">{title}</span>}
+      {owner && (error || controller.snapshotError) && <div className="scene-notices">
+        {error && <FieldError id="save-error">{error}</FieldError>}
+        {controller.snapshotError && <FieldError id="snapshot-error">{controller.snapshotError}</FieldError>}
+      </div>}
       <span className="app-status" role="status">{owner ? status : 'Account changed · paused'}</span>
       {owner && offline && <Button onClick={controller.retry}>Retry</Button>}
       {controls}
     </header>
     {!owner ? <p className="panel-copy">Return to the original account to resume this scene.</p> : <>
-      {error && <FieldError id="save-error">{error}</FieldError>}
-      {controller.snapshotError && <FieldError id="snapshot-error">{controller.snapshotError}</FieldError>}
       <Workspace
         toolbar={<>
           <Button disabled={!controller.canUndo || !editable} onClick={() => controller.step('undo')}>Undo</Button>
