@@ -19,9 +19,11 @@ description. The frame request includes the measured opening aspect, position
 and rail thicknesses. Leave room on all four sides of the approved opening.
 The v2 prop request asks for one centered studio asset. Its longest side
 fills 70–80% of the corresponding image dimension, with margin for lighting
-and a solid neutral background. Named props retain the approved name. For a
-generic role, use one prominent accent from the concept direction. The
-approved scene positions place the assets during assembly.
+and a solid neutral background. Named props retain the approved name.
+Generic roles use any subject identity specified for that role in the concept
+direction. Otherwise the first prop depicts a signature motif and later props
+depict complementary accessories with distinct silhouettes. The approved
+scene positions place the assets during assembly.
 Approved regions register the generated layers and the exact runtime grid.
 The artwork records retain the final prompts, seeds, generated RGB, masks
 and effect files. Keep strokes clip at the real bounds of the generated
@@ -31,9 +33,10 @@ dispatch reuses its seed when resumed.
 
 Saved independent v1 checkpoints retain their workflow and prompt wording.
 Repeating a saved operation retains its prompt, including when the artist
-explicitly selects the latest workflow version. Saved legacy checkpoints
-retain their methods and versions. A legacy job
-queued before its first turn uses Local fill (`flux-plate/v6`, processing
+explicitly selects the latest workflow version. The latest version applies
+its output checks to that saved wording, including stricter silhouette size
+checks for props. Saved legacy checkpoints retain their methods and versions.
+A legacy job queued before its first turn uses Local fill (`flux-plate/v6`, processing
 `plate-v8`), extraction and reference-guided correction. A retry by saved
 method keeps its workflow family. The explicit Local fill and Regenerate
 entire background strategies use the approved concept to guide repairs.

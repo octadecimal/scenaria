@@ -920,6 +920,29 @@ test('new independent approvals direct named and generic props as centered studi
   }
 });
 
+test('generic prop roles request distinct identities and leave their positions to assembly', async t => {
+  const f = await confirmed(t, plan => {
+    plan.elements.find(e => e.id === 'left')!.name = 'Left subject';
+    plan.elements.find(e => e.id === 'right')!.name = 'Right subject';
+  });
+  const w = worker(f, currentApproval);
+  await w.turn();
+  const job = w.read();
+  const checkpoint = job.checkpoint;
+  assert.ok(checkpoint && typeof checkpoint === 'object' && !Array.isArray(checkpoint));
+  const left = w.handler.input({ ...job, checkpoint: { ...checkpoint, previews: ['plate', 'frame'] } });
+  const right = w.handler.input({ ...job, checkpoint: { ...checkpoint, previews: ['plate', 'frame', 'left'] } });
+  assert.ok('operation' in left && left.operation.kind === 'regenerate');
+  assert.ok('operation' in right && right.operation.kind === 'regenerate');
+  assert.notEqual(left.operation.prompt, right.operation.prompt);
+  assert.match(left.operation.prompt, /object named for the left role.*signature motif/i);
+  assert.match(right.operation.prompt, /object named for the right role.*complementary accessory.*distinct identity/i);
+  for (const { prompt } of [left.operation, right.operation]) {
+    assert.match(prompt, /one prominent, centered standalone object/i);
+    assert.match(prompt, /leave scene placement to assembly/i);
+  }
+});
+
 test('a new build with an opening touching the frame edge stops before sampling', async t => {
   const f = await fixture(t, plan => { plan.grid.opening.x = 52; });
   const w = worker(f);

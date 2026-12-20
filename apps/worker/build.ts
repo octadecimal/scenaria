@@ -68,7 +68,7 @@ function validGeometry(plan: ApprovedBreakdown, independent: boolean) {
     && opening.width >= columns && opening.height >= rows && symbols.every(id => provisionalSymbols.includes(id));
 }
 
-const genericProp = /^((left|right) )?(subject|prop)$/i;
+const genericProp = /^(?:(left|right) )?(?:subject|prop)$/i;
 
 function direction(subject: Subject, plan: ApprovedBreakdown, artDirection: string) {
   const { name, kind } = subject;
@@ -100,10 +100,15 @@ function direction(subject: Subject, plan: ApprovedBreakdown, artDirection: stri
   return `${instruction}${subjectDirection}\nConcept direction: ${artDirection}`;
 }
 
-function studioPropDirection(name: string, artDirection: string) {
+function studioPropDirection(name: string, artDirection: string, primary: boolean) {
   const label = name.trim();
-  const subject = genericProp.test(label) ? 'Choose one prominent thematic accent from the concept direction.'
-    : `Approved subject: ${label}.`;
+  const generic = genericProp.exec(label);
+  const role = generic?.[1]?.toLowerCase();
+  const accent = primary ? 'the signature motif'
+    : 'a complementary accessory with a distinct identity and silhouette from the signature motif';
+  const subject = !generic ? `Approved subject: ${label}.`
+    : role ? `Use the object named for the ${role} role in the concept direction. If unspecified, choose one prominent thematic accent as ${accent}.`
+      : `Choose one prominent thematic accent as ${accent}.`;
   return `${subject}\nPaint one prominent, centered standalone object with a clean silhouette. `
     + 'Frame it so its longest side fills 70–80% of the corresponding image dimension. '
     + 'Show the entire object and its base or feet, with breathing room on all sides for glow and shadow. '
@@ -120,7 +125,8 @@ function request(job: Job, plan: ApprovedBreakdown, state: State) {
   if ('artDirection' in state) {
     const artwork = state.workflows.regenerate;
     const studioProp = kind === 'prop' && artwork.id === 'flux-artwork' && artwork.version === 'v2';
-    const prompt = (studioProp ? studioPropDirection(name, state.artDirection)
+    const prompt = (studioProp
+      ? studioPropDirection(name, state.artDirection, subject === layers.find(layer => layer.kind === 'prop'))
       : direction(subject, plan, state.artDirection)).slice(0, 8192).toWellFormed();
     const operation: OperationInput['operation'] = kind === 'background'
       ? { kind: 'inpaint', ...source, regions: layers.slice(1).map(e => e.region), prompt }
