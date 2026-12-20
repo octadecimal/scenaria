@@ -226,6 +226,11 @@ export function history(tx: Snapshot, scope: Scope) {
   return entries.reverse();
 }
 
+// Recovery also checks archived catalogs that cannot be applied to today's head.
+export function openRevision(tx: Snapshot, scope: Scope, revisionId: string) {
+  return load(tx, owned(tx, scope), Id.parse(revisionId));
+}
+
 export function compareRevision(tx: Snapshot, scope: Scope, revisionId: string) {
   const project = owned(tx, scope);
   const current = load(tx, project);

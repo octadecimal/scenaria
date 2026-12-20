@@ -53,6 +53,9 @@ jobs:
         if: steps.changes.outputs.docs_only != 'true'
       - run: npm test
         if: steps.changes.outputs.docs_only != 'true'
+      - name: Rehearse hosted egress in a disposable network
+        if: steps.changes.outputs.docs_only != 'true'
+        run: bash tests/hosted-network.sh
       - run: npm run build
         if: steps.changes.outputs.docs_only != 'true'
       - run: npm run test:browser
