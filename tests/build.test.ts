@@ -227,6 +227,21 @@ test('texture repairs flag all recorded removal regions on build and retry even 
   assert.equal(w.calls.length, 5);
 });
 
+test('masked builds report texture fallback even when it removes every trace of the gray panel', async t => {
+  const f = await fixture(t);
+  const w = worker(f, undefined, (rgba, width) => {
+    if (width === source.width) rgba.fill(Buffer.from([128, 128, 128, 255]));
+  });
+  await w.until(() => w.read().state === 'completed');
+  assert.deepEqual(w.calls[0]!.workflow, { id: 'flux-empty', version: 'v3' });
+  const operation = w.calls[0]!.operation;
+  assert.ok(operation.kind === 'inpaint');
+  const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
+  assert.deepEqual(issues.filter(i => i.elementId === 'plate' && /texture/i.test(i.text)).map(i => i.region),
+    operation.regions);
+  assert.equal(w.calls.length, 4);
+});
+
 test('partial rail restoration prompts inspection on the build and its retry without automatic regeneration', async t => {
   const wide = Buffer.from(concept);
   const region = { x: 42, y: 22, width: 236, height: 136 };

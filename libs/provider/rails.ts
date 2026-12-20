@@ -25,7 +25,8 @@ function components(mask: Uint8Array, width: number, queue: Int32Array, inspect:
 
 // Salient-object masks can find only an ornament at one end of a rail.
 // Use the surviving opaque runs to constrain both material and thickness.
-export function recoverRails(alpha: Uint8Array, source: Uint8Array, size: Dimensions, crop: Region, opening: Region) {
+export function recoverRails(alpha: Uint8Array, source: Uint8Array, size: Dimensions, crop: Region, opening: Region,
+  ornamented = false) {
   const { width, height } = crop;
   const left = opening.x - crop.x, right = left + opening.width;
   const top = opening.y - crop.y, bottom = top + opening.height;
@@ -78,13 +79,31 @@ export function recoverRails(alpha: Uint8Array, source: Uint8Array, size: Dimens
     const end = i + step * 6;
     let j = i;
     while (j < end && matches(j) && matches(j + inward)) j += step;
-    if (j !== end) continue;
+    if (j !== end) {
+      if (!ornamented || !matches(i) || (horizontal ? right - x : bottom - y) < 24) continue;
+      // Carving, highlights and matte gaps can interrupt every solid run.
+      // Count support for this shade independently on both rows, without
+      // promoting the intervening pixels or reaching beyond this edge.
+      // Require two spans so an isolated cluster cannot seed a wall.
+      const supported = (start: number) => {
+        let outer = 0, inner = 0;
+        for (let k = start; k < start + 12 * step; k += step) {
+          if (matches(k)) outer++;
+          if (matches(k + inward)) inner++;
+        }
+        return outer >= 3 && inner >= 3;
+      };
+      if (!supported(i) || !supported(i + 12 * step)) continue;
+      seeds[i] = 1;
+      palette[colors[i]!] = 1;
+    } else {
+      for (let k = i; k < end; k += step) {
+        seeds[k] = seeds[k + inward] = 1;
+        palette[colors[k]!] = palette[colors[k + inward]!] = 1;
+      }
+    }
     const depths = horizontal ? (y < top ? north : south) : (x < left ? west : east);
     depths[d] = depths[d]! + 1;
-    for (let k = i; k < end; k += step) {
-      seeds[k] = seeds[k + inward] = 1;
-      palette[colors[k]!] = palette[colors[k + inward]!] = 1;
-    }
   }
   // A tall header must not inflate measured side widths. For missing
   // edges borrow the opposite measurement, then the narrowest available.
@@ -136,7 +155,13 @@ export function recoverRails(alpha: Uint8Array, source: Uint8Array, size: Dimens
   let restored = 0;
   components(missing, width, queue, pixels => {
     // Keep small enclosed details and pinholes in otherwise intact rails.
-    if (pixels.length < 12) return;
+    if (pixels.length < 12) {
+      // A narrow slit can cross an entire rail. Keep compact pinholes.
+      if (!ornamented || pixels.length < 6) return;
+      const columns = new Set(pixels.map(i => i % width));
+      const rows = new Set(pixels.map(i => Math.floor(i / width)));
+      if (Math.max(columns.size, rows.size) < 6) return;
+    }
     for (const i of pixels) alpha[i] = 255;
     restored += pixels.length;
   });

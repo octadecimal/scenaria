@@ -4,6 +4,7 @@ import { OperationInput, OperationResult, Region, contains, type Dimensions } fr
 import { expandCrop, guidance, lighting, lightingClearance, punch, type PriorMask } from './masks.ts';
 import { lookupLayer, ProviderError, segmenter, selectLayerWorkflow } from './workflows.ts';
 import { recoverRails } from './rails.ts';
+import { registeredGuide, registeredPlate } from './registered-plate.ts';
 import { repairFlatRegions, sceneryGuide } from './scenery.ts';
 
 type Layer = Exclude<OperationInput['operation'], { kind: 'concept' }>;
@@ -136,8 +137,8 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
           ? await sharp(coverage, { raw: { ...render, channels: 1 } })
             .resize({ ...output, fit: 'fill' }).greyscale().raw().toBuffer()
           : coverage;
-        const restoredRailPixels = opening && processing === 'cutout-v3'
-          ? recoverRails(alpha, source, size, region, opening) : undefined;
+        const restoredRailPixels = opening && (processing === 'cutout-v3' || processing === 'cutout-v5')
+          ? recoverRails(alpha, source, size, region, opening, processing === 'cutout-v5') : undefined;
         if (opening) punch(alpha, region, opening);
         const rgba = new Uint8Array(unmasked);
         for (let i = 0; i < alpha.length; i++) rgba[i * 4 + 3] = alpha[i]!;
@@ -151,9 +152,10 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
       },
     };
   }
-  const masked = workflow.id === 'flux-plate';
-  const data = processing === 'plate-v4' ? sceneryGuide(source, size, operation.regions)
-    : plateReference(source, size, operation.regions, !masked);
+  const legacyMask = workflow.id === 'flux-plate' && processing !== 'plate-v5';
+  const registered = processing === 'plate-v5' ? registeredGuide(source, size, operation.regions) : undefined;
+  const data = registered?.guide ?? (processing === 'plate-v4' ? sceneryGuide(source, size, operation.regions)
+    : plateReference(source, size, operation.regions, !legacyMask));
   const bytes = await sharp(data, { raw: { ...size, channels: 4 } }).png().toBuffer();
   // Blend generated pixels towards the cleared guide at the seam, never
   // towards the removed subject. Do not touch the outside of the union.
@@ -192,15 +194,16 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
   return {
     workflow, graph, output: '8', size, upload: { image, bytes },
     async finish(rgba: Uint8Array) {
-      if (masked) {
+      if (legacyMask) {
         for (let i = 0; i < data.length; i += 4) {
           const mix = guideWeight(i);
           for (let c = i; c < i + 3; c++) rgba[c] = Math.round(data[c]! * mix + rgba[c]! * (1 - mix));
           rgba[i + 3] = 255;
         }
       }
-      const { repairedRegions, pixels } = processing === 'plate-v4'
-        ? repairFlatRegions(rgba, size, operation.regions) : { pixels: rgba, repairedRegions: undefined };
+      const { repairedRegions, pixels } = registered ? registeredPlate(registered, rgba, size, operation.regions)
+        : processing === 'plate-v4' ? repairFlatRegions(rgba, size, operation.regions)
+          : { pixels: rgba, repairedRegions: undefined };
       return {
         result: OperationResult.parse({ ...base, dimensions: size, rgba: pixels }),
         provenance: { ...base, operation, seed, settings: { ...settings, ...(repairedRegions ? { repairedRegions } : {}) }, processing },

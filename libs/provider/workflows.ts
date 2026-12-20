@@ -68,7 +68,8 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
   if (parsed.data && parsed.data.id !== id) {
     throw new ProviderError('failed', 'Mismatched layer workflow');
   }
-  return parsed.data && choice !== 'latest' ? parsed.data : { id, version: 'v2' };
+  const version = id === 'guided-mask' || id === 'flux-variant' ? 'v2' : 'v3';
+  return parsed.data && choice !== 'latest' ? parsed.data : { id, version };
 }
 
 // Automatic repairs and strategy changes use preservation prompts.
@@ -83,9 +84,9 @@ type Entry = {
   nodes: string[];
   graph: (input: FluxInputs, prefix: string) => Graph;
 };
-export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v3' | 'cutout-v4';
+export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v3' | 'cutout-v4' | 'cutout-v5';
 type LocalProcessing =
-  | { processing: 'plate-v2' | 'plate-v3' | 'plate-v4' }
+  | { processing: 'plate-v2' | 'plate-v3' | 'plate-v4' | 'plate-v5' }
   | { processing: CutoutProcessing; lighting: 'silhouette-v1' };
 
 const reconstruct: Entry = {
@@ -115,10 +116,13 @@ const variant: Entry = {
 const layers = new Map<string, Entry & LocalProcessing>([
   ['flux-plate/v1', { ...reconstruct, processing: 'plate-v2' }],
   ['flux-plate/v2', { ...reconstruct, processing: 'plate-v3' }],
+  ['flux-plate/v3', { ...reconstruct, settings: { ...settings, denoise: 0.52 }, processing: 'plate-v5' }],
   ['flux-empty/v1', { ...empty, processing: 'plate-v2' }],
   ['flux-empty/v2', { ...empty, processing: 'plate-v4' }],
+  ['flux-empty/v3', { ...reconstruct, settings: { ...settings, denoise: 0.7 }, processing: 'plate-v5' }],
   ['biref-cut/v1', { ...extract, processing: 'cutout-v1', lighting: 'silhouette-v1' }],
   ['biref-cut/v2', { ...extract, processing: 'cutout-v3', lighting: 'silhouette-v1' }],
+  ['biref-cut/v3', { ...extract, processing: 'cutout-v5', lighting: 'silhouette-v1' }],
   ['guided-mask/v1', { ...refine, processing: 'cutout-v1', lighting: 'silhouette-v1' }],
   ['guided-mask/v2', { ...refine, processing: 'cutout-v2', lighting: 'silhouette-v1' }],
   ['flux-variant/v1', { ...variant, processing: 'cutout-v1', lighting: 'silhouette-v1' }],

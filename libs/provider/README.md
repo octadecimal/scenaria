@@ -81,9 +81,9 @@ validation. Unknown recorded versions remain blocked by the worker probe.
 Use `selectLayerWorkflow(kind, recorded?, 'latest'?)` with an operation kind,
 or `'reconstruct'` to select localized inpainting. Omit the last argument
 unless the artist explicitly chooses an upgrade. Probe the saved version.
-New inpaint jobs default to full reference-guided generation because both
-large-area reconstructions left artifacts. Choosing reconstruction keeps
-outside pixels exact. Reruns retain the recorded strategy and version.
+New inpaint jobs and Local fill both mask the union of removal rectangles.
+Local fill uses lower denoising to follow the guide more closely. Reruns
+retain the recorded strategy and version.
 
 Dispatch once with the worker's `runOperation`. Its validated `result.layer`
 contains the original provider PNG, operation, processing versions, any
@@ -95,13 +95,36 @@ rejections fail. Never automatically resubmit an interrupted prompt.
 
 | Kind | Workflow | Processing |
 | --- | --- | --- |
-| extract | biref-cut/v2 | BiRefNet-general on the source crop, with frame rail recovery |
+| extract | biref-cut/v3 | BiRefNet-general on the source crop, with recovery for interrupted frame ornament |
 | refine | guided-mask/v2 | Sample Keep and Remove strokes at pixel centers over prior coverage |
-| reconstruct | flux-plate/v2 | Clear the union, mask latent sampling, denoise 0.48 and blend inside each local span |
-| inpaint | flux-empty/v2 | Full image from a texture guide, denoise 0.78 |
+| reconstruct | flux-plate/v3 | Masked texture guide and seam blend, denoise 0.52 |
+| inpaint | flux-empty/v3 | Masked texture guide and seam blend, denoise 0.70 |
 | regenerate | flux-variant/v2 | Prompt and reduced-saturation crop at 512 long side, guidance 4, denoise 0.74, then BiRefNet-general |
 
 The workflow version pins local processing as well as the ComfyUI graph.
+
+Both v3 plate graphs (`plate-v5`) clear every subject before extending
+visible texture along rows and columns. Where the side strips lack detail,
+the guide favors texture from above and below. The upload keeps that RGB
+under transparent pixels so LoadImage supplies the union to
+`SetLatentNoiseMask`. The worker retains the original PNG separately.
+The published plate copies the source exactly outside the union. Inside
+it blends from the guide at the seam to the sample eight pixels inward.
+Local contrast in both directions and color differences detect lost
+texture, strong streaks and mismatched gray panels. The guide supplies
+fallback pixels. Inspect the regions listed in `repairedRegions` for
+repetition, shifted horizons and softened edges. With no visible context
+the sampler gets a neutral guide and its output is used as-is.
+
+Frame extraction v3 (`cutout-v5`) also accepts a shade repeated in two
+adjacent twelve-pixel spans at two neighboring depths. This can recover
+carved rails with no solid run. Recovery still needs connected material
+along the approved opening and changes only coverage. A missing sill
+cannot be reconstructed from the crop bounds. Similar-colored scenery
+can fool this check. Compare all four sides after any automatic recovery.
+
+### Earlier versions and unchanged operations
+
 Mask v1 retains corner sampling (`cutout-v1`), while v2 uses `cutout-v2`.
 Reconstruction v1 retains the shipped global feather (`plate-v2`),
 including the small-image exception. Reconstruction v2 (`plate-v3`)
@@ -145,8 +168,8 @@ For the other three operations, v1 remains available for replay.
   color and stronger conditioning can also change the silhouette.
   Check the base, contact point, colors and materials before applying.
 
-These three v2 workflows have synthetic coverage only. No live quality
-or artist acceptance has been established for them.
+The three v3 workflows have synthetic coverage only. No live quality or
+artist acceptance has been established for them.
 
 All FLUX graphs use the concept checkpoint. Use ComfyUI 0.25.0 with the existing ComfyUI-RMBG
 `BiRefNetRMBG` node and pre-provisioned BiRefNet-general weights and support

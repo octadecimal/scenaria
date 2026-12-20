@@ -11,10 +11,20 @@ files. The node API did not report a package revision. See the
 
 After `npm ci`, run `node libs/provider/layer-smoke.ts --dry-run` to validate
 the recorded requests, crops, masks and processing with synthetic pixels.
-Add `--latest` to exercise pixel-center guidance, local seam blending,
-frame recovery, texture guides and the revised variant conditioning.
-Neither dry run contacts ComfyUI. The new versions have offline coverage
-only. The observations below refer to the original engineering runs.
+Add `--latest` to exercise pixel-center guidance, masked sampling, frame
+recovery, texture guides and the revised variant conditioning. Neither
+dry run contacts ComfyUI. The observations below refer to the original
+engineering runs.
+
+Run `node --test libs/provider/tests/registered.test.ts` for v3 synthetic
+comparisons. The glasshouse fixture spans entire rows with three overlapping
+removals. Reversing their order and changing the hidden RGB leaves the
+uploaded guide and output unchanged. The checks cover exterior pixel
+identity, seam coverage, gray panels, directional streaks and a detailed
+control. Interrupted two-tone gold and silver frames recover without
+inventing the absent bottom rail. These tests use synthetic samples.
+They cannot establish how well the model continues a real horizon,
+whether fine ornaments survive, or whether the artist accepts a result.
 
 For a deliberate live run on an authorized machine outside CI, provision
 the [listed dependencies](README.md#layers-and-revisions) separately.
