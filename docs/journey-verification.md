@@ -82,10 +82,12 @@ isolation from first prompt through reopen, using only the Scenerra UI.
 | Journey | Evidence | Result |
 | --- | --- | --- |
 | Synthetic themes and recovery | Playwright browser journeys, pixel comparisons and packaged loopback test | Pass locally. This verifies wiring, persistence and registration with deterministic images. Artistic acceptance requires the two live journeys. |
-| Temple of the Sun rehearsal | Desktop ComfyUI through Scenerra | Completed the UI steps through reopen and another edit. Assembly and prompted fidelity failed the artistic check. |
+| Temple of the Sun baseline | Desktop ComfyUI through Scenerra | Completed the UI steps through reopen and another edit. Assembly and prompted fidelity failed the artistic check. |
+| Temple of the Sun repeat | Fresh engineering prompt with the v2 defaults | Completed the UI steps. The plate and prop contact improved. Frame and prompt fidelity still failed. |
+| Midnight Arctic Conservatory | Second engineering-selected theme with the v2 defaults | Completed the UI steps. Background, frame and prompt fidelity failed. |
 | Fresh owner theme | Owner supplies prompt at test time | Pending. |
 
-### Temple of the Sun rehearsal · 20 December 2026
+### Temple of the Sun baseline · 20 December 2026
 
 | Step | Result | Observed in Scenerra |
 | --- | --- | --- |
@@ -97,7 +99,42 @@ isolation from first prompt through reopen, using only the Scenerra UI.
 The rehearsal followed the pinned `flux-concept/v1`, `flux-empty/v1`,
 `biref-cut/v1`, `guided-mask/v2` and `flux-variant/v1` workflow path.
 Submitted one concept, one build, one correction and one prompted variant.
-There were zero manual retries. Per-layer automatic retry counts and
-fallback provenance were not exposed in the UI. Repeat with a fresh prompt
-after the frame and plate findings are addressed. Both live themes still
-need acceptable artwork.
+There were zero manual retries. The UI exposed manual actions and final
+results. Per-layer automatic retry counts and fallback provenance remain unknown.
+
+### Repeat rehearsals with base `e50c71e` · 20 December 2026
+
+Both runs used the isolated Desktop stack through Scenerra's UI. Engineering
+selected both fresh prompts. Owner acceptance and the owner-supplied theme
+remain pending.
+
+| Step | Temple of the Sun repeat | Midnight Arctic Conservatory |
+| --- | --- | --- |
+| Concept and approval | Pass. Generated a gold doorway and separate sphinxes. Used Exact grid and adjusted the opening and all three subject crops before approving revision 2. The painting itself had no distinct bottom rail. | Pass. Generated a four-sided silver frame, telescope and separate winter urn against aurora-lit glass. Used Exact grid and corrected the opening and all three crops before approving revision 2. |
+| Assembly and layout | Fail. All 15 cells drew. The plate filled the prop sites without obvious duplicates and reduced the doorway artifact to faint mottling. It also changed the wall lighting and added potted plants. The extracted frame had ragged side and top edges and a missing bottom rail. The editor flagged both restored rails and the missing bottom rail. The right sphinx lost its pedestal during extraction. Moved and resized the left sphinx and hid the right. Its glow followed and the revealed floor and wall were continuous. | Fail. All 15 cells drew. Frame ornament returned on all four sides, with visible gaps and broken sections. The plate filled the prop sites and gave them a continuous floor, but replaced the aurora and glass with an interior and a large gray panel behind the reels. The editor flagged rail recovery and a smooth rectangle. Moved and resized the telescope and hid the urn. The telescope's glow followed and neither revealed prop site showed an obvious duplicate or hole. |
+| Guided correction and prompted variant | Guided pass, prompted fidelity fail. Compared and applied a Keep/Remove candidate in both views. The prompted replacement was blue with a gold collar and a full pedestal, an improvement over the baseline. Its head and pedestal design changed. The visible pedestal reached the floor at a similar height and the numeric placement and scale held. The surrounding scenery looked unchanged in comparison. Switched to the original and back. | Guided pass, prompted fidelity fail. Compared and applied a Keep/Remove candidate in both views. The new telescope gained a red band, a cross brace and a hanging attachment. The entire tube did not turn red. The scale, placement and apparent floor contact held, and the surrounding scenery looked unchanged. Switched to the original and back. |
+| Reopen and edit | Pass for observable state. Reopened the project from Home after closing the tab. The hidden right sphinx, grid, hierarchy, three variants, scale, flags and Chat summary returned. Saved another move and verified it again after editing the conservatory. | Pass for observable state. Reopened from Home after closing the tab. The hidden urn, grid, hierarchy, three variants, scale, flags and Chat summary returned. Saved another telescope move. The independent Temple project kept its selected replacement and placement. |
+
+Both paths used the configured `flux-concept/v1`, `flux-empty/v2`,
+`biref-cut/v2`, `guided-mask/v2` and `flux-variant/v2` defaults. Each run
+submitted one concept, build, guided correction and prompt variant.
+
+- Temple's one manual Regenerate frame retry used the pinned frame repair
+  default `flux-variant/v1`. The candidate showed a thin right rail, returned
+  only a partial top and still lacked a complete bottom rail. Kept the
+  original frame.
+- Conservatory's one manual Local fill retry used `flux-plate/v2`. It brought
+  back the aurora and glass around the opening, but left broad horizontal
+  streaks across the three removal regions. Kept the original plate.
+- Time from submitting to observing the results in the UI, rounded up to
+  roughly five seconds, was within 45 seconds for the Temple concept,
+  60 for its build, 20 for its correction and 80 for its variant.
+  The conservatory was within 70, 100, 55 and 80 seconds respectively.
+  Its Local fill candidate was first inspected within about 155 seconds.
+  These observations include queueing and inspection delay.
+
+The repeat establishes that the revised workflow can surface the problems
+and preserve projects through reopen. The generated assembly and the two
+prompted replacements still need better artistic fidelity. Live visual
+comparison covers what the UI exposes. The automated journey checks cover
+mask bytes and changes outside the edited footprints.
