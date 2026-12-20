@@ -66,22 +66,24 @@ test('explicit alternative conditions the whole plate on a cleared reference', a
   assert.ok(upload.every(v => v === 255));
 });
 
-test('v3 requires masked sampling and keeps the original PNG separate from the registered result', async t => {
-  const { origin, requests, submitted, fake } = await endpoint(t, black, model);
-  const provider = createComfyProvider(origin, { resolve: async () => ({ source }) });
-  const workflow = selectLayerWorkflow('reconstruct');
-  fake.missing = 'SetLatentNoiseMask';
-  assert.equal(await provider.probe(workflow), 'missing_dependency');
-  assert.equal(await provider.probe(selectLayerWorkflow('inpaint')), 'ready');
-  assert.ok(requests.every(r => r.pathname !== '/prompt'));
-  fake.missing = '';
-  const result = await provider.run({ ...plate, workflow }, signal);
-  assert.equal((await submitted).prompt['10']!.class_type, 'SetLatentNoiseMask');
-  assert.equal(result.layer?.processing, 'plate-v5');
-  assert.ok(Buffer.from(result.layer!.original).equals(black));
-  assert.equal(result.rgba[0], 255);
-  assert.equal(requests.filter(r => r.pathname === '/prompt').length, 1);
-});
+for (const [version, processing] of [['v3', 'plate-v5'], ['v4', 'plate-v6']] as const) {
+  test(version + ' requires masked sampling and keeps the original PNG separate from the registered result', async t => {
+    const { origin, requests, submitted, fake } = await endpoint(t, black, model);
+    const provider = createComfyProvider(origin, { resolve: async () => ({ source }) });
+    const workflow = { id: 'flux-plate', version };
+    fake.missing = 'SetLatentNoiseMask';
+    assert.equal(await provider.probe(workflow), 'missing_dependency');
+    assert.equal(await provider.probe(selectLayerWorkflow('inpaint')), 'ready');
+    assert.ok(requests.every(r => r.pathname !== '/prompt'));
+    fake.missing = '';
+    const result = await provider.run({ ...plate, workflow }, signal);
+    assert.equal((await submitted).prompt['10']!.class_type, 'SetLatentNoiseMask');
+    assert.equal(result.layer?.processing, processing);
+    assert.ok(Buffer.from(result.layer!.original).equals(black));
+    assert.equal(result.rgba[0], 255);
+    assert.equal(requests.filter(r => r.pathname === '/prompt').length, 1);
+  });
+}
 
 test('rejects misdirected upload acknowledgements before submission', async t => {
   const { origin, requests, fake } = await endpoint(t, black, model);

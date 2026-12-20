@@ -312,7 +312,7 @@ for (const color of [[230, 162, 65], [190, 194, 214]]) {
 test('only Local fill masks the sampler and explicit regeneration can replace exterior pixels', async () => {
   for (const kind of ['extract', 'inpaint', 'reconstruct'] as const) {
     const latest = selectLayerWorkflow(kind);
-    assert.equal(latest.version, kind === 'inpaint' ? 'v2' : 'v3');
+    assert.equal(latest.version, kind === 'inpaint' ? 'v2' : kind === 'reconstruct' ? 'v4' : 'v3');
     for (const version of ['v1', 'v2']) {
       const saved = { ...latest, version };
       assert.deepEqual(selectLayerWorkflow(kind, saved), saved);
@@ -330,6 +330,6 @@ test('only Local fill masks the sampler and explicit regeneration can replace ex
     }
     assert.deepEqual(job.graph['10'], { class_type: 'SetLatentNoiseMask', inputs: { samples: ['5', 0], mask: ['9', 1] } });
     assert.deepEqual(job.graph['6']!.inputs.latent_image, ['10', 0]);
-    assert.equal(job.graph['6']!.inputs.denoise, 0.52);
+    assert.equal(job.graph['6']!.inputs.denoise, 0.48);
   }
 });

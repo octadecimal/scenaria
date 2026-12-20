@@ -78,6 +78,30 @@ function bands(pixels: Uint8Array, size: Dimensions, support: Support, wide = fa
   }, support).map(n => n - 40);
 }
 
+// Check each v4 projection separately. Averaging competing directions
+// first could hide a row of real mullions behind a horizontal course.
+export function directionalSupport(rows: Uint8Array, columns: Uint8Array, sample: Uint8Array,
+  size: Dimensions, distance: Uint8Array) {
+  const support = { distance, fraction: average(size, i => distance[i] ? 1 : 0) };
+  const weak = texture(sample, size, support).weak;
+  const axis = new Int8Array(distance.length), rejected = new Uint8Array(distance.length);
+  for (const wide of [false, true]) {
+    const observed = bands(sample, size, support, wide);
+    let across: Float32Array | undefined, down: Float32Array | undefined;
+    for (let i = 0; i < distance.length; i++) {
+      const contrast = observed[i]!;
+      if (!distance[i] || weak[i]! >= 1.5 || Math.abs(contrast) < (wide ? 16 : 8)) continue;
+      const vertical = contrast > 0;
+      const reference = vertical ? (across ??= bands(columns, size, support, wide))
+        : (down ??= bands(rows, size, support, wide));
+      const evidence = (vertical ? columns : rows)[i * 4 + 3];
+      if (evidence && Math.sign(contrast) * reference[i]! >= Math.abs(contrast) * 0.7) axis[i] = Math.sign(contrast);
+      else rejected[i] = 1;
+    }
+  }
+  return { axis, rejected };
+}
+
 // Compare local mean colors instead of scoring a shifted texture as a
 // color change. A loss of chroma can also leave a visibly tinted panel.
 function colorChange(guide: Uint8Array, sample: Uint8Array, size: Dimensions, support: Support) {
@@ -96,11 +120,15 @@ function colorChange(guide: Uint8Array, sample: Uint8Array, size: Dimensions, su
 
 // Distance to retained artwork, capped at the seam radius. Neither the
 // canvas edge nor an overlapping rectangle creates an internal seam.
-function distances({ width, height }: Dimensions, regions: Region[]) {
+export function distances({ width, height }: Dimensions, regions: Region[], cap = 9) {
   const distance = new Uint8Array(width * height);
   for (const r of regions) {
-    for (let y = r.y; y < r.y + r.height; y++) distance.fill(9, y * width + r.x, y * width + r.x + r.width);
+    for (let y = r.y; y < r.y + r.height; y++) distance.fill(cap, y * width + r.x, y * width + r.x + r.width);
   }
+  return propagate(distance, width);
+}
+
+export function propagate(distance: Uint8Array, width: number) {
   for (let i = 0; i < distance.length; i++) {
     if (i % width) distance[i] = Math.min(distance[i]!, distance[i - 1]! + 1);
     if (i >= width) distance[i] = Math.min(distance[i]!, distance[i - width]! + 1);
