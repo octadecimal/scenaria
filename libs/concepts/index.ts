@@ -53,7 +53,8 @@ export function conceptWorkflow(tx: Snapshot, jobId: string) {
 
 export function startConcept(tx: Transaction, owner: string, input: z.infer<typeof SubmitJob>) {
   const { requestId, payload } = input;
-  const name = payload.prompt.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 160).replace(/[\uD800-\uDBFF]$/, '').trim();
+  const name = payload.prompt.toWellFormed().replace(/[\s\p{Cc}]+/gu, ' ').trim()
+    .slice(0, 160).replace(/[\uD800-\uDBFF]$/, '').trim();
   const { project, created } = createProject(tx, owner, { name: name || 'New project', requestId });
   const { projectId } = project;
   if (!created && !tx.get('SELECT 1 FROM concept_requests WHERE initial_project = ?', projectId)) {
@@ -89,7 +90,7 @@ function approvalView(tx: Snapshot, project: string): ConceptApproval | null {
   const row = active(tx, project);
   if (!row) return null;
   const job = row.jobId ? readJob(tx, project, row.jobId) : null;
-  const canEdit = (job?.state === 'blocked' || job?.state === 'cancelled')
+  const canEdit = (!job || job.state === 'blocked' || job.state === 'cancelled' || job.state === 'failed')
     && !built(tx, row.frozen.approval.sceneId);
   return { frozen: row.frozen, job, canEdit };
 }
@@ -148,6 +149,9 @@ export function confirm(tx: Transaction, project: Project, command: z.infer<type
   const current = active(tx, projectId);
   const prior = jobByRequest(tx, projectId, requestId);
   if (prior && prior.id !== current?.jobId) throw new InvalidTransition();
+  // An approval reserves its request even if no build job was ever submitted.
+  const reserved = tx.get('SELECT id FROM concept_approvals WHERE project = ? AND request = ?', projectId, requestId);
+  if (reserved && reserved.id !== current?.frozen.approval.approvalId) throw new InvalidTransition();
   if (current) {
     if (current.frozen.approval.approvalId !== plan.approvalId) throw new InvalidTransition();
     if (current.jobId || !enabled) return approvalView(tx, projectId)!;
@@ -156,9 +160,6 @@ export function confirm(tx: Transaction, project: Project, command: z.infer<type
   const frozen = current?.frozen ?? FrozenApproval.parse({ kind: 'build', approval: plan, references });
   const request = current?.request ?? requestId;
   if (!current) {
-    if (tx.get('SELECT 1 FROM concept_approvals WHERE project = ? AND request = ?', projectId, request)) {
-      throw new InvalidTransition();
-    }
     tx.run('INSERT INTO concept_approvals(id, project, concept, request, frozen) VALUES (?, ?, ?, ?, ?)',
       plan.approvalId, projectId, conceptId, request, JSON.stringify(frozen));
   }

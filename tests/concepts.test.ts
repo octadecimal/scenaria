@@ -43,6 +43,21 @@ test('concurrent first prompts allocate one project, job and prompt per account'
   assert.equal((await other.request('/projects/' + project.projectId + '/concepts')).statusCode, 404);
 });
 
+test('first prompt replay normalizes unpaired surrogates only in the project name', async t => {
+  const { request } = await setup(t);
+  const prompt = '\ud83d half \udc00';
+  const input = { ...command, payload: { ...payload, prompt } };
+  const first = await request('/concepts', input);
+  assert.equal(first.statusCode, 201);
+  const repeat = await request('/concepts', input);
+  assert.equal(repeat.statusCode, 201);
+  assert.deepEqual(repeat.json(), first.json());
+  const { project } = StartedConcept.parse(first.json());
+  assert.equal(project.name, '\ufffd half \ufffd');
+  const snapshot = (await request('/projects/' + project.projectId + '/jobs')).json();
+  assert.equal(snapshot.chat.entries[0].message.prompt, prompt);
+});
+
 test('pre-enqueue failure rolls back the project and allows the same request', async t => {
   const { request, worker } = await setup(t);
   worker.write(tx => tx.run(`CREATE TRIGGER fail_job BEFORE INSERT ON worker_jobs
@@ -190,6 +205,61 @@ test('blocked or cancelled builds reopen a copy once and cannot publish after co
   assert.equal((await f.request(route + '/edit', { approvalId: fixed.plan.approvalId })).statusCode, 201);
 });
 
+test('a build that exhausts provider retries can be corrected before initialization', async t => {
+  const f = await setup(t);
+  const { draft, route, read, handler, base } = await generate(f);
+  const body = confirmation(draft);
+  const first = ConceptApproval.parse((await f.request(route + '/confirm', body)).json());
+  const { conceptId, source, grid } = first.frozen.approval;
+  const build: Handler = {
+    ...handler, input: () => ({ workflow: { id: 'biref-cut', version: 'v1' },
+      operation: { kind: 'extract', sourceId: conceptId, dimensions: source, region: grid.opening } }),
+  };
+  const broken = { async available() { return true; }, async run() { throw { kind: 'failed' }; } };
+  for (let i = 0; i < 3; i++) await runTurn(f.worker, broken, build);
+  const { current } = await read();
+  assert.equal(current?.job?.state, 'failed');
+  assert.equal(current?.canEdit, true);
+  const edit = await f.request(route + '/edit', { approvalId: draft.plan.approvalId });
+  const copy = ConceptDraft.parse(edit.json());
+  assert.equal((await f.request(route + '/confirm', body)).statusCode, 409);
+  const replacement = confirmation(copy, 'replace');
+  const next = ConceptApproval.parse((await f.request(route + '/confirm', replacement)).json());
+  assert.equal(next.job?.state, 'queued');
+  assert.notEqual(next.job.id, first.job?.id);
+  assert.deepEqual((await f.request(route + '/confirm', replacement)).json(), next);
+  assert.equal((await f.request(base + '/jobs')).json().jobs.length, 3);
+});
+
+test('an unsubmitted approval can be edited once and cannot override a replacement', async t => {
+  const f = await setup(t, false);
+  const { draft, route, base } = await generate(f);
+  const confirm = (plan: ConceptDraft, id: string) => f.request(route + '/confirm', confirmation(plan, id));
+  const saved = ConceptApproval.parse((await confirm(draft, 'first')).json());
+  assert.equal(saved.job, null);
+  assert.equal(saved.canEdit, true);
+  const edit = () => f.request(route + '/edit', { approvalId: draft.plan.approvalId });
+  const copy = ConceptDraft.parse((await edit()).json());
+  assert.notEqual(copy.plan.approvalId, draft.plan.approvalId);
+  assert.equal((await edit()).statusCode, 409);
+  assert.equal((await confirm(draft, 'first')).statusCode, 409);
+  assert.equal((await confirm(copy, 'first')).statusCode, 409);
+  const replacement = ConceptApproval.parse((await confirm(copy, 'replacement')).json());
+  assert.equal(replacement.job, null);
+  await (await f.disconnect())(true);
+  assert.equal((await confirm(copy, 'first')).statusCode, 409);
+  assert.equal((await confirm(draft, 'late')).statusCode, 409);
+  assert.equal((await f.request(base + '/jobs')).json().jobs.length, 1);
+  const [a, b] = await Promise.all([confirm(copy, 'start'), confirm(copy, 'again')]);
+  const started = ConceptApproval.parse(a.json());
+  assert.deepEqual(started.frozen, replacement.frozen);
+  assert.equal(started.canEdit, false);
+  assert.equal(started.job?.state, 'queued');
+  assert.deepEqual(b.json(), started);
+  assert.deepEqual((await confirm(copy, 'replacement')).json(), started);
+  assert.equal((await f.request(base + '/jobs')).json().jobs.length, 2);
+});
+
 test('approval waits for a build handler and starts once on explicit reconfirmation', async t => {
   const f = await setup(t, false);
   const { draft, route, base } = await generate(f);
@@ -212,7 +282,7 @@ test('a disabled approval reserves its request and cannot be displaced by anothe
   assert.equal((await f.request(base + '/jobs', { requestId: body.requestId, payload })).statusCode, 409);
 });
 
-test('an initialized scene cannot reopen a blocked build plan', async t => {
+for (const state of ['blocked', 'failed']) test('an initialized scene cannot reopen a ' + state + ' build plan', async t => {
   const f = await setup(t);
   const { route, draft, projectId, handler, read } = await generate(f);
   const { sceneId } = draft.plan;
@@ -229,8 +299,15 @@ test('an initialized scene cannot reopen a blocked build plan', async t => {
     document.layouts.landscape.size = saved.plan.source;
     initialize(tx, { ownerId: f.owner, projectId }, current.approval,
       { ...command, approvalId, planRevision, document }, 'scene');
-    settle(tx, attempt, { kind: 'blocked' }, handler, Date.now());
+    if (state === 'blocked') settle(tx, attempt, { kind: 'blocked' }, handler, Date.now());
+    else {
+      settle(tx, attempt, { kind: 'reject' }, handler, Date.now());
+      for (let i = 0; i < 2; i++) {
+        settle(tx, claimNext(tx, Date.now())!, { kind: 'reject' }, handler, Date.now());
+      }
+    }
   });
+  assert.equal((await read()).current?.job?.state, state);
   assert.equal((await read()).current?.canEdit, false);
   assert.equal((await f.request(route + '/edit', { approvalId })).statusCode, 409);
 });

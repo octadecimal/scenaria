@@ -479,8 +479,9 @@ Rules:
 - Dispatch concept jobs through [conceptHandler](../../apps/worker/concepts.ts).
   Enable build submission only with the build handler installed.
 - Check [currentApproval](../../libs/concepts/index.ts) in the worker's
-  publication transaction. Only reopen a blocked or cancelled plan before
-  initialization. Use a fresh request ID for the corrected build.
+  publication transaction. Before initialization, reopen an unsubmitted
+  approval or a blocked, cancelled or failed build. Use a fresh request
+  ID for the corrected build.
 
 ### Slice 15: Home to approval
 

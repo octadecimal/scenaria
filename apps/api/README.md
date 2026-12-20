@@ -174,9 +174,10 @@ The following routes start with `/projects/:projectId/concepts`.
   true })`, confirming queues one build, including on explicit reconfirmation
   of an approval saved while disabled. Reuse the same request ID.
 - POST `/edit` with `{ approvalId }` only when `current.canEdit` is true.
-  A blocked or cancelled build before initialization can reopen a new
-  draft. Correct it, save and confirm with a new request ID. Previous
-  attempts retain their results. After initialization use element retries.
+  Before initialization, reopen an approval that has no job or a blocked,
+  cancelled or failed build. Correct the draft, save and confirm with a
+  new request ID. Previous attempts retain their results. After initialization
+  use element retries.
 
 Dispatch concept jobs to [conceptHandler](../worker/concepts.ts) with the
 trusted concept provider. Use the layer provider only for layer operations.
