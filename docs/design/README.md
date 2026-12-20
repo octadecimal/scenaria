@@ -66,7 +66,16 @@ can revert automatic changes separately through Chat or History.
 **D24 · Selective revert.** Show one expandable entry per prompt in Chat
 and History. Artists can revert the whole prompt or inspect and revert
 individual changes. For example, “Keep everything except the cracks” restores
-the previous reel frame while keeping the darker sky and purple flames.
+the previous reel frame while keeping the darker sky and purple flames,
+provided the frame has no later edits.
+
+**D25 · Overlapping artwork edits.** If restoring a variant would undo later
+edits to the same artwork, explain which changes it would affect. Offer an
+exact restore or generate a new variant that tries to preserve those edits.
+For example, the original frame has neither cracks nor gemstones. A new
+variant can attempt to remove the cracks while keeping the gemstones.
+Let the artist compare either result with the current artwork before
+applying it. Keep all existing variants.
 
 ## Creative workflow
 
@@ -238,8 +247,8 @@ Generating a faithful one from a flat concept remains an open challenge.
 
 ## Where to resume
 
-1. Decide how to handle a selective revert when later edits affect the
-   same artwork and restoring the older variant would lose those edits.
+1. Decide what happens in an existing Portrait layout when an artist
+   adds a new element in Landscape, and vice versa.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
