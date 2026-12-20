@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import sharp from 'sharp';
-import { designGuide } from '../design.ts';
+import { designGuide, matchesDesign } from '../design.ts';
 import { prepareLayer } from '../layers.ts';
 import { prepareUploadedLayer } from './upload.ts';
 import { lighting } from '../masks.ts';
@@ -82,6 +82,26 @@ test('soft edges blend once against a contrasting neutral without modifying the 
   assert.equal(backdrop, 64);
   assert.deepEqual([...pixels], [255, 255, 255, 255, 128, 96, 64, 255, 64, 64, 64, 255]);
   assert.equal(source[8], 0);
+});
+
+test('prop redesign uploads the masked subject in full color and verifies that setting', async () => {
+  const color = [212, 61, 34];
+  const source = Buffer.alloc(dimensions.width * dimensions.height * 4);
+  for (let i = 0; i < source.length; i += 4) source.set([...color, 255], i);
+  const alpha = Buffer.alloc(region.width * region.height);
+  for (let y = 24; y < 72; y++) alpha.fill(255, y * region.width + 32, y * region.width + 96);
+  const job = await prepare(source, undefined, { ...reference, alpha });
+  const rgb = await sharp(job.upload.bytes).removeAlpha().raw().toBuffer();
+  const middle = 3 * (288 * job.size.width + 384);
+  assert.deepEqual([...rgb.subarray(middle, middle + 3)], color);
+  assert.deepEqual([...rgb.subarray(0, 3)], [192, 192, 192]);
+
+  const { provenance } = await job.finish(Buffer.alloc(job.size.width * job.size.height * 4, 255));
+  assert.ok(provenance.settings && 'referenceSaturation' in provenance.settings);
+  assert.equal(provenance.settings.referenceSaturation, 1);
+  assert.ok(matchesDesign(provenance, job.workflow, prompt, reference.maskId));
+  const stale = { ...provenance, settings: { ...provenance.settings, referenceSaturation: 0.25 } };
+  assert.equal(matchesDesign(stale, job.workflow, prompt, reference.maskId), false);
 });
 
 test('prop redesign requires matching nonempty registered coverage', async () => {

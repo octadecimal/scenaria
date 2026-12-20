@@ -8,7 +8,7 @@ import { recoverMolding } from './molding.ts';
 import { boundaryPlate } from './boundary-plate.ts';
 import { lightingGuide } from './lighting-plate.ts';
 import { clearInterior } from './plate-opening.ts';
-import { designGuide, designPrompt, isDesignProcessing } from './design.ts';
+import { designGuide, designPrompt, designReferenceSaturation, isDesignProcessing } from './design.ts';
 import { repairFlatRegions, sceneryGuide } from './scenery.ts';
 import { recoverSupport } from './support.ts';
 import { registerFrame } from './frame-registration.ts';
@@ -97,12 +97,14 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
       width: 16 * Math.max(1, Math.round(output.width * scale / 16)),
       height: 16 * Math.max(1, Math.round(output.height * scale / 16)),
     } : output;
-    // Retain luminance and a quarter of the reference chroma for fitted variants.
-    const referenceSaturation = processing === 'cutout-v4' || design ? 0.25 : undefined;
+    const referenceSaturation = design ? designReferenceSaturation
+      : processing === 'cutout-v4' ? 0.25 : undefined;
     let upload: { image: string; bytes: Buffer } | undefined;
     if (original) {
       const reference = sharp(guide?.pixels ?? original, { raw: { ...output, channels: 4 } });
-      if (referenceSaturation !== undefined) reference.modulate({ saturation: referenceSaturation });
+      if (referenceSaturation !== undefined && referenceSaturation !== 1) {
+        reference.modulate({ saturation: referenceSaturation });
+      }
       const bytes = operation.kind === 'refine'
         ? await sharp(guidance(operation, prior!, region), { raw: { ...output, channels: 3 } }).png().toBuffer()
         : await reference.resize({ ...render, fit: 'fill' }).png().toBuffer();

@@ -4,6 +4,8 @@ import type { PriorMask } from './masks.ts';
 import { lookupLayer, ProviderError } from './workflows.ts';
 import { z } from 'zod';
 
+export const designReferenceSaturation = 1;
+
 export function designPrompt(prompt: string) {
   return prompt + '\nShow one complete isolated object on a plain neutral background. ' +
     'Make the requested details distinct and clearly visible. Keep the reference viewing angle, tilt, ' +
@@ -20,7 +22,7 @@ export function matchesDesign(evidence: unknown, workflow: Workflow, prompt: str
   return z.object({
     processing: z.literal(processing),
     settings: z.object({ referenceMaskId: z.literal(maskId), positivePrompt: z.literal(designPrompt(prompt)),
-      referenceSaturation: z.literal(0.25), backdrop: z.union([z.literal(64), z.literal(192)]),
+      referenceSaturation: z.literal(designReferenceSaturation), backdrop: z.union([z.literal(64), z.literal(192)]),
       restoredSupportPixels: z.int().nonnegative() }),
   }).safeParse(evidence).success;
 }

@@ -301,7 +301,8 @@ Prop masks, manual corrections and regenerated frames bypass rail recovery.
 - Prop redesign (`design-v2`) composites the selected coverage onto
   neutral gray before resizing. Coverage-weighted luminance below 128
   selects gray 192, otherwise 64. The subject keeps its original position
-  and scale in the crop. Saturation and sampler settings match v2. The
+  and scale in the crop. The masked reference retains full saturation
+  (`referenceSaturation: 1`). Sampler settings match v2. The
   single graph samples approximately 2.25 times as many pixels at the
   same aspect ratio. This can increase runtime and memory use.
   The artist prompt comes first, followed by instructions about visible
