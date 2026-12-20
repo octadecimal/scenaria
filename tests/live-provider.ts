@@ -3,7 +3,9 @@ import type { JobLayerResolver } from '../apps/worker/layer-provider.ts';
 import { OperationResult, type ImageOperations } from '../libs/contracts/index.ts';
 import type { openDatabase } from '../libs/persistence/src/index.ts';
 import { prepareLayer } from '../libs/provider/layers.ts';
+import { prepareConcept } from '../libs/provider/workflows.ts';
 import { runningClaim } from '../libs/queue/index.ts';
+import { approval, syntheticImages } from '../libs/testing/index.ts';
 
 export const steppedBasePrompt = 'Redesign the lantern with a two-step base';
 
@@ -26,17 +28,34 @@ export function liveProvider(db: ReturnType<typeof openDatabase>, resolve: JobLa
   return {
     async available() { return true; },
     async run(input, signal) {
-      const job = db.read(tx => runningClaim(tx, input.requestId))!;
-      const layer = await prepareLayer(input, 'fixture', (op, abort) => resolve(job, op, abort), signal);
-      const { width, height } = layer.size;
       const op = input.operation;
+      if (op.kind === 'concept') {
+        const { provenance } = prepareConcept(input, 'fixture');
+        const pixels = syntheticImages().get(approval.conceptId)!;
+        const image = sharp(pixels, { raw: { ...approval.source, channels: 4 } })
+          .resize(op.dimensions.width, op.dimensions.height, { fit: 'fill' });
+        return OperationResult.parse({ requestId: input.requestId, dimensions: op.dimensions, workflow: input.workflow,
+          provider: provenance.provider, model: provenance.model, provenance,
+          rgba: await image.clone().raw().toBuffer(), png: await image.png().toBuffer() });
+      }
+      const job = db.read(tx => runningClaim(tx, input.requestId))!;
+      let frame = false;
+      const layer = await prepareLayer(input, 'fixture', async (operation, abort) => {
+        const resolved = await resolve(job, operation, abort);
+        frame = operation.kind !== 'inpaint' && !!resolved.opening;
+        return resolved;
+      }, signal);
+      const { width, height } = layer.size;
       const stepped = op.kind === 'regenerate' && op.prompt === steppedBasePrompt;
       const decoded = stepped ? steppedBasePixels(width, height) : Buffer.alloc(width * height * 4);
-      const frame = 'region' in input.operation && input.operation.region.width === 216;
-      const color = input.operation.kind !== 'regenerate' ? [255, 255, 255, 255]
+      const color = op.kind !== 'regenerate' ? [255, 255, 255, 255]
         : frame ? [246, 184, 68, 255] : [40, 175, 255, 255];
-      if (!stepped) {
+      if (op.kind === 'inpaint') {
+        decoded.fill(Buffer.from([35, 82, 92, 255]));
+      } else if (!stepped) {
         for (let y = 0; y < height; y++) {
+          const independent = input.workflow.id === 'flux-artwork';
+          if (independent && !frame && (y < height * .1 || y >= height * .9)) continue;
           const half = width * (frame ? 0.5 : y < height * 0.6 ? 0.32 : y < height * 0.85 ? 0.08 : 0.24);
           for (let x = Math.ceil(width / 2 - half); x < width / 2 + half; x++) {
             decoded.set(color, (y * width + x) * 4);

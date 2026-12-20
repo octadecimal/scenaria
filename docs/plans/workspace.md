@@ -50,7 +50,7 @@ D10 records experiments. The decisions continue with rendering and editing.
 12. **D12** (19 Dec 2026) Share parentage and allow future layout-specific ordering.
 13. **D13** (19 Dec 2026) Position relative to the safe area by default.
 14. **D14** (19 Dec 2026) Plan for visual authoring of responsive constraints.
-15. **D15** (19 Dec 2026) Retain a clean background and combine extraction, reconstruction and reference-guided generation.
+15. **D15** (20 Dec 2026) Build new scenes from an independently generated clean background, frame and props. Use assisted decomposition for existing flat artwork and keep saved workflows pinned.
 16. **D16** (19 Dec 2026) Guide mask refinement with Keep and Remove marks. Preserve the mask.
 17. **D17** (19 Dec 2026) Link separate editable shadows and glow to the prop.
 18. **D18** (19 Dec 2026) Select groups first, descend with double-click, ascend with Escape and select directly with Ctrl-click.
@@ -554,6 +554,12 @@ Rules:
 The [build worker](../../apps/worker/build.md) publishes layer previews
 and initializes the editable scene as soon as the approved composition
 fits. Headless comparison flags differences while artists continue editing.
+New builds save an independently generated clean plate first, then generate
+the frame and props separately using the approved theme, style and element
+roles. For existing flat artwork, use assisted decomposition. A future
+change to the new-scene default requires a matched comparison against a
+successful plate-first build for art fidelity, revealed background,
+editability and manual interventions.
 The [Harbor and Desert checks](../../apps/worker/build.md#generated-image-assessment)
 missed faint frame outlines and lost rail material. Human comparison of
 flags and misses remains open. Automatic correction is off by default.
@@ -698,10 +704,10 @@ journey. A green simulation alone leaves acceptance open.
 
 ## Considered and set aside
 
-- Extracting everything from a single painting keeps visible details close
-  to the concept but invents occluded pixels. Independently generating every
-  layer helps coverage but risks changing identities and composition. The
-  hybrid uses a retained plate, source crops and targeted regeneration.
+- Using only extraction for new scenes keeps visible details close to the
+  concept and requires reconstructing hidden pixels. Generating a clean
+  background and separate artwork from the approved art direction preserves
+  complete coverage and can change the composition or the look of an element.
 - A single API process would simplify local startup but stop active generation
   on restart. One database-backed worker isolates that lifetime without a
   separate queue service.

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { z } from 'zod';
-import { hasFile } from '../artwork/index.ts';
+import { getArtwork, hasFile } from '../artwork/index.ts';
 import {
   ConceptDraft, FrozenApproval, Workflow, type ConceptApproval, type ConceptState, type ConfirmPlan, type SubmitJob,
 } from '../contracts/index.ts';
@@ -177,7 +177,12 @@ export function confirm(tx: Transaction, project: Project, command: z.infer<type
       plan.approvalId, projectId, conceptId, request, JSON.stringify(frozen));
   }
   if (enabled) {
-    const job = submitJob(tx, projectId, request, frozen);
+    // The approved concept's artwork record supplies immutable art direction.
+    // Seed the private checkpoint on enqueue so preexisting queued jobs keep their path.
+    const { prompt: artDirection } = getArtwork(tx, projectId, frozen.approval.conceptId);
+    const job = submitJob(tx, projectId, request, frozen, { artDirection, workflows: {
+      inpaint: { id: 'flux-scenery', version: 'v1' }, regenerate: { id: 'flux-artwork', version: 'v1' },
+    }, previews: [], issues: [], repairs: [] });
     tx.run('UPDATE concept_approvals SET job = ? WHERE id = ?', job.id, plan.approvalId);
   }
   changed(tx, plan);

@@ -30,7 +30,7 @@ accept a hierarchy proposed by the art director or corrected by a person.
 Treat the eleven elements shown in the concept mockup as sample data.
 
 **First batch scope.** Use the creative loop in D8 and D9 to judge what
-belongs in the first batch. It includes hybrid scene assembly (D15) and
+belongs in the first batch. It includes plate-first scene assembly (D15) and
 guided correction (D16). The broader design decisions guide future work.
 Defer dynamic text, including runtime text bindings, to a later batch (D39).
 
@@ -160,8 +160,8 @@ color and placement. Preview proposed improvements before applying them.
 
 Approve with **Build Scene** or in Chat. Show an adjustable breakdown. Isolate
 elements that need independent editing, reuse or movement. Keep incidental
-details together and allow later splits or grouping. Choose extraction,
-background reconstruction or reference-guided regeneration per element.
+details together and allow later splits or grouping. Use the source-specific
+build and repair workflows in D15.
 
 **D33 · Reel geometry at concept review.** When the reel dimensions are
 known, let the artist toggle between the original concept and a preview
@@ -169,13 +169,23 @@ with the exact grid and provisional symbols before choosing **Build Scene**.
 Use the specified dimensions even if the painted reels show a different
 arrangement. Preserve the original concept for comparison.
 
-**D15 · Hybrid scene production.** For the first milestone, Build Scene
-establishes a clean background and keeps it available for later edits.
-Extract distinctive artwork from the approved concept when it holds up on
-its own. Regenerate elements from the reference where extraction falls short.
-Keep shadows and glow separate from the objects. The art director compares
-the assembled scene with the approved concept as it works and corrects
-unintended differences while respecting manual edits and locks.
+**D15 · Plate-first production for new scenes.** Build Scene first generates
+and saves an empty background, then generates the frame and each movable
+prop independently. Use the approved concept's written theme and style and
+the approved layer names and roles as art direction. The generated layers
+use empty latents. Use the approved placement and opening to assemble the
+scene, cut the frame aperture and place the exact runtime grid. Keep shadows
+and glow separate from each object's artwork. Use the concept to compare
+the result during review.
+
+For existing flat artwork, use assisted decomposition with extraction,
+local fill and reference-guided regeneration as appropriate. Keep those
+methods available as explicit repairs. Continue saved builds and retries
+with their recorded workflows and versions. Respect manual edits and locks.
+Any future reversal of the default for new scenes requires a matched
+comparison against a successful plate-first baseline covering art fidelity,
+the revealed background after moving or hiding layers, independent
+editability and the manual interventions each workflow requires.
 
 **D16 · Guided correction.** In the first milestone, let the artist mark
 areas to keep or remove from an extraction. The art director uses those
@@ -576,10 +586,9 @@ shadows. The result differed from the concept. These checks establish
 layering accuracy for one guided example. Automatic style matching and
 dynamic relighting remain unproven.
 
-The study supports D15's hybrid approach. For new art, consider generating
-the empty background and movable elements separately. Keep guided extraction
-and background repair available for existing artwork. The choice of default
-technique for each source remains a recommendation.
+This study established the plate-first baseline for D15. New scenes use
+independent scenery and movable artwork. Existing flat artwork uses guided
+extraction and background repair.
 
 ### Studies 4–6 · Aurora Palace
 

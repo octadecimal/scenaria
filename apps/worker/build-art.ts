@@ -1,17 +1,22 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import sharp from 'sharp';
 import type { artworkStore } from '../../libs/artwork/index.ts';
 import { assessCutout, assessFrame, assessPlate, type Image } from '../../libs/assessment/index.ts';
 import {
-  BuiltScene, type ApprovedBreakdown, type Dimensions, type Element, type OperationResult,
+  BuiltScene, type ApprovedBreakdown, type CropTransform, type Dimensions, type Element, type OperationResult,
   type Placement, type Region, type VariantRef,
 } from '../../libs/contracts/index.ts';
 import { composite, drawScene, propPivot } from '../../libs/scene/index.ts';
+import type { Job } from '../../libs/queue/index.ts';
 
 type Store = ReturnType<typeof artworkStore>;
 export type Subject = Extract<ApprovedBreakdown['elements'][number], { region: Region }>;
 export type Issue = { elementId: string; region: Region; text: string };
+
+export function layerSeed(job: Job, elementId: string) {
+  return createHash('sha256').update(JSON.stringify([job.id, elementId, job.stepRetries])).digest().readUInt32BE();
+}
 
 export function subjects(plan: ApprovedBreakdown) {
   const order = { background: 0, frame: 1, prop: 2 };
@@ -107,15 +112,20 @@ export function inspectFrame(input: Parameters<typeof assessFrame>[0] & { frame:
   return { pivot, warnings };
 }
 
-export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: OperationResult, concept: Image) {
+export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: OperationResult, concept?: Image) {
   const { layer, dimensions: output, rgba } = result;
   const { source, grid } = plan;
   const { region, id: elementId } = subject;
   const issues: (Issue & { origin?: 'rail' | 'layer' })[] = [];
   const flag = (text: string, area = region) => issues.push({ elementId, region: area, text });
-  if (!layer || !equal(source, concept.dimensions)) return;
+  if (!layer || (concept && !equal(source, concept.dimensions))) return;
   if (subject.kind === 'background') {
     if (layer.operation.kind !== 'inpaint' || !equal(source, output)) return;
+    const pivot = { x: source.width / 2, y: source.height / 2 };
+    if (!concept) {
+      if (rgba.some((value, i) => i % 4 === 3 && value !== 255)) return;
+      return { pivot, issues };
+    }
     // The verified request lists the frame first, then each prop.
     const [frame, ...occluded] = layer.operation.regions;
     if (!frame || (nearlyUnchanged(result, concept, frame, grid.opening)
@@ -137,7 +147,7 @@ export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: O
       flag(finding.category === 'occluded' ? 'Inspect the newly generated scenery behind this layer.'
         : 'Check the plate for a possible ' + finding.category + '.', finding.region);
     }
-    return { pivot: { x: source.width / 2, y: source.height / 2 }, issues };
+    return { pivot, issues };
   }
   const variant = layer.variant;
   if (!variant || !equal(variant.crop.region, region) || !equal(variant.crop.source, source)
@@ -146,7 +156,7 @@ export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: O
     || variant.alpha.some((a, i) => a !== rgba[i * 4 + 3])) return;
   if (subject.kind === 'frame') {
     if (!equal(layer.opening, grid.opening)) return;
-    const advice = inspectFrame({ crop: variant.crop, frame: result, grid, concept });
+    const advice = inspectFrame({ crop: variant.crop, frame: result, grid, ...(concept && { concept }) });
     if (!advice) return;
     for (const warning of advice.warnings) issues.push({ elementId, ...warning });
     return { pivot: advice.pivot, issues };
@@ -167,8 +177,22 @@ export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: O
   return { pivot: advice.pivot ?? propPivot(output, rgba), issues };
 }
 
+export async function registeredSource(crop: CropTransform, unmasked: Uint8Array, base?: Uint8Array) {
+  const { region, source, output } = crop;
+  const { width, height, x, y } = region;
+  const full = base ? new Uint8Array(base) : new Uint8Array(source.width * source.height * 4);
+  if (!base) for (let i = 3; i < full.length; i += 4) full[i] = 255;
+  const patch = output.width === width && output.height === height ? unmasked
+    : await sharp(unmasked, { raw: { ...output, channels: 4 } }).resize(width, height, { fit: 'fill' }).raw().toBuffer();
+  for (let row = 0; row < height; row++) {
+    const offset = row * width * 4;
+    full.set(patch.subarray(offset, offset + width * 4), ((y + row) * source.width + x) * 4);
+  }
+  return full;
+}
+
 export async function stageLayer(store: Store, plan: ApprovedBreakdown, subject: Subject,
-  result: OperationResult, concept: Image, pivot: VariantRef['pivot'], parent?: VariantRef) {
+  result: OperationResult, concept: Image | undefined, pivot: VariantRef['pivot'], parent?: VariantRef) {
   const { source, projectId, conceptId } = plan;
   const { dimensions: output, layer, provider, model, workflow } = result;
   const { variant: pixels, original, ...evidence } = layer!;
@@ -193,13 +217,7 @@ export async function stageLayer(store: Store, plan: ApprovedBreakdown, subject:
       variant.effects = { shadow: await png(pixels.effects.shadow), glow: await png(pixels.effects.glow) };
     }
     if (evidence.operation.kind === 'regenerate') {
-      const full = new Uint8Array(concept.rgba);
-      for (let y = 0; y < output.height; y++) {
-        const start = y * output.width * 4;
-        full.set(pixels.unmasked.subarray(start, start + output.width * 4),
-          ((crop.region.y + y) * source.width + crop.region.x) * 4);
-      }
-      variant.sourceId = await png(full, source);
+      variant.sourceId = await png(await registeredSource(crop, pixels.unmasked, concept?.rgba), source);
     }
   }
   const insert = await store.stagePublication(projectId, {
