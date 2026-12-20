@@ -5,16 +5,27 @@ import { ConceptReview, type Direction } from '../concept/ConceptReview.tsx';
 import { stillCurrent, validated, type Plan } from '../concept/plan.ts';
 import { ExactPainting, Painting } from './Artwork.tsx';
 import { Frame } from './Editor.tsx';
-import { Chat, controlJob, JobStatus } from './Jobs.tsx';
+import { Chat, ChatHistory, controlJob, JobStatus } from './Jobs.tsx';
 import { Approval, conceptRequest, denied, Draft, read, type Session } from './http.ts';
 import { useProject } from './useProject.ts';
 
-type Edit = { base: number; plan: Plan };
+type Edit = { base: number; plan: Plan; submitted?: Plan };
 type Props = { id: string; session: Session; signal: AbortSignal; expire: () => void; status: ReactNode };
 
-export default function Review({ id, session, signal, expire, status }: Props) {
+export default function Review(props: Props) {
+  const { id, session, signal, expire, status } = props;
+  const { state, ...project } = useProject(id, session.csrfToken, signal, expire);
+  if (!state) return <Frame status={status}><p className="panel-copy" role="status">Connecting to project…</p></Frame>;
+  return <ChatHistory key={id} initial={state.snapshot.chat}>
+    <ProjectReview {...props} {...project} state={state} />
+  </ChatHistory>;
+}
+
+type Loaded = ReturnType<typeof useProject>;
+
+function ProjectReview({ session, signal, expire, status, state, offline, client, refresh, path }:
+  Props & Loaded & { state: NonNullable<Loaded['state']> }) {
   const csrf = session.csrfToken;
-  const { state, offline, client, refresh, path } = useProject(id, csrf, signal, expire);
   const [edits, setEdits] = useState(new Map<string, Edit>());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -24,14 +35,24 @@ export default function Review({ id, session, signal, expire, status }: Props) {
 
   // A committed save can arrive through the journal even if its HTTP reply was lost.
   useEffect(() => {
-    if (!state) return;
     setEdits(previous => {
       const next = new Map(previous);
+      let changed = false;
       for (const { plan } of state.concepts.directions) {
         const edit = previous.get(plan.conceptId);
-        if (edit && stillCurrent(plan, validated(edit.plan))) next.delete(plan.conceptId);
+        if (!edit) continue;
+        if (stillCurrent(plan, validated(edit.plan))) {
+          next.delete(plan.conceptId);
+        } else if (edit.submitted && stillCurrent(plan, edit.submitted)) {
+          // The artist kept editing while offline. Only an exact match to our
+          // submitted plan allows the newer correction to move to this revision.
+          next.set(plan.conceptId, {
+            base: plan.planRevision, plan: { ...edit.plan, planRevision: plan.planRevision + 1 },
+          });
+        } else continue;
+        changed = true;
       }
-      return next.size === previous.size ? previous : next;
+      return changed ? next : previous;
     });
   }, [state]);
 
@@ -54,7 +75,6 @@ export default function Review({ id, session, signal, expire, status }: Props) {
     }
   }
 
-  if (!state) return <Frame status={status}><p className="panel-copy" role="status">Connecting to project…</p></Frame>;
   const { concepts, project, snapshot } = state;
   const { current, directions } = concepts;
   const base = path + '/concepts';
@@ -83,7 +103,8 @@ export default function Review({ id, session, signal, expire, status }: Props) {
 
   function conflict(plan: Plan) {
     const edit = edits.get(plan.conceptId);
-    return !!edit && edit.base !== plan.planRevision && !stillCurrent(plan, validated(edit.plan));
+    return !!edit && edit.base !== plan.planRevision && !stillCurrent(plan, validated(edit.plan))
+      && !stillCurrent(plan, edit.submitted ?? null);
   }
   const info = <div className="project-info">
     <strong>{project.name}</strong>
@@ -91,8 +112,12 @@ export default function Review({ id, session, signal, expire, status }: Props) {
     {error && <p role="alert">{error}</p>}
     {current && <p role="status">{current.job ? 'Scene approved' : 'Build unavailable · Approval saved. No job started.'}</p>}
     {current?.canEdit && <Button disabled={busy} onClick={() => run(async () => {
-      await read(base + '/edit', Draft, signal, csrf, { approvalId: current.frozen.approval.approvalId });
-      setEdits(new Map());
+      const draft = await read(base + '/edit', Draft, signal, csrf, { approvalId: current.frozen.approval.approvalId });
+      setEdits(previous => {
+        const next = new Map(previous);
+        next.delete(draft.plan.conceptId);
+        return next;
+      });
     })}>Edit plan</Button>}
     {!current && directions.some(draft => draft.uncertain.length) &&
       <p>Check the proposed opening and subject positions before building.</p>}
@@ -139,6 +164,8 @@ export default function Review({ id, session, signal, expire, status }: Props) {
       }
       let saved = current?.frozen.approval ?? draft.plan;
       if (!current && edits.has(conceptId)) {
+        const edit = edits.get(conceptId)!;
+        setEdits(new Map(edits).set(conceptId, { ...edit, submitted: plan }));
         const updated = await read(base + '/draft', Draft, signal, csrf, {
           ...draft, plan: { ...plan, planRevision: saved.planRevision },
         });
@@ -165,8 +192,11 @@ export default function Review({ id, session, signal, expire, status }: Props) {
     canReconfirm={current?.job === null}
     onExplore={explore} onChange={plan => {
       const saved = directions.find(item => item.plan.conceptId === plan.conceptId)!;
-      const revision = edits.get(plan.conceptId)?.base ?? saved.plan.planRevision;
-      setEdits(new Map(edits).set(plan.conceptId, { base: revision, plan: { ...plan, planRevision: revision + 1 } }));
+      setEdits(previous => {
+        const edit = previous.get(plan.conceptId);
+        const base = edit?.base ?? saved.plan.planRevision;
+        return new Map(previous).set(plan.conceptId, { ...edit, base, plan: { ...plan, planRevision: base + 1 } });
+      });
     }}
     exactPreview={plan => <ExactPainting key={plan.conceptId} plan={plan} source={source(plan.conceptId)} />}
     onApprove={approve} />;

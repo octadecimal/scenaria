@@ -46,7 +46,7 @@ export async function homePreview(port: number) {
       job.state = 'completed';
       job.progress = 1;
       concepts.directions.push({ jobId: job.id, references: [], uncertain: ['reels'],
-        plan: { ...approval, projectId: project.projectId, sceneId: project.sceneId, conceptId } });
+        plan: { ...approval, projectId: project.projectId, sceneId: project.sceneId, conceptId, approvalId: randomUUID() } });
       publish(example, job);
     }, 350);
     return job;
@@ -134,7 +134,16 @@ export async function homePreview(port: number) {
       const before = new URL(req.url!, 'http://localhost').searchParams.get('before');
       return send(chatPage(snapshot, Number(before)));
     }
+    const current = concepts.current;
+    if (current) current.canEdit = !current.job || ['blocked', 'failed', 'cancelled'].includes(current.job.state);
     if (!post) return send(concepts);
+    if (item === 'edit') {
+      if (!current?.canEdit || current.frozen.approval.approvalId !== body.approvalId) return send({}, 409);
+      const saved = concepts.directions.find(row => row.plan.approvalId === body.approvalId)!;
+      saved.plan = { ...saved.plan, approvalId: randomUUID(), planRevision: saved.plan.planRevision + 1 };
+      concepts.current = null;
+      return send(saved);
+    }
     const draft = concepts.directions.find(row => row.plan.conceptId === (body.conceptId ?? body.plan?.conceptId));
     if (!draft || (concepts.current && (item !== 'confirm'
       || concepts.current.frozen.approval.conceptId !== draft.plan.conceptId))) return send({}, 409);
@@ -144,8 +153,9 @@ export async function homePreview(port: number) {
     }
     if (item === 'confirm' && ConfirmPlan.parse(body).planRevision === draft.plan.planRevision) {
       concepts.current ??= { frozen: { kind: 'build', approval: draft.plan, references: [] },
-        job: null, canEdit: false };
+        job: null, canEdit: !example.buildEnabled };
       if (example.buildEnabled && !concepts.current.job) {
+        concepts.current.canEdit = false;
         concepts.current.job = { id: randomUUID(), requestId: body.requestId, state: 'queued', progress: 0,
           attempt: 1, pauseRequested: false, result: null, warning: null };
         snapshot.jobs.push(concepts.current.job);

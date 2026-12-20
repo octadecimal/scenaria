@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { createContext, Fragment, useContext, useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import type { ChatMessage, JobControl, JobSnapshot, JobView } from '../../../libs/contracts/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
 import { denied } from './http.ts';
@@ -18,8 +18,20 @@ function messageText(message: ChatMessage) {
   }
 }
 
-export function Chat({ snapshot, client, expire }: { snapshot: JobSnapshot; client: Client; expire: () => void }) {
-  const [history, setHistory] = useState(snapshot.chat);
+type Page = JobSnapshot['chat'];
+export type IssueEntry = Page['entries'][number] & { message: Extract<ChatMessage, { kind: 'issue' }> };
+const History = createContext<[Page, Dispatch<SetStateAction<Page>>] | null>(null);
+
+export function ChatHistory({ initial, children }: { initial: Page; children: ReactNode }) {
+  const history = useState(initial);
+  return <History value={history}>{children}</History>;
+}
+
+export function Chat({ snapshot, client, expire, renderIssue }: {
+  snapshot: JobSnapshot; client: Client; expire: () => void; renderIssue?: (entry: IssueEntry) => ReactNode;
+}) {
+  const standalone = useState(snapshot.chat);
+  const [history, setHistory] = useContext(History) ?? standalone;
   const [earlierFailed, setEarlierFailed] = useState(false);
   const [batch, setBatch] = useState<JobSnapshot['chat']>();
   const [failed, fail] = useState(false);
@@ -54,7 +66,7 @@ export function Chat({ snapshot, client, expire }: { snapshot: JobSnapshot; clie
       else fail(true);
     });
     return () => { active = false; };
-  }, [batch, last, client, expire]);
+  }, [batch, last, client, expire, setHistory]);
 
   return <>
     {before && <Button onClick={async () => {
@@ -72,9 +84,13 @@ export function Chat({ snapshot, client, expire }: { snapshot: JobSnapshot; clie
     {failed && <p role="alert">Could not load new messages.
       <Button onClick={() => fail(false)}>Retry Chat</Button>
     </p>}
-    {entries.map(entry => <p key={entry.sequence} className={entry.message.kind === 'prompt' ? 'chat-prompt' : ''}>
-      {messageText(entry.message)}
-    </p>)}
+    {entries.map(entry => {
+      const issue = entry.message.kind === 'issue' && renderIssue
+        ? renderIssue({ ...entry, message: entry.message }) : null;
+      return <Fragment key={entry.sequence}>
+        {issue ?? <p className={entry.message.kind === 'prompt' ? 'chat-prompt' : ''}>{messageText(entry.message)}</p>}
+      </Fragment>;
+    })}
   </>;
 }
 

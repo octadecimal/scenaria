@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Activity, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { Id } from '../../../libs/contracts/index.ts';
 import { Button, FieldError } from '../../../libs/ui/index.tsx';
 import { JobHttpError } from '../../../libs/job-client/index.ts';
@@ -119,6 +120,7 @@ function Home({ status, session, signal, expire }: {
 
 export function Editor() {
   const [session, setSession] = useState<Session>();
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
   const [scope] = useState(() => new AbortController());
   const { signal } = scope;
@@ -152,23 +154,42 @@ export function Editor() {
 
   useEffect(() => {
     if (!session) return;
-    let active = true;
-    function verify() {
+    let verification: AbortController | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    function verify(privateHidden: boolean) {
       if (signal.aborted) return;
-      void read('/session', Session, signal).then(current => {
-        if (active && (current.csrfToken !== session?.csrfToken || current.account?.id !== session.account?.id)) expire();
-      }, error => { if (active && denied(error)) expire(); });
+      verification?.abort();
+      clearTimeout(retry);
+      verification = new AbortController();
+      const active = AbortSignal.any([signal, verification.signal]);
+      const deadline = AbortSignal.any([active, AbortSignal.timeout(5000)]);
+      void read('/session', Session, deadline).then(current => {
+        if (active.aborted) return;
+        if (current.csrfToken !== session?.csrfToken || current.account?.id !== session.account?.id) return expire();
+        verification = undefined;
+        setChecking(false);
+      }, error => {
+        if (active.aborted) return;
+        if (denied(error)) return expire();
+        if (privateHidden) retry = setTimeout(() => verify(true), 1000);
+        else verification = undefined;
+      });
     }
     function check() {
-      if (!document.hidden) verify();
+      if (!document.hidden && !verification) verify(false);
     }
-    // Broadcasts can arrive out of order. Check even a background tab against the current cookie jar.
-    channel.onmessage = verify;
+    // A delayed broadcast can belong to a previous login. Keep drafts hidden
+    // until we verify this exact session, including in a background tab.
+    channel.onmessage = () => {
+      if (session.account) flushSync(() => setChecking(true));
+      verify(!!session.account);
+    };
     const timer = setInterval(check, 30000);
     window.addEventListener('focus', check);
     document.addEventListener('visibilitychange', check);
     return () => {
-      active = false;
+      verification?.abort();
+      clearTimeout(retry);
       channel.onmessage = null;
       clearInterval(timer);
       window.removeEventListener('focus', check);
@@ -198,8 +219,13 @@ export function Editor() {
   }
   const status = <span className="user-menu">{session.account.username}
     <Button tone="quiet" onClick={signOut}>Sign out</Button></span>;
-  return route.success
-    ? <Suspense fallback={<Frame>{loading}</Frame>}><Review id={route.data} session={session}
-        signal={signal} expire={expire} status={status} /></Suspense>
-    : <Home session={session} signal={signal} expire={expire} status={status} />;
+  return <>
+    {checking && <Frame>{loading}</Frame>}
+    <Activity mode={checking ? 'hidden' : 'visible'}>
+      {route.success
+        ? <Suspense fallback={<Frame>{loading}</Frame>}><Review id={route.data} session={session}
+            signal={signal} expire={expire} status={status} /></Suspense>
+        : <Home session={session} signal={signal} expire={expire} status={status} />}
+    </Activity>
+  </>;
 }
