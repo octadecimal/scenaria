@@ -134,10 +134,10 @@ so the worker can request a fresh seed.
 Artwork v2 can clear connected backing around the opening when nearby
 scanlines agree on an adjacent change from panel to rail material. Strong
 brightness changes and the available rail depth limit the search so a
-neutral bevel remains visible. The
-cleanup adjusts coverage before resampling and preserves unmasked RGB and
-the approved opening. For props, v2 checks the main half-opaque connected
-component at render size. It requires a visible span of at least one
+neutral bevel remains visible. When coverage changes, v2 measures the rails
+again and fits RGB and matte together using the revised opening. The cleanup
+preserves unmasked RGB and the approved opening. For props, v2 checks the
+main half-opaque connected component at render size. It requires a visible span of at least one
 quarter of the longer canvas edge and rejects competing components or a
 nearly filled canvas. A failed check is a definite artwork failure eligible
 for a fresh seed.

@@ -332,12 +332,13 @@ for (const { name, liner, panelColor, bevel } of [
     const render = { width: 768, height: 512 };
     const rgba = pixels(render, 80, 0);
     const ornament = [246, 210, 150];
+    const wood = [159, 86, 36];
     for (let y = 40; y < 474; y++) {
       for (let x = 50; x < 718; x++) {
         const panel = x >= 145 && x < 625 && y >= 113 && y < 391;
         const shade = y < 130 || x >= 608;
         const engraving = x >= 335 && x < 400 && y >= 100 && y < 129;
-        const rgb = engraving ? ornament : panel ? shade ? liner : panelColor : [159, 86, 36];
+        const rgb = engraving ? ornament : panel ? shade ? liner : panelColor : wood;
         rgba.set([...rgb, 255], (y * render.width + x) * 4);
       }
     }
@@ -347,16 +348,35 @@ for (const { name, liner, panelColor, bevel } of [
     const old = await generate(t, first, png, pixels(dimensions, 1), render, opening);
     const next = await generate(t, second, png, pixels(dimensions, 1), render, opening);
     const before = old.layer.variant!, after = next.layer.variant!;
-    assert.deepEqual(after.unmasked, before.unmasked);
     assert.deepEqual(after.crop, before.crop);
+    assert.deepEqual(next.result.rgba.filter((_, i) => i % 4 !== 3), after.unmasked.filter((_, i) => i % 4 !== 3));
     const visibleTone = ({ unmasked, alpha }: typeof before, tone: number[]) => alpha.reduce((n, a, i) =>
       n + Number(a >= 128 && tone.every((c, k) => Math.abs(unmasked[i * 4 + k]! - c) <= 5)), 0);
     const beforeLiner = visibleTone(before, liner);
     assert.ok(beforeLiner >= 100);
-    if (bevel) assert.equal(visibleTone(after, liner), beforeLiner);
-    else assert.ok(visibleTone(after, liner) < beforeLiner / 10);
     assert.ok(visibleTone(before, ornament) >= 20);
-    assert.equal(visibleTone(after, ornament), visibleTone(before, ornament));
+    if (bevel) {
+      assert.deepEqual(after.unmasked, before.unmasked);
+      assert.equal(visibleTone(after, liner), beforeLiner);
+      assert.equal(visibleTone(after, ornament), visibleTone(before, ornament));
+    } else {
+      const top = opening.y - region.y, right = opening.x - region.x + opening.width;
+      const rails = [
+        [35, top - 1, 0, -1], [100, top - 1, 0, -1], [right, 40, 1, 0], [right, 60, 1, 0],
+      ] as const;
+      for (const [x, y, dx, dy] of rails) {
+        const start = y * region.width + x, step = dy * region.width + dx;
+        const gap = [0, 1, 2, 3].find(distance => after.alpha[start + distance * step]! >= 128);
+        assert.ok(gap !== undefined, 'Cleaned rail exceeds the three-pixel gap at ' + x + ',' + y);
+        // The sample just inside the registered rail is the original wood,
+        // with coverage and Keep RGB following the same adjusted fit.
+        const i = start + (gap + 1) * step;
+        assert.equal(after.alpha[i], 255);
+        assert.deepEqual([...after.unmasked.subarray(i * 4, i * 4 + 3)], wood);
+      }
+      assert.ok(visibleTone(after, liner) < beforeLiner / 10);
+      assert.ok(visibleTone(after, ornament) >= 20);
+    }
     for (let y = opening.y - region.y; y < opening.y - region.y + opening.height; y++) {
       const start = y * region.width + opening.x - region.x;
       assert.ok(after.alpha.subarray(start, start + opening.width).every(a => a === 0));

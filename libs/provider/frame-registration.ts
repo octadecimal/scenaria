@@ -207,6 +207,7 @@ function clearPanelFringe(rgba: Uint8Array, coverage: Uint8Array, axis: Axis, ac
     candidates[line] = depth;
   }
 
+  let changed = false;
   for (let line = start; line < stop; line++) {
     const depth = candidates[line]!;
     if (!depth) continue;
@@ -217,19 +218,31 @@ function clearPanelFringe(rgba: Uint8Array, coverage: Uint8Array, axis: Axis, ac
     }
     if (support < 4) continue;
     const first = line * stride + (edges[line]! - Number(direction < 0)) * step;
-    for (let i = 0; i < depth; i++) coverage[first + delta * i] = 0;
+    for (let i = 0; i < depth; i++) {
+      const pixel = first + delta * i;
+      if (coverage[pixel]) changed = true;
+      coverage[pixel] = 0;
+    }
   }
+  return changed;
 }
 
 export function registerFrame(rgba: Uint8Array, coverage: Uint8Array, render: Dimensions, crop: Region, opening: Region,
   clearFringe = false) {
   const outer = silhouette(coverage, render);
-  const x = measureAxis(rgba, coverage, render.width, 1, outer.x, outer.y, render.width, render.height);
-  const y = measureAxis(rgba, coverage, 1, render.width, outer.y, outer.x, render.height, render.width);
+  const measure = () => ({
+    x: measureAxis(rgba, coverage, render.width, 1, outer.x, outer.y, render.width, render.height),
+    y: measureAxis(rgba, coverage, 1, render.width, outer.y, outer.x, render.height, render.width),
+  });
+  const initial = measure();
+  const { x, y } = initial;
   const left = opening.x - crop.x, top = opening.y - crop.y;
   const gap = Math.max(2, Math.min(12, Math.round(Math.min(opening.width, opening.height) / 20)));
-  const columns = coordinates(crop.width, { start: left, end: left + opening.width }, x, y.inner, gap);
-  const rows = coordinates(crop.height, { start: top, end: top + opening.height }, y, x.inner, gap);
+  const fit = ({ x, y }: typeof initial) => ({
+    columns: coordinates(crop.width, { start: left, end: left + opening.width }, x, y.inner, gap),
+    rows: coordinates(crop.height, { start: top, end: top + opening.height }, y, x.inner, gap),
+  });
+  let placement = fit(initial);
 
   // Remove only backing between the measured opposing contours. Keep the
   // original color everywhere, including under transparent coverage.
@@ -239,12 +252,18 @@ export function registerFrame(rgba: Uint8Array, coverage: Uint8Array, render: Di
     }
   }
   if (clearFringe) {
-    clearPanelFringe(rgba, coverage, y, x, 1, render.width, -1);
-    clearPanelFringe(rgba, coverage, y, x, 1, render.width, 1);
-    clearPanelFringe(rgba, coverage, x, y, render.width, 1, -1);
-    clearPanelFringe(rgba, coverage, x, y, render.width, 1, 1);
+    const adjusted = [
+      clearPanelFringe(rgba, coverage, y, x, 1, render.width, -1),
+      clearPanelFringe(rgba, coverage, y, x, 1, render.width, 1),
+      clearPanelFringe(rgba, coverage, x, y, render.width, 1, -1),
+      clearPanelFringe(rgba, coverage, x, y, render.width, 1, 1),
+    ];
+    // Both the voted rail positions and the local opening span must
+    // describe what remains after trimming the connected backing.
+    if (adjusted.some(Boolean)) placement = fit(measure());
   }
 
+  const { columns, rows } = placement;
   const unmasked = new Uint8Array(crop.width * crop.height * 4);
   const alpha = new Uint8Array(crop.width * crop.height);
   for (let row = 0; row < crop.height; row++) {
