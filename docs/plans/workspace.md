@@ -190,27 +190,20 @@ private art, prompts, provider endpoints or credentials to PR jobs or logs.
 
 ### Slice 1: Ember workspace
 
-- **Status:** in progress
+- **Status:** merged in #11
 - **Depends on:** Slice 4
-- **Merge:** after testing
+- **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+Added the Ember desktop Home and scene workspace with recent projects, a
+prompt-driven synthetic concept, resizable panels and artwork comparison.
+The original contracts harness remains available at `/contracts`.
 
-Mockup: [Study 1 · workspace revision 3](mockups/workspace/1.html)
+Rules:
 
-**Outcome** The desktop shell can show Home, recent projects and a scene
-in the brighter Ember theme (D1, D3, D7). Only the palette was selected
-from this study. Use its desktop proportions as a starting point.
-
-Build the shared UI controls, comparison divider and workspace slots on
-4's browser test host. Put Project and Hierarchy above Chat, canvas in the
-center and Inspector on the right. Allow panel resizing and collapse. Use
-keyboard focus, distinct error states and accessible Show and Hide hints.
-Leave study controls, phone views and Export out.
-
-**Verify** At 1280 and 1440 px, keyboard-navigate Home and the panels,
-resize without losing the canvas and move the divider by pointer and keys.
-Compare Ember at actual size to the reference.
+- Use the shared Ember controls for focus, panel hints and field errors.
+- Supply content through the Project, Hierarchy, Chat, canvas and Inspector
+  slots. Keep the comparison split controlled by the calling screen.
+- Keep examples synthetic and verify the workspace at 1280 and 1440 px.
 
 ### Slice 2: Concept review
 
