@@ -419,6 +419,17 @@ If the artist moves a brazier during generation, replacing its artwork
 must preserve the new position. If the artist has already chosen different
 artwork, retain the late result as a variant (D2).
 
+**D67 · Brief connection interruptions.** Limit the first milestone to
+the open tab and artwork already loaded. If the editor loses contact
+with the VPS, let the artist continue moving, resizing and hiding elements.
+Keep pending commands in memory, show that changes are unsaved and warn
+before closing or reloading. New generation requests need the VPS (D56).
+
+Reuse the normal save path on reconnect. Retry pending commands without
+applying an edit twice. If the saved scene has changed and an edit cannot
+be applied safely, keep the local work visible and flag the conflict.
+Defer automatic conflict resolution and recovery across reloads.
+
 **D55 · VPS hosting with private access to Desktop ComfyUI.** Follow
 Emotiona's VPS deployment model from the first hosted development build.
 Host the editor, NestJS API, TypeScript worker, database, persistent queue
@@ -595,8 +606,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide how the editor handles unsaved manual commands when it loses
-   its connection to the VPS. The client direction is strict TypeScript, React,
+1. Decide how the worker and art director divide responsibility for
+   Build Scene in the first milestone. The client direction is strict TypeScript, React,
    Tailwind, shadcn/Radix, Hookstate, TanStack Router and PixiJS.
 2. Define the minimum scene document, asset identity and layout rules.
    When adding the second layout, specify how to resolve an override if
@@ -646,6 +657,10 @@ Keep an independent recovery path for the artwork after the move.
 need the HTTP API, generate an OpenAPI description from the shared
 schemas and route definitions. Keep Zod as the source of truth and
 check the generated description against the actual API.
+
+**Persistent offline edits (D67).** Later, store unsent commands in
+IndexedDB so artists can recover work after a reload or browser restart.
+Reconcile that work with the saved scene before applying it.
 
 **WebSockets (D64).** Keep event payloads independent of SSE so future
 features such as live collaborative editing can use WebSockets for
