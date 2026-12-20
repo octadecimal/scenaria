@@ -22,33 +22,83 @@ export function Frame({ status, children }: { status?: ReactNode; children: Reac
   </main>;
 }
 
-function SignIn({ session, signal, signedIn }: {
-  session: Session; signal: AbortSignal; signedIn: (session: Session) => void;
+function readSession(signal: AbortSignal) {
+  return read('/session', Session, AbortSignal.any([signal, AbortSignal.timeout(5000)]));
+}
+
+type SignInFeedback = { message: string; action?: 'check' | 'wait' };
+const cookieHelp: SignInFeedback = {
+  action: 'check', message: 'Your session may have expired. Allow cookies for this site, then check your session.',
+};
+
+function signInFailure(error: unknown, verifying: boolean): SignInFeedback {
+  if (error instanceof JobHttpError) {
+    if (error.status === 429) return {
+      action: 'wait', message: 'Too many sign-in attempts. Wait one minute before trying again.',
+    };
+    if (error.status === 403 || (verifying && error.status === 401)) return cookieHelp;
+    if (!verifying && [400, 401].includes(error.status)) return { message: 'Check your username and password.' };
+    return { action: 'check', message: 'Scenerra could not confirm sign-in. Wait a moment, then check your session.' };
+  }
+  if (error instanceof DOMException && ['TimeoutError', 'AbortError'].includes(error.name)) {
+    return { action: 'check', message: 'Sign-in timed out. Check your session before trying again.' };
+  }
+  return { action: 'check', message: 'Could not confirm sign-in. Check your connection, then check your session.' };
+}
+
+function SignIn({ session, signal, updateSession }: {
+  session: Session; signal: AbortSignal; updateSession: (session: Session) => void;
 }) {
-  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState<SignInFeedback>();
   const [busy, setBusy] = useState(false);
+  const limited = feedback?.action === 'wait';
+  const checking = feedback?.action === 'check';
+  useEffect(() => {
+    if (!limited) return;
+    const timer = setTimeout(() => setFeedback(undefined), 60000);
+    return () => clearTimeout(timer);
+  }, [limited]);
+
   return <Frame><section className="workspace-home sign-in">
     <h1>Sign in to Scenerra</h1>
     <p className="home-description">Open your projects or start a new scene.</p>
     <form className="prompt-card" onSubmit={async event => {
       event.preventDefault();
-      if (busy) return;
-      const fields = new FormData(event.currentTarget);
-      setError('');
+      if (busy || limited) return;
       setBusy(true);
+      let issued: Session | undefined;
       try {
-        signedIn(await read('/session', Session, signal, session.csrfToken, Object.fromEntries(fields)));
+        // A lost response may already have installed a valid session. Recovery
+        // is read-only, even when the form is submitted with Enter.
+        if (!checking) {
+          const fields = Object.fromEntries(new FormData(event.currentTarget));
+          issued = await read('/session', Session, signal, session.csrfToken, fields);
+        }
+        // A successful POST alone does not prove the browser kept the cookie.
+        const current = await readSession(signal);
+        if (issued) {
+          if (!current.account || current.account.id !== issued.account?.id || current.csrfToken !== issued.csrfToken) {
+            return setFeedback(cookieHelp);
+          }
+        } else if (!current.account) {
+          // A new guest token must survive a round trip before another POST.
+          if (current.csrfToken !== session.csrfToken &&
+            (await readSession(signal)).csrfToken !== current.csrfToken) return setFeedback(cookieHelp);
+          setFeedback({ message: 'No active session. Sign in again.' });
+        }
+        updateSession(current);
       } catch (error) {
-        if (error instanceof JobHttpError && error.status === 403) location.reload();
-        setError(error instanceof JobHttpError && [400, 401].includes(error.status)
-          ? 'Check your username and password.' : 'Sign-in unavailable. Try again in a moment.');
+        if (!signal.aborted) setFeedback(signInFailure(error, checking || !!issued));
+      } finally {
         setBusy(false);
       }
     }}>
       <label>Username<input name="username" autoComplete="username" required maxLength={64} /></label>
       <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
-      {error && <FieldError id="login-error">{error}</FieldError>}
-      <Button type="submit" tone="primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</Button>
+      {feedback && <FieldError id="login-error">{feedback.message}</FieldError>}
+      <Button type="submit" tone="primary" disabled={busy || limited} formNoValidate={checking}>
+        {checking ? (busy ? 'Checking…' : 'Check session') : (busy ? 'Signing in…' : 'Sign in')}
+      </Button>
     </form>
   </section></Frame>;
 }
@@ -145,7 +195,7 @@ export function Editor() {
     }
     window.addEventListener('pagehide', leave);
     window.addEventListener('pageshow', restore);
-    read('/session', Session, signal).then(setSession, () => setError('Could not connect to Scenerra.'));
+    readSession(signal).then(setSession, () => setError('Could not connect to Scenerra. Check your connection and reconnect.'));
     return () => {
       window.removeEventListener('pagehide', leave);
       window.removeEventListener('pageshow', restore);
@@ -166,9 +216,14 @@ export function Editor() {
       retry = undefined;
       verification = new AbortController();
       const active = AbortSignal.any([signal, verification.signal]);
-      const deadline = AbortSignal.any([active, AbortSignal.timeout(5000)]);
-      void read('/session', Session, deadline).then(current => {
+      void readSession(active).then(current => {
         if (active.aborted) return;
+        // A rotated guest token should not reload the form and erase feedback.
+        if (!session?.account && !current.account) {
+          verification = undefined;
+          if (current.csrfToken !== session?.csrfToken) setSession(current);
+          return;
+        }
         if (current.csrfToken !== session?.csrfToken || current.account?.id !== session.account?.id) return expire();
         verification = undefined;
         // A valid read can overtake a delayed DELETE. Never reveal private
@@ -228,8 +283,8 @@ export function Editor() {
   if (error) return <Frame><div className="workspace-home"><p role="alert">{error}</p>
     <Button onClick={() => location.reload()}>Reconnect</Button></div></Frame>;
   if (!session) return <Frame>{loading}</Frame>;
-  if (!session.account) return <SignIn session={session} signal={signal} signedIn={next => {
-    channel.postMessage('changed');
+  if (!session.account) return <SignIn session={session} signal={signal} updateSession={next => {
+    if (next.account) channel.postMessage('changed');
     setSession(next);
   }} />;
 
