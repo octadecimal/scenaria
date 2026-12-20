@@ -1,7 +1,11 @@
 import { createRoot } from 'react-dom/client';
 
 const root = createRoot(document.getElementById('root')!);
-if (location.pathname === '/contracts' || location.pathname === '/contracts/') {
+if (location.pathname === '/concept-review' || location.pathname === '/concept-review/') {
+  const { Preview } = await import('./concept/Preview.tsx');
+  document.title = 'Scenerra · Concept review';
+  root.render(<Preview />);
+} else if (location.pathname === '/contracts' || location.pathname === '/contracts/') {
   const { Harness } = await import('./Harness.tsx');
   await import('./harness.css');
   document.title = 'Scenerra · Component harness';

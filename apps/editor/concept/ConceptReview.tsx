@@ -1,0 +1,163 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Button, Comparison, FieldError } from '../../../libs/ui/index.tsx';
+import { Workspace } from '../Workspace.tsx';
+import { stillCurrent, validated, type Edit, type Plan } from './plan.ts';
+import { PlanInspector } from './PlanInspector.tsx';
+import { Regions } from './Regions.tsx';
+import '../workspace.css';
+import './concept.css';
+
+export type Direction = { title: string; image: ReactNode; plan: Plan };
+type Props = {
+  directions: [Direction, ...Direction[]];
+  project: ReactNode;
+  prompt: string;
+  onExplore: (conceptId: string, text: string) => void;
+  onChange: (draft: Plan) => void;
+  onApprove: (request: Plan) => void | Promise<void>;
+  exactPreview: (plan: Plan) => ReactNode;
+  status?: ReactNode;
+};
+
+function Confirmation({ plan, title, cancel, approve }: {
+  plan: Plan; title: string; cancel: () => void; approve: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  return <dialog className="cr-confirm" ref={dialog} aria-labelledby="cr-approve" onCancel={cancel}>
+    <h2 id="cr-approve">Build scene from {title}?</h2>
+    <p>{plan.source.width} × {plan.source.height} px · {plan.grid.columns} × {plan.grid.rows} reels</p>
+    <p>{plan.elements.length} elements · Revision {plan.planRevision}</p>
+    <div className="cr-row">
+      <Button onClick={() => { dialog.current?.close(); cancel(); }}>Cancel</Button>
+      <Button tone="primary" onClick={approve}>Confirm build</Button>
+    </div>
+  </dialog>;
+}
+
+export function ConceptReview({ directions, project, prompt, onExplore, onChange, onApprove, exactPreview, status }: Props) {
+  const [choice, choose] = useState(directions[0].plan.conceptId);
+  const current = directions.find(d => d.plan.conceptId === choice) ?? directions[0];
+  const { plan, image, title } = current;
+  const other = directions.find(d => d !== current);
+  const [compare, setCompare] = useState(false);
+  const [split, setSplit] = useState(50);
+  const [exact, setExact] = useState(false);
+  const [zoom, setZoom] = useState(100);
+  const [editing, setEditing] = useState(false);
+  const [selected, select] = useState('');
+  const [text, setText] = useState('');
+  const [error, setError] = useState(false);
+  const [confirmation, confirm] = useState<Plan | null>(null);
+  const [pending, setPending] = useState(false);
+  const [sent, setSent] = useState(false);
+  const locked = useRef(false);
+  const valid = validated(plan);
+  const stale = confirmation && !stillCurrent(confirmation, valid);
+  useEffect(() => {
+    if (stale) confirm(null);
+  }, [stale]);
+
+  function edit(change: Edit) {
+    if (locked.current || confirmation) return;
+    const draft = structuredClone(plan);
+    change(draft);
+    draft.planRevision++;
+    onChange(draft);
+  }
+
+  async function approve() {
+    if (!confirmation || stale || locked.current) return;
+    locked.current = true;
+    setPending(true);
+    setError(false);
+    confirm(null);
+    try {
+      await onApprove(confirmation);
+      setSent(true);
+    } catch {
+      locked.current = false;
+      setError(true);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const build = (primary: boolean) => <Button {...(primary && { tone: 'primary' })}
+    disabled={!valid || pending || sent} onClick={() => confirm(valid)}>
+    {pending ? 'Submitting…' : sent ? 'Scene approved' : 'Build Scene'}
+  </Button>;
+  const active = selected || plan.elements.find(item => item.kind === 'reels')?.id || '';
+  function explore() {
+    onExplore(plan.conceptId, text);
+    setText('');
+  }
+
+  return <main className="ember scenerra concept-review">
+    <header className="app-bar">
+      <a className="brand" href="/" aria-label="Scenerra Home"><span className="brand-mark" />Scenerra</a>
+      <span className="app-location">{title}</span><span className="app-status">{status}</span>
+    </header>
+    <Workspace
+      project={project}
+      hierarchy={<p className="panel-copy">Review the build plan in Inspector. Layers appear after assembly.</p>}
+      toolbar={<>
+        <h1>Concept review</h1>
+        {other && <Button aria-pressed={compare} onClick={() => {
+          setCompare(!compare); setEditing(false); setExact(false);
+        }}>Compare</Button>}
+        <Button aria-pressed={exact} onClick={() => { setExact(!exact); setCompare(false); }}>
+          {exact ? 'Original' : 'Exact grid'}
+        </Button>
+        <div className="cr-row">
+          <Button aria-label="Zoom out" disabled={zoom === 50} onClick={() => setZoom(zoom - 50)}>−</Button>
+          <Button tone="quiet" aria-label="Fit concept" onClick={() => setZoom(100)}>{zoom}%</Button>
+          <Button aria-label="Zoom in" disabled={zoom === 300} onClick={() => setZoom(zoom + 50)}>+</Button>
+        </div>
+        {build(true)}
+      </>}
+      chat={<div className="chat-content">
+        <p className="chat-prompt">{prompt}</p>
+        <strong>Art director</strong>
+        <p>Review the opening and subjects, or describe a variation. Only Build Scene opens confirmation.</p>
+        {build(false)}
+        {error && <FieldError id="cr-submit-error">Could not submit the plan. Review it and try again.</FieldError>}
+        <textarea aria-label="Variation request" value={text} onChange={event => setText(event.target.value)}
+          rows={3} placeholder="Describe a variation…" />
+        <Button disabled={!text.trim() || pending || sent} onClick={explore}>Send variation</Button>
+      </div>}
+      canvas={<>
+        <div className="cr-viewport">
+          <div className="cr-board" style={{ width: zoom + '%' }}>
+            <div className="artboard-label">
+              <strong>{title}</strong><span>{plan.source.width} × {plan.source.height} px</span>
+            </div>
+            <div className="artboard-image" style={{ aspectRatio: plan.source.width / plan.source.height }}>
+              {compare && other ? <Comparison label="Compare concepts" value={split} onChange={setSplit}
+                before={<>{other.image}<span className="comparison-label start">{other.title}</span></>}
+                after={<>{image}<span className="comparison-label end">{title}</span></>} /> : image}
+              {exact && valid && exactPreview(valid)}
+              {editing && !pending && !sent && <Regions key={plan.conceptId} plan={plan} selected={active} select={select} edit={edit} />}
+            </div>
+            {editing && !pending && !sent && <p>Drag a region or its corner. Arrow keys adjust one source pixel.</p>}
+          </div>
+        </div>
+        <div className="cr-tray">
+          {directions.map(d => <Button key={d.plan.conceptId} aria-pressed={d === current}
+            disabled={pending || sent} onClick={() => { choose(d.plan.conceptId); select(''); }}>
+            <span aria-hidden="true">{d.image}</span>{d.title}
+          </Button>)}
+          <Button disabled={pending || sent} onClick={explore}>Explore variations</Button>
+        </div>
+      </>}
+      inspector={<div inert={pending || sent}><PlanInspector key={plan.conceptId} plan={plan} editing={editing && !pending && !sent}
+        toggleEdit={() => { setEditing(!editing); setCompare(false); }}
+        invalid={!valid} selected={active} select={select} edit={edit} /></div>}
+    />
+    {confirmation && !stale && <Confirmation plan={confirmation} title={title} cancel={() => confirm(null)} approve={approve} />}
+  </main>;
+}
