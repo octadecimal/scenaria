@@ -10,9 +10,14 @@ No function runs operations, mutates artwork or consumes retries.
    expected alpha mask at the same output size when available. Never derive
    this reference from the candidate. Without one, keep the candidate for
    Compare and Retry and retain the approved placement. A null pivot gives
-   the Build Scene worker no authority to move the subject. A supported
-   pivot averages the lowest matching contacts, including a grounded base
-   below detached parts. Shared top or side contact still needs inspection.
+   the Build Scene worker no authority to move the subject. The pivot
+   averages the reference's lowest contact row. Every contact needs
+   candidate coverage within one pixel, including both feet of a prop.
+   Top and side contact in the reference needs inspection even if the
+   candidate hides that edge. Bottom contact also needs inspection unless
+   the caller passes `grounded: true` based on independent confirmation
+   that the crop ends at the complete base. Matching masks alone cannot
+   distinguish grounding from truncation.
    `assessFrame` checks the crop against the approved opening and returns
    its center in output coordinates.
 2. Call `assessPlate` on the full-size plate. Pass all hidden source regions
@@ -33,10 +38,9 @@ No function runs operations, mutates artwork or consumes retries.
    `region` locates the defect in source pixels. Only `tighter-crop` supplies
    a separate `suggestedCrop` for the next extraction. It encloses the
    expected subject with one output pixel of padding where possible.
-   Recheck the source and approval before retrying. If a rectangle cannot
-   exclude the extra subject, stop for Compare and Retry. Leave usable
-   scenes editable. An empty list means
-   no measured issue above threshold. Pixel evidence cannot establish
+   Recheck the source and approval before retrying. For a review finding,
+   stop for Compare and Retry. Leave usable scenes editable. An empty list
+   means no measured issue above threshold. Pixel evidence cannot establish
    artistic fidelity or recover unknown hidden content.
 
 ## Synthetic calibration
@@ -46,14 +50,20 @@ three levels of RGB drift. The comparison flags changes above 16 levels
 in alpha or any premultiplied color channel and counts edges at 40. A
 57-level color change and a copied bright flame produce separate findings.
 The plate must be fully opaque. Frame checks skip pixels straddling the
-outer rim after resampling. Even one obstructed interior pixel counts in
-each cell it overlaps. Cells without a complete sample need review.
+outer rim after resampling. On a scaled axis, partial alpha within three
+source or output pixels of the rim (whichever spans more of the image)
+can come from interpolation. Review this evidence once for the opening.
+Opaque intrusions and alpha farther inside still block each affected
+cell. Cells without a complete sample need review.
 Seams require a new contrast step along 15% of a
 repair perimeter and residuals require half the original strong edges to
 survive. Both need at least four samples and only suggest inspection.
 
-Alpha at 128 defines the prop silhouette. Ignore a one-pixel fringe in
-either direction. Missing area above 5% of the reference or excess area
-above 5% of the candidate triggers a finding.
+Alpha at 128 defines the prop silhouette. Allow a one-pixel fringe in
+either direction. Connected differences of eight or more output pixels
+can flag small missing or duplicate parts even below the 5% area threshold.
+Check whether a padded crop excludes a substantial neighbour before
+diagnosing clipping. Clipping requires at least four unsupported edge
+pixels in the same significant component.
 These are initial heuristics for synthetic pairs. Test real art and
 semantic fidelity separately.
