@@ -13,11 +13,14 @@ type Props = {
   project: ReactNode;
   prompt: string;
   /** For an empty Explore request, the live controller must reuse the original prompt. */
-  onExplore: (conceptId: string, text: string) => void;
+  onExplore: (conceptId: string, text: string) => void | Promise<boolean>;
   onChange: (draft: Plan) => void;
   onApprove: (request: Plan) => void | Promise<void>;
   exactPreview: (plan: Plan) => ReactNode;
   status?: ReactNode;
+  chat?: ReactNode;
+  frozen?: boolean;
+  busy?: boolean;
 };
 
 function Confirmation({ plan, title, cancel, approve }: {
@@ -44,7 +47,8 @@ function Confirmation({ plan, title, cancel, approve }: {
   </dialog>;
 }
 
-export function ConceptReview({ directions, project, prompt, onExplore, onChange, onApprove, exactPreview, status }: Props) {
+export function ConceptReview({ directions, project, prompt, onExplore, onChange, onApprove,
+  exactPreview, status, chat, frozen = false, busy = false }: Props) {
   const [choice, choose] = useState(directions[0].plan.conceptId);
   const current = directions.find(d => d.plan.conceptId === choice) ?? directions[0];
   const { plan, image, title } = current;
@@ -59,12 +63,13 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
   const [error, setError] = useState(false);
   const [confirmation, confirm] = useState<Plan | null>(null);
   const [pending, setPending] = useState(false);
-  const [sent, setSent] = useState(false);
+  const [submitted, setSent] = useState(false);
+  const sent = frozen || submitted;
   const locked = useRef(false);
   const [gridInput, setGridInput] = useState<{ base: Plan; draft: Plan } | null>(null);
   const staged = gridInput?.base === plan ? gridInput.draft : null;
   const valid = validated(staged ?? plan);
-  const stale = confirmation && !stillCurrent(confirmation, valid);
+  const stale = confirmation && (sent || busy || !stillCurrent(confirmation, valid));
   useEffect(() => {
     if (stale) confirm(null);
   }, [stale]);
@@ -108,13 +113,12 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
   }
 
   const build = (primary: boolean) => <Button {...(primary && { tone: 'primary' })}
-    disabled={!valid || pending || sent} onClick={() => { commitGrid(); confirm(valid); }}>
+    disabled={!valid || busy || pending || sent} onClick={() => { commitGrid(); confirm(valid); }}>
     {pending ? 'Submitting…' : sent ? 'Scene approved' : 'Build Scene'}
   </Button>;
   const active = selected || plan.elements.find(item => item.kind === 'reels')?.id || '';
-  function explore() {
-    onExplore(plan.conceptId, text);
-    setText('');
+  async function explore() {
+    if (await onExplore(plan.conceptId, text) !== false) setText('');
   }
 
   return <main className="ember scenerra concept-review">
@@ -141,14 +145,14 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
         {build(true)}
       </>}
       chat={<div className="chat-content">
-        <p className="chat-prompt">{prompt}</p>
+        {chat ?? <p className="chat-prompt">{prompt}</p>}
         <strong>Art director</strong>
         <p>Review the opening and subjects, or describe a variation. Only Build Scene opens confirmation.</p>
         {build(false)}
         {error && <FieldError id="cr-submit-error">Could not submit the plan. Review it and try again.</FieldError>}
-        <textarea aria-label="Variation request" value={text} onChange={event => setText(event.target.value)}
+        <textarea aria-label="Variation request" maxLength={8192} disabled={sent || busy || pending} value={text} onChange={event => setText(event.target.value)}
           rows={3} placeholder="Describe a variation…" />
-        <Button disabled={!text.trim() || pending || sent} onClick={explore}>Send variation</Button>
+        <Button disabled={!text.trim() || busy || pending || sent} onClick={explore}>Send variation</Button>
       </div>}
       canvas={<>
         <div className="cr-viewport">
@@ -171,7 +175,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
             disabled={pending || sent} onClick={() => { choose(d.plan.conceptId); select(''); }}>
             <span aria-hidden="true">{d.image}</span>{d.title}
           </Button>)}
-          <Button disabled={pending || sent} onClick={explore}>Explore variations</Button>
+          <Button disabled={busy || pending || sent} onClick={explore}>Explore variations</Button>
         </div>
       </>}
       inspector={<div inert={pending || sent}><PlanInspector key={plan.conceptId} plan={staged ?? plan}
