@@ -33,7 +33,16 @@ export const Artwork = z.strictObject({
   settings: z.record(z.string(), z.json()),
   references: z.array(Id),
   derivatives: z.array(Id),
-});
+}).refine(({ variant, references, derivatives }) => {
+  const { id, sourceId, maskId, effects, crop: { source, region, output } } = variant;
+  const original = region.x === 0 && region.y === 0
+    && region.width === source.width && region.height === source.height
+    && output.width === source.width && output.height === source.height;
+  const inputs = new Set([sourceId, ...references]);
+  return (id !== sourceId || original)
+    && id !== maskId && id !== effects?.shadow && id !== effects?.glow
+    && !references.includes(id) && derivatives.every(file => file !== id && !inputs.has(file));
+}, 'Contradictory artwork lineage');
 export type Artwork = z.infer<typeof Artwork>;
 
 export function getArtwork(tx: Snapshot, project: string, variantId: string): Artwork {
@@ -66,10 +75,25 @@ async function syncDirectory(path: string) {
   }
 }
 
+// Sharp can expose just the default image of an animated PNG. Walk chunk
+// boundaries so marker text in a comment or compressed pixels is harmless.
+function rejectAnimation(bytes: Buffer) {
+  for (let offset = 8; offset + 12 <= bytes.length;) {
+    const type = bytes.toString('latin1', offset + 4, offset + 8);
+    if (type === 'acTL' || type === 'fcTL' || type === 'fdAT') {
+      throw new Error('Animated PNG artwork is unsupported');
+    }
+    if (type === 'IEND') break;
+    offset += bytes.readUInt32BE(offset) + 12;
+  }
+}
+
 async function inspect(bytes: Buffer) {
   const image = sharp(bytes, { limitInputPixels: 16_777_216, failOn: 'warning' });
   const meta = await image.metadata();
   const format = FileInfo.shape.format.parse(meta.format);
+  if (format === 'png') rejectAnimation(bytes);
+  if ((meta.orientation ?? 1) !== 1) throw new Error('Artwork must have identity orientation');
   if (meta.width > 8192 || meta.height > 8192 || (meta.pages ?? 1) !== 1) {
     throw new Error('Unsupported artwork dimensions or page count');
   }
@@ -96,7 +120,34 @@ async function stage(folder: string, files: Map<string, FileInfo>, pending: Map<
   await syncDirectory(folder);
 }
 
+// An input produces a variant, which in turn produces its derivatives.
+// Reusing a derivative is safe unless it already leads back to an input.
+function checkLineage(tx: Transaction, project: string, record: Artwork, files: Map<string, FileInfo>) {
+  const { variant, references, derivatives } = record;
+  const inputs = variant.sourceId === variant.id ? references : [...references, variant.sourceId];
+  const reused = derivatives.filter(id => !files.has(id));
+  if (!reused.length || !inputs.length) return;
+  const cycle = tx.get(`
+    WITH RECURSIVE variants AS (
+      SELECT id, record FROM artwork_variants WHERE project = ?
+    ), edges(parent, child) AS (
+      SELECT json_extract(record, '$.variant.sourceId'), id FROM variants
+      UNION ALL
+      SELECT value, variants.id FROM variants, json_each(record, '$.references')
+      UNION ALL
+      SELECT variants.id, value FROM variants, json_each(record, '$.derivatives')
+    ), descendants(id) AS (
+      SELECT value FROM json_each(?)
+      UNION
+      SELECT child FROM edges JOIN descendants ON parent = descendants.id
+    )
+    SELECT 1 FROM descendants WHERE id IN (SELECT value FROM json_each(?)) LIMIT 1
+  `, project, JSON.stringify(reused), JSON.stringify(inputs));
+  if (cycle) throw new Error('Cyclic artwork lineage');
+}
+
 function save(tx: Transaction, project: string, record: Artwork, files: Map<string, FileInfo>) {
+  checkLineage(tx, project, record, files);
   for (const [id, file] of files) {
     tx.run(`INSERT INTO artwork_files (project, id, batch, slot, format, width, height, sha256)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -108,6 +159,11 @@ function save(tx: Transaction, project: string, record: Artwork, files: Map<stri
 
 export function artworkStore(db: ReturnType<typeof openDatabase>, directory: string) {
   const root = resolve(directory);
+
+  async function quarantine(folder: string, name: string) {
+    await fs.rename(folder, join(root, 'quarantine-' + name));
+    await syncDirectory(root);
+  }
 
   async function read(project: string, id: string) {
     const row = db.read(tx => tx.get(`SELECT batch, slot, format, width, height, sha256
@@ -189,7 +245,11 @@ export function artworkStore(db: ReturnType<typeof openDatabase>, directory: str
         return commit?.(tx);
       });
     } catch (error) {
-      await fs.rename(folder, join(root, 'quarantine-' + batch));
+      try {
+        await quarantine(folder, batch);
+      } catch (secondary) {
+        throw new AggregateError([error, secondary], 'Artwork publication and quarantine failed', { cause: error });
+      }
       throw error;
     }
   }
@@ -204,7 +264,7 @@ export function artworkStore(db: ReturnType<typeof openDatabase>, directory: str
       const name = entry.name;
       if (!entry.isDirectory() || committed.has(name)
         || !FileInfo.shape.batch.safeParse(name.replace(/^stage-/, '')).success) continue;
-      await fs.rename(join(root, name), join(root, 'quarantine-' + name));
+      await quarantine(join(root, name), name);
       count++;
     }
     return count;
