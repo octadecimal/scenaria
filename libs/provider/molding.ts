@@ -24,11 +24,14 @@ export function recoverMolding(alpha: Uint8Array, source: Uint8Array, size: Dime
     // transition beyond the ends of the crop, where the rail cannot be.
     const pad = Math.ceil(length / 10);
     const before = Math.min(near, pad), after = Math.min(limit - far, pad);
-    if (length < 24 || before + after < 6) return 0;
-    let first = 0, last = 0, separated = 0, count = 0;
-    for (let d = 1; d <= depth; d++) {
-      const row = origin + d * direction;
-      if (row + direction < 0 || row + direction >= axis) break;
+    if (length < 24 || before + after < 6) return;
+    // Anchor the first step to the opening, then follow only a continuous
+    // sequence. A distant floor stripe must not increase either allowance.
+    const firstLimit = Math.max(4, Math.floor(length / 24));
+    const gapLimit = Math.max(5, Math.floor(length / 12));
+    const reach = Math.min(8, start - near, far - start - length);
+    if (reach < 3) return;
+    function transition(row: number, d: number) {
       const offset = 4 * row * (horizontal ? size.width : 1);
       for (let c = 0; c < 3; c++) {
         // Require a consistent direction of contrast over most of the
@@ -45,40 +48,68 @@ export function recoverMolding(alpha: Uint8Array, source: Uint8Array, size: Dime
         }
         const support = Math.max(light, dark) / length;
         if (support < 0.55) continue;
-        let spill = 0;
-        for (let p = near - before; p < near; p++) if (Math.abs(delta(p)) >= contrast) spill++;
-        for (let p = far; p < far + after; p++) if (Math.abs(delta(p)) >= contrast) spill++;
-        if (support - spill / (before + after) < 0.45) continue;
-        first ||= d;
-        if (!count || d - separated >= 3) {
-          count++;
-          separated = d;
-        }
-        if (count < 3) break;
-        // Detached bars can span the opening without meeting in the
-        // corners. Look for the step continuing into corner ornament,
-        // which may have a different color from the central span.
-        const reach = Math.min(d, 8, start - near, far - start - length);
-        const edge = (p: number) => {
-          const i = offset + p * along;
-          for (let k = i; k < i + 3; k++) if (Math.abs(source[k + step]! - source[k]!) >= contrast) return true;
-          return false;
+        // A line that continues into the wall at just one end is still
+        // suspect. Do not average its evidence with a quiet opposite end.
+        const spill = (from: number, samples: number) => {
+          let hits = 0;
+          for (let p = from; p < from + samples; p++) if (Math.abs(delta(p)) >= contrast) hits++;
+          return samples ? hits / samples : 0;
         };
-        let joined = 0;
-        for (let p = 0; p < reach; p++) {
-          if (edge(start - p - 1)) joined++;
-          if (edge(start + length + p)) joined++;
+        if (support - Math.max(spill(near - before, before), spill(far, after)) < 0.45) continue;
+        const polarity = light > dark ? 1 : -1;
+        // Check across a wider span to reject isolated lines. Allow a
+        // second sample in case a line sits just beyond a real boundary.
+        const sustainedAt = (distance: number) => {
+          let sustained = 0;
+          for (let p = start; p < start + length; p++) {
+            const i = offset + p * along + c;
+            if (polarity * (source[i + distance * step]! - source[i - step]!) >= contrast) sustained++;
+          }
+          return sustained >= length * 0.55;
+        };
+        const available = direction < 0 ? row : axis - row - 1;
+        if (d > 1 && available >= 2 && !sustainedAt(2) && (available < 3 || !sustainedAt(3))) continue;
+        // The same color step must continue beyond both ends. Scattered
+        // changes of either sign in the corner texture are insufficient.
+        const span = Math.min(d, reach);
+        let a = 0, b = 0;
+        for (let p = 0; p < span; p++) {
+          if (polarity * delta(start - p - 1) >= contrast) a++;
+          if (polarity * delta(start + length + p) >= contrast) b++;
         }
-        if (reach && joined >= reach / 3) last = d;
-        break;
+        return { polarity, joined: span >= 3 && Math.min(a, b) >= span * 0.75 };
       }
     }
-    // A single anti-aliased boundary or a distant panel is insufficient.
-    return first <= last / 4 ? last : 0;
+    let previous = 0, sign = 0, separated = 0, count = 0;
+    let lastJoin = 0, joins = 0;
+    for (let d = 1; d <= depth; d++) {
+      if (d > (previous ? previous + gapLimit : firstLimit)) break;
+      const row = origin + d * direction;
+      if (row + direction < 0 || row + direction >= axis) break;
+      const edge = transition(row, d);
+      if (!edge) continue;
+      // Count a ramp as one change even if it lasts several pixels.
+      // A new step needs a quiet interval or a reversal of contrast.
+      if (!count || (d - separated >= 3 && (d > previous + 1 || edge.polarity !== sign))) {
+        count++;
+        separated = d;
+      }
+      if (edge.joined && separated !== lastJoin) {
+        lastJoin = separated;
+        joins++;
+      }
+      previous = d;
+      sign = edge.polarity;
+    }
+    if (count >= 3) return { depth: previous, connected: joins >= 2 };
   }
-  const west = measure(false, -1), east = measure(false, 1);
-  const north = measure(true, -1), south = measure(true, 1);
-  if (!west || !east || !north || !south) return 0;
+  const left = measure(false, -1), rightSide = measure(false, 1);
+  const top = measure(true, -1), bottomSide = measure(true, 1);
+  if (!left || !rightSide || !top || !bottomSide) return 0;
+  // Either pair of opposite rails can establish all four joints. For
+  // example, uprights can terminate against a continuous header and sill.
+  if (!(left.connected && rightSide.connected || top.connected && bottomSide.connected)) return 0;
+  const west = left.depth, east = rightSide.depth, north = top.depth, south = bottomSide.depth;
 
   // Restrict this fallback to major losses. A well-segmented frame can
   // have intentional perforations, soft edges and sculpted corners.

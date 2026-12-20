@@ -169,17 +169,20 @@ leave only a corner, or select the artwork inside the opening. When
 more than half of a measured frame is missing, v4 can use the original
 concept to recover coverage. Each of the four sides needs at least
 three separated parallel color transitions spanning most of the opening.
-They must start near the opening and be stronger than the same lines
-beyond the crop. The outer transition must extend into corner detail.
+The first step must be near the opening. A long gap ends the search,
+and a continuous gradient counts once. Each change must be stronger
+than its continuation beyond either end of the crop. At least one
+pair of opposite rails must show two distinct steps that continue
+in the same direction of contrast into both corners of each rail.
 Each side keeps its own measured depth. Only coverage below half opacity
 is raised. RGB and crop registration stay fixed, the opening is cleared
 last and the total restored pixel count still prompts inspection.
 
 Compare the isolated layer with the concept. Rectangular contours can
 include scenery around sculpted corners or mistake wall trim for a rail.
-Curved, faint or cropped rails may have too little evidence. A step
-can form a shallow sill. Regenerated artwork has a different silhouette
-and remains outside this source-based recovery.
+Curved, faint, cropped or widely spaced details may have too little
+evidence. A step can form a shallow sill. Regenerated artwork has a
+different silhouette and remains outside this source-based recovery.
 
 Frame extraction v3 (`cutout-v5`) also accepts a shade repeated in two
 adjacent twelve-pixel spans at two neighboring depths. Each span needs

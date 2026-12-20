@@ -85,15 +85,75 @@ test('a missing sill, disconnected bars, tiled wall or plain inset cannot establ
   }
 });
 
-test('a detached line beyond a molded sill cannot extend it into the floor', async () => {
-  const source = painting('molding');
-  for (let x = opening.x; x < opening.x + opening.width; x++) {
-    source.set([227, 223, 220], (208 * dimensions.width + x) * 4);
+for (const [label, start, end, row, thickness = 1] of [
+  ['the opening', opening.x, opening.x + opening.width, 208],
+  ['the frame', outer.x, outer.x + outer.width, 208],
+  ['the crop', region.x, region.x + region.width, 208],
+  ['the frame in a broad stripe', outer.x, outer.x + outer.width, 208, 3],
+  ['one corner', outer.x, opening.x + opening.width, 208],
+  ['the opening close to the sill', opening.x, opening.x + opening.width, 202],
+  ['one corner close to the sill', outer.x, opening.x + opening.width, 202],
+  ['the frame close to the sill', outer.x, outer.x + outer.width, 202],
+  ['the frame one pixel beyond the sill', outer.x, outer.x + outer.width, 198],
+  ['the left crop edge only', 0, outer.x + outer.width, 202, 3],
+  ['the right crop edge only', outer.x, dimensions.width, 202, 3],
+] as const) {
+  test('a detached floor line across ' + label + ' cannot extend the sill', async () => {
+    const source = painting('molding');
+    for (let y = row; y < row + thickness; y++) {
+      for (let x = start; x < end; x++) source.set([227, 223, 220], (y * dimensions.width + x) * 4);
+    }
+    const job = await extraction(source);
+    const { variant } = await job.finish(new Uint8Array(region.width * region.height * 4));
+    assert.equal(variant!.alpha[index(100, 196)], 255);
+    assert.ok(variant!.alpha.subarray(index(region.x, 197)).every(a => !a));
+  });
+}
+
+function uncovered(source: Uint8Array) {
+  const alpha = new Uint8Array(region.width * region.height);
+  assert.equal(recoverMolding(alpha, source, dimensions, region, opening), 0);
+  assert.ok(alpha.every(a => !a));
+}
+
+test('distant floor stripes cannot establish a sill after an initial gap', () => {
+  const source = painting('no sill');
+  for (let y = 190; y < 210; y++) {
+    const shade = Math.floor((y - 190) / 4) % 2 ? 146 : 220;
+    for (let x = outer.x; x < outer.x + outer.width; x++) {
+      source.set([shade, shade, shade], (y * dimensions.width + x) * 4);
+    }
   }
-  const job = await extraction(source);
-  const { variant } = await job.finish(new Uint8Array(region.width * region.height * 4));
-  assert.equal(variant!.alpha[index(100, 196)], 255);
-  assert.ok(variant!.alpha.subarray(index(region.x, 197)).every(a => !a));
+  uncovered(source);
+});
+
+for (const panel of [false, true]) {
+  test('one continuous gradient cannot establish ' + (panel ? 'a molded inset' : 'a missing sill'), () => {
+    const source = painting(panel ? 'inset' : 'no sill');
+    for (let y = outer.y; y < outer.y + outer.height; y++) {
+      for (let x = outer.x; x < outer.x + outer.width; x++) {
+        const below = y - (opening.y + opening.height - 1);
+        if (!panel && below <= 0) continue;
+        const depth = panel ? Math.max(opening.x - x, x - (opening.x + opening.width - 1), opening.y - y, below) : below;
+        const shade = 129 - 12 * Math.min(7, Math.max(0, depth - 1));
+        source.set([shade, shade + 12, shade + 31], (y * dimensions.width + x) * 4);
+      }
+    }
+    uncovered(source);
+  });
+}
+
+test('textured wall in all four corners cannot connect separate bars', () => {
+  const source = painting('bars');
+  for (let y = outer.y; y < outer.y + outer.height; y++) {
+    for (let x = outer.x; x < outer.x + outer.width; x++) {
+      if (x >= opening.x && x < opening.x + opening.width) continue;
+      if (y >= opening.y && y < opening.y + opening.height) continue;
+      const shade = (x + y) % 2 ? 50 : 95;
+      source.set([shade, shade + 12, shade + 31], (y * dimensions.width + x) * 4);
+    }
+  }
+  uncovered(source);
 });
 
 test('the fallback preserves detail when most of the molding is already segmented', () => {
