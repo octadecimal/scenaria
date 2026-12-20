@@ -105,6 +105,12 @@ alignment constraints, clipping and masks. Nesting and sibling order drive
 draw order. The proposed panel shows the frontmost sibling first and reverses
 that list for PixiJS. Keep a single ordering mechanism.
 
+**D17 · Linked, editable effects.** Moving or hiding a prop carries its
+shadows and glow with it. Artists can adjust each effect's position, scale,
+opacity and color independently. For example, group a brazier's artwork,
+contact shadow and glow under one parent. Keep the effects separate so a
+future lighting pass can adapt them to the surrounding surfaces after a move.
+
 **D12 · Share order by default.** Landscape and Portrait share parentage.
 Allow an orientation to override the order of siblings. Anubis can be in
 front of the reel assembly in Landscape and behind it in Portrait while
@@ -191,8 +197,8 @@ Generating a faithful one from a flat concept remains an open challenge.
 
 ## Where to resume
 
-1. Decide how shadows and glow follow a prop when the artist moves it,
-   hides it or changes its placement between orientations.
+1. Decide how artists select a whole prop or reach one of its effects
+   directly on the canvas.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
