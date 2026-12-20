@@ -10,7 +10,7 @@ import { openScene } from '../../libs/revisions/index.ts';
 import { drawScene, gridCells } from '../../libs/scene/drawing.ts';
 import { symbolImage } from '../../libs/scene/symbols.ts';
 import { journeyPreview } from '../journey-preview.ts';
-import { themes } from '../journey-provider.ts';
+import { ornamentRedesignPrompt, themes } from '../journey-provider.ts';
 
 type Stack = Awaited<ReturnType<typeof journeyPreview>>;
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -216,8 +216,7 @@ test('two independent concepts become editable scenes with isolated, preserved r
         expect(await maskAt(stack, id, correctedProp, x, y)).toBe(after);
       }
 
-      const refinement = 'Make the selected ornament cobalt blue';
-      await page.getByLabel('Refinement prompt').fill(refinement);
+      await page.getByLabel('Refinement prompt').fill(ornamentRedesignPrompt);
       await button(page, 'Generate variant').click();
       await button(page, 'Compare candidate 2').click();
       await expect(page.getByRole('separator', { name: 'Compare scenes' })).toBeVisible();
@@ -284,7 +283,7 @@ test('two independent concepts become editable scenes with isolated, preserved r
       await built(reopened);
       expect(getScene(stack, project.id)).toEqual(project.scene);
       await comparePixels(reopened, stack, project.scene);
-      await expect(reopened.getByRole('region', { name: 'Chat' })).toContainText('Make the selected ornament cobalt blue');
+      await expect(reopened.getByRole('region', { name: 'Chat' })).toContainText(ornamentRedesignPrompt);
       await reopened.getByRole('button', { name: /^Inspect / }).first().waitFor();
       await button(reopened, 'Right subject').click();
       await expect(button(reopened, 'Show')).toBeVisible();
@@ -344,7 +343,7 @@ test('provider outage, API restart during work, and browser disconnection preser
       await edit(page, 'X', '240');
       await saved(page);
       expect(getScene(stack, id).layouts.landscape.placements.left!.position.x).toBe(240);
-      await page.getByLabel('Refinement prompt').fill('Make this cobalt blue');
+      await page.getByLabel('Refinement prompt').fill(ornamentRedesignPrompt);
       await button(page, 'Generate variant').click();
       await expect.poll(() => state().at(-1)?.state).toBe('waiting');
       expect(provider.calls.filter(op => op.operation === 'regenerate')).toHaveLength(0);

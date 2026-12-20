@@ -10,7 +10,7 @@ import { appMigrations } from '../../libs/migrations/index.ts';
 import { openDatabase } from '../../libs/persistence/src/index.ts';
 import { insertAccount } from '../../libs/projects/index.ts';
 import { freePort } from '../journey-preview.ts';
-import { themes } from '../journey-provider.ts';
+import { ornamentRedesignPrompt, themes } from '../journey-provider.ts';
 import { journeyWire } from '../journey-wire.ts';
 
 function launch(entry: 'api' | 'worker', env: NodeJS.ProcessEnv) {
@@ -114,7 +114,7 @@ test('packaged API and worker route creative jobs against the loopback provider 
   if (selected?.kind !== 'prop') throw new Error('Expected the first built prop');
   await request(path + '/refinements', { requestId: 'entry-variant', payload: {
     kind: 'refine', revisionId, elementId: 'left', variantId: selected.variantId,
-    change: { kind: 'prompt', prompt: 'Make the ornament cobalt' },
+    change: { kind: 'prompt', prompt: ornamentRedesignPrompt },
   } });
   await expect.poll(async () => (await jobs()).at(-1)?.result?.kind, { timeout: 25_000 }).toBe('candidate');
   expect(wire.sampled).toEqual(['concept', 'plate', 'frame', 'prop', 'prop', 'variant']);

@@ -9,6 +9,7 @@ export const themes = [
   { prompt: 'Copper lanterns in a tidal courtyard', plate: [23, 55, 77], prop: [223, 103, 47] },
   { prompt: 'Coral lamps in a violet observatory', plate: [68, 35, 81], prop: [232, 122, 134] },
 ] as const;
+export const ornamentRedesignPrompt = 'Redesign this ornament in cobalt blue with a stepped base.';
 const gold = [242, 191, 75];
 const cobalt = [43, 145, 247];
 

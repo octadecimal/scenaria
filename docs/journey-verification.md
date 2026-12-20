@@ -63,10 +63,12 @@ the generated evidence in its private directory.
    frame. Move and resize one prop and hide the other. Check the revealed
    scenery and whether the glow and shadow follow the moved prop.
 3. On the moved prop, use Refine cutout with Keep and Remove. Compare the
-   candidate in Isolated and In scene views, then apply. Prompt for a visible
-   change and compare again. Confirm the intended result, stable anchor and
-   unchanged scenery outside the old and new footprints. Switch to the
-   original and back from Artwork variant.
+   candidate in Isolated and In scene views, then apply. Prompt for a design
+   change such as a new pedestal shape and compare the generated candidate.
+   Confirm the requested design, stable anchor and unchanged surroundings
+   outside both footprints. Switch to the original and back from Artwork
+   variant. When whole-prop recolor is available, exercise it separately
+   and check that the color changes while the silhouette and contact hold.
 4. Return to Home, close the scene and reopen it. Check the same hierarchy,
    draw order, grid, pose, masks, visibility, variants, prompt log, flags and
    completion summary. Edit again. Repeat with a fresh theme supplied by the
