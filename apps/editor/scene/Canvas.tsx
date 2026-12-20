@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { flushSync } from 'react-dom';
 import type { BuiltScene, Placement, Point } from '../../../libs/contracts/index.ts';
 import { createSceneRenderer, sceneView } from '../../../libs/renderer/index.ts';
 import { drawScene, transformPoint } from '../../../libs/scene/index.ts';
@@ -153,8 +154,19 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
       y: (event.clientY - rect.top) * layout.size.height / rect.height };
   }
 
+  function prepareSelection(event: PointerEvent<HTMLDivElement>) {
+    if (!editable || before || event.button !== 0 || event.target instanceof HTMLButtonElement) return;
+    const field = event.currentTarget.ownerDocument.activeElement;
+    if (field instanceof HTMLInputElement && field.closest('.workspace-inspector')) {
+      // Selection can unmount the draft. Finish blur (including any lock
+      // prompt) in capture so the bubbling handler sees the new hit map.
+      flushSync(() => field.blur());
+    }
+  }
   function start(event: PointerEvent<HTMLDivElement>) {
-    if (!editable || before || !hit.current || event.button !== 0 || drag) return;
+    if (!editable || before || !hit.current || event.button !== 0) return;
+    // After a native dialog, the next down may precede any hover or loss of capture.
+    if (drag && drag.id !== event.pointerId) return;
     const resize = event.target instanceof HTMLButtonElement;
     const origin = point(event);
     setCancelled(false);
@@ -169,11 +181,17 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   function cancel(event: PointerEvent<HTMLDivElement>) {
     if (drag?.id === event.pointerId) setDrag(undefined);
   }
+  function finish(event: PointerEvent<HTMLDivElement>) {
+    if (drag?.id !== event.pointerId) return;
+    setDrag(undefined);
+    if (event.button === 0 && drag.change && editable) edit(drag.change);
+  }
   const box = layout.placements[selected] && !before && !error && bounds(display, selected);
   return <div className="artboard">
     <div className="artboard-label"><strong>{before ? comparison : isolate ? 'Solo' : 'Landscape'}</strong>
       {layout.size.width} × {layout.size.height}</div>
-    <div className="artboard-image scene-board" style={{ '--split': split + '%' } as CSSProperties} onPointerDown={start}
+    <div className="artboard-image scene-board" style={{ '--split': split + '%' } as CSSProperties}
+      onPointerDownCapture={prepareSelection} onPointerDown={start}
       onDoubleClick={event => {
         if (before || !editable) return;
         const path = hit.current?.hitTest(point(event)) ?? [];
@@ -181,8 +199,9 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
       }}
       onPointerMove={event => {
         if (drag?.id !== event.pointerId) return;
-        // A native lock dialog can consume pointerup during field blur.
-        if (!(event.buttons & 1)) return cancel(event);
+        // Releasing the primary button while another is held sends a move
+        // with button 0. An ordinary hover after a dialog has button -1.
+        if (!(event.buttons & 1)) return finish(event);
         if (!drag.change && Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) < 4) return;
         if (drag.invalid) {
           setDrag(undefined);
@@ -194,11 +213,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
       }}
       onPointerCancel={cancel}
       onLostPointerCapture={cancel}
-      onPointerUp={event => {
-        if (drag?.id !== event.pointerId) return;
-        setDrag(undefined);
-        if (drag.change && editable) edit(drag.change);
-      }}>
+      onPointerUp={finish}>
       <div id={id} ref={host} hidden={!!error} />
       {box && <div className="scene-box" style={box}><button aria-label="Resize selection" disabled={!editable}
         onKeyDown={event => {
