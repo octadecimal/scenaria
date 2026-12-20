@@ -1,12 +1,13 @@
 import sharp from 'sharp';
 import { join } from 'node:path';
-import { artworkStore } from '../libs/artwork/index.ts';
+import { artworkStore, type Artwork } from '../libs/artwork/index.ts';
 import { approval, scene } from '../libs/testing/scenes.ts';
 import { syntheticImages } from '../libs/testing/images.ts';
 import type { openDatabase } from '../libs/persistence/src/index.ts';
 
 export async function seedArtwork(db: ReturnType<typeof openDatabase>, dir: string,
-  projectId: string, sceneId: string, alternateId = 'left-2', images = syntheticImages()) {
+  projectId: string, sceneId: string, alternateId = 'left-2', images = syntheticImages(),
+  describe?: (record: Artwork) => void) {
   const store = artworkStore(db, join(dir, 'art'));
   const document = { ...scene(), projectId, sceneId };
   const plan = { ...approval, projectId, sceneId };
@@ -23,10 +24,12 @@ export async function seedArtwork(db: ReturnType<typeof openDatabase>, dir: stri
       const bytes = await sharp(raw, { raw: { ...size, channels: 4 } }).png().toBuffer();
       files.push({ id: name, bytes });
     }
-    await store.publish(projectId, {
+    const record: Artwork = {
       variant, prompt: 'garden', provider: 'fixture', model: 'test', workflow: { id: 'test', version: '1' },
       settings: {}, references: [], derivatives: [],
-    }, files);
+    };
+    describe?.(record);
+    await store.publish(projectId, record, files);
   }
   const command = { type: 'InitializeScene' as const, commandId: 'build', approvalId: plan.approvalId,
     planRevision: plan.planRevision, document };

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
 import { hasFile } from '../artwork/index.ts';
 import { BuiltScene } from '../contracts/scene.ts';
 import {
@@ -183,7 +184,7 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
       break;
     }
   }
-  const job = enqueue(tx, project, requestId, payload);
+  const job = enqueue(tx, project, requestId, z.json().parse(payload));
   if (payload.kind === 'retryElement') {
     // Only the pointer changes. Old request IDs still resolve to their original jobs.
     tx.run(`INSERT INTO issue_retries(project, issue, job) VALUES (?, ?, ?)

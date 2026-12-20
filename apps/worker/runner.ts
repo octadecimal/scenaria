@@ -115,7 +115,7 @@ async function perform(
       return await provider.available(input.workflow) ? 'ready' : 'offline';
     });
     if (status === 'offline') return { kind: 'offline' };
-    if (status !== 'ready') return { kind: 'blocked' };
+    if (status !== 'ready') return { kind: 'blocked', reason: status };
   } catch {
     return { kind: 'offline' };
   }

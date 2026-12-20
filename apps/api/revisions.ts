@@ -44,7 +44,16 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
       db.read(tx => requireAccount(tx, req));
       return respond(() => {
         const { command, confirmation } = manual.parse(req.body);
-        return db.write(tx => editScene(tx, scope(tx, req, project), command, { actor: 'artist', confirmation }));
+        return db.write(tx => {
+          const owner = scope(tx, req, project);
+          // Only Apply may introduce pending artwork into the scene. Later
+          // manual switches reference a variant already registered by ID.
+          const { edit } = command;
+          if (edit.type === 'SelectVariant' && edit.variant && tx.get(
+            'SELECT 1 FROM refinements WHERE project=? AND candidate=?', project, edit.variant.id,
+          )) throw new RevisionMissing();
+          return editScene(tx, owner, command, { actor: 'artist', confirmation });
+        });
       });
     }
 

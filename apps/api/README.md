@@ -200,3 +200,43 @@ with an authorized, idle loopback ComfyUI origin in `SCENERRA_COMFY_ORIGIN`,
 closes the API during generation, then verifies the same job, direction and
 original bytes on restart. It uses a disposable database and artwork root.
 ComfyUI retains its normal output and history.
+
+## Guided correction and prompted variants
+
+All paths use the project session and CSRF rules above. These handlers are
+for one selected prop or one flagged element. The live editor connection
+belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.test.ts).
+
+- POST `/refinements` takes [SubmitRefinement](../../libs/contracts/jobs.ts).
+  Use the selected instance, variant and current saved revision. For a mask
+  send the variant's full `sourceId` and `maskId` alongside the payload.
+  Points are in source pixels. Keep can expand the crop. For a prompt omit
+  both IDs. The server resolves them from the immutable artwork.
+- POST `/jobs/:id/control` with `retryElement` uses the saved issue inputs.
+  Omit `strategy` to repeat the operation. A plate accepts `reconstruct`
+  (local fill) or `inpaint` (new empty scene from the reference). A prop
+  accepts `extract` or `regenerate`. A frame must keep all reel cells clear.
+- GET `/refinements/:jobId` returns the job, frozen operation and workflow,
+  base revision, element, `blockedReason`, `canUpgrade` and warning. Show
+  the warning if blocked. Only offer upgrades when `canUpgrade` is true. With
+  explicit consent only, submit a fresh request ID with `workflow` set to
+  `latest`. Without that choice the same operation keeps its saved version.
+- GET `/candidates/:variantId` with the job result's variant ID returns
+  `artwork.variant`, the effective comparison `pivot`, the base target,
+  `currentRevision` and `current` variant ID. Read the cutout and effects via the private
+  file routes. Compare using the current placements. A tight crop warrants
+  edge inspection. A design change may leave colors or materials unchanged.
+- POST `/candidates/apply` takes `ApplyCandidate`. Set `revisionId` to the
+  `currentRevision` just compared and `variantId` to `current`. Include the
+  target element ID, candidate ID and a fresh request ID. Replay with
+  the same ID. Save the returned inverse for manual undo. A 409 preserves
+  both versions. Reload before another choice. For a lock, resend with
+  the returned confirmation only after explicit one-time approval. Use the scene's
+  SetPivot command to adjust registration and SelectVariant to switch back.
+
+In the worker's job dispatcher route `refine` and saved layer retries to
+[refinementHandler and refinementResolver](../worker/refinements.ts).
+Pass the latter to `layerProvider` with the same database and artwork root.
+The queue's guarded settlement publishes the immutable files, result and
+any edge issue together. The runner quarantines uncommitted batches.
+No worker may apply a candidate automatically.
