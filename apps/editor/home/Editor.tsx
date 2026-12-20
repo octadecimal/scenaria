@@ -27,16 +27,21 @@ function readSession(signal: AbortSignal) {
 }
 
 type SignInFeedback = { message: string; action?: 'check' | 'wait' };
-const cookieHelp: SignInFeedback = {
-  action: 'check', message: 'Your session may have expired. Allow cookies for this site, then check your session.',
+type SignInPhase = 'submitting' | 'checking' | 'unconfirmed' | undefined;
+const rejectedRequest: SignInFeedback = {
+  action: 'check',
+  message: 'Scenerra could not verify this request. Check the site address and allow cookies, then check your session.',
 };
 
 function signInFailure(error: unknown, verifying: boolean): SignInFeedback {
   if (error instanceof JobHttpError) {
+    if (error.status === 429 && verifying) return {
+      action: 'check', message: 'Too many session checks. Wait a minute, then check your session again.',
+    };
     if (error.status === 429) return {
       action: 'wait', message: 'Too many sign-in attempts. Wait one minute before trying again.',
     };
-    if (error.status === 403 || (verifying && error.status === 401)) return cookieHelp;
+    if (error.status === 403 || (verifying && error.status === 401)) return rejectedRequest;
     if (!verifying && [400, 401].includes(error.status)) return { message: 'Check your username and password.' };
     return { action: 'check', message: 'Scenerra could not confirm sign-in. Wait a moment, then check your session.' };
   }
@@ -46,13 +51,14 @@ function signInFailure(error: unknown, verifying: boolean): SignInFeedback {
   return { action: 'check', message: 'Could not confirm sign-in. Check your connection, then check your session.' };
 }
 
-function SignIn({ session, signal, updateSession }: {
+function SignIn({ session, signal, updateSession, phase, setPhase }: {
   session: Session; signal: AbortSignal; updateSession: (session: Session) => void;
+  phase: SignInPhase; setPhase: (phase: SignInPhase) => void;
 }) {
   const [feedback, setFeedback] = useState<SignInFeedback>();
-  const [busy, setBusy] = useState(false);
   const limited = feedback?.action === 'wait';
-  const checking = feedback?.action === 'check';
+  const pending = phase === 'submitting' || phase === 'checking';
+  const checking = phase === 'checking' || feedback?.action === 'check';
   useEffect(() => {
     if (!limited) return;
     const timer = setTimeout(() => setFeedback(undefined), 60000);
@@ -64,9 +70,11 @@ function SignIn({ session, signal, updateSession }: {
     <p className="home-description">Open your projects or start a new scene.</p>
     <form className="prompt-card" onSubmit={async event => {
       event.preventDefault();
-      if (busy || limited) return;
-      setBusy(true);
+      if (pending || limited) return;
+      setPhase(checking ? 'checking' : 'submitting');
+      setFeedback(undefined);
       let issued: Session | undefined;
+      let nextPhase: SignInPhase;
       try {
         // A lost response may already have installed a valid session. Recovery
         // is read-only, even when the form is submitted with Enter.
@@ -77,27 +85,40 @@ function SignIn({ session, signal, updateSession }: {
         // A successful POST alone does not prove the browser kept the cookie.
         const current = await readSession(signal);
         if (issued) {
-          if (!current.account || current.account.id !== issued.account?.id || current.csrfToken !== issued.csrfToken) {
-            return setFeedback(cookieHelp);
+          if (!current.account) return setFeedback({
+            action: 'check',
+            message: 'Scenerra accepted your sign-in, but the session was not saved. Allow cookies and check your session.',
+          });
+          if (current.account.id !== issued.account?.id || current.csrfToken !== issued.csrfToken) {
+            nextPhase = 'unconfirmed';
+            return setFeedback({
+              action: 'check', message: 'Your session changed during sign-in. Check your session before continuing.',
+            });
           }
         } else if (!current.account) {
           // A new guest token must survive a round trip before another POST.
-          if (current.csrfToken !== session.csrfToken &&
-            (await readSession(signal)).csrfToken !== current.csrfToken) return setFeedback(cookieHelp);
-          setFeedback({ message: 'No active session. Sign in again.' });
+          const unchanged = current.csrfToken === session.csrfToken;
+          if (!unchanged && (await readSession(signal)).csrfToken !== current.csrfToken) {
+            return setFeedback({ action: 'check', message: 'Allow cookies for this site, then check your session again.' });
+          }
+          setFeedback({ message: unchanged && feedback === rejectedRequest
+            ? 'No active session. Sign in from your usual Scenerra address.' : 'No active session. Sign in again.' });
         }
         updateSession(current);
       } catch (error) {
-        if (!signal.aborted) setFeedback(signInFailure(error, checking || !!issued));
+        if (signal.aborted) return;
+        const failure = signInFailure(error, checking || !!issued);
+        if (failure.action === 'check') nextPhase = 'unconfirmed';
+        setFeedback(failure);
       } finally {
-        setBusy(false);
+        setPhase(nextPhase);
       }
     }}>
       <label>Username<input name="username" autoComplete="username" required maxLength={64} /></label>
       <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
       {feedback && <FieldError id="login-error">{feedback.message}</FieldError>}
-      <Button type="submit" tone="primary" disabled={busy || limited} formNoValidate={checking}>
-        {checking ? (busy ? 'Checking…' : 'Check session') : (busy ? 'Signing in…' : 'Sign in')}
+      <Button type="submit" tone="primary" disabled={pending || limited} formNoValidate={checking}>
+        {checking ? (pending ? 'Checking…' : 'Check session') : (pending ? 'Signing in…' : 'Sign in')}
       </Button>
     </form>
   </section></Frame>;
@@ -172,6 +193,7 @@ function Home({ status, session, signal, expire }: {
 export function Editor() {
   const scene = useRef<{ readonly dirty: boolean } | null>(null);
   const [session, setSession] = useState<Session>();
+  const [signInPhase, setSignInPhase] = useState<SignInPhase>();
   const [privacy, setPrivacy] = useState<{ resume?: () => void }>();
   const [error, setError] = useState('');
   const [scope] = useState(() => new AbortController());
@@ -250,6 +272,9 @@ export function Editor() {
       });
     }
     function check() {
+      // The form owns confirmation, including a read-only retry. A guest
+      // probe could mistake the new cookie for a switch and lose the URL.
+      if (signInPhase && !session?.account) return;
       if (!document.hidden && !verification && !retry) verify(false);
     }
     // A delayed broadcast can belong to a previous login. Keep drafts hidden
@@ -278,15 +303,16 @@ export function Editor() {
       window.removeEventListener('focus', check);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [channel, session, signal, expire]);
+  }, [channel, session, signal, expire, signInPhase]);
 
   if (error) return <Frame><div className="workspace-home"><p role="alert">{error}</p>
     <Button onClick={() => location.reload()}>Reconnect</Button></div></Frame>;
   if (!session) return <Frame>{loading}</Frame>;
-  if (!session.account) return <SignIn session={session} signal={signal} updateSession={next => {
-    if (next.account) channel.postMessage('changed');
-    setSession(next);
-  }} />;
+  if (!session.account) return <SignIn session={session} signal={signal}
+    phase={signInPhase} setPhase={setSignInPhase} updateSession={next => {
+      if (next.account) channel.postMessage('changed');
+      setSession(next);
+    }} />;
 
   async function signOut() {
     if (!session || signal.aborted) return;
