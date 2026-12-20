@@ -360,25 +360,21 @@ submissions and guessed IDs across accounts with no content leakage.
 
 ### Slice 7: Immutable artwork storage
 
-- **Status:** in progress
+- **Status:** merged in #9
 - **Depends on:** Slice 4, Slice 4a
 - **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The [artwork store](../../libs/artwork/README.md) preserves original bytes,
+derivatives, masks and generation records by project and variant ID. It
+verifies and publishes files together before committing their references.
 
-**Outcome** A storage adapter resolves 4's variant IDs to durable files
-without embedding paths in scene data (D2, D16, D59–60, D69–70).
+Rules:
 
-Own artwork metadata using 4a and file storage. Test independently with a
-temporary database and project IDs. Keep original bytes, derivatives, source masks,
-pivots, references, verbatim prompt, provider, model, available settings
-and actual workflow version. Validate decoded type and bounds. Stage files,
-verify digests and publish atomically before committing references. Handle
-missing files visibly and quarantine unreferenced writes after failures.
-
-**Verify** Reopen after moving the storage root. Test partial writes, corrupt
-images, path traversal, cross-project reference injection and independent
-retrieval of an older variant.
+- Register `artworkMigrations` in the shared list. Use the authorized project
+  and stable IDs for every lookup, including history and generation inputs.
+- Publish a new ID for each variant. Use the synchronous commit callback
+  for related writes that must roll back with the artwork metadata.
+- Stop all writers before quarantining interrupted batches during recovery.
 
 ### Slice 8: Durable worker queue
 
