@@ -213,23 +213,26 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   (local fill) or `inpaint` (new empty scene from the reference). A prop
   accepts `extract` or `regenerate`. A frame must keep all reel cells clear.
 - GET `/refinements/:jobId` returns the job, frozen operation and workflow,
-  base revision, element and warning. Show the warning if blocked. With
+  base revision, element, `blockedReason`, `canUpgrade` and warning. Show
+  the warning if blocked. Only offer upgrades when `canUpgrade` is true. With
   explicit consent only, submit a fresh request ID with `workflow` set to
   `latest`. Without that choice the same operation keeps its saved version.
 - GET `/candidates/:variantId` with the job result's variant ID returns
-  `artwork.variant`, its inferred or mapped pivot, the base target and the
-  current variant ID. Read the cutout and both effects via the private
+  `artwork.variant`, the effective comparison `pivot`, the base target,
+  `currentRevision` and `current` variant ID. Read the cutout and effects via the private
   file routes. Compare using the current placements. A tight crop warrants
   edge inspection. A design change may leave colors or materials unchanged.
-- POST `/candidates/apply` takes `SelectCandidate`. Use the **base** revision
-  and variant IDs, the target element ID, the candidate ID and a fresh
-  request ID. Replay with the same ID. A 409 preserves the candidate and
-  current artwork. Reload before making another choice. Use the scene's
+- POST `/candidates/apply` takes `ApplyCandidate`. Set `revisionId` to the
+  `currentRevision` just compared and `variantId` to `current`. Include the
+  target element ID, candidate ID and a fresh request ID. Replay with
+  the same ID. Save the returned inverse for manual undo. A 409 preserves
+  both versions. Reload before another choice. For a lock, resend with
+  the returned confirmation only after explicit one-time approval. Use the scene's
   SetPivot command to adjust registration and SelectVariant to switch back.
 
 In the worker's job dispatcher route `refine` and saved layer retries to
 [refinementHandler and refinementResolver](../worker/refinements.ts).
 Pass the latter to `layerProvider` with the same database and artwork root.
 The queue's guarded settlement publishes the immutable files, result and
-any edge issue together. Keep staged orphans for offline quarantine.
+any edge issue together. The runner quarantines uncommitted batches.
 No worker may apply a candidate automatically.

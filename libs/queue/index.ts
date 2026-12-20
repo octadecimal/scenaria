@@ -24,10 +24,12 @@ export const queueMigrations: readonly Migration[] = [{
 }];
 
 const count = z.int().nonnegative();
+const BlockReason = z.enum(['unknown_workflow', 'missing_dependency', 'rejected_output', 'invalid_artwork']);
 const Job = z.strictObject({
   id: Id, projectId: Id, requestId: Id, payload: z.json(),
   state: JobState, progress: z.number().min(0).max(1), checkpoint: z.json(),
   retryContext: z.json().optional(),
+  blockedReason: BlockReason.optional(),
   attempt: z.int().positive(), claim: Id.nullable(), pauseRequested: z.boolean(),
   reservedUntil: count.default(0),
   retries: count, stepRetries: count, probes: count, readyAt: count,
@@ -168,7 +170,8 @@ export function claimNext(tx: Transaction, now: number): Claim | undefined {
 }
 
 export type Advance = { kind: 'advance'; progress: number; checkpoint: Job['checkpoint'] };
-export type Decision = Advance | { kind: 'reject'; retryContext?: Job['checkpoint'] } | { kind: 'blocked' };
+export type Decision = Advance | { kind: 'reject'; retryContext?: Job['checkpoint'] }
+  | { kind: 'blocked'; reason?: z.infer<typeof BlockReason> };
 export type Outcome = Decision | { kind: 'offline' | 'interrupted' | 'yield' };
 export interface Publisher {
   stopped?(tx: Transaction, job: Job, now: number): 'blocked' | void;
@@ -207,7 +210,8 @@ export function settle(
     case 'interrupted':
     case 'blocked':
       if (outcome.kind === 'blocked') publisher.stopped?.(tx, job, now);
-      return save(tx, { ...released, state: outcome.kind });
+      return save(tx, { ...released, state: outcome.kind,
+        ...(outcome.kind === 'blocked' && outcome.reason && { blockedReason: outcome.reason }) });
     case 'reject':
       if (outcome.retryContext !== undefined) released.retryContext = outcome.retryContext;
       if (job.stepRetries >= 2 || job.retries >= 6) {

@@ -33,11 +33,13 @@ export const Refinement = z.strictObject({
   ]),
 });
 export const SelectCandidate = z.strictObject({ requestId, ...target, candidateId: Id });
+export const ApplyCandidate = SelectCandidate.extend({ confirmation: z.string().optional() });
 export const SubmitRefinement = z.strictObject({
   requestId, payload: Refinement, workflow: z.literal('latest').optional(),
   sourceId: Id.optional(), maskId: Id.optional(),
 }).refine(({ payload, sourceId, maskId }) => payload.change.kind === 'mask'
-  ? !!sourceId && !!maskId : !sourceId && !maskId);
+  ? !!sourceId && !!maskId && payload.change.marks.reduce((n, m) => n + m.points.length, 0) <= 16384
+  : !sourceId && !maskId);
 export const RetryElement = z.strictObject({
   kind: z.literal('retryElement'), jobId: Id, elementId: Id, issueId: Id,
   strategy: z.enum(['extract', 'regenerate', 'reconstruct', 'inpaint']).optional(),

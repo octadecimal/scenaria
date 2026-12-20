@@ -32,7 +32,8 @@ export const Edit = z.discriminatedUnion('type', [
     tint: z.string().regex(/^#[\da-fA-F]{6}$/).optional(),
   }).refine(e => e.opacity !== undefined || e.tint !== undefined),
   z.strictObject({ type: z.literal('SetPivot'), variantId: Id, pivot: Point.nullable() }),
-  z.strictObject({ type: z.literal('SelectVariant'), variantId: Id, variant: VariantRef.optional() }),
+  z.strictObject({ type: z.literal('SelectVariant'), variantId: Id, variant: VariantRef.optional(),
+    initialPivot: Point.optional() }).refine(edit => !edit.initialPivot || !!edit.variant),
   z.strictObject({ type: z.literal('SetLock'), lock: Lock.nullable() }),
 ]);
 export type Edit = z.infer<typeof Edit>;
@@ -221,6 +222,9 @@ function write(scene: BuiltScene, element: Element, siblings: string[], { edit, 
       if (edit.variant) {
         if (edit.variant.id !== edit.variantId) throw new SceneConflict('Wrong candidate');
         scene.variants.push(edit.variant);
+        // Register the instance override once. Like the variant itself, it
+        // survives switching away, including manual Undo and Redo.
+        if (edit.initialPivot) (element.pivots ??= {})[edit.variantId] = edit.initialPivot;
       }
       element.variantId = edit.variantId;
       return { type, variantId };

@@ -3,11 +3,12 @@ import {
 } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { Id, SelectCandidate, SubmitRefinement } from '../../libs/contracts/index.ts';
+import { ApplyCandidate, Id, SubmitRefinement } from '../../libs/contracts/index.ts';
 import { MissingReference, readJob } from '../../libs/jobs/index.ts';
 import type { openDatabase, Snapshot } from '../../libs/persistence/src/index.ts';
 import { ownedProject } from '../../libs/projects/index.ts';
-import { InvalidTransition } from '../../libs/queue/index.ts';
+import { getJob, InvalidTransition } from '../../libs/queue/index.ts';
+import { selectLayerWorkflow } from '../../libs/provider/workflows.ts';
 import { applyCandidate, candidate, frozen, requestRefinement } from '../../libs/refinements/index.ts';
 import { RevisionConflict, RevisionMissing } from '../../libs/revisions/index.ts';
 import { LockError } from '../../libs/scene/index.ts';
@@ -16,7 +17,7 @@ function respond<T>(work: () => T) {
   try { return work(); } catch (error) {
     if (error instanceof MissingReference || error instanceof RevisionMissing) throw new NotFoundException();
     if (error instanceof InvalidTransition) throw new ConflictException();
-    if (error instanceof LockError) throw new ConflictException({ code: 'locked' });
+    if (error instanceof LockError) throw new ConflictException({ code: 'locked', confirmation: error.confirmation });
     if (error instanceof RevisionConflict) throw new ConflictException({ code: 'conflict', saved: error.saved });
     if (error instanceof z.ZodError) throw new BadRequestException();
     throw error;
@@ -46,9 +47,19 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
         scope(tx, req, project);
         const { workflow, operation, revisionId, elementId } = frozen(tx, project, id);
         const job = readJob(tx, project, id);
-        const warning = job.state === 'blocked'
-          ? 'Check the saved workflow and dependencies. Choose latest explicitly to upgrade.' : job.warning;
-        return { job, warning, workflow, operation, revisionId, elementId };
+        const blockedReason = getJob(tx, project, id)?.blockedReason ?? null;
+        const canUpgrade = operation.kind !== 'concept'
+          && selectLayerWorkflow(operation.kind, workflow, 'latest').version !== workflow.version;
+        const warnings = {
+          unknown_workflow: 'The saved workflow is unavailable.',
+          missing_dependency: 'A required workflow dependency is missing.',
+          rejected_output: 'The result failed the artwork or opening checks.',
+          invalid_artwork: 'The saved artwork is missing or damaged.',
+        };
+        const upgrade = canUpgrade && (blockedReason === 'unknown_workflow' || blockedReason === 'missing_dependency');
+        const warning = blockedReason
+          ? warnings[blockedReason] + (upgrade ? ' Choose latest explicitly to upgrade.' : '') : job.warning;
+        return { job, warning, blockedReason, canUpgrade, workflow, operation, revisionId, elementId };
       }));
     }
 
@@ -60,7 +71,7 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
     @Post('candidates/apply')
     apply(@Req() req: FastifyRequest, @Param('project') project: string) {
       db.read(tx => scope(tx, req, project));
-      const input = respond(() => SelectCandidate.parse(req.body));
+      const input = respond(() => ApplyCandidate.parse(req.body));
       return respond(() => db.write(tx => applyCandidate(tx, scope(tx, req, project), input)));
     }
   }

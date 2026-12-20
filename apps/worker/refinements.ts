@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import sharp from 'sharp';
-import { artworkStore, getArtwork, type Artwork } from '../../libs/artwork/index.ts';
+import { artworkStore, DamagedFile, getArtwork, UnknownFile, type Artwork } from '../../libs/artwork/index.ts';
 import { assessFrame } from '../../libs/assessment/index.ts';
 import type { CropTransform, Dimensions, OperationResult, VariantRef } from '../../libs/contracts/index.ts';
 import { publishResult, reportIssue } from '../../libs/jobs/index.ts';
@@ -19,16 +19,17 @@ type Store = ReturnType<typeof artworkStore>;
 
 async function readSource(store: Store, project: string, spec: Spec) {
   const op = spec.operation;
-  if (op.kind === 'concept') throw new Error('Expected a layer');
+  if (op.kind === 'concept') throw new ProviderError('failed', 'Expected a layer');
   const { width, height, bytes } = await store.read(project, op.sourceId);
-  if (width !== op.dimensions.width || height !== op.dimensions.height) throw new Error('Wrong source size');
-  return sharp(bytes).ensureAlpha().raw().toBuffer();
+  if (width !== op.dimensions.width || height !== op.dimensions.height) throw new DamagedFile('Wrong source size');
+  return sharp(bytes).toColourspace('srgb').ensureAlpha().raw().toBuffer();
 }
 
 async function readPrior(store: Store, project: string, spec: Spec) {
-  const { parent: { sourceId, maskId, crop }, operation } = spec;
+  const { sourceId, maskId, crop } = spec.prior ?? spec.parent;
+  const { operation } = spec;
   if (operation.kind !== 'refine' || operation.maskId !== maskId || operation.sourceId !== sourceId) {
-    throw new Error('Wrong prior mask');
+    throw new DamagedFile('Wrong prior mask');
   }
   const { bytes, width, height } = await store.read(project, maskId);
   const { region, output, source } = crop;
@@ -37,7 +38,7 @@ async function readPrior(store: Store, project: string, spec: Spec) {
     image = image.extract({ left: region.x, top: region.y, width: region.width, height: region.height });
   } else if (width === output.width && height === output.height) {
     image = image.resize(region.width, region.height, { fit: 'fill' });
-  } else throw new Error('Wrong mask size');
+  } else throw new DamagedFile('Wrong mask size');
   const { hasAlpha } = await image.metadata();
   const alpha = await image.extractChannel(hasAlpha ? 'alpha' : 0).raw().toBuffer();
   return { sourceId, maskId, region, alpha };
@@ -55,10 +56,10 @@ export function refinementResolver(db: Database, artworkRoot: string): JobLayerR
         ...(operation.kind === 'refine' && { prior: await readPrior(store, job.projectId, spec) }) };
     } catch (error) {
       signal.throwIfAborted();
-      // Storage wraps missing files and digest mismatches as permanent errors.
-      // System I/O errors and SQLite contention retain their retryable codes.
-      if (error instanceof Error && 'code' in error) throw error;
-      throw new ProviderError('failed', 'Invalid saved artwork or mask');
+      if (error instanceof DamagedFile || error instanceof UnknownFile) {
+        throw new ProviderError('failed', 'Invalid saved artwork or mask');
+      }
+      throw error;
     }
   };
 }
@@ -66,14 +67,6 @@ export function refinementResolver(db: Database, artworkRoot: string): JobLayerR
 function pivotFor(spec: Spec, crop: CropTransform, result: OperationResult) {
   if (spec.role === 'frame') return framePivot(crop, spec.grid.opening);
   if (spec.role === 'background') return spec.manual ?? spec.parent.pivot;
-  if (spec.manual && spec.operation.kind !== 'regenerate' && spec.operation.kind !== 'concept'
-    && spec.operation.sourceId === spec.parent.sourceId) {
-    const { region, output } = spec.parent.crop;
-    const x = region.x + spec.manual.x * region.width / output.width;
-    const y = region.y + spec.manual.y * region.height / output.height;
-    return { x: (x - crop.region.x) * crop.output.width / crop.region.width,
-      y: (y - crop.region.y) * crop.output.height / crop.region.height };
-  }
   return propPivot(result.dimensions, result.rgba);
 }
 
@@ -102,7 +95,9 @@ async function stage(store: Store, project: string, spec: Spec, record: Artwork,
 
   const id = randomUUID();
   const originalId = randomUUID();
-  const files: { id: string; bytes: Uint8Array }[] = [{ id, bytes: await png(rgba, dimensions) }, { id: originalId, bytes: Buffer.from(original) }];
+  const files: { id: string; bytes: Uint8Array }[] = [
+    { id, bytes: await png(rgba, dimensions) }, { id: originalId, bytes: original },
+  ];
   const variant: VariantRef = { id, assetId: parent.assetId, crop, sourceId: operation.sourceId,
     pivot: pivotFor(spec, crop, result) };
   if (cut) {
@@ -129,10 +124,11 @@ async function stage(store: Store, project: string, spec: Spec, record: Artwork,
       files.push({ id: variant.sourceId, bytes: await png(full, source) });
     }
   }
-  const settings = JSON.parse(JSON.stringify({ ...evidence, originalId }));
+  const input = spec.prior ?? parent;
+  const settings = JSON.parse(JSON.stringify({ ...evidence, originalId, inputVariantId: input.id }));
   const insert = await store.stagePublication(project, {
     variant, workflow, provider, model, settings, prompt: 'prompt' in operation ? operation.prompt : record.prompt,
-    references: [...new Set([parent.id, operation.sourceId, ...parent.maskId ? [parent.maskId] : []])],
+    references: [...new Set([parent.id, input.id, operation.sourceId, ...input.maskId ? [input.maskId] : []])],
     derivatives: [originalId],
   }, files);
   return { insert, variant, originalId, tight: layer.lightingClearance === 'tight' };
@@ -150,8 +146,16 @@ export function refinementHandler(db: Database, artworkRoot: string): Handler {
       const { projectId } = job;
       const spec = db.read(tx => frozen(tx, projectId, job.id));
       const record = db.read(tx => getArtwork(tx, projectId, spec.parent.id));
-      const staged = await stage(store, projectId, spec, record, result);
-      if (!staged) return { kind: 'blocked' };
+      let staged;
+      try {
+        staged = await stage(store, projectId, spec, record, result);
+      } catch (error) {
+        if (error instanceof DamagedFile || error instanceof UnknownFile) {
+          return { kind: 'blocked', reason: 'invalid_artwork' };
+        }
+        throw error;
+      }
+      if (!staged) return { kind: 'blocked', reason: 'rejected_output' };
       const step: Advance = { kind: 'advance', progress: 1, checkpoint: { candidate: staged.variant.id } };
       prepared.set(step, { claim: job.claim, insert(tx) {
         const { elementId } = spec;

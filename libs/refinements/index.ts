@@ -2,21 +2,21 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { z } from 'zod';
 import { getArtwork, type Artwork } from '../artwork/index.ts';
 import {
-  Grid, Id, OperationInput, Point, SelectCandidate, SubmitRefinement, VariantRef, Workflow,
-  type BuiltScene, type RetryElement,
+  Grid, Id, OperationInput, Point, SubmitRefinement, VariantRef, Workflow,
+  type ApplyCandidate, type BuiltScene, type RetryElement,
 } from '../contracts/index.ts';
 import { appendChat, MissingReference, readJob, submitJob } from '../jobs/index.ts';
 import type { Snapshot, Transaction } from '../persistence/src/index.ts';
 import { selectLayerWorkflow } from '../provider/workflows.ts';
 import { InvalidTransition } from '../queue/index.ts';
-import { compareRevision, editScene, openScene, RevisionConflict } from '../revisions/index.ts';
+import { editScene, openRevision, openScene, RevisionConflict } from '../revisions/index.ts';
 
 type Scope = { ownerId: string; projectId: string };
 type Request = z.infer<typeof SubmitRefinement>;
 type Retry = z.infer<typeof RetryElement>;
 const Spec = z.strictObject({
   revisionId: Id, elementId: Id, role: z.enum(['prop', 'frame', 'background']),
-  parent: VariantRef, manual: Point.optional(), grid: Grid,
+  parent: VariantRef, prior: VariantRef.optional(), manual: Point.optional(), grid: Grid,
   workflow: Workflow, operation: OperationInput.shape.operation,
 });
 export type Spec = z.infer<typeof Spec>;
@@ -32,6 +32,18 @@ function registration(scene: BuiltScene, elementId: string) {
   const parent = scene.variants.find(v => v.id === variantId)!;
   const manual = pivots && Object.hasOwn(pivots, variantId) ? pivots[variantId] : undefined;
   return { elementId, revisionId: scene.revisionId, grid: scene.grid, role: kind, parent, manual };
+}
+
+// The source coordinate of a hand-placed pivot survives crop and resolution
+// changes. A regenerated source instead starts with its inferred anchor.
+export function mappedPivot(parent: VariantRef, manual: Point | undefined, variant: VariantRef) {
+  if (!manual || parent.sourceId !== variant.sourceId) return;
+  const { region, output } = parent.crop;
+  const { crop } = variant;
+  const x = region.x + manual.x * region.width / output.width;
+  const y = region.y + manual.y * region.height / output.height;
+  return { x: (x - crop.region.x) * crop.output.width / crop.region.width,
+    y: (y - crop.region.y) * crop.output.height / crop.region.height };
 }
 
 function freeze(tx: Transaction, project: string, job: string, request: Request | Retry, spec: Spec) {
@@ -85,18 +97,19 @@ export function freezeRetry(tx: Transaction, scope: Scope, job: string, request:
   if (tx.get('SELECT 1 FROM refinements WHERE project=? AND job=?', projectId, job)) return;
   const result = readJob(tx, projectId, request.jobId).result;
   if (result?.kind !== 'build' && result?.kind !== 'candidate') return;
-  const base = result.kind === 'build'
-    ? registration(compareRevision(tx, scope, result.revisionId).target, request.elementId)
-    : frozen(tx, projectId, request.jobId);
-  if (base.elementId !== request.elementId) throw new MissingReference();
-  const record = getArtwork(tx, projectId, base.parent.id);
-  const saved = result.kind === 'candidate' ? frozen(tx, projectId, request.jobId).operation
-    : OperationInput.shape.operation.parse(record.settings.operation);
+  const { scene } = openScene(tx, scope);
+  if (scene.state !== 'built') throw new MissingReference();
+  const base = registration(scene, request.elementId);
+  const sourceId = result.kind === 'build'
+    ? target(openRevision(tx, scope, result.revisionId), request.elementId).variantId : result.variantId;
+  const record = getArtwork(tx, projectId, sourceId);
+  if (record.variant.assetId !== base.parent.assetId
+    || (result.kind === 'candidate' && result.elementId !== request.elementId)) throw new MissingReference();
+  const saved = OperationInput.shape.operation.parse(record.settings.operation);
   const { strategy, workflow: choice } = request;
   if (saved.kind === 'concept') throw new MissingReference();
   let operation = saved;
-  let selected = selectLayerWorkflow(saved.kind,
-    result.kind === 'candidate' ? getArtwork(tx, projectId, result.variantId).workflow : record.workflow, choice);
+  let selected = selectLayerWorkflow(saved.kind, record.workflow, choice);
   if (base.role === 'background') {
     if (saved.kind !== 'inpaint' || (strategy && strategy !== 'inpaint' && strategy !== 'reconstruct')) {
       throw new InvalidTransition();
@@ -106,13 +119,16 @@ export function freezeRetry(tx: Transaction, scope: Scope, job: string, request:
     if (strategy !== 'extract' && !(strategy === 'regenerate' && base.role === 'prop')) {
       throw new InvalidTransition();
     }
-    const { sourceId, crop } = base.parent;
+    const { sourceId, crop } = record.variant;
     const source = { sourceId, dimensions: crop.source, region: crop.region };
     operation = strategy === 'extract' ? { kind: strategy, ...source }
       : { kind: strategy, ...source, prompt: record.prompt || 'Redesign this prop using the reference' };
     selected = workflow(strategy, record, choice);
   }
-  freeze(tx, projectId, job, request, { ...base, workflow: selected, operation });
+  // A repeat of a correction must paint over its input mask, not its output.
+  const prior = operation.kind === 'refine'
+    ? getArtwork(tx, projectId, Id.parse(record.settings.inputVariantId)).variant : undefined;
+  freeze(tx, projectId, job, request, { ...base, prior, workflow: selected, operation });
 }
 
 export function candidate(tx: Snapshot, scope: Scope, id: string) {
@@ -123,26 +139,33 @@ export function candidate(tx: Snapshot, scope: Scope, id: string) {
   const { elementId, revisionId, parent } = frozen(tx, projectId, jobId);
   const { scene } = openScene(tx, scope);
   if (scene.state !== 'built') throw new MissingReference();
-  const current = target(scene, elementId).variantId;
-  return { jobId, elementId, revisionId, variantId: parent.id, current, superseded: current !== parent.id && current !== id,
-    artwork: getArtwork(tx, projectId, id) };
+  const live = registration(scene, elementId);
+  const current = live.parent.id;
+  const artwork = getArtwork(tx, projectId, id);
+  const pivot = mappedPivot(live.parent, live.manual, artwork.variant) ?? artwork.variant.pivot;
+  return { jobId, elementId, revisionId, variantId: parent.id, current, currentRevision: scene.revisionId,
+    superseded: current !== parent.id && current !== id, pivot, artwork };
 }
 
-export function applyCandidate(tx: Transaction, scope: Scope, input: z.infer<typeof SelectCandidate>) {
-  const { requestId, elementId, candidateId, revisionId, variantId } = input;
+export function applyCandidate(tx: Transaction, scope: Scope, input: z.infer<typeof ApplyCandidate>) {
+  const { confirmation, ...selection } = input;
+  const { requestId, elementId, candidateId, revisionId, variantId } = selection;
   const item = candidate(tx, scope, candidateId);
-  if (item.elementId !== elementId || item.variantId !== variantId || item.revisionId !== revisionId) {
-    throw new MissingReference();
-  }
+  if (item.elementId !== elementId) throw new MissingReference();
   const repeated = tx.get(`SELECT 1 FROM scene_receipts r JOIN scenes s ON r.scene=s.id
     WHERE s.project_id=? AND r.command=?`, scope.projectId, requestId);
+  if (!repeated && (item.currentRevision !== revisionId || item.current !== variantId || item.variantId !== variantId)) {
+    throw new RevisionConflict(openRevision(tx, scope, item.currentRevision));
+  }
+  const reviewed = registration(openRevision(tx, scope, revisionId), elementId);
+  const initialPivot = mappedPivot(reviewed.parent, reviewed.manual, item.artwork.variant);
   const result = editScene(tx, scope, {
     commandId: requestId, expectedRevision: revisionId, target: elementId,
     expected: { type: 'SelectVariant', variantId },
-    edit: { type: 'SelectVariant', variantId: candidateId, variant: item.artwork.variant },
-  }, { actor: 'director', promptId: item.jobId });
+    edit: { type: 'SelectVariant', variantId: candidateId, variant: item.artwork.variant, initialPivot },
+  }, { actor: 'artist', confirmation });
   if (!repeated) appendChat(tx, scope.projectId, item.jobId, {
-    kind: 'action', action: { kind: 'select', ...input },
+    kind: 'action', action: { kind: 'select', ...selection },
   });
   return result;
 }

@@ -586,8 +586,8 @@ Rules:
   Reuse recorded workflow versions unless the artist chooses latest.
 - Compare at the current placement. Use the candidate's pivot and both
   effect masks together. Inspect tight edges and check the design itself.
-- Apply through the candidate endpoint with the base IDs. A conflict
-  keeps the candidate available. Switch registered variants by ID.
+- Apply through the candidate endpoint with the current IDs just compared.
+  Keep the inverse for undo. Switch registered variants by ID.
 
 ### Slice 20: Live production and refinement
 
