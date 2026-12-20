@@ -31,7 +31,20 @@ import 'tsx/esm';
 
 const { createApi } = await import('../apps/api/http.ts');
 
-async function fixture(t: TestContext, nested = false) {
+// The old nonzero rule put the pivot at y=74, twelve pixels below the base.
+function legacyAlpha(pad = 0) {
+  const width = 40 + pad;
+  const alpha = Buffer.alloc(width * (80 + pad));
+  for (let y = 8; y < 62; y++) {
+    const start = (y + pad) * width + pad + 10;
+    alpha.fill(255, start, start + 20);
+  }
+  const fringe = (73 + pad) * width + pad + 19;
+  alpha.fill(1, fringe, fringe + 2);
+  return alpha;
+}
+
+async function fixture(t: TestContext, { nested = false, legacy = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'refine-'));
   const artworkRoot = join(dir, 'art');
   const db = openDatabase(join(dir, 'scenerra.sqlite'));
@@ -62,8 +75,17 @@ async function fixture(t: TestContext, nested = false) {
   }
   const artist = await login('artist');
   const stranger = await login('stranger');
-  const { plan, command } = await seedArtwork(db, dir, projectId, sceneId, 'left-2', syntheticImages(), record => {
+  const images = syntheticImages();
+  if (legacy) {
+    const alpha = legacyAlpha();
+    for (const id of ['left-1', 'left-cutout']) {
+      const bytes = images.get(id)!;
+      alpha.forEach((value, i) => { bytes[i * 4 + 3] = value; });
+    }
+  }
+  const { plan, command } = await seedArtwork(db, dir, projectId, sceneId, 'left-2', images, record => {
     const { crop, sourceId, assetId } = record.variant;
+    if (legacy && record.variant.id === 'left-1') record.variant.pivot = { x: 20, y: 74 };
     const source = { sourceId, dimensions: crop.source };
     if (assetId === 'plate') {
       record.variant.sourceId = record.variant.id;
@@ -528,8 +550,50 @@ function designPng() {
   </svg>`)).png().toBuffer();
 }
 
+for (const kind of ['refine', 'extract']) {
+  test('a legacy prop keeps source pixels registered on ' + kind + ' until an explicit reset', async t => {
+    const { first, get, post, target, turn, mask, flag, dir } = await fixture(t, { legacy: true });
+    const pad = kind === 'refine' ? 4 : 0;
+    mask.payload.change.marks[0]!.points = [{ x: 4, y: 82 }];
+    const job = kind === 'refine' ? await post('/refinements', mask) : await flag('left')({ strategy: 'extract' });
+    const matte = await sharp(legacyAlpha(pad), { raw: { width: 40 + pad, height: 80 + pad, channels: 1 } })
+      .png().toBuffer();
+    await turn(matte);
+    const candidateId = (await get('/jobs/' + job.json().id)).json().result.variantId;
+    let scene = first;
+    const send = async (path: string, body: object) => {
+      const response = await post(path, body);
+      assert.equal(response.statusCode, 201, response.body);
+      scene = BuiltScene.parse(response.json().scene);
+      return response.json().inverse;
+    };
+    const command = (input: object) => send('/scene/commands', { command: {
+      target: 'left', ...input, commandId: randomUUID(), expectedRevision: scene.revisionId,
+    } });
+    const choose = () => send('/candidates/apply', { ...target, requestId: randomUUID(),
+      candidateId, revisionId: scene.revisionId });
+    await command({ edit: { type: 'ResizeElement', scaleX: 1.25, scaleY: 1.5 } });
+    const base = (scene: BuiltScene, offset: number) => drawScene(scene).sprites
+      .filter(s => s.elementId.startsWith('left-'))
+      .map(s => transformPoint(s.transform, { x: 20 + offset, y: 62 + offset }));
+    const before = base(scene, 0);
+    const review = (await get('/candidates/' + candidateId)).json();
+    const inferred = { x: 20 + pad, y: 62 + pad };
+    assert.deepEqual(review.artwork.variant.pivot, inferred);
+    const inverse = await choose();
+    assert.deepEqual(base(scene, pad), before);
+    assert.deepEqual(review.pivot, { x: 20 + pad, y: 74 + pad });
+    await command({ edit: { type: 'SetPivot', variantId: candidateId, pivot: null } });
+    await command(inverse);
+    assert.deepEqual((await get('/candidates/' + candidateId)).json().pivot, inferred);
+    await choose();
+    assert.deepEqual(base(scene, pad)[0], first.layouts.landscape.placements.left!.position);
+    await backupPoint(dir, memoryStore());
+  });
+}
+
 test('a resampled prompted prop lands on its visible base and retains an artist override', async t => {
-  const { first, get, post, target, turn } = await fixture(t);
+  const { first, get, post, target, turn } = await fixture(t, { legacy: true });
   const job = await post('/refinements', { requestId: 'design', payload: {
     kind: 'refine', ...target, change: { kind: 'prompt', prompt: 'Add a wide pedestal' },
   } });
@@ -542,6 +606,8 @@ test('a resampled prompted prop lands on its visible base and retains an artist 
   </svg>`)).png().toBuffer());
   const candidateId = (await get('/jobs/' + job.json().id)).json().result.variantId;
   const review = (await get('/candidates/' + candidateId)).json();
+  assert.equal(review.artwork.settings.operation.sourceId, 'painting');
+  assert.notEqual(review.artwork.variant.sourceId, 'painting');
   const alpha = await sharp((await get('/files/' + candidateId)).rawPayload).extractChannel('alpha').raw().toBuffer();
   assert.equal(Math.floor(alpha.findLastIndex(a => a >= 128) / 40), 61);
   assert.ok(alpha.subarray(70 * 40).some(a => a > 0 && a < 128));
@@ -956,7 +1022,7 @@ test('missing masks and corrupt sources block immediately with an artwork warnin
 });
 
 test('review at the latest head preserves the parent, effects and manual pivot across repeated corrections', async t => {
-  const { db, dir, scope, mask, post, get, turn, flag } = await fixture(t, true);
+  const { db, dir, scope, mask, post, get, turn, flag } = await fixture(t, { nested: true });
   const edit = (target: string, edit: Edit) => db.write(tx => {
     const current = BuiltScene.parse(openScene(tx, scope).scene);
     return editScene(tx, scope, { target, edit, commandId: randomUUID(), expectedRevision: current.revisionId }).scene;

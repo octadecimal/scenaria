@@ -118,13 +118,18 @@ test('prop contact uses the silhouette even with haze below and beside the feet'
   assert.deepEqual(propPivot(size, rgba), { x: 3, y: 4 });
 });
 
-test('a translucent prop without a solid row keeps its last nonzero edge', () => {
+test('a translucent prop uses half its peak alpha and rejects an empty cutout', () => {
   const size = { width: 3, height: 3 };
   const rgba = new Uint8Array(3 * 3 * 4);
   assert.throws(() => propPivot(size, rgba), /transparent cutout/);
-  rgba[3] = 127;
   rgba[4 * 5 + 3] = 1;
   assert.deepEqual(propPivot(size, rgba), { x: 2.5, y: 2 });
+  rgba[3] = 100;
+  assert.deepEqual(propPivot(size, rgba), { x: 0.5, y: 1 });
+  rgba[4 * 4 + 3] = 50;
+  assert.deepEqual(propPivot(size, rgba), { x: 1.5, y: 2 });
+  rgba[3] = 101;
+  assert.deepEqual(propPivot(size, rgba), { x: 0.5, y: 1 });
 });
 
 test('a resampled frame maps the measured opening back to scene units around its output pivot', () => {

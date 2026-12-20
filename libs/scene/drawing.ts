@@ -134,9 +134,11 @@ function contactEdge({ width, height }: Dimensions, rgba: Uint8Array, minAlpha: 
 
 export function propPivot(size: Dimensions, rgba: Uint8Array): Point {
   if (rgba.length !== size.width * size.height * 4) throw new RangeError('Expected an RGBA cutout');
-  // Match the silhouette used by assessment and the contact shadow. Keep
-  // the old nonzero edge only for props that are translucent throughout.
-  const pivot = contactEdge(size, rgba, 128) ?? contactEdge(size, rgba, 1);
+  // Match assessment and shadow placement when there is a solid silhouette.
+  // Otherwise measure coverage relative to the strongest translucent pixel.
+  let peak = 0;
+  for (let i = rgba.length - 1; i >= 0 && peak < 128; i -= 4) peak = Math.max(peak, rgba[i]!);
+  const pivot = peak && contactEdge(size, rgba, peak >= 128 ? 128 : Math.ceil(peak / 2));
   if (pivot) return pivot;
   throw new RangeError('No contact edge in a transparent cutout');
 }
