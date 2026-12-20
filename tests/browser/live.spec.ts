@@ -1,12 +1,32 @@
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Frame, type Page } from '@playwright/test';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 async function signIn(page: Page, username: string) {
   await page.getByLabel('Username').fill(username);
   await page.getByLabel('Password').fill('test');
   await button(page, 'Sign in').click();
+}
+
+// The previous document can still refresh the same URL while navigating.
+// Match a request started after the main frame commits, then read its own response.
+async function reloadAndRead(page: Page, suffix: string) {
+  let committed = false;
+  function navigated(frame: Frame) {
+    if (frame === page.mainFrame()) committed = true;
+  }
+  page.on('framenavigated', navigated);
+  try {
+    const [request] = await Promise.all([
+      page.waitForRequest(r => committed && r.method() === 'GET' && r.url().endsWith(suffix)),
+      page.reload(),
+    ]);
+    const response = await request.response();
+    if (!response) throw new Error('Request failed after reload: ' + suffix);
+    expect(response.ok()).toBe(true);
+    return response;
+  } finally { page.off('framenavigated', navigated); }
 }
 
 async function withProject(page: Page, check: (server: ReturnType<typeof fork>, url: string) => Promise<void>,
@@ -32,9 +52,7 @@ async function withProject(page: Page, check: (server: ReturnType<typeof fork>, 
 
 test('private files and SSE survive reopening, pending edits and artwork stay with their owner', async ({ page, context }) => {
   await withProject(page, async (server, url) => {
-    const plate = page.waitForResponse(r => r.url().endsWith('/files/plate-1'));
-    await page.reload();
-    expect((await plate).ok()).toBe(true);
+    await reloadAndRead(page, '/files/plate-1');
     await button(page, 'Garden').click();
     await button(page, 'Solo').click();
     await expect(page.locator('canvas')).toHaveAttribute('width', '320');
@@ -574,9 +592,8 @@ for (const kind of ['mask', 'retry'] as const) {
       const upgradeId = (await latest.json()).id;
       expect(body.requestId).not.toBe(original.requestId);
       expect(body).toEqual({ ...original, workflow: 'latest', requestId: body.requestId, upgradeOf: blockedId });
-      const details = page.waitForResponse('**/refinements/' + blockedId);
-      await page.reload();
-      expect(await (await details).json()).toMatchObject({ upgradedBy: upgradeId, canUpgrade: false });
+      const details = await reloadAndRead(page, '/refinements/' + blockedId);
+      expect(await details.json()).toMatchObject({ upgradedBy: upgradeId, canUpgrade: false });
       await expect(button(page, 'Garden')).toBeVisible();
       await expect(page.getByText(/saved workflow is unavailable/)).toHaveCount(0);
       await expect(button(page, 'Use latest workflow')).toHaveCount(0);
