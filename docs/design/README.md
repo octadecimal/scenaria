@@ -394,6 +394,13 @@ claims jobs remain open.
 API. Run the generation worker as a lightweight TypeScript process.
 Keep shared job and scene logic independent of the HTTP framework.
 
+**D64 · HTTP commands and Server-Sent Events.** Send commands such as
+starting or cancelling generation over HTTP. Stream generation progress,
+Chat responses and art director updates from the NestJS API to the editor
+using Server-Sent Events (SSE). When the editor reconnects, retrieve the
+existing job's saved status and results and resume live updates (D43).
+Reconnecting must never submit the generation request again.
+
 **D55 · VPS hosting with private access to Desktop ComfyUI.** Follow
 Emotiona's VPS deployment model from the first hosted development build.
 Host the editor, NestJS API, TypeScript worker, database, persistent queue
@@ -570,8 +577,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Settle how the editor receives progress and reconnects to the worker's
-   jobs through the API. The client direction is strict TypeScript, React,
+1. Decide how the editor, API and worker share and validate HTTP payloads
+   and streamed events. The client direction is strict TypeScript, React,
    Tailwind, shadcn/Radix, Hookstate, TanStack Router and PixiJS.
 2. Define the minimum scene document, asset identity and layout rules.
    When adding the second layout, specify how to resolve an override if
@@ -616,6 +623,10 @@ asset IDs, scene history and queued jobs through any migration.
 **R2 as primary artwork storage (D59).** If VPS disk capacity becomes
 a constraint, move primary storage to R2 through the storage adapter.
 Keep an independent recovery path for the artwork after the move.
+
+**WebSockets (D64).** Keep event payloads independent of SSE so future
+features such as live collaborative editing can use WebSockets for
+frequent two-way updates without changing how jobs are stored or run.
 
 **Worker recovery and scaling (D43, D52).** Revisit recovery of interrupted
 jobs after a worker crash. Consider multiple worker pools and distributed
