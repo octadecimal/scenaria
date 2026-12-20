@@ -70,7 +70,7 @@ test('full generation remains independent while recorded reconstruction stays pi
   assert.deepEqual(selectLayerWorkflow('inpaint'), { id: 'flux-empty', version: 'v2' });
   const recorded = { id: 'flux-plate', version: 'v0' };
   assert.deepEqual(selectLayerWorkflow('inpaint', recorded), recorded);
-  assert.deepEqual(selectLayerWorkflow('inpaint', recorded, 'latest'), { id: 'flux-plate', version: 'v4' });
+  assert.deepEqual(selectLayerWorkflow('inpaint', recorded, 'latest'), { id: 'flux-plate', version: 'v5' });
   assert.equal(selectLayerWorkflow('reconstruct').id, 'flux-plate');
 });
 

@@ -233,7 +233,7 @@ test('masked builds report texture fallback even when it removes every trace of 
     if (width === source.width) rgba.fill(Buffer.from([128, 128, 128, 255]));
   });
   await w.until(() => w.read().state === 'completed');
-  assert.deepEqual(w.calls[0]!.workflow, { id: 'flux-plate', version: 'v4' });
+  assert.deepEqual(w.calls[0]!.workflow, { id: 'flux-plate', version: 'v5' });
   const operation = w.calls[0]!.operation;
   assert.ok(operation.kind === 'inpaint');
   const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
