@@ -240,6 +240,46 @@ and smooth texture. These measurements cover only the visible strips.
 The scenery behind the subjects is unknown. No new live generation or artist
 acceptance was performed. Inspect the background in Solo before applying.
 
+## Frame extraction v4
+
+Run `node --test libs/provider/tests/contours.test.ts` offline. The
+synthetic molding has a shallow sill, unequal side widths, and a
+98 × 130 opening. A simulated mask kept only a corner or left no
+foreground after clearing the opening. V3 retained 130 and zero pixels
+respectively. V4 recovered all 13,383 rail pixels in both cases. The
+source RGB stayed registered and all 15 cells were clear. Removing the
+sill, disconnecting the bars, or substituting tiles or a plain panel
+left the empty matte unchanged. A detached floor line spanning the
+frame previously extended the 13-pixel sill to 25 pixels. The sill
+now stops at 13, including with a stripe across the entire crop.
+The tests also cover a line continuing past just one end, distant
+stripes in place of a sill, seven-pixel gradients on an inset and
+in place of a sill, and disconnected bars on textured corners.
+
+At 11.6 levels per pixel, rounding a single gradient produced alternating
+changes of 11 and 12. Treating each dip below 12 as a gap previously
+added 5,314 pixels on the inset and 13,383 with a missing sill. Both
+now retain zero coverage. The same test includes rising and falling
+fractional slopes and a positive control with real steps.
+
+A nearby broad stripe remains ambiguous. A two-pixel line spanning the
+frame at rows 202–203 looks like another lip and extends the sill from
+13 to 20 pixels, including the intervening floor. Compare against the
+concept after automatic restoration.
+
+An offline check also used two engineering screenshots with estimated
+crops and openings. The original segmenter outputs were unavailable.
+With simulated corner-only and empty masks, v3 reported four rail gaps
+and an unavailable frame respectively. V4 produced four visible sides
+in each case with no blocked cells, including when the openings were
+inset or expanded by three pixels. Repeating the check after tightening
+the gap and corner rules kept the four visible sides. One sill consisted
+of shallow steps and measured 17 pixels at the estimated opening.
+The other screenshot had a grid overlay inside the opening. These
+checks isolate coverage recovery. They cannot establish what the live
+segmenter selected, the reason a generated retry failed, or artistic
+acceptance.
+
 ## Local fill v4
 
 Run `node --test libs/provider/tests/boundary.test.ts` offline. Set
