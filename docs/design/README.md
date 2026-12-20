@@ -58,6 +58,10 @@ the existing job and show its progress or completed scene. The first batch
 assumes the server and generation services stay running. Automatic recovery
 of interrupted jobs after a server restart or crash comes later.
 
+**D44 · Desktop editor first.** Keep generation progress and results in
+the desktop editor for the first batch. Revisit the phone companion in a
+later iteration, starting with read-only access to the same jobs and artwork.
+
 ## Design references
 
 | Reference | What to carry forward |
@@ -412,8 +416,7 @@ with the preserved original for generated replacements.
 
 ## Where to resume
 
-1. Decide whether the first batch includes phone access to background
-   progress and results or keeps review in the desktop editor.
+1. Decide whether the first batch needs more than one scene per project.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, job tracking and the backend. The client
@@ -423,6 +426,16 @@ with the preserved original for generated replacements.
    Upshot launcher, plan index and CI. The protected `master` branch requires
    PRs. Require the stable CI check after its first successful run and before
    the first merge. Decide licensing before distributing software or artwork.
+
+## Later iterations
+
+**Phone companion follow-up (D44).** Revisit **Phone review** in the
+[workspace mockup](../plans/mockups/workspace/1.html). Design the first
+read-only flow around checking a running generation, leaving the phone
+and returning to preview the finished artwork. Reuse the project and job
+state from D43. Flesh out how the view handles interrupted connections
+and failed jobs. Revisit Chat, approvals and notifications separately
+after read-only review works.
 
 **Deferred.** Evaluate personal subscription-backed Chat through supported
 agent interfaces separately from hosted inference, credentials and billing.
