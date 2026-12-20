@@ -12,7 +12,7 @@ import { currentClaim, type Advance, type Job } from '../../libs/queue/index.ts'
 import { editScene, initialize, openRevision, openScene, RevisionConflict } from '../../libs/revisions/index.ts';
 import { LockError, provisionalSymbols } from '../../libs/scene/index.ts';
 import {
-  assemble, assessLayer, overlaps, readImage, renderBuild, stageLayer, subjects, type Issue, type Subject,
+  assemble, assessLayer, overlaps, readImage, renderBuild, renderLayers, stageLayer, subjects, type Issue, type Subject,
 } from './build-art.ts';
 import type { JobLayerResolver } from './layer-provider.ts';
 import type { Handler } from './runner.ts';
@@ -24,7 +24,10 @@ type Reference = (plan: ApprovedBreakdown, subject: Subject) => Promise<Image | 
 const State = z.strictObject({
   workflows: z.strictObject({ inpaint: Workflow, extract: Workflow, regenerate: Workflow }),
   previews: z.array(Id),
-  issues: z.array(z.strictObject({ elementId: Id, region: Region, text: z.string() })),
+  issues: z.array(z.strictObject({
+    elementId: Id, region: Region, text: z.string(),
+    origin: z.enum(['layer', 'cutout', 'comparison']).default('layer'),
+  })),
   repairs: z.array(Id),
 });
 type State = z.infer<typeof State>;
@@ -94,39 +97,50 @@ export function buildResolver(db: Database, root: string, guard: Guard): JobLaye
 }
 
 function report(tx: Transaction, job: Job, issues: Issue[], summary: string) {
-  for (const issue of issues) reportIssue(tx, job.projectId, job.id, issue);
+  for (const { elementId, region, text } of issues) reportIssue(tx, job.projectId, job.id, { elementId, region, text });
   appendChat(tx, job.projectId, job.id, { kind: 'summary', text: summary });
 }
 
 type Store = ReturnType<typeof artworkStore>;
-function encloses(outer: Region, inner: Region) {
-  return inner.x >= outer.x && inner.y >= outer.y
-    && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
+// The initial build registers each cutout one-to-one with the source.
+// A box inside a crop can still show scenery or a different prop. Only
+// attribute it to one cutout when its artwork covers the entire box.
+function covers(crop: Region, rgba: Uint8Array, box: Region) {
+  const x = box.x - crop.x, y = box.y - crop.y;
+  if (x < 0 || y < 0 || x + box.width > crop.width || y + box.height > crop.height) return false;
+  for (let row = y; row < y + box.height; row++) {
+    for (let col = x; col < x + box.width; col++) {
+      if (rgba[(row * crop.width + col) * 4 + 3] !== 255) return false;
+    }
+  }
+  return true;
 }
 
 async function review(store: Store, state: State, plan: ApprovedBreakdown,
   scene: ReturnType<typeof openRevision>, reference: Reference) {
   const concept = await readImage(store, plan.projectId, plan.conceptId);
-  const composition = await renderBuild(store, scene);
+  const { composition, images } = await renderLayers(store, scene);
   // Compare the immutable first revision. No later artist pixels enter either raster.
   const changes = compareComposition({ concept, composition, source: plan.source, grid: plan.grid, artistChanges: [] });
   const [plate, frame, ...props] = subjects(plan);
+  const cutouts = [...props, frame!].map(subject => {
+    const variant = scene.variants.find(v => v.assetId === subject.id)!;
+    return { subject, crop: variant.crop, rgba: images.get(variant.id)! };
+  });
   for (const { region, category } of changes) {
-    // Cross-layer differences and the full-canvas overflow belong to the
-    // plate. A prop repair cannot account for pixels outside its crop.
-    const layer = equal(region, plate!.region) ? plate!
-      : [...props, frame!].find(e => encloses(e.region, region)) ?? plate!;
-    state.issues.push({ elementId: layer.id, region, text: category === 'unavailable'
-      ? 'Comparison unavailable. Inspect this area.' : 'Visible difference from the concept. Compare this area.' });
+    const owners = cutouts.filter(c => covers(c.crop.region, c.rgba, region));
+    const layer = owners.length === 1 && !equal(region, plate!.region) ? owners[0]!.subject : plate!;
+    state.issues.push({ elementId: layer.id, region, origin: 'comparison', text: category === 'unavailable'
+      ? 'Comparison unavailable. Inspect this area.' : 'Visible difference in the first pass. Compare this area with the concept.' });
   }
-  for (const prop of props) {
+  for (const { subject: prop, crop, rgba } of cutouts) {
+    if (prop.kind !== 'prop') continue;
     if (!changes.some(c => c.category === 'difference' && overlaps(c.region, prop.region))) continue;
-    const variant = scene.variants.find(v => v.assetId === prop.id)!;
-    const cutout = await readImage(store, scene.projectId, variant.id);
-    const advice = assessCutout({ cutout, crop: variant.crop, reference: await reference(plan, prop) });
+    const cutout = { dimensions: crop.output, rgba };
+    const advice = assessCutout({ cutout, crop, reference: await reference(plan, prop) });
     for (const finding of advice.findings) {
       if (finding.category === 'silhouette') continue;
-      state.issues.push({ elementId: prop.id, region: finding.region,
+      state.issues.push({ elementId: prop.id, region: finding.region, origin: 'cutout',
         text: 'Check the cutout (' + finding.category + '). Compare, Refine or Retry.' });
       if (finding.action === 'regenerate') state.repairs.push(prop.id);
     }
@@ -197,7 +211,7 @@ export function buildHandler(db: Database, root: string, guard: Guard,
       const concept = await readImage(store, job.projectId, approval.conceptId);
       const assessment = assessLayer(approval, subject, result, concept);
       if (!assessment) return { kind: 'reject' };
-      state.issues.push(...assessment.issues);
+      for (const issue of assessment.issues) state.issues.push({ ...issue, origin: 'layer' });
       const index = subjects(approval).findIndex(e => e.id === subject.id);
       const parent = state.repairs.length ? db.read(tx => getArtwork(tx, job.projectId, state.previews[index]!).variant) : undefined;
       const { insert, variant } = await stageLayer(store, approval, subject, result, concept,
@@ -218,10 +232,9 @@ export function buildHandler(db: Database, root: string, guard: Guard,
                 target: subject.id, edit: { type: 'SelectVariant', variantId: variant.id, variant },
                 expected: { type: 'SelectVariant', variantId: parent.id } }, { actor: 'director', promptId: job.id });
               applied = true;
-              // The first-pass cutout and difference findings describe the
-              // replaced variant. Keep the comparison invitation in Chat.
-              state.issues = state.issues.filter(issue =>
-                issue.elementId !== subject.id || !encloses(subject.region, issue.region));
+              // A verified mask resolves the cutout finding only. Keep
+              // first-pass comparisons and untagged legacy findings.
+              state.issues = state.issues.filter(issue => issue.origin !== 'cutout' || issue.elementId !== subject.id);
             } catch (error) {
               if (!(error instanceof RevisionConflict || error instanceof LockError)) throw error;
             }
@@ -267,7 +280,7 @@ export function buildHandler(db: Database, root: string, guard: Guard,
       const { approval } = FrozenApproval.parse(job.payload);
       const { subject } = request(job, approval, state);
       state.repairs.shift();
-      state.issues.push({ elementId: subject.id, region: subject.region,
+      state.issues.push({ elementId: subject.id, region: subject.region, origin: 'layer',
         text: 'Automatic correction exhausted its retry limit. Compare or Retry this prop.' });
       return state.repairs.length ? advance(state, job.progress) : advance(state, 1, (tx, active) => finish(tx, active, state));
     },

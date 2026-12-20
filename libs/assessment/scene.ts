@@ -14,19 +14,41 @@ const noise = 16;
 const edge = 40;
 const regionLimit = 32;
 
-// Compare signed channel gradients at the same two pixels. A color cast
-// cancels out, while painting across the contour removes the step.
-function matchesEdge(original: Uint8Array, plate: Uint8Array, a: number, b: number, contrast: number) {
-  const tolerance = Math.max(24, contrast * 0.25);
-  for (let c = 0; c < 3; c++) {
-    const before = original[a + c]! - original[b + c]!;
-    const after = plate[a + c]! - plate[b + c]!;
-    if (Math.abs(before - after) > tolerance) return false;
-  }
-  return true;
+// Compare signed, premultiplied RGB gradients by direction (within 45°).
+// A positive gain or uniform offset leaves their direction unchanged.
+function aligned(dot: number, originalPower: number, platePower: number) {
+  return dot > 0 && dot >= Math.SQRT1_2 * Math.sqrt(originalPower * platePower);
 }
 
-export function assessPlate(input: Pair & { plate: Image | null; occluded: Region[] }): Finding[] {
+function contours(original: Uint8Array, plate: Uint8Array) {
+  let retained = 0, weak = 0, correlation = 0, originalPower = 0, platePower = 0;
+  function observe(a: number, b: number, contrast: number) {
+    let dot = 0, left = 0, right = 0;
+    for (let c = 0; c < 3; c++) {
+      const before = original[a + c]! * original[a + 3]! - original[b + c]! * original[b + 3]!;
+      const after = plate[a + c]! * plate[a + 3]! - plate[b + c]! * plate[b + 3]!;
+      dot += before * after;
+      left += before * before;
+      right += after * after;
+    }
+    correlation += dot;
+    originalPower += left;
+    platePower += right;
+    if (contrast < edge / 2) {
+      if (aligned(dot, left, right)) weak++;
+    } else if (aligned(dot, left, right) || colorDelta(original, a, plate, a) <= noise
+      || colorDelta(original, b, plate, b) <= noise) {
+      // One endpoint may still be the original subject against new scenery.
+      retained++;
+    }
+  }
+  // Count weak steps only if the gradients agree across the entire region.
+  return { observe, count: () => retained + (aligned(correlation, originalPower, platePower) ? weak : 0) };
+}
+
+export function assessPlate(input: Pair & {
+  plate: Image | null; occluded: Region[]; frame?: { region: Region; opening: Region };
+}): Finding[] {
   const source = Dimensions.parse(input.source);
   const { plate, concept } = input;
   if (!registered(plate, source)) return prioritize([review('unavailable', area(source))]);
@@ -46,16 +68,28 @@ export function assessPlate(input: Pair & { plate: Image | null; occluded: Regio
     findings.splice(0, findings.length, review('hole', area(source), holeCount));
   }
 
-  for (const region of Region.array().parse(input.occluded)) {
+  const regions = Region.array().parse(input.occluded);
+  const frame = input.frame && Region.parse(input.frame.region);
+  const opening = input.frame && Region.parse(input.frame.opening);
+  if (frame && opening) {
+    if (opening.x < frame.x || opening.y < frame.y || opening.x + opening.width > frame.x + frame.width
+      || opening.y + opening.height > frame.y + frame.height) return prioritize([...findings, review('unavailable', area(source))]);
+    regions.unshift(frame);
+  }
+  for (const region of regions) {
     if (!contains(source, region)) return prioritize([...findings, review('unavailable', area(source))]);
-    findings.push(review('occluded', region, region.width * region.height));
+    const gap = region === frame ? opening : undefined;
+    const inside = (x: number, y: number) => gap && x >= gap.x && y >= gap.y
+      && x < gap.x + gap.width && y < gap.y + gap.height;
+    findings.push(review('occluded', region, region.width * region.height - (gap ? gap.width * gap.height : 0)));
     if (!registered(concept, source)) {
       findings.push(review('unavailable', region));
       continue;
     }
     // Look for a new step across the repair perimeter and strong original
     // contours still present inside it. Neither proves what was hidden.
-    let seams = 0, boundary = 0, retained = 0, edges = 0;
+    const matches = contours(concept.rgba, plate.rgba);
+    let seams = 0, boundary = 0, edges = 0;
     const right = region.x + region.width, bottom = region.y + region.height;
     for (let y = region.y; y < bottom; y++) {
       for (let x = region.x; x < right; x++) {
@@ -64,6 +98,8 @@ export function assessPlate(input: Pair & { plate: Image | null; occluded: Regio
           const nx = q % source.width, ny = Math.floor(q / source.width);
           const outside = nx < region.x || nx >= right || ny < region.y || ny >= bottom;
           if (!outside && q < p) return;
+          // Keep the rail's inner rim, but not the scenery seen through it.
+          if (inside(x, y) && inside(nx, ny)) return;
           const a = p * 4, b = q * 4;
           const before = colorDelta(concept.rgba, a, concept.rgba, b);
           const after = colorDelta(plate.rgba, a, plate.rgba, b);
@@ -74,12 +110,13 @@ export function assessPlate(input: Pair & { plate: Image | null; occluded: Regio
           // A close crop can put the entire silhouette on its perimeter.
           if (before >= edge) {
             edges++;
-            if (after >= edge / 2 && matchesEdge(concept.rgba, plate.rgba, a, b, before)) retained++;
+            matches.observe(a, b, after);
           }
         });
       }
     }
     if (seams >= 4 && seams >= boundary * 0.15) findings.push(review('seam', region, seams));
+    const retained = matches.count();
     if (retained >= 4 && retained >= edges * 0.5) {
       const residual = review('residual', region);
       residual.evidence = { pixels: retained, edgePixels: edges };

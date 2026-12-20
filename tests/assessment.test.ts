@@ -122,6 +122,16 @@ test('a tight crop still checks the subject boundary and ignores reversed contra
   assert.equal(check(), undefined);
 });
 
+test('a consistent gain and offset preserve contour direction even below the original edge threshold', () => {
+  const region = { x: 10, y: 20, width: 8, height: 12 };
+  const original = image('plate-1'), shifted = image('plate-1');
+  paint(original, { x: 0, y: 0, ...source }, [30, 20, 10, 255]);
+  paint(original, region, [80, 60, 40, 255]);
+  shifted.rgba.set(original.rgba.map((v, i) => i % 4 === 3 ? v : Math.round(v * 0.3 + 69)));
+  const findings = assessPlate({ source, concept: original, plate: shifted, occluded: [region] });
+  assert.deepEqual(findings.find(f => f.category === 'residual')?.evidence, { pixels: 40, edgePixels: 40 });
+});
+
 test('ignores the grid, known edits and small channel noise, including their boundaries', () => {
   const composition = image('painting');
   const edit = { x: 0, y: 0, width: 30, height: 80 };

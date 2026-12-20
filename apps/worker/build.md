@@ -21,13 +21,15 @@ pre-initialization job keeps its previews for inspection. Correct the plan
 and confirm a fresh job. Element retry needs a saved scene.
 
 Reject a likely copy of the painting if at least 95% of pixels in every
-removal rectangle match within 16 levels per RGB channel. Also check each
+removal rectangle match within 16 levels per RGB channel. Skip scenery
+inside the frame opening but keep the inner and outer rail edges. Check each
 rectangle independently for [surviving contours](../../libs/assessment/README.md#synthetic-calibration).
 Reject a residual when at least 16 edges and 85% of the original strong
 edges match, or when that rectangle also passes the 95% pixel test.
 Otherwise flag the residual for inspection. Small subjects in a uniform
-crop and strong scenery edges can cause false rejections. Faint or
-displaced outlines can escape detection.
+crop and strong scenery edges can cause false rejections. Displaced
+contours, nonlinear recoloring, clipping and detail below the original
+edge threshold can still escape detection.
 
 Review renders the first saved revision with the shared CPU compositor.
 The job result continues to identify that revision even as edits advance
@@ -49,8 +51,12 @@ this field. Publication and recovery validate the link against the first
 revision and the stored artwork, including its parent.
 
 Automatic correction is off by default. With a reference, an applied
-correction clears only that prop's findings inside its crop. The plate
-keeps differences spanning layers and the whole-image overflow.
+correction clears only that prop's cutout diagnosis. First-pass comparison
+regions remain available, including those inside a corrected crop. A region
+is linked to a cutout only when exactly one artwork mask covers its entire
+box opaquely. The plate carries mixed or ambiguous regions and overflow.
+Comparison alone cannot establish which layer caused a difference.
+Untagged findings in older checkpoints are retained.
 An exhausted correction leaves a warning and moves on to the next prop.
 Each operation still has at most two retries and the job has six in total.
 
@@ -82,14 +88,15 @@ The comparisons below use the recorded visual observations from those runs.
 Human comparison of flags and misses remains open.
 
 Replayed the worker's plate check on the saved outputs using the original
-frame and two prop crops. Both independent plates passed. Exact copies
-and copies with 17 added to each RGB channel (clamped at 255) were blocked
-for both concepts. The shifted copies retained every measured strong edge
-in all three crops. **All six visually poor reconstructions also passed**
-the copy check. With the worker crops, only the full-denoise plates had
-seam flags, at the Harbor kettle and Desert cactus. Repeating with the
-historical removal rectangles gave the same pass and block decisions.
-The seam counts below use those historical rectangles.
+frame and two prop crops. Both independent plates passed. Both concepts
+were blocked when copied exactly, brightened by 17 levels, darkened to
+70%, or scaled to 47%, 40% or 30% with 69 added to each channel. These
+controls rounded and clamped RGB to bytes and preserved alpha. Each kept
+every measured strong contour in all three crops. **All six visually
+poor reconstructions also passed the copy check.** With the worker crops,
+only the full-denoise plates had
+seam flags, at the Harbor kettle and Desert cactus. The seam counts below
+use the historical removal rectangles.
 
 - With the actual frame and prop crops, both independent plates produced
   three occlusion reminders each and no other findings. Using the broad

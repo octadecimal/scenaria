@@ -40,7 +40,7 @@ for (const x of [6, 274]) {
 }
 const painting = await sharp(concept, { raw: { ...source, channels: 4 } }).png().toBuffer();
 
-async function fixture(t: TestContext, change?: (plan: typeof approval) => void) {
+async function fixture(t: TestContext, change?: (plan: typeof approval) => void, artwork = painting) {
   const root = await mkdtemp(join(tmpdir(), 'build-'));
   const path = join(root, 'test.sqlite');
   const db = openDatabase(path);
@@ -62,7 +62,7 @@ async function fixture(t: TestContext, change?: (plan: typeof approval) => void)
       pivot: { x: 160, y: 96 } },
     workflow: { id: 'garden', version: 'v1' }, prompt: 'Garden', model: 'fixture', provider: 'synthetic',
     settings: {}, derivatives: [], references: [],
-  }, [{ id: conceptId, bytes: painting }]);
+  }, [{ id: conceptId, bytes: artwork }]);
   assert.throws(() => db.read(tx => getArtwork(tx, projectId, conceptId)));
   const { id } = db.write(tx => {
     stage(tx);
@@ -321,13 +321,30 @@ function reference() {
   return { dimensions: { width: 40, height: 80 }, rgba };
 }
 
-for (const edit of ['move', 'plate changes', 'lock', 'pivot conflict', 'unreliable', 'cancel']) {
+for (const edit of ['move', 'plate changes', 'plate detail', 'neighbor detail', 'lock', 'pivot conflict', 'unreliable', 'cancel']) {
   test('targeted review keeps the initial revision and respects ' + edit, async t => {
-    const f = await fixture(t);
+    const f = await fixture(t, plan => {
+      if (edit === 'neighbor detail') {
+        const right = plan.elements.find(e => e.id === 'right')!;
+        assert.ok(right.kind === 'prop');
+        right.region.x = 26;
+      }
+    });
     const w = worker(f);
     const handler = buildHandler(f.db, f.root, w.guard, async (_plan, e) => e.id === 'left' ? reference() : null);
     damage(w, result => {
       const layer = result.layer!;
+      if (edit === 'plate detail' && layer.operation.kind === 'inpaint') {
+        for (let y = 86; y < 90; y++) result.rgba.fill(255, (y * 320 + 41) * 4, (y * 320 + 45) * 4);
+      }
+      if (edit === 'neighbor detail' && layer.operation.kind === 'extract' && layer.operation.region.x === 26) {
+        const variant = layer.variant!;
+        variant.effects!.glow.fill(0);
+        variant.effects!.shadow.fill(0);
+        result.rgba.fill(0);
+        for (let y = 2; y < 6; y++) result.rgba.fill(255, (y * 40 + 15) * 4, (y * 40 + 19) * 4);
+        variant.alpha.set(result.rgba.filter((_, i) => i % 4 === 3));
+      }
       if (layer.operation.kind === 'inpaint' && edit === 'plate changes') {
         // Cross both prop crops with a band, then overflow the comparison
         // budget with disconnected marks in the sky.
@@ -379,11 +396,23 @@ for (const edit of ['move', 'plate changes', 'lock', 'pivot conflict', 'unreliab
     assert.equal(result.revisionId, first.revisionId);
     assert.equal(w.calls[4]!.operation.kind, 'regenerate');
     assert.equal(result.previews.length, edit === 'cancel' ? 4 : 5);
-    if (edit === 'move' || edit === 'plate changes') {
+    if (edit === 'move' || edit === 'plate changes' || edit.endsWith('detail')) {
       assert.equal(latest.variantId, result.previews[4]);
       assert.equal(live.variants.length, 5);
       if (edit === 'move') assert.equal(live.layouts.landscape.placements.left!.position.x, 107);
       const messages = f.state().chat.entries.map(e => e.message);
+      if (edit.endsWith('detail')) {
+        const pixels = await renderBuild(f.store, live);
+        assert.equal(pixels.rgba[(86 * 320 + 41) * 4], 255);
+        const owner = edit === 'plate detail' ? 'plate' : 'right';
+        const mark = messages.find(m => m.kind === 'issue' && m.region?.x === 41 && m.region.y === 86);
+        assert.ok(mark?.kind === 'issue');
+        assert.equal(mark.elementId, owner);
+        assert.deepEqual(mark.region, { x: 41, y: 86, width: 4, height: 4 });
+        if (process.env.SCENERRA_BUILD_PROOF) {
+          await writeFile(join(process.env.SCENERRA_BUILD_PROOF, owner + '-detail.json'), JSON.stringify(mark, null, 2));
+        }
+      }
       if (edit === 'plate changes') {
         if (process.env.SCENERRA_BUILD_PROOF) {
           await writeFile(join(process.env.SCENERRA_BUILD_PROOF, 'corrected.json'), JSON.stringify(messages, null, 2));
@@ -509,7 +538,7 @@ test('a near-copy of the concept cannot stand in for an empty plate', async t =>
   assert.equal(f.state().jobs[0]!.result, null);
 });
 
-for (const subject of ['whole painting', 'all subjects', 'only the frame', 'only the left prop']) {
+for (const subject of ['whole painting', 'all subjects', 'only the frame', 'only the left prop', 'darkened', 'recolored backdrop']) {
   test('blocks retained contours with a color offset on ' + subject, async t => {
     const f = await fixture(t);
     const w = worker(f);
@@ -519,18 +548,49 @@ for (const subject of ['whole painting', 'all subjects', 'only the frame', 'only
         const x = i / 4 % source.width;
         if (subject === 'only the frame' && (x < 52 || x >= 268)) continue;
         if (subject === 'only the left prop' && x >= 46) continue;
-        const shift = subject === 'whole painting' || concept[i] === 30 ? 17 : 0;
-        for (let c = i; c < i + 3; c++) result.rgba[c] = concept[c]! + shift;
+        const offset = subject === 'recolored backdrop' ? 44 : 17;
+        const shift = subject === 'whole painting' || concept[i] === 30 ? offset : 0;
+        for (let c = i; c < i + 3; c++) {
+          result.rgba[c] = subject === 'darkened' ? Math.round(concept[c]! * 0.7) : concept[c]! + shift;
+        }
       }
     });
     await w.until(() => ['completed', 'blocked'].includes(w.read().state));
     assert.equal(w.read().state, 'blocked');
     assert.equal(w.read().retries, 2);
     assert.equal(w.scene().state, 'unbuilt');
-    if (subject === 'whole painting' && process.env.SCENERRA_BUILD_PROOF) {
-      await writeFile(join(process.env.SCENERRA_BUILD_PROOF, 'shifted.json'),
+    if (['whole painting', 'darkened', 'recolored backdrop'].includes(subject) && process.env.SCENERRA_BUILD_PROOF) {
+      const name = subject === 'whole painting' ? 'shifted' : subject.split(' ')[0]!;
+      await writeFile(join(process.env.SCENERRA_BUILD_PROOF, name + '.json'),
         JSON.stringify({ state: w.read().state, retries: w.read().retries, scene: w.scene().state }, null, 2));
     }
+  });
+}
+
+for (const keepFrame of [true, false]) {
+  test('detailed opening with ' + (keepFrame ? 'copied frame' : 'removed frame'), async t => {
+    const detailed = Buffer.from(concept);
+    for (let i = 0; i < 15; i++) {
+      const x = 65 + (i % 5) * 40, y = 35 + Math.floor(i / 5) * 40;
+      for (let j = y; j < y + 30; j++) detailed.fill(255, (j * 320 + x) * 4, (j * 320 + x + 30) * 4);
+    }
+    const art = await sharp(detailed, { raw: { ...source, channels: 4 } }).png().toBuffer();
+    const f = await fixture(t, undefined, art);
+    const w = worker(f);
+    damage(w, result => {
+      if (result.layer?.operation.kind !== 'inpaint') return;
+      // Either keep just the rails or just the scenery visible through them.
+      for (let y = 22; y < 158; y++) {
+        for (let x = 52; x < 268; x++) {
+          const i = (y * 320 + x) * 4;
+          if ((concept[i] === 202) === keepFrame) result.rgba.set(detailed.subarray(i, i + 4), i);
+        }
+      }
+    });
+    await w.until(() => ['completed', 'blocked'].includes(w.read().state));
+    assert.equal(w.read().state, keepFrame ? 'blocked' : 'completed');
+    assert.equal(w.read().retries, keepFrame ? 2 : 0);
+    if (!keepFrame) assert.doesNotMatch(JSON.stringify(f.state().chat), /residual/);
   });
 }
 
