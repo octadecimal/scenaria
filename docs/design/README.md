@@ -167,6 +167,12 @@ artist accepts the suggestion. A subtle indicator on the orientation toggle
 can signal a pending suggestion. If the artist explicitly requests both
 layouts, apply the addition to both without a separate review.
 
+**D28 · Preserve the composition first.** When placing a new element in an
+existing layout, first try moving or resizing that element alone. If the
+result feels cramped or obscures important content, offer a separate
+composition that rearranges unlocked elements. Let the artist compare it
+with the current layout before applying it. Respect locks in both attempts.
+
 **D27 · Configurable Delete behavior.** When an element appears in both
 layouts, Delete defaults to **Ask each time**. Offer **Hide in Portrait**
 (or **Hide in Landscape**) to preserve the element in the other layout,
@@ -261,8 +267,8 @@ Generating a faithful one from a flat concept remains an open challenge.
 
 ## Where to resume
 
-1. Decide how much of an existing layout the art director can suggest
-   rearranging when a new element does not fit.
+1. Decide what an artist can lock on an element when the art director
+   is refining its artwork or adjusting its placement.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
