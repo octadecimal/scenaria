@@ -6,6 +6,17 @@ function button(page: Page, name: string) {
   return page.getByRole('button', { name, exact: true });
 }
 
+async function openSecondEditor(page: Page) {
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  // Both editors must finish their initial refresh on the same revision.
+  // Otherwise a competing edit can queue behind it or become the first editor's baseline.
+  for (const editor of [page, other]) {
+    await expect(button(editor, 'Update right glow')).toBeEnabled({ timeout: 15_000 });
+  }
+  return other;
+}
+
 async function set(page: Page, name: string, value: string) {
   const field = page.getByLabel(name, { exact: true });
   await field.fill(value);
@@ -141,13 +152,9 @@ test('lost acknowledgment, queued edits and account changes never duplicate or c
 
 for (const reapply of [false, true]) {
   test('conflict with a second editor · ' + (reapply ? 'selected reapply' : 'discard'), async ({ page, context }) => {
-    // Finish the first editor's initial refresh before creating the competing revision.
-    await expect(button(page, 'Update right glow')).toBeEnabled();
-    const other = await context.newPage();
-    await other.goto(page.url());
+    const other = await openSecondEditor(page);
     await button(other, 'Left lantern').click();
-    // A write can queue behind the second editor's refresh. Observe its
-    // actual receipt before checking that the UI acknowledged the save.
+    // Verify the competing revision itself as well as the editor's acknowledgment.
     const saved = other.waitForResponse('**/fixture/commands');
     await set(other, 'X', '40');
     const receipt = await saved;
@@ -482,8 +489,7 @@ test('Escape during a drag goes up one layer without a scene change warning', as
 });
 
 test('resolving a conflict clears the interrupted drag warning', async ({ page, context }) => {
-  const other = await context.newPage();
-  await other.goto(page.url());
+  const other = await openSecondEditor(page);
   await button(other, 'Gilded frame').click();
   await set(other, 'X', '162');
   await expect(other.getByRole('status')).toHaveText('Saved');
@@ -504,9 +510,8 @@ test('resolving a conflict clears the interrupted drag warning', async ({ page, 
   await expect(button(page, 'Undo')).toBeDisabled();
 });
 
-test('restoring the scene clears the interrupted drag warning', async ({ page, context }) => {
-  const other = await context.newPage();
-  await other.goto(page.url());
+test('restoring the scene clears the interrupted drag warning', async ({ page }) => {
+  const other = await openSecondEditor(page);
   await button(other, 'Left lantern').click();
   await button(page, 'Left lantern').click();
   await dragLantern(page, 40, async () => {
@@ -524,10 +529,9 @@ test('restoring the scene clears the interrupted drag warning', async ({ page, c
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-test('resizing after a cancelled drag keeps the handle aligned with its pivot', async ({ page, context }) => {
+test('resizing after a cancelled drag keeps the handle aligned with its pivot', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  const other = await context.newPage();
-  await other.goto(page.url());
+  const other = await openSecondEditor(page);
   await button(other, 'Left lantern').click();
   await button(page, 'Left lantern').click();
   const canvas = page.locator('canvas');
@@ -559,9 +563,8 @@ test('resizing after a cancelled drag keeps the handle aligned with its pivot', 
   expect(await canvas.boundingBox()).toEqual(box);
 });
 
-test('a changed parent transform cancels a drag visibly through later lighting updates', async ({ page, context }) => {
-  const other = await context.newPage();
-  await other.goto(page.url());
+test('a changed parent transform cancels a drag visibly through later lighting updates', async ({ page }) => {
+  const other = await openSecondEditor(page);
   await button(other, 'Lantern pair').click();
   await button(page, 'Left lantern').click();
   await dragLantern(page, 40, async () => {
@@ -582,9 +585,8 @@ test('a changed parent transform cancels a drag visibly through later lighting u
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-test('a second save receipt keeps the drag cancellation visible until selection changes', async ({ page, context }) => {
-  const other = await context.newPage();
-  await other.goto(page.url());
+test('a second save receipt keeps the drag cancellation visible until selection changes', async ({ page }) => {
+  const other = await openSecondEditor(page);
   await button(other, 'Lantern pair').click();
   const gate = Promise.withResolvers<void>();
   await page.route('**/fixture/commands', async route => {
@@ -737,9 +739,8 @@ test('a stale snapshot leaves an unrelated queued move and its undo intact', asy
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-test('a placement refresh during a stationary click does not report a cancelled drag', async ({ page, context }) => {
-  const other = await context.newPage();
-  await other.goto(page.url());
+test('a placement refresh during a stationary click does not report a cancelled drag', async ({ page }) => {
+  const other = await openSecondEditor(page);
   await button(other, 'Left lantern').click();
   await button(page, 'Left lantern').click();
   await dragLantern(page, 0, async () => {
@@ -753,9 +754,8 @@ test('a placement refresh during a stationary click does not report a cancelled 
   await expect(button(page, 'Undo')).toBeDisabled();
 });
 
-test('a drag starting after a held press uses the refreshed pose and protection', async ({ page, context }) => {
-  const other = await context.newPage();
-  await other.goto(page.url());
+test('a drag starting after a held press uses the refreshed pose and protection', async ({ page }) => {
+  const other = await openSecondEditor(page);
   await button(other, 'Left lantern').click();
   await button(page, 'Left lantern').click();
   let confirmations = 0;
@@ -779,9 +779,8 @@ test('a drag starting after a held press uses the refreshed pose and protection'
   expect(confirmations).toBe(2);
 });
 
-test('a held press on a now hidden subtree reports cancellation only if it moves', async ({ page, context }) => {
-  const other = await context.newPage();
-  await other.goto(page.url());
+test('a held press on a now hidden subtree reports cancellation only if it moves', async ({ page }) => {
+  const other = await openSecondEditor(page);
   await button(other, 'Lantern pair').click();
   await button(page, 'Left lantern').click();
   await dragLantern(page, 60, async () => {
@@ -797,9 +796,8 @@ test('a held press on a now hidden subtree reports cancellation only if it moves
   await expect(page.getByLabel('X', { exact: true })).toHaveValue('26');
 });
 
-test('a moved resize handle cannot resize from its old anchor', async ({ page, context }) => {
-  const other = await context.newPage();
-  await other.goto(page.url());
+test('a moved resize handle cannot resize from its old anchor', async ({ page }) => {
+  const other = await openSecondEditor(page);
   await button(other, 'Left lantern').click();
   await button(page, 'Left lantern').click();
   const handle = (await button(page, 'Resize selection').boundingBox())!;
