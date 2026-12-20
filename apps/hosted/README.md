@@ -1,0 +1,134 @@
+# Hosted development and recovery rehearsal
+
+This is an operator template. Nothing here installs a service, edits a host
+firewall, joins a tailnet or deploys an artifact. Those operations and live
+R2 access need separate authorization.
+
+## Rehearse with synthetic data
+
+1. On Node 24.10+ with dependencies installed, run
+   `node --test tests/hosted.test.ts tests/hosting-policy.test.ts`. A worker
+   connection publishes a scene and job result. An in-memory private object
+   store takes the backup while another connection queues a later job.
+   Check that only the captured jobs return, the owner can reopen the scene,
+   a second account cannot and an older catalog's unique file decodes.
+2. The same test removes the historical object, removes the source file,
+   damages an upload and swaps database bytes. Each must fail. Only the
+   intact point gets a completion record.
+3. On a disposable Linux runner with Node, iproute2, util-linux, iptables,
+   ip6tables and passwordless sudo, use `bash tests/hosted-network.sh`.
+   CI runs this inside the Plans check. It creates a new network namespace
+   with only loopback, stands in for tailscale0 with that interface and
+   checks two listening ports before filtering. Only the worker UID can
+   reach the service afterward. Inserting an earlier accept must fail the
+   preflight. The namespace exits with the test.
+
+## Single VPS layout
+
+Follow the release and Litestream practices referenced in
+[the design brief](../../docs/design/README.md). Keep a versioned, root-owned
+build under `/opt/scenerra/current` separate from persistent storage and
+credentials. Rehearse the same artifact in development before any separately
+approved promotion. The current editor build is a harness. Slice 22 supplies
+the integrated editor and worker entry point, and 21a verifies packaged
+paths, sign-in and startup. The worker template reserves
+`dist/node/apps/worker/server.js` for that entry point.
+
+Serve the static editor through a private IPv4 HTTPS proxy on the VPS.
+Forward same-origin API and SSE routes without buffering to 127.0.0.1:3000.
+Use a private browser grant and a loopback proxy such as tailnet Serve.
+Expose neither the data directory nor a proxy route to the provider.
+The browser never calls Desktop. Opening and saving need only the API.
+
+Review [the API unit](scenerra-api.service) and [the single worker unit](scenerra-worker.service)
+independently. Use dedicated non-login users with distinct stable UIDs and
+only the shared `scenerra-data` group. Both need group read/write access to
+local `/var/lib/scenerra` (2770), its `scenerra.sqlite` with WAL sidecars and
+`art/` directory. Use the shared app migrations. Give neither user access
+to the other's secrets or permission to change code, policy or units.
+Root-only `/etc/scenerra/api.env` contains just SCENERRA_ORIGIN and
+SCENERRA_SESSION_KEY as specified in [the API guide](../api/README.md).
+The worker reads SCENERRA_COMFY_ORIGIN from its own environment. SIGTERM
+must signal the worker loop, allow the current turn to settle and then
+close SQLite. Never restart the worker with the API or kill it on a short
+stop timer. Investigate a stuck writer before forcing shutdown.
+
+## Egress preflight
+
+Use a dedicated IPv4 tailnet address for Desktop. The following example
+is synthetic. Root-only `/etc/scenerra/provider.env` contains one line.
+
+```text
+SCENERRA_COMFY_ORIGIN=http://100.90.80.70:8188
+```
+
+The only effective outgoing grant for the dedicated VPS tag must be
+exactly the following, substituting the configured address and port.
+
+```json
+{"grants":[{"src":["tag:scenerra-vps"],"dst":["100.90.80.70"],"ip":["tcp:8188"]}]}
+```
+
+Check all additive grants, ACLs, tags and wildcard defaults in the control
+plane. Only after verification, supply that effective subset as a root-owned
+`/etc/scenerra/effective-grant.json`. Invalidate it on policy changes. It
+is an operator attestation, not a live control-plane query. Keep both units
+stopped if the effective policy cannot be verified.
+
+`node dist/node/apps/hosted/policy.js render` prints the required leading
+filter OUTPUT rules, without applying them. Use the same iptables backend
+for inspection and enforcement. The first IPv4 rule allows only the
+worker UID, tailscale0, configured Desktop IP and TCP port. The next drops
+all other traffic to that address. Drop tailnet IPv6 to prevent a second
+route. Do not place an established-connection exception ahead of these
+rules. Account for the drop when designing browser ingress. A direct TCP
+response to the Desktop address would also be blocked.
+
+The privileged preflight in both templates reads the actual ordered rules
+and checks identities, endpoint and grant before each start. Missing rules,
+unsupported output formats or missing configuration stop startup. Keep the
+files and rules stable while running. Stop both services before changing
+them and repeat the check afterward. The preflight neither contacts
+ComfyUI nor requires it to be online.
+
+## Recovery points
+
+Use a dedicated private R2 bucket with public access, custom domains and
+public Workers disabled. Confirm privacy independently. The backup identity
+alone needs bucket-scoped object access, read access to the live database,
+WAL and artwork, and private temporary space for a snapshot and complete
+read-back. Keep credentials out of artifacts, service environments, logs
+and CI. Supply R2_ACCOUNT (32 lowercase hex digits), R2_BUCKET,
+R2_ACCESS_KEY, R2_SECRET_KEY and R2_PRIVATE=yes to the recovery process
+through a protected secret source. The flag records that privacy was checked.
+Use AWS CLI v2 with conditional PutObject support in /usr/local/bin or
+/usr/bin. A single object must fit in one PUT. No fallback provider is used.
+
+After separate operational authorization, the commands from a built release are
+
+```sh
+node dist/node/apps/hosted/r2.js backup /var/lib/scenerra
+node dist/node/apps/hosted/r2.js restore "$EMPTY_PRIVATE_DIRECTORY" "$POINT_ID"
+```
+
+Schedule backups independently of the API. The online SQLite backup
+includes committed WAL state. The copied database pins the immutable file
+inventory and hashes. Keep all referenced files available throughout.
+Each UUID prefix has a database object, separate art objects by batch and
+slot, and a final point.json with capture time, database digest and file
+count. The command returns a point ID only after downloading and checking
+the database and all files, including history. Retain complete prefixes as
+a unit. Ignore incomplete prefixes. A continuous Litestream replica can
+supplement these snapshots, but its latest database alone cannot establish
+a matching artwork point.
+
+Restore only into a fresh, empty private directory with no concurrent
+writers or services. Keep the source and prior working tree untouched.
+The restore rechecks the digest, integrity, migrations, ownership-scoped
+revision references and every image via the artwork adapter. It pauses
+queued and waiting jobs, interrupts uncertain dispatches and writes
+`jobs.disabled` before publishing the database. Never promote partial output.
+Review restored permissions and ownership, revoke stale sessions before any
+live cutover, and verify both current and earlier artwork offline. Keep the
+worker disabled until separate operational authorization and a decision
+on interrupted work. Never replay an uncertain dispatch automatically.
