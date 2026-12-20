@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Dimensions, Id, Point } from './geometry.ts';
+import { Dimensions, Id, Point, Region } from './geometry.ts';
 import { ApprovedBreakdown } from './scene.ts';
 import { EventEnvelope, JobState } from './operations.ts';
 
@@ -51,6 +51,7 @@ export type JobControl = z.infer<typeof JobControl>;
 // Public result references are intentionally independent of private worker checkpoints.
 export const JobResult = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('concept'), conceptId: Id, thumbnailId: Id.optional() }),
+  z.strictObject({ kind: z.literal('buildPreview'), previews: z.array(Id).min(1) }),
   z.strictObject({ kind: z.literal('build'), revisionId: Id, previews: z.array(Id) }),
   z.strictObject({ kind: z.literal('candidate'), elementId: Id, variantId: Id }),
 ]);
@@ -68,7 +69,7 @@ export const ChatMessage = z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('refine'), ...target }),
     SelectCandidate.extend({ kind: z.literal('select') }),
   ]) }),
-  z.strictObject({ kind: z.literal('issue'), issueId: Id, elementId: Id, text }),
+  z.strictObject({ kind: z.literal('issue'), issueId: Id, elementId: Id, region: Region.optional(), text }),
   z.strictObject({ kind: z.enum(['director', 'summary']), text }),
 ]);
 export type ChatMessage = z.infer<typeof ChatMessage>;

@@ -102,7 +102,7 @@ function inventory(db: ReturnType<typeof openDatabase>) {
         throw new RecoveryError('Build result revision missing from job project');
       }
       const links = result.kind === 'concept' ? [result.conceptId, result.thumbnailId]
-        : result.kind === 'build' ? result.previews : [result.variantId];
+        : result.kind === 'candidate' ? [result.variantId] : result.previews;
       if (links.some(id => id && !hasFile(tx, project, id))) throw new RecoveryError('Missing job output');
     }
     return files;

@@ -1,0 +1,402 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { hash } from '@node-rs/argon2';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import sharp from 'sharp';
+import { artworkStore, getArtwork } from '../libs/artwork/index.ts';
+import { FrozenApproval, JobResult, OperationResult, type ImageOperations, type OperationInput } from '../libs/contracts/index.ts';
+import { buildHandler, buildResolver, renderBuild } from '../apps/worker/build.ts';
+import { runTurn, type Handler } from '../apps/worker/runner.ts';
+import { prepareLayer } from '../libs/provider/layers.ts';
+import { controlJob, getJob, runningClaim } from '../libs/queue/index.ts';
+import { editScene, openScene } from '../libs/revisions/index.ts';
+import 'tsx/esm';
+import { submitJob, snapshot } from '../libs/jobs/index.ts';
+import { appMigrations } from '../libs/migrations/index.ts';
+import { openDatabase } from '../libs/persistence/src/index.ts';
+import { createProject, insertAccount } from '../libs/projects/index.ts';
+import { approval } from '../libs/testing/scenes.ts';
+
+const source = { width: 320, height: 192 };
+const full = { ...source, x: 0, y: 0 };
+const conceptId = 'painting';
+const plate = Buffer.alloc(320 * 192 * 4);
+for (let i = 0; i < plate.length; i += 4) plate.set([30, 60, 90, 255], i);
+const concept = Buffer.from(plate);
+for (let y = 22; y < 158; y++) {
+  for (let x = 52; x < 268; x++) {
+    if (x < 60 || y < 30 || x >= 260 || y >= 150) concept.set([202, 157, 78, 255], (y * 320 + x) * 4);
+  }
+}
+for (const x of [6, 274]) {
+  for (let y = 10; y < 70; y++) {
+    for (let dx = 10; dx < 30; dx++) concept.set([200, 100, 50, 255], ((84 + y) * 320 + x + dx) * 4);
+  }
+}
+const painting = await sharp(concept, { raw: { ...source, channels: 4 } }).png().toBuffer();
+
+async function fixture(t: TestContext, change?: (plan: typeof approval) => void) {
+  const root = await mkdtemp(join(tmpdir(), 'build-'));
+  const path = join(root, 'test.sqlite');
+  const db = openDatabase(path);
+  db.migrate(appMigrations);
+  t.after(async () => { db.close(); await rm(root, { recursive: true, force: true }); });
+  const store = artworkStore(db, root);
+  const ownerId = db.write(tx => insertAccount(tx, 'ada', 'fixture'));
+  const { project: { projectId, sceneId } } = db.write(tx =>
+    createProject(tx, ownerId, { requestId: 'new', name: 'Garden' }));
+  const scope = { ownerId, projectId };
+  const plan = structuredClone({ ...approval, projectId, sceneId, source });
+  for (const e of plan.elements) if (e.kind === 'background') e.region = full;
+  plan.elements.push({ id: 'pair', name: 'Pair', kind: 'group', children: ['right', 'left'] });
+  plan.roots = ['pair', 'frame', 'reels', 'plate'];
+  change?.(plan);
+  const payload = FrozenApproval.parse({ kind: 'build', approval: plan, references: [] });
+  const stage = await store.stagePublication(projectId, {
+    variant: { id: conceptId, sourceId: conceptId, assetId: 'concept', crop: { source, region: full, output: source },
+      pivot: { x: 160, y: 96 } },
+    workflow: { id: 'garden', version: 'v1' }, prompt: 'Garden', model: 'fixture', provider: 'synthetic',
+    settings: {}, derivatives: [], references: [],
+  }, [{ id: conceptId, bytes: painting }]);
+  assert.throws(() => db.read(tx => getArtwork(tx, projectId, conceptId)));
+  const { id } = db.write(tx => {
+    stage(tx);
+    return submitJob(tx, projectId, 'build', payload);
+  });
+  const state = () => db.read(tx => snapshot(tx, projectId));
+  return { db, store, root, scope, payload, id, state, path };
+}
+
+test('previews are valid before there is a revision, with a separately committed frozen concept', async t => {
+  assert.ok(JobResult.safeParse({ kind: 'buildPreview', previews: ['plate'] }).success);
+  const { state } = await fixture(t);
+  assert.equal(state().jobs[0]!.result, null);
+});
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+function worker(f: Fixture) {
+  const { db, root, scope, payload, id } = f;
+  let current = payload;
+  const guard: Parameters<typeof buildHandler>[2] = (tx, job) =>
+    job.claim && runningClaim(tx, job.claim)?.id === id ? current : undefined;
+  const resolve = buildResolver(db, root, guard);
+  const calls: OperationInput[] = [];
+  const provider: ImageOperations = {
+    async available() { return true; },
+    async run(input, signal) {
+      calls.push(input);
+      const job = db.read(tx => runningClaim(tx, input.requestId))!;
+      const layer = await prepareLayer(input, 'fixture', (op, abort) => resolve(job, op, abort), signal);
+      const { width, height } = layer.size;
+      const raw = { width, height, channels: 4 as const };
+      const decoded = Buffer.alloc(width * height * 4);
+      if (input.operation.kind === 'inpaint') decoded.set(plate);
+      else if ('region' in input.operation && input.operation.region.width === 216) decoded.fill(255);
+      else {
+        for (let y = height / 8; y < height * 7 / 8; y++) {
+          for (let x = width / 4; x < width * 3 / 4; x++) {
+            decoded.set(input.operation.kind === 'extract' ? [255, 255, 255, 255] : [200, 100, 50, 255],
+              (y * width + x) * 4);
+          }
+        }
+      }
+      const original = await sharp(decoded, { raw }).png().toBuffer();
+      const { result, provenance, variant } = await layer.finish(decoded);
+      const { operation, processing, seed, settings } = provenance;
+      return OperationResult.parse({ ...result, layer: { operation, processing, original, variant, seed, settings,
+        ...('crop' in provenance ? { opening: provenance.opening, lighting: provenance.lighting,
+          lightingClearance: provenance.lightingClearance } : {}) } });
+    },
+  };
+  const handler = buildHandler(db, root, guard);
+  const read = () => db.read(tx => getJob(tx, scope.projectId, id))!;
+  const scene = () => db.read(tx => openScene(tx, scope).scene);
+  const turn = (active: Handler = handler) => runTurn(db, provider, active);
+  async function until(done: () => boolean, active = handler) {
+    for (let i = 0; i < 24 && !done(); i++) assert.ok(await turn(active), read().state);
+    assert.ok(done());
+  }
+  return { calls, provider, handler, guard, turn, until, read, scene,
+    supersede() { current = structuredClone(payload); current.approval.planRevision++; } };
+}
+
+test('registered assembly publishes grouped artwork and exact reels before review', async t => {
+  const f = await fixture(t);
+  const w = worker(f);
+  await w.until(() => w.calls.length === 3);
+  assert.equal(w.scene().state, 'unbuilt');
+  assert.equal(w.calls[0]!.workflow.id, 'flux-empty');
+  const result = f.state().jobs[0]!.result;
+  assert.ok(result?.kind === 'buildPreview');
+  assert.equal(result.previews.length, 3);
+  await w.turn();
+  const scene = w.scene();
+  assert.ok(scene.state === 'built');
+  assert.equal(w.read().state, 'queued');
+  assert.deepEqual(scene.hierarchy.roots, f.payload.approval.roots);
+  assert.deepEqual(scene.hierarchy.elements.find(e => e.id === 'pair'), f.payload.approval.elements.at(-1));
+  assert.deepEqual(scene.hierarchy.elements.find(e => e.kind === 'reels'),
+    { id: 'reels', kind: 'reels', name: 'Runtime reels' });
+  assert.equal(new Set(scene.variants.map(v => v.id)).size, 4);
+  const pixels = await renderBuild(f.store, scene);
+  const pixel = (x: number, y: number) => Array.from(pixels.rgba.subarray((y * 320 + x) * 4, (y * 320 + x + 1) * 4));
+  assert.deepEqual(pixel(10, 10), [30, 60, 90, 255]);
+  assert.deepEqual(pixel(26, 110), [200, 100, 50, 255]);
+  assert.deepEqual(pixel(294, 110), [200, 100, 50, 255]);
+  assert.deepEqual(pixel(80, 50), [255, 172, 60, 255]);
+  assert.deepEqual(pixel(53, 25), [202, 157, 78, 255]);
+  for (const prop of scene.hierarchy.elements.filter(e => e.kind === 'prop')) {
+    assert.deepEqual(prop.children.map((id): string | undefined => scene.hierarchy.elements.find(e => e.id === id)?.kind),
+      ['artwork', 'glow', 'shadow']);
+    const record = f.db.read(tx => getArtwork(tx, f.scope.projectId, prop.variantId));
+    assert.ok(record.settings.lighting && record.settings.operation && record.variant.effects);
+    assert.equal((await f.store.read(f.scope.projectId, record.variant.maskId!)).width, 40);
+  }
+  f.db.write(tx => editScene(tx, f.scope, { commandId: 'move', target: 'left', expectedRevision: scene.revisionId,
+    edit: { type: 'MoveElement', position: { x: 123, y: 100 } } }));
+  await w.until(() => w.read().state === 'completed');
+  const edited = w.scene();
+  assert.ok(edited.state === 'built');
+  assert.equal(edited.layouts.landscape.placements.left!.position.x, 123);
+  const messages = f.state().chat.entries.map(e => e.message);
+  assert.equal(messages.at(-1)?.kind, 'summary');
+  const issues = messages.filter(m => m.kind === 'issue');
+  assert.equal(new Set(issues.map(i => i.issueId)).size, issues.length);
+  assert.deepEqual(issues.filter(i => i.text.includes('Visible difference')).map(i => i.region), [
+    { x: 14, y: 92, width: 24, height: 64 }, { x: 282, y: 92, width: 24, height: 64 },
+  ]);
+  const proof = process.env.SCENERRA_BUILD_PROOF;
+  if (proof) {
+    await writeFile(join(proof, 'concept.png'), painting);
+    await sharp(pixels.rgba, { raw: { ...source, channels: 4 } }).png().toFile(join(proof, 'build.png'));
+    const moved = await renderBuild(f.store, edited);
+    await sharp(moved.rgba, { raw: { ...source, channels: 4 } }).png().toFile(join(proof, 'edited.png'));
+    await writeFile(join(proof, 'review.json'), JSON.stringify({ scene, messages }, null, 2));
+  }
+});
+
+function damage(w: ReturnType<typeof worker>, transform: (r: OperationResult) => void) {
+  const run = w.provider.run;
+  w.provider.run = async (input, signal) => {
+    const result = await run(input, signal);
+    transform(result);
+    return result;
+  };
+}
+
+test('missing masks retry immediately and never substitute the concept', async t => {
+  const f = await fixture(t);
+  const w = worker(f);
+  damage(w, r => { if (r.layer?.variant?.effects) delete r.layer.variant; });
+  await w.until(() => w.read().state === 'failed');
+  assert.equal(w.read().retries, 2);
+  assert.equal(w.calls.length, 5);
+  assert.equal(w.scene().state, 'unbuilt');
+  const result = f.state().jobs[0]!.result;
+  assert.ok(result?.kind === 'buildPreview' && result.previews.length === 2);
+  assert.deepEqual((await f.store.read(f.scope.projectId, conceptId)).bytes, painting);
+  assert.match(JSON.stringify(f.state().chat), /confirm/i);
+});
+
+for (const action of ['cancel', 'supersede', 'rollback']) {
+  test(action + ' at first publication exposes neither the last preview nor a revision', async t => {
+    const f = await fixture(t);
+    const w = worker(f);
+    await w.until(() => w.calls.length === 3);
+    const turn = w.turn({
+      ...w.handler,
+      async prepare(job, result) {
+        const decision = await w.handler.prepare(job, result);
+        if (action === 'cancel') f.db.write(tx => controlJob(tx, job.projectId, job.id, { kind: 'cancel' }));
+        if (action === 'supersede') w.supersede();
+        return decision;
+      },
+      publish(tx, job, step) {
+        w.handler.publish(tx, job, step);
+        if (action === 'rollback') throw new Error('late write failed');
+      },
+    });
+    if (action === 'rollback') await assert.rejects(turn, /late write/);
+    else await turn;
+    assert.equal(w.read().state, action === 'cancel' ? 'cancelled' : action === 'rollback' ? 'interrupted' : 'blocked');
+    assert.equal(w.scene().state, 'unbuilt');
+    const result = f.state().jobs[0]!.result;
+    assert.ok(result?.kind === 'buildPreview' && result.previews.length === 3);
+    assert.equal(f.db.read(tx => tx.get('SELECT count(*) n FROM artwork_variants')!.n), 4);
+    assert.equal(await f.store.quarantineOrphans(), 0);
+  });
+}
+test('invalid opening blocks dispatch and reports how to correct the plan', async t => {
+  const f = await fixture(t, plan => { plan.grid.opening.x = 0; });
+  const w = worker(f);
+  await w.turn();
+  assert.equal(w.read().state, 'blocked');
+  assert.equal(w.calls.length, 0);
+  assert.match(JSON.stringify(f.state().chat), /opening/);
+});
+
+test('rejects holes, blocked cells and opaque props, stopping at six retries across layers', async t => {
+  const f = await fixture(t);
+  const w = worker(f);
+  damage(w, r => {
+    const n = w.calls.length;
+    if ([3, 6, 9].includes(n)) return;
+    const v = r.layer!.variant;
+    if (!v) r.rgba[3] = 0;
+    else if (r.layer!.opening) {
+      const p = 20 * 216 + 20;
+      v.alpha[p] = r.rgba[p * 4 + 3] = 255;
+    } else {
+      v.alpha.fill(255);
+      for (let p = 3; p < r.rgba.length; p += 4) r.rgba[p] = 255;
+    }
+  });
+  // Regenerated frames have a 512-wide provider raster. Supply a solid
+  // reference for the frame so the adapter can punch the approved opening.
+  await w.until(() => w.read().state === 'failed');
+  assert.equal(w.read().retries, 6);
+  assert.equal(w.calls.length, 10);
+  assert.equal(w.scene().state, 'unbuilt');
+  assert.deepEqual(w.calls.slice(3, 6).map(c => c.operation.kind), ['extract', 'regenerate', 'regenerate']);
+});
+
+test('the API can restart between previews, pause, resume and read the same finished job', async t => {
+  const f = await fixture(t);
+  const w = worker(f);
+  const password = await hash('test');
+  f.db.write(tx => tx.run('UPDATE accounts SET password_hash = ?', password));
+  const { createApi } = await import('../apps/api/http.ts');
+  const key = randomBytes(32), origin = 'https://studio.example';
+  const path = '/projects/' + f.scope.projectId + '/jobs';
+  async function start() {
+    const db = openDatabase(f.path);
+    const api = await createApi({ db, origin, key, artworkRoot: f.root });
+    await api.init();
+    return { api, close: async () => { await api.close(); db.close(); } };
+  }
+  const first = await start();
+  const guest = await first.api.inject('/session');
+  function session(response: typeof guest) {
+    return { origin, cookie: String(response.headers['set-cookie']).split(';')[0]!,
+      'x-csrf-token': String(response.json().csrfToken) };
+  }
+  const signed = await first.api.inject({ method: 'POST', url: '/session', headers: session(guest),
+    payload: { username: 'ada', password: 'test' } });
+  const headers = session(signed);
+  await w.until(() => w.calls.length === 1);
+  const before = await first.api.inject({ url: path, headers });
+  assert.equal(before.json().jobs[0].result.kind, 'buildPreview');
+  await first.close();
+  await w.turn();
+  const second = await start();
+  try {
+    const control = (kind: string) => second.api.inject({ method: 'POST', url: path + '/' + f.id + '/control',
+      headers, payload: { kind } });
+    assert.equal((await control('pause')).json().state, 'paused');
+    assert.equal(await w.turn(), false);
+    assert.equal((await control('resume')).json().state, 'queued');
+    await w.until(() => w.read().state === 'completed');
+    const after = (await second.api.inject({ url: path, headers })).json();
+    assert.equal(after.jobs.length, 1);
+    assert.equal(after.jobs[0].id, f.id);
+    assert.equal(after.jobs[0].result.kind, 'build');
+    assert.equal(after.jobs[0].result.previews.length, 4);
+    assert.equal(w.calls.length, 4);
+    assert.ok(after.cursor > before.json().cursor);
+  } finally {
+    await second.close();
+  }
+});
+
+function reference() {
+  const rgba = Buffer.alloc(40 * 80 * 4);
+  for (let y = 10; y < 70; y++) {
+    for (let x = 10; x < 30; x++) rgba.set([200, 100, 50, 255], (y * 40 + x) * 4);
+  }
+  return { dimensions: { width: 40, height: 80 }, rgba };
+}
+
+for (const edit of ['move', 'lock', 'unreliable', 'cancel']) {
+  test('targeted review keeps the initial revision and respects ' + edit, async t => {
+    const f = await fixture(t);
+    const w = worker(f);
+    const handler = buildHandler(f.db, f.root, w.guard, async (_plan, e) => e.id === 'left' ? reference() : null);
+    damage(w, result => {
+      const layer = result.layer!;
+      if (layer.operation.kind === 'extract' && layer.operation.region.x === 6) {
+        for (let p = 0; p < 30 * 40; p++) layer.variant!.alpha[p] = result.rgba[p * 4 + 3] = 0;
+      }
+      if (layer.operation.kind === 'regenerate' && edit !== 'unreliable') {
+        // A known-good synthetic registration. Natural resampling is tested
+        // separately and must remain an alternative when coverage differs.
+        result.rgba.set(reference().rgba);
+        layer.variant!.alpha.set(result.rgba.filter((_, i) => i % 4 === 3));
+        layer.variant!.unmasked.set(result.rgba);
+        for (let p = 3; p < result.rgba.length; p += 4) layer.variant!.unmasked[p] = 255;
+        layer.lightingClearance = 'clear';
+      }
+    });
+    await w.until(() => w.read().progress === 0.9, handler);
+    const first = w.scene();
+    assert.ok(first.state === 'built');
+    const left = first.hierarchy.elements.find(e => e.id === 'left')!;
+    assert.ok(left.kind === 'prop');
+    assert.equal(w.calls.length, 4);
+    if (edit === 'move' || edit === 'lock') {
+      f.db.write(tx => editScene(tx, f.scope, { commandId: 'manual', expectedRevision: first.revisionId,
+        target: left.id, edit: edit === 'move' ? { type: 'MoveElement', position: { x: 107, y: 82 } }
+          : { type: 'SetLock', lock: 'artwork' } }));
+    }
+    await w.turn({ ...handler, async prepare(job, result) {
+      const decision = await handler.prepare(job, result);
+      if (edit === 'cancel') f.db.write(tx => controlJob(tx, job.projectId, job.id, { kind: 'cancel' }));
+      return decision;
+    } });
+    const live = w.scene();
+    assert.ok(live.state === 'built');
+    const latest = live.hierarchy.elements.find(e => e.id === 'left')!;
+    assert.ok(latest.kind === 'prop');
+    const result = f.state().jobs[0]!.result;
+    assert.ok(result?.kind === 'build');
+    assert.equal(result.revisionId, first.revisionId);
+    assert.equal(w.calls[4]!.operation.kind, 'regenerate');
+    assert.equal(result.previews.length, edit === 'cancel' ? 4 : 5);
+    if (edit === 'move') {
+      assert.equal(latest.variantId, result.previews[4]);
+      assert.equal(live.variants.length, 5);
+      assert.equal(live.layouts.landscape.placements.left!.position.x, 107);
+    } else assert.equal(latest.variantId, left.variantId);
+    assert.equal(w.read().state, edit === 'cancel' ? 'cancelled' : 'completed');
+  });
+}
+test('tight lighting is flagged without a speculative regeneration', async t => {
+  const f = await fixture(t);
+  const w = worker(f);
+  damage(w, result => {
+    const layer = result.layer!;
+    if (layer.operation.kind === 'extract' && layer.operation.region.x === 274) layer.lightingClearance = 'tight';
+  });
+  await w.until(() => w.read().state === 'completed');
+  const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
+  assert.ok(issues.some(issue => issue.elementId === 'right' && issue.text.includes('glow')));
+  assert.equal(w.calls.length, 4);
+});
+
+test('a corrected confirmation starts a distinct build after a blocked opening', async t => {
+  const f = await fixture(t, plan => { plan.grid.opening.x = 0; });
+  const first = worker(f);
+  await first.turn();
+  assert.equal(first.read().state, 'blocked');
+  const payload = structuredClone(f.payload);
+  payload.approval.approvalId = 'corrected';
+  payload.approval.planRevision++;
+  payload.approval.grid.opening.x = 60;
+  const { id } = f.db.write(tx => submitJob(tx, f.scope.projectId, 'corrected', payload));
+  const next = worker({ ...f, payload, id });
+  await next.until(() => next.read().state === 'completed');
+  assert.equal(next.scene().state, 'built');
+  assert.equal(first.read().state, 'blocked');
+});

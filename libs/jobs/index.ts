@@ -89,6 +89,7 @@ export function publishResult(tx: Transaction, project: string, jobId: string, i
     case 'concept':
       checkFiles(tx, project, [result.conceptId, ...result.thumbnailId ? [result.thumbnailId] : []]);
       break;
+    case 'buildPreview': checkFiles(tx, project, result.previews); break;
     case 'build':
       projectRevision(tx, project, result.revisionId);
       checkFiles(tx, project, result.previews);
@@ -166,7 +167,8 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
       project, payload.issueId, payload.jobId, payload.elementId);
       if (!flag) throw new MissingReference();
       const stopped = ['failed', 'blocked', 'cancelled'];
-      if ((source.state !== 'completed' && !stopped.includes(source.state)) || !view(tx, source).result) {
+      const result = view(tx, source).result;
+      if ((source.state !== 'completed' && !stopped.includes(source.state)) || !result || result.kind === 'buildPreview') {
         throw new InvalidTransition();
       }
       const previous = tx.get('SELECT job FROM issue_retries WHERE project = ? AND issue = ?',

@@ -1,0 +1,166 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual as equal } from 'node:util';
+import sharp from 'sharp';
+import type { artworkStore } from '../../libs/artwork/index.ts';
+import { assessCutout, assessFrame, assessPlate, type Image } from '../../libs/assessment/index.ts';
+import {
+  BuiltScene, type ApprovedBreakdown, type Dimensions, type Element, type OperationResult,
+  type Placement, type Region, type VariantRef,
+} from '../../libs/contracts/index.ts';
+import { composite, drawScene, propPivot } from '../../libs/scene/index.ts';
+
+type Store = ReturnType<typeof artworkStore>;
+export type Subject = Extract<ApprovedBreakdown['elements'][number], { region: Region }>;
+export type Issue = { elementId: string; region: Region; text: string };
+
+export function subjects(plan: ApprovedBreakdown) {
+  const order = { background: 0, frame: 1, prop: 2 };
+  return plan.elements.filter((e): e is Subject => 'region' in e)
+    .sort((a, b) => order[a.kind] - order[b.kind]);
+}
+
+export async function readImage(store: Store, project: string, id: string): Promise<Image> {
+  const { width, height, bytes } = await store.read(project, id);
+  const rgba = await sharp(bytes).toColourspace('srgb').ensureAlpha().raw().toBuffer();
+  return { dimensions: { width, height }, rgba };
+}
+
+export async function renderBuild(store: Store, scene: BuiltScene): Promise<Image> {
+  const { sprites } = drawScene(scene);
+  const dimensions = scene.layouts.landscape.size;
+  const images = new Map<string, Uint8Array>();
+  for (const { kind, imageId } of sprites) {
+    if (kind !== 'reels' && !images.has(imageId)) {
+      images.set(imageId, (await readImage(store, scene.projectId, imageId)).rgba);
+    }
+  }
+  return { dimensions, rgba: composite(dimensions, sprites, images) };
+}
+
+export function overlaps(a: Region, b: Region) {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: OperationResult, concept: Image) {
+  const { layer, dimensions: output, rgba } = result;
+  const { source, grid } = plan;
+  const { region, id: elementId } = subject;
+  const issues: Issue[] = [];
+  const flag = (text: string, area = region) => issues.push({ elementId, region: area, text });
+  if (!layer || !equal(source, concept.dimensions)) return;
+  if (subject.kind === 'background') {
+    if (layer.operation.kind !== 'inpaint' || !equal(source, output)
+      || Buffer.from(rgba).equals(concept.rgba)) return;
+    const findings = assessPlate({ source, plate: result, concept, occluded: layer.operation.regions });
+    for (const finding of findings) {
+      if (finding.category === 'hole' || finding.category === 'unavailable') return;
+      flag(finding.category === 'occluded' ? 'Inspect the newly generated scenery behind this layer.'
+        : 'Check the plate for a possible ' + finding.category + '.', finding.region);
+    }
+    return { pivot: { x: source.width / 2, y: source.height / 2 }, issues };
+  }
+  const variant = layer.variant;
+  if (!variant || !equal(variant.crop.region, region) || !equal(variant.crop.source, source)
+    || output.width !== region.width || output.height !== region.height
+    || !variant.alpha.some(a => a >= 128) || !variant.alpha.includes(0)
+    || variant.alpha.some((a, i) => a !== rgba[i * 4 + 3])) return;
+  if (subject.kind === 'frame') {
+    if (!equal(layer.opening, grid.opening)) return;
+    const advice = assessFrame({ crop: variant.crop, frame: result, grid });
+    if (!advice.pivot || advice.findings.length) return;
+    return { pivot: advice.pivot, issues };
+  }
+  if (!layer.lighting || !variant.effects) return;
+  if (overlaps(region, grid.opening)) {
+    const o = grid.opening;
+    for (let y = Math.max(o.y, region.y); y < Math.min(o.y + o.height, region.y + region.height); y++) {
+      for (let x = Math.max(o.x, region.x); x < Math.min(o.x + o.width, region.x + region.width); x++) {
+        if (variant.alpha[(y - region.y) * region.width + x - region.x]) return;
+      }
+    }
+  }
+  if (layer.lightingClearance === 'tight') flag('The crop may clip the glow or shadow.');
+  const advice = assessCutout({ crop: variant.crop, cutout: result });
+  // Without an independent reference, infer a contact anchor but never shift
+  // the approved rectangle. The whole-image pass selects regions to inspect.
+  return { pivot: advice.pivot ?? propPivot(output, rgba), issues };
+}
+
+export async function stageLayer(store: Store, plan: ApprovedBreakdown, subject: Subject,
+  result: OperationResult, concept: Image, pivot: VariantRef['pivot'], parent?: VariantRef) {
+  const { source, projectId, conceptId } = plan;
+  const { dimensions: output, layer, provider, model, workflow } = result;
+  const { variant: pixels, original, ...evidence } = layer!;
+  const files: { id: string; bytes: Uint8Array }[] = [];
+  const put = (bytes: Uint8Array) => {
+    const id = randomUUID();
+    files.push({ id, bytes });
+    return id;
+  };
+  const png = async (bytes: Uint8Array, dimensions: Dimensions = output, channels: 1 | 4 = 4) => {
+    const image = sharp(bytes, { raw: { ...dimensions, channels } });
+    return put(await (channels === 1 ? image.toColourspace('b-w') : image).png().toBuffer());
+  };
+  const crop = pixels?.crop ?? { source, region: subject.region, output };
+  const id = await png(result.rgba);
+  const variant: VariantRef = { id, assetId: subject.id, crop, pivot, sourceId: pixels ? conceptId : id };
+  const derivatives = [put(original)];
+  if (pixels) {
+    variant.maskId = await png(pixels.alpha, output, 1);
+    derivatives.push(await png(pixels.unmasked));
+    if (pixels.effects) {
+      variant.effects = { shadow: await png(pixels.effects.shadow), glow: await png(pixels.effects.glow) };
+    }
+    if (evidence.operation.kind === 'regenerate') {
+      const full = new Uint8Array(concept.rgba);
+      for (let y = 0; y < output.height; y++) {
+        const start = y * output.width * 4;
+        full.set(pixels.unmasked.subarray(start, start + output.width * 4),
+          ((crop.region.y + y) * source.width + crop.region.x) * 4);
+      }
+      variant.sourceId = await png(full, source);
+    }
+  }
+  const insert = await store.stagePublication(projectId, {
+    variant, workflow, provider, model, derivatives, references: [conceptId, ...(parent ? [parent.id] : [])],
+    prompt: 'prompt' in evidence.operation ? evidence.operation.prompt : '',
+    settings: JSON.parse(JSON.stringify(evidence)),
+  }, files);
+  return { insert, variant };
+}
+
+function placement(x = 0, y = 0, opacity = 1): Placement {
+  return { position: { x, y }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity };
+}
+
+export function assemble(plan: ApprovedBreakdown, variants: VariantRef[]) {
+  const { projectId, sceneId, roots, grid, source } = plan;
+  const elements: Element[] = [];
+  const placements: Record<string, Placement> = Object.create(null);
+  for (const node of plan.elements) {
+    if (!('region' in node)) {
+      placements[node.id] = placement();
+      elements.push(node);
+      continue;
+    }
+    const { id, name, kind, region } = node;
+    const variant = variants.find(v => v.assetId === id)!;
+    const binding = { id, name, assetId: id, variantId: variant.id };
+    placements[id] = placement(region.x + variant.pivot.x, region.y + variant.pivot.y);
+    if (kind !== 'prop') {
+      elements.push({ ...binding, kind });
+      continue;
+    }
+    const art = randomUUID(), glow = randomUUID(), shadow = randomUUID();
+    elements.push({ ...binding, kind, children: [art, glow, shadow] },
+      { id: art, name: 'Artwork', kind: 'artwork' },
+      { id: glow, name: 'Glow', kind: 'glow', tint: '#ffb445' },
+      { id: shadow, name: 'Shadow', kind: 'shadow', tint: '#191226' });
+    placements[art] = placement();
+    placements[glow] = placement(0, 0, 0.75);
+    placements[shadow] = placement(0, 0, 0.6);
+  }
+  return BuiltScene.parse({ projectId, sceneId, state: 'built', schemaVersion: 1, revisionId: randomUUID(),
+    hierarchy: { roots, elements }, variants, grid,
+    layouts: { landscape: { size: source, safeArea: { x: 0, y: 0, ...source }, placements } } });
+}

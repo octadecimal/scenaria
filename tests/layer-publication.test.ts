@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -18,7 +18,7 @@ async function fixture(t: TestContext) {
   db.migrate(appMigrations);
   db.write(tx => enqueue(tx, 'project', 'request', { kind: 'build' }));
   const reserved = db.write(tx => reserveNext(tx, Date.now()))!;
-  return { db, reserved, store: artworkStore(db, dir) };
+  return { db, dir, reserved, store: artworkStore(db, dir) };
 }
 
 const dimensions = { width: 32, height: 16 };
@@ -50,7 +50,7 @@ test('only the running claim resolves the source, even across cancellation durin
   assert.equal(uploads.length, 0);
 });
 
-test('settlement publishes staged originals and variants together, rollback leaves only offline orphans', async t => {
+test('a staged variant can use a committed original and roll back independently', async t => {
   const { db, reserved, store } = await fixture(t);
   const record = {
     variant: { id: 'original', sourceId: 'original', assetId: 'painting',
@@ -94,4 +94,32 @@ test('an active dispatch extracts a registered layer through the scoped provider
     operation: { kind: 'extract', dimensions, region, sourceId: 'original' } }, new AbortController().signal);
   assert.equal(uploads.length, 1);
   assert.equal(result.layer?.variant?.alpha.length, 32 * 16);
+});
+test('unknown, lost and damaged inputs fail before upload while busy reads wait', async t => {
+  const { db, dir, store, reserved } = await fixture(t);
+  const job = db.write(tx => beginDispatch(tx, reserved))!;
+  const { origin, uploads } = await endpoint(t, png, 'flux1-dev-fp8.safetensors');
+  let busy = true;
+  const provider = layerProvider(db, origin, async current => {
+    if (busy) throw Object.assign(new Error('busy'), { errcode: 5 });
+    await store.read(current.projectId, 'original');
+    return { source: new Uint8Array(32 * 16 * 4).fill(255) };
+  });
+  const run = () => provider.run({ requestId: job.claim, workflow,
+    operation: { kind: 'extract', dimensions, region, sourceId: 'original' } }, new AbortController().signal);
+  await assert.rejects(run(), { kind: 'unavailable' });
+  busy = false;
+  await assert.rejects(run(), { kind: 'failed' });
+  await store.publish('project', {
+    variant: { id: 'original', sourceId: 'original', assetId: 'painting',
+      crop: { source: dimensions, region, output: dimensions }, pivot: { x: 16, y: 8 } },
+    provider: 'test', model: 'test', workflow, prompt: 'garden', references: [], derivatives: [], settings: {},
+  }, [{ id: 'original', bytes: png }]);
+  const row = db.read(tx => tx.get('SELECT batch, slot FROM artwork_files'))!;
+  const path = join(dir, String(row.batch), String(row.slot));
+  await writeFile(path, 'corrupted');
+  await assert.rejects(run(), { kind: 'failed' });
+  await unlink(path);
+  await assert.rejects(run(), { kind: 'failed' });
+  assert.equal(uploads.length, 0);
 });
