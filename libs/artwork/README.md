@@ -10,9 +10,11 @@ to the project before calling the store. Project IDs scope every lookup.
   under `record.variant.id`. Its source, mask, effects, derivatives and
   generation references must come from this batch or the same project.
   Only an uncropped, unscaled original can use its own ID as its source.
-  Keep the output ID distinct from its references, mask, effects and
-  derivatives. A shared derivative is valid unless it leads back to the
-  source or a generation reference, directly or through earlier variants.
+  The source, generation references and mask are inputs to the variant.
+  The variant produces its derivatives, shadow and glow. Keep these
+  outputs distinct from the variant ID and all inputs. Variants in the
+  same project can share files when no output leads back to an input,
+  directly or through earlier variants.
   Supply the actual workflow and settings used, and preserve the original
   prompt separately from any instructions in settings.
 - The store decodes single-image PNG, JPEG and WebP inputs up to 32 MiB,
@@ -27,7 +29,9 @@ to the project before calling the store. Project IDs scope every lookup.
   write related changes using that transaction. Throw to roll back.
 - Use `getArtwork(snapshot, projectId, variantId)` for the stored variant
   and provenance, and `await store.read(projectId, fileId)` for bytes,
-  SHA-256, format and dimensions. A missing or damaged file raises an error.
+  SHA-256, format and dimensions. Reads validate the record structure so
+  older variants remain accessible. Publishing enforces the current lineage
+  rules even for a copy of an older record. A missing or damaged file raises an error.
   Never fall back to a newer variant or store filesystem paths in a scene.
 
 ## Recovery
