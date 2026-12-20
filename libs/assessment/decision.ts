@@ -6,6 +6,7 @@ const count = z.int().nonnegative();
 const evidence = z.strictObject({
   pixels: count,
   edgePixels: count.optional(),
+  insideOpening: z.literal(true).optional(),
   occupancyDelta: z.number().min(-1).max(1).optional(),
   meanColorDelta: z.number().min(0).max(255).optional(),
 });

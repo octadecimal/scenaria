@@ -21,8 +21,9 @@ function aligned(dot: number, originalPower: number, platePower: number) {
 }
 
 function contours(original: Uint8Array, plate: Uint8Array) {
-  let retained = 0, weak = 0, correlation = 0, originalPower = 0, platePower = 0;
+  let edges = 0, retained = 0, weak = 0, correlation = 0, originalPower = 0, platePower = 0;
   function observe(a: number, b: number, contrast: number) {
+    edges++;
     let dot = 0, left = 0, right = 0;
     for (let c = 0; c < 3; c++) {
       const before = original[a + c]! * original[a + 3]! - original[b + c]! * original[b + 3]!;
@@ -42,8 +43,16 @@ function contours(original: Uint8Array, plate: Uint8Array) {
       retained++;
     }
   }
-  // Count weak steps only if the gradients agree across the entire region.
-  return { observe, count: () => retained + (aligned(correlation, originalPower, platePower) ? weak : 0) };
+  function report(findings: Finding[], region: Region, insideOpening = false) {
+    // Count weak steps only if the gradients agree across the entire region.
+    const pixels = retained + (aligned(correlation, originalPower, platePower) ? weak : 0);
+    if (pixels < 4 || pixels < edges * 0.5) return;
+    const residual = review('residual', region);
+    residual.evidence = { pixels, edgePixels: edges };
+    if (insideOpening) residual.evidence.insideOpening = true;
+    findings.push(residual);
+  }
+  return { observe, report };
 }
 
 export function assessPlate(input: Pair & {
@@ -89,7 +98,8 @@ export function assessPlate(input: Pair & {
     // Look for a new step across the repair perimeter and strong original
     // contours still present inside it. Neither proves what was hidden.
     const matches = contours(concept.rgba, plate.rgba);
-    let seams = 0, boundary = 0, edges = 0;
+    const interior = gap && contours(concept.rgba, plate.rgba);
+    let seams = 0, boundary = 0;
     const right = region.x + region.width, bottom = region.y + region.height;
     for (let y = region.y; y < bottom; y++) {
       for (let x = region.x; x < right; x++) {
@@ -98,8 +108,6 @@ export function assessPlate(input: Pair & {
           const nx = q % source.width, ny = Math.floor(q / source.width);
           const outside = nx < region.x || nx >= right || ny < region.y || ny >= bottom;
           if (!outside && q < p) return;
-          // Keep the rail's inner rim, but not the scenery seen through it.
-          if (inside(x, y) && inside(nx, ny)) return;
           const a = p * 4, b = q * 4;
           const before = colorDelta(concept.rgba, a, concept.rgba, b);
           const after = colorDelta(plate.rgba, a, plate.rgba, b);
@@ -107,21 +115,18 @@ export function assessPlate(input: Pair & {
             boundary++;
             if (after - before >= edge) seams++;
           }
-          // A close crop can put the entire silhouette on its perimeter.
+          // Pairs crossing the inner rim still belong to the rails. Only
+          // pairs wholly inside the opening contribute to its warning.
           if (before >= edge) {
-            edges++;
-            matches.observe(a, b, after);
+            const target = interior && inside(x, y) && inside(nx, ny) ? interior : matches;
+            target.observe(a, b, after);
           }
         });
       }
     }
     if (seams >= 4 && seams >= boundary * 0.15) findings.push(review('seam', region, seams));
-    const retained = matches.count();
-    if (retained >= 4 && retained >= edges * 0.5) {
-      const residual = review('residual', region);
-      residual.evidence = { pixels: retained, edgePixels: edges };
-      findings.push(residual);
-    }
+    matches.report(findings, region);
+    if (gap && interior) interior.report(findings, gap, true);
   }
   return prioritize(findings);
 }

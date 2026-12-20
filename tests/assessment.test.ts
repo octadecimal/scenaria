@@ -107,6 +107,28 @@ test('checks repaired boundaries and copied silhouettes but always defers hidden
   assert.ok(assessPlate(input).some(f => f.category === 'seam'));
 });
 
+test('opening contours are independent of both frame rims', () => {
+  const frame = { region: frameCrop.region, opening: grid.opening };
+  const original = image('plate-1');
+  const base = [30, 60, 90, 255];
+  paint(original, { x: 0, y: 0, ...source }, base);
+  paint(original, frame.region, gold);
+  paint(original, frame.opening, base);
+  const residuals = () => assessPlate({ source, concept: original, plate: original, occluded: [], frame })
+    .filter(f => f.category === 'residual');
+  const perimeter = (box: Region) => 2 * (box.width + box.height);
+  const rails = perimeter(frame.region) + perimeter(frame.opening);
+  assert.deepEqual(residuals().map(f => [f.region, f.evidence.pixels]), [[frame.region, rails]]);
+  const detail = { x: 90, y: 50, width: 22, height: 18 };
+  paint(original, detail, gold);
+  const findings = residuals();
+  assert.deepEqual(findings.map(f => [f.region, f.evidence.pixels]),
+    [[frame.region, rails], [frame.opening, perimeter(detail)]]);
+  assert.equal(findings[0]?.evidence.insideOpening, undefined);
+  assert.equal(findings[1]?.evidence.insideOpening, true);
+  assert.equal(findings[1]?.action, 'review');
+});
+
 test('a tight crop still checks the subject boundary and ignores reversed contrast', () => {
   const region = { x: 10, y: 20, width: 8, height: 12 };
   const original = image('plate-1'), shifted = image('plate-1');

@@ -357,6 +357,9 @@ for (const edit of ['move', 'plate changes', 'plate detail', 'neighbor detail', 
       if (layer.operation.kind === 'extract' && layer.operation.region.x === 6) {
         for (let p = 0; p < 30 * 40; p++) layer.variant!.alpha[p] = result.rgba[p * 4 + 3] = 0;
       }
+      if ((edit === 'move' || edit === 'lock') && layer.operation.kind === 'extract' && layer.variant?.effects) {
+        layer.lightingClearance = 'tight';
+      }
       if (layer.operation.kind === 'regenerate' && edit !== 'unreliable') {
         // A known-good synthetic registration. Natural resampling is tested
         // separately and must remain an alternative when coverage differs.
@@ -396,6 +399,14 @@ for (const edit of ['move', 'plate changes', 'plate detail', 'neighbor detail', 
     assert.equal(result.revisionId, first.revisionId);
     assert.equal(w.calls[4]!.operation.kind, 'regenerate');
     assert.equal(result.previews.length, edit === 'cancel' ? 4 : 5);
+    if (edit === 'move' || edit === 'lock') {
+      const clipped = f.state().chat.entries.map(e => e.message)
+        .flatMap(m => m.kind === 'issue' && m.text.includes('clip the glow') ? [m.elementId] : []);
+      assert.deepEqual(clipped, edit === 'move' ? ['right'] : ['left', 'right']);
+      if (process.env.SCENERRA_BUILD_PROOF) {
+        await writeFile(join(process.env.SCENERRA_BUILD_PROOF, edit + '-lighting.json'), JSON.stringify({ clipped }));
+      }
+    }
     if (edit === 'move' || edit === 'plate changes' || edit.endsWith('detail')) {
       assert.equal(latest.variantId, result.previews[4]);
       assert.equal(live.variants.length, 5);
@@ -590,7 +601,21 @@ for (const keepFrame of [true, false]) {
     await w.until(() => ['completed', 'blocked'].includes(w.read().state));
     assert.equal(w.read().state, keepFrame ? 'blocked' : 'completed');
     assert.equal(w.read().retries, keepFrame ? 2 : 0);
-    if (!keepFrame) assert.doesNotMatch(JSON.stringify(f.state().chat), /residual/);
+    if (!keepFrame) {
+      const warnings = f.state().chat.entries.map(e => e.message)
+        .filter(m => m.kind === 'issue' && m.text.includes('residual'));
+      assert.equal(warnings.length, 1);
+      const warning = warnings[0]!;
+      assert.ok(warning.kind === 'issue');
+      assert.equal(warning.elementId, 'plate');
+      assert.deepEqual(warning.region, f.payload.approval.grid.opening);
+      assert.match(warning.text, /possible.*painted symbols/i);
+      assert.match(warning.text, /scenery/i);
+      if (process.env.SCENERRA_BUILD_PROOF) {
+        await writeFile(join(process.env.SCENERRA_BUILD_PROOF, 'opening.json'),
+          JSON.stringify({ state: w.read().state, retries: w.read().retries, warning }, null, 2));
+      }
+    }
   });
 }
 

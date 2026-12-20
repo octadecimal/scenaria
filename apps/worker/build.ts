@@ -211,7 +211,9 @@ export function buildHandler(db: Database, root: string, guard: Guard,
       const concept = await readImage(store, job.projectId, approval.conceptId);
       const assessment = assessLayer(approval, subject, result, concept);
       if (!assessment) return { kind: 'reject' };
-      for (const issue of assessment.issues) state.issues.push({ ...issue, origin: 'layer' });
+      // Lighting clearance belongs to this prop variant, just like its mask.
+      const origin = subject.kind === 'prop' ? 'cutout' : 'layer';
+      for (const issue of assessment.issues) state.issues.push({ ...issue, origin });
       const index = subjects(approval).findIndex(e => e.id === subject.id);
       const parent = state.repairs.length ? db.read(tx => getArtwork(tx, job.projectId, state.previews[index]!).variant) : undefined;
       const { insert, variant } = await stageLayer(store, approval, subject, result, concept,
@@ -232,7 +234,7 @@ export function buildHandler(db: Database, root: string, guard: Guard,
                 target: subject.id, edit: { type: 'SelectVariant', variantId: variant.id, variant },
                 expected: { type: 'SelectVariant', variantId: parent.id } }, { actor: 'director', promptId: job.id });
               applied = true;
-              // A verified mask resolves the cutout finding only. Keep
+              // The replacement passed both mask and lighting checks. Keep
               // first-pass comparisons and untagged legacy findings.
               state.issues = state.issues.filter(issue => issue.origin !== 'cutout' || issue.elementId !== subject.id);
             } catch (error) {

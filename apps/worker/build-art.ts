@@ -83,6 +83,10 @@ export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: O
     for (const finding of findings) {
       if (finding.category === 'hole' || finding.category === 'unavailable') return;
       if (finding.category === 'residual') {
+        if (finding.evidence.insideOpening) {
+          flag('Check the reel opening for possible painted symbols. These residual shapes may be scenery.', finding.region);
+          continue;
+        }
         const { pixels: retained, edgePixels: total } = finding.evidence;
         if (total && retained >= 16 && retained >= total * 0.85) return;
         if (nearlyUnchanged(result, concept, finding.region, equal(finding.region, frame) ? grid.opening : undefined)) return;

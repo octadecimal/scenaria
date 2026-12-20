@@ -22,8 +22,11 @@ No function runs operations, mutates artwork or consumes retries.
    its center in output coordinates.
 2. Call `assessPlate` on the full-size plate. Pass the registered frame
    separately as `frame: { region, opening }` and the other hidden source
-   regions as `occluded`, even if the fill looks convincing. The opening
-   contributes only edges crossing its rim. Use `prioritize` on
+   regions as `occluded`, even if the fill looks convincing. Edges across
+   the opening's rim count toward the rails. Pairs wholly inside the opening
+   have a separate contour count. A match produces a `residual` at the
+   opening with `evidence.insideOpening` set to true. Use it only to warn
+   about possible painted symbols, since scenery can match too. Use `prioritize` on
    combined findings. Holes and blocked cells come first. An unavailable
    check cannot establish readiness. The worker owns required-role checks,
    locks, cancellation and retry limits.

@@ -21,15 +21,20 @@ pre-initialization job keeps its previews for inspection. Correct the plan
 and confirm a fresh job. Element retry needs a saved scene.
 
 Reject a likely copy of the painting if at least 95% of pixels in every
-removal rectangle match within 16 levels per RGB channel. Skip scenery
-inside the frame opening but keep the inner and outer rail edges. Check each
-rectangle independently for [surviving contours](../../libs/assessment/README.md#synthetic-calibration).
+removal rectangle match within 16 levels per RGB channel. For the frame,
+judge the rails and both rims independently of the opening. Check each
+removal rectangle for [surviving contours](../../libs/assessment/README.md#synthetic-calibration).
 Reject a residual when at least 16 edges and 85% of the original strong
 edges match, or when that rectangle also passes the 95% pixel test.
 Otherwise flag the residual for inspection. Small subjects in a uniform
 crop and strong scenery edges can cause false rejections. Displaced
 contours, nonlinear recoloring, clipping and detail below the original
 edge threshold can still escape detection.
+
+The plate check separately counts contours wholly inside the reel opening.
+A match flags the opening for inspection without triggering a retry or
+rejection. Painted symbols can show through transparent parts of runtime
+symbols, but scenery visible through the frame can also match.
 
 Review renders the first saved revision with the shared CPU compositor.
 The job result continues to identify that revision even as edits advance
@@ -50,9 +55,10 @@ current placement. Its presence never selects it. Older builds omit
 this field. Publication and recovery validate the link against the first
 revision and the stored artwork, including its parent.
 
-Automatic correction is off by default. With a reference, an applied
-correction clears only that prop's cutout diagnosis. First-pass comparison
-regions remain available, including those inside a corrected crop. A region
+Automatic correction is off by default. Applying a verified correction
+clears the replaced prop's cutout and lighting warnings. Saving an
+alternative leaves those warnings intact. First-pass comparison regions
+remain available, including those inside a corrected crop. A region
 is linked to a cutout only when exactly one artwork mask covers its entire
 box opaquely. The plate carries mixed or ambiguous regions and overflow.
 Comparison alone cannot establish which layer caused a difference.
@@ -94,9 +100,11 @@ were blocked when copied exactly, brightened by 17 levels, darkened to
 controls rounded and clamped RGB to bytes and preserved alpha. Each kept
 every measured strong contour in all three crops. **All six visually
 poor reconstructions also passed the copy check.** With the worker crops,
-only the full-denoise plates had
-seam flags, at the Harbor kettle and Desert cactus. The seam counts below
-use the historical removal rectangles.
+only the full-denoise plates had seam flags, at the Harbor kettle and
+Desert cactus. The tight Harbor repair retained 162 of 163 strong edge
+pairs inside the opening and triggered an advisory there. Its scenery
+illustrates why this warning cannot establish that symbols remain. The
+seam counts below use the historical removal rectangles.
 
 - With the actual frame and prop crops, both independent plates produced
   three occlusion reminders each and no other findings. Using the broad
