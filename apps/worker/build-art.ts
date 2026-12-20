@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import sharp from 'sharp';
 import type { artworkStore } from '../../libs/artwork/index.ts';
-import { assessCutout, assessFrame, assessPlate, type Image } from '../../libs/assessment/index.ts';
+import { assessCutout, assessFrame, type assessPlate, type Image } from '../../libs/assessment/index.ts';
 import {
   BuiltScene, type ApprovedBreakdown, type CropTransform, type Dimensions, type Element, type OperationResult,
   type Placement, type Region, type VariantRef,
@@ -30,7 +30,7 @@ export async function readImage(store: Store, project: string, id: string): Prom
   return { dimensions: { width, height }, rgba };
 }
 
-export async function renderLayers(store: Store, scene: BuiltScene) {
+export async function renderBuild(store: Store, scene: BuiltScene): Promise<Image> {
   const { sprites } = drawScene(scene);
   const dimensions = scene.layouts.landscape.size;
   const images = new Map<string, Image['rgba']>();
@@ -39,36 +39,11 @@ export async function renderLayers(store: Store, scene: BuiltScene) {
       images.set(imageId, (await readImage(store, scene.projectId, imageId)).rgba);
     }
   }
-  return { composition: { dimensions, rgba: composite(dimensions, sprites, images) }, images };
+  return { dimensions, rgba: composite(dimensions, sprites, images) };
 }
 
-export async function renderBuild(store: Store, scene: BuiltScene): Promise<Image> {
-  return (await renderLayers(store, scene)).composition;
-}
-
-export function overlaps(a: Region, b: Region) {
+function overlaps(a: Region, b: Region) {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-}
-
-// Judge removal where the subjects were. A changed sky or small encoding
-// differences elsewhere cannot establish that the scenery was recovered.
-function nearlyUnchanged(plate: Image, concept: Image, region: Region, gap?: Region) {
-  const area = region.width * region.height - (gap ? gap.width * gap.height : 0);
-  if (area <= 0) return false;
-  const limit = area * 0.05;
-  let changed = 0;
-  for (let y = region.y; y < region.y + region.height; y++) {
-    for (let x = region.x; x < region.x + region.width; x++) {
-      if (gap && x >= gap.x && y >= gap.y && x < gap.x + gap.width && y < gap.y + gap.height) continue;
-      const i = (y * plate.dimensions.width + x) * 4;
-      for (let c = i; c < i + 3; c++) {
-        if (Math.abs(plate.rgba[c]! - concept.rgba[c]!) <= 16) continue;
-        if (++changed > limit) return false;
-        break;
-      }
-    }
-  }
-  return true;
 }
 
 export function plateWarnings(layer: NonNullable<OperationResult['layer']>, findings: ReturnType<typeof assessPlate>) {
@@ -77,12 +52,12 @@ export function plateWarnings(layer: NonNullable<OperationResult['layer']>, find
   }));
   // A texture repair can erase the seam that would otherwise prompt
   // inspection. Use only indices into the verified operation's regions.
-  const local = ['plate-v5', 'plate-v6', 'plate-v7', 'plate-v8'].includes(layer.processing);
+  const local = layer.processing === 'plate-v8';
   if ((layer.processing === 'plate-v4' || local) && layer.operation.kind === 'inpaint') {
     const repaired = layer.settings?.repairedRegions;
     const uncertain = local ? layer.settings?.uncertainRegions : undefined;
     for (const [i, region] of layer.operation.regions.entries()) {
-      if (i === 0 && layer.processing === 'plate-v8' && layer.settings?.preservedInterior === null) {
+      if (i === 0 && local && layer.settings?.preservedInterior === null) {
         warnings.push({ region, text: 'Check the scenery here. The entire reel opening was filled to avoid keeping frame details or painted symbols.' });
       } else if (Array.isArray(uncertain) && uncertain.includes(i)) {
         warnings.push({ region, text: 'Check the background texture and color here. Local fill may differ from the surrounding scenery.' });
@@ -98,10 +73,10 @@ export function inspectFrame(input: Parameters<typeof assessFrame>[0] & { frame:
   const { pivot, findings } = assessFrame(input);
   if (!pivot || findings.some(f => f.category !== 'rail-gap')) return;
   const { opening } = input.grid;
-  const warnings = findings.map<Omit<Issue, 'elementId'> & { origin: 'rail' | 'layer' }>(({ region }) => {
+  const warnings = findings.map<Omit<Issue, 'elementId'>>(({ region }) => {
     const side = region.y < opening.y ? 'top' : region.y >= opening.y + opening.height ? 'bottom'
       : region.x < opening.x ? 'left' : 'right';
-    return { region, origin: 'rail', text: 'The ' + side + ' frame rail may be missing. Compare with the concept or retry using Regenerate frame.' };
+    return { region, text: 'The ' + side + ' frame rail may be missing. Compare with the concept or retry using Regenerate frame.' };
   });
   if (input.frame.workflow.id === 'flux-artwork') {
     const { region } = input.crop;
@@ -134,7 +109,7 @@ export function inspectFrame(input: Parameters<typeof assessFrame>[0] & { frame:
         }
         gap = covered ? 0 : gap + 1;
         if (gap < Math.min(length, Math.max(3, Math.ceil(length * .1)))) continue;
-        warnings.push({ origin: 'rail', region: depth ? band : opening,
+        warnings.push({ region: depth ? band : opening,
           text: `The ${side} frame rail may have a gap along the approved opening. Inspect this edge or retry the frame.` });
         break;
       }
@@ -143,48 +118,23 @@ export function inspectFrame(input: Parameters<typeof assessFrame>[0] & { frame:
   // Even a narrow restored strip can hide a missing side from the gap check.
   const restored = input.frame.layer?.settings?.restoredRailPixels;
   if (typeof restored === 'number' && restored > 0) {
-    warnings.push({ region: input.crop.region, origin: 'layer',
+    warnings.push({ region: input.crop.region,
       text: 'Parts of the frame rails were restored automatically. Check all four edges against the concept or retry using Regenerate frame.' });
   }
   return { pivot, warnings };
 }
 
-export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: OperationResult, concept?: Image) {
+export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: OperationResult) {
   const { layer, dimensions: output, rgba } = result;
   const { source, grid } = plan;
   const { region, id: elementId } = subject;
-  const issues: (Issue & { origin?: 'rail' | 'layer' })[] = [];
+  const issues: Issue[] = [];
   const flag = (text: string, area = region) => issues.push({ elementId, region: area, text });
-  if (!layer || (concept && !equal(source, concept.dimensions))) return;
+  if (!layer) return;
   if (subject.kind === 'background') {
-    if (layer.operation.kind !== 'inpaint' || !equal(source, output)) return;
-    const pivot = { x: source.width / 2, y: source.height / 2 };
-    if (!concept) {
-      if (rgba.some((value, i) => i % 4 === 3 && value !== 255)) return;
-      return { pivot, issues };
-    }
-    // The verified request lists the frame first, then each prop.
-    const [frame, ...occluded] = layer.operation.regions;
-    if (!frame || (nearlyUnchanged(result, concept, frame, grid.opening)
-      && occluded.every(area => nearlyUnchanged(result, concept, area)))) return;
-    const findings = assessPlate({ source, plate: result, concept, occluded, frame: { region: frame, opening: grid.opening } });
-    for (const warning of plateWarnings(layer, findings)) flag(warning.text, warning.region);
-    for (const finding of findings) {
-      if (finding.category === 'hole' || finding.category === 'unavailable') return;
-      if (finding.category === 'smooth-patch') continue;
-      if (finding.category === 'residual') {
-        if (finding.evidence.insideOpening) {
-          flag('Check the reel opening for possible painted symbols. These residual shapes may be scenery.', finding.region);
-          continue;
-        }
-        const { pixels: retained, edgePixels: total } = finding.evidence;
-        if (total && retained >= 16 && retained >= total * 0.85) return;
-        if (nearlyUnchanged(result, concept, finding.region, equal(finding.region, frame) ? grid.opening : undefined)) return;
-      }
-      flag(finding.category === 'occluded' ? 'Inspect the newly generated scenery behind this layer.'
-        : 'Check the plate for a possible ' + finding.category + '.', finding.region);
-    }
-    return { pivot, issues };
+    if (layer.operation.kind !== 'inpaint' || !equal(source, output)
+      || rgba.some((value, i) => i % 4 === 3 && value !== 255)) return;
+    return { pivot: { x: source.width / 2, y: source.height / 2 }, issues };
   }
   const variant = layer.variant;
   if (!variant || !equal(variant.crop.region, region) || !equal(variant.crop.source, source)
@@ -193,7 +143,7 @@ export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: O
     || variant.alpha.some((a, i) => a !== rgba[i * 4 + 3])) return;
   if (subject.kind === 'frame') {
     if (!equal(layer.opening, grid.opening)) return;
-    const advice = inspectFrame({ crop: variant.crop, frame: result, grid, ...(concept && { concept }) });
+    const advice = inspectFrame({ crop: variant.crop, frame: result, grid });
     if (!advice) return;
     for (const warning of advice.warnings) issues.push({ elementId, ...warning });
     return { pivot: advice.pivot, issues };
@@ -229,7 +179,7 @@ export async function registeredSource(crop: CropTransform, unmasked: Uint8Array
 }
 
 export async function stageLayer(store: Store, plan: ApprovedBreakdown, subject: Subject,
-  result: OperationResult, concept: Image | undefined, pivot: VariantRef['pivot'], parent?: VariantRef) {
+  result: OperationResult, pivot: VariantRef['pivot']) {
   const { source, projectId, conceptId } = plan;
   const { dimensions: output, layer, provider, model, workflow } = result;
   const { variant: pixels, original, ...evidence } = layer!;
@@ -253,14 +203,12 @@ export async function stageLayer(store: Store, plan: ApprovedBreakdown, subject:
     if (pixels.effects) {
       variant.effects = { shadow: await png(pixels.effects.shadow), glow: await png(pixels.effects.glow) };
     }
-    if (evidence.operation.kind === 'regenerate') {
-      variant.sourceId = await png(await registeredSource(crop, pixels.unmasked, concept?.rgba), source);
-    }
+    variant.sourceId = await png(await registeredSource(crop, pixels.unmasked), source);
   }
   const insert = await store.stagePublication(projectId, {
-    variant, workflow, provider, model, derivatives, references: [conceptId, ...(parent ? [parent.id] : [])],
+    variant, workflow, provider, model, derivatives, references: [conceptId],
     prompt: 'prompt' in evidence.operation ? evidence.operation.prompt : '',
-    settings: JSON.parse(JSON.stringify({ ...evidence, ...(pixels && !concept && { sourceBounds: crop.region }) })),
+    settings: JSON.parse(JSON.stringify({ ...evidence, ...(pixels && { sourceBounds: crop.region }) })),
   }, files);
   return { insert, variant };
 }

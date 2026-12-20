@@ -184,11 +184,10 @@ export function confirm(tx: Transaction, project: Project, command: z.infer<type
   }
   if (enabled) {
     // The approved concept's artwork record supplies immutable art direction.
-    // Seed the private checkpoint on enqueue so preexisting queued jobs keep their path.
     const { prompt: artDirection } = getArtwork(tx, projectId, frozen.approval.conceptId);
     const job = submitJob(tx, projectId, request, frozen, { artDirection, workflows: {
       inpaint: { id: 'flux-scenery', version: 'v1' }, regenerate: { id: 'flux-artwork', version: 'v2' },
-    }, previews: [], issues: [], repairs: [] });
+    }, previews: [], issues: [] });
     tx.run('UPDATE concept_approvals SET job = ? WHERE id = ?', job.id, plan.approvalId);
   }
   changed(tx, plan);

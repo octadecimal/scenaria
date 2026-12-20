@@ -60,8 +60,8 @@ export function refinementResolver(db: Database, artworkRoot: string): JobLayerR
     let opening = spec.role === 'frame' ? spec.grid.opening : undefined;
     if (spec.role === 'background' && operation.kind === 'inpaint'
       && spec.workflow.id === 'flux-plate' && spec.workflow.version === 'v6') {
-      // A legacy retry may contain only props. Trust the opening only
-      // for the original project's concept and frame-first removal list.
+      // Use the opening only for the original concept and matching
+      // frame-first removal list.
       const row = db.read(tx => tx.get(`
         SELECT r.scene, CASE WHEN json_valid(r.request) THEN r.request -> '$.approval' END AS approval FROM scene_receipts r
         JOIN scenes s ON s.id=r.scene WHERE s.project_id=? ORDER BY r.seq LIMIT 1`, job.projectId));
@@ -122,8 +122,7 @@ async function stage(store: Store, project: string, spec: Publication, record: A
   if (role === 'prop' && (!cut?.effects || !layer.lighting || !cut.alpha.some(Boolean))) return;
   if (role === 'background') {
     if (operation.kind !== 'inpaint') return;
-    // Older retry records can contain prop-only removal rectangles.
-    // Texture and transparency checks need no frame ordering or concept.
+    // Texture and transparency checks work on the frozen removal regions.
     const findings = assessPlate({ source: operation.dimensions, plate: result, concept: null, occluded: operation.regions });
     if (findings.some(f => f.category === 'hole')) return;
     warnings.push(...plateWarnings(layer, findings));

@@ -233,8 +233,8 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   the same operation back to the registered mask when available. The candidate
   records `settings.designVariantId` and the exact conditioning text in
   `settings.settings.positivePrompt`. Version 4 also records
-  `settings.settings.restoredSupportPixels`. Existing jobs keep their saved versions.
-  The new guidance does not guarantee matching details, angle or contact.
+  `settings.settings.restoredSupportPixels`. Inspect the candidate's details,
+  angle and contact before applying it.
 - Both routes keep the exact prompt and use the same queued `regenerate`
   request format. Read `workflow` to distinguish them. Local color works
   while the provider is offline. Its artwork records provider `local`, model
@@ -246,8 +246,7 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   edits. If you remove an area and recolor the remaining prop, Keep brings
   back that area's original pixels. Repeating a flagged color operation
   uses that same input cutout. An explicit `regenerate` strategy requests
-  image generation from the reported artwork. Previously queued image
-  requests keep their saved workflow even when the text matches a color.
+  image generation from the reported artwork.
 - POST `/jobs/:id/control` with `retryElement` uses the saved issue inputs.
   Omit `strategy` to repeat the operation. A plate accepts `reconstruct`
   (local fill) or `inpaint` (new empty scene from the reference). Props
@@ -255,7 +254,8 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   `regenerate` to request new frame artwork with the registered crop and
   clear reel opening. A blocked cell rejects the result. Suspected rail
   loss or a smooth background patch flags the new candidate for review.
-  New builds start with independent scenery (`flux-scenery/v1`). **Local
+  Build Scene saves independent scenery (`flux-scenery/v1`) first, then
+  generates the frame and props separately (`flux-artwork/v2`). **Local
   fill** (`reconstruct`, `flux-plate/v6`) uses the concept as a reference and
   retains scenery outside the removal rectangles. **Regenerate entire
   background** (`inpaint`, `flux-empty/v2`) uses the reference to produce a
