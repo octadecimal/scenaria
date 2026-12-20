@@ -7,7 +7,7 @@ import { assessCutout, compareComposition, type Image } from '../../libs/assessm
 import { FrozenApproval, Id, Region, Workflow, type ApprovedBreakdown, type OperationInput } from '../../libs/contracts/index.ts';
 import { appendChat, publishResult, readJob, reportIssue } from '../../libs/jobs/index.ts';
 import type { openDatabase, Snapshot, Transaction } from '../../libs/persistence/src/index.ts';
-import { ProviderError, selectLayerWorkflow } from '../../libs/provider/index.ts';
+import { ProviderError, selectLayerWorkflow, selectRepairWorkflow } from '../../libs/provider/index.ts';
 import { currentClaim, type Advance, type Job } from '../../libs/queue/index.ts';
 import { editScene, initialize, openRevision, openScene, RevisionConflict } from '../../libs/revisions/index.ts';
 import { LockError, provisionalSymbols } from '../../libs/scene/index.ts';
@@ -26,7 +26,7 @@ const State = z.strictObject({
   previews: z.array(Id),
   issues: z.array(z.strictObject({
     elementId: Id, region: Region, text: z.string(),
-    origin: z.enum(['layer', 'cutout', 'comparison']).default('layer'),
+    origin: z.enum(['layer', 'cutout', 'rail', 'comparison']).default('layer'),
   })),
   repairs: z.array(Id),
 });
@@ -104,10 +104,12 @@ function report(tx: Transaction, job: Job, issues: Issue[], summary: string) {
 type Store = ReturnType<typeof artworkStore>;
 // The initial build registers each cutout one-to-one with the source.
 // A box inside a crop can still show scenery or a different prop. Only
-// attribute it to one cutout when its artwork covers the entire box.
-function covers(crop: Region, rgba: Uint8Array, box: Region) {
+// attribute it to one cutout when its artwork covers the entire box or
+// independent rail evidence explains why frame pixels are missing.
+function covers(crop: Region, rgba: Uint8Array, box: Region, missingRails: boolean) {
   const x = box.x - crop.x, y = box.y - crop.y;
   if (x < 0 || y < 0 || x + box.width > crop.width || y + box.height > crop.height) return false;
+  if (missingRails) return true;
   for (let row = y; row < y + box.height; row++) {
     for (let col = x; col < x + box.width; col++) {
       if (rgba[(row * crop.width + col) * 4 + 3] !== 255) return false;
@@ -128,7 +130,9 @@ async function review(store: Store, state: State, plan: ApprovedBreakdown,
     return { subject, crop: variant.crop, rgba: images.get(variant.id)! };
   });
   for (const { region, category } of changes) {
-    const owners = cutouts.filter(c => covers(c.crop.region, c.rgba, region));
+    const missingRails = state.issues.some(i => i.origin === 'rail' && i.elementId === frame!.id && overlaps(i.region, region));
+    const owners = cutouts.filter(c => covers(c.crop.region, c.rgba, region,
+      missingRails && c.subject.kind === 'frame' && !props.some(p => overlaps(p.region, region))));
     const layer = owners.length === 1 && !equal(region, plate!.region) ? owners[0]!.subject : plate!;
     state.issues.push({ elementId: layer.id, region, origin: 'comparison', text: category === 'unavailable'
       ? 'Comparison unavailable. Inspect this area.' : 'Visible difference in the first pass. Compare this area with the concept.' });
@@ -183,7 +187,7 @@ export function buildHandler(db: Database, root: string, guard: Guard,
       if (job.checkpoint === null) return { local: async () => {
         if (!validGeometry(approval)) return { kind: 'blocked' };
         return advance({ workflows: { inpaint: selectLayerWorkflow('inpaint'), extract: selectLayerWorkflow('extract'),
-          regenerate: selectLayerWorkflow('regenerate') }, previews: [], issues: [], repairs: [] }, 0.01);
+          regenerate: selectRepairWorkflow() }, previews: [], issues: [], repairs: [] }, 0.01);
       } };
       const state = State.parse(job.checkpoint);
       if (state.previews.length < subjects(approval).length || state.repairs.length) {
@@ -213,7 +217,7 @@ export function buildHandler(db: Database, root: string, guard: Guard,
       if (!assessment) return { kind: 'reject' };
       // Lighting clearance belongs to this prop variant, just like its mask.
       const origin = subject.kind === 'prop' ? 'cutout' : 'layer';
-      for (const issue of assessment.issues) state.issues.push({ ...issue, origin });
+      for (const issue of assessment.issues) state.issues.push({ origin, ...issue });
       const index = subjects(approval).findIndex(e => e.id === subject.id);
       const parent = state.repairs.length ? db.read(tx => getArtwork(tx, job.projectId, state.previews[index]!).variant) : undefined;
       const { insert, variant } = await stageLayer(store, approval, subject, result, concept,

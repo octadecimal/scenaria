@@ -1,18 +1,19 @@
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
-import { Id, OperationInput, Workflow, type BuiltScene, type JobSnapshot } from '../../../libs/contracts/index.ts';
+import { Id, OperationInput, RetryElement, Workflow, type BuiltScene } from '../../../libs/contracts/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
 import { denied } from '../home/http.ts';
+import { Rejected } from '../scene/revisions.ts';
 import { resource } from './session.ts';
 
 const Details = z.object({
   warning: z.string().nullable(), canUpgrade: z.boolean(), elementId: Id, workflow: Workflow,
   operation: OperationInput.shape.operation, blockedReason: z.string().nullable(),
+  retry: RetryElement.nullable(),
 });
-type Entry = JobSnapshot['chat']['entries'][number];
 
-export function Blocked({ path, signal, expire, entry, entries, scene, ready, send }: {
-  path: string; signal: AbortSignal; expire: () => void; entry: Entry; entries: Entry[];
+export function Blocked({ path, signal, expire, jobId, scene, ready, send }: {
+  path: string; signal: AbortSignal; expire: () => void; jobId: string;
   scene: BuiltScene; ready: boolean; send: (path: string, body: object) => Promise<boolean | undefined>;
 }) {
   const [details, show] = useState<z.infer<typeof Details>>();
@@ -21,30 +22,26 @@ export function Blocked({ path, signal, expire, entry, entries, scene, ready, se
   useEffect(() => {
     const scope = new AbortController();
     const active = AbortSignal.any([signal, scope.signal]);
-    void resource(path, '/refinements/' + entry.jobId, Details, active).then(show, error => {
-      if (active.aborted) return;
+    void resource(path, '/refinements/' + jobId, Details, active).then(show, error => {
+      // A blocked build or concept has no refinement. The resource helper
+      // verifies project access before treating its 404 as an absent result.
+      if (active.aborted || error instanceof Rejected) return;
       if (denied(error)) expire();
       else fail(true);
     });
     return () => scope.abort();
-  }, [entry.jobId, path, signal, expire]);
+  }, [jobId, path, signal, expire]);
   if (!details) return failed ? <p role="alert">Could not load the saved workflow.</p> : null;
-  const { operation, elementId, workflow } = details;
+  const { operation, elementId, workflow, retry } = details;
   const element = scene.hierarchy.elements.find(e => e.id === elementId);
   if (!element || !('variantId' in element)) return null;
   const current = scene.variants.find(v => v.id === element.variantId)!;
-  const action = entry.message.kind === 'action' ? entry.message.action : undefined;
-  const retry = action?.kind === 'retryElement' ? action : undefined;
-  const source = retry && entries.find(e => e.message.kind === 'issue' && e.message.issueId === retry.issueId);
   function upgrade() {
-    if (retry && source) {
-      const strategy = operation.kind === 'inpaint' ? workflow.id === 'flux-plate' ? 'reconstruct' : 'inpaint'
-        : operation.kind === 'extract' || operation.kind === 'regenerate' ? operation.kind : undefined;
-      return { path: '/jobs/' + source.jobId + '/control', body: {
-        kind: retry.kind, elementId, issueId: retry.issueId, strategy, workflow: 'latest',
-      } };
+    if (retry) {
+      const { jobId, ...action } = retry;
+      return { path: '/jobs/' + jobId + '/control', body: { ...action, workflow: 'latest' } };
     }
-    if (retry || operation.kind === 'concept' || operation.sourceId !== current.sourceId) return;
+    if (operation.kind === 'concept' || operation.sourceId !== current.sourceId) return;
     const target = { kind: 'refine', revisionId: scene.revisionId, elementId, variantId: current.id };
     if (operation.kind === 'refine' && operation.maskId === current.maskId) {
       return { path: '/refinements', body: { workflow: 'latest', sourceId: current.sourceId, maskId: current.maskId,

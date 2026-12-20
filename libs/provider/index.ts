@@ -7,7 +7,7 @@ import { OperationInput, OperationResult, Workflow, type Dimensions, type ImageO
 import { prepareLayer, type LayerResolver } from './layers.ts';
 import { lookup, prepareConcept, ProviderError, segmenter } from './workflows.ts';
 
-export { ConceptProvenance, ProviderError, selectConceptWorkflow, selectLayerWorkflow } from './workflows.ts';
+export { ConceptProvenance, ProviderError, selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow } from './workflows.ts';
 
 const jsonLimit = 512 * 1024;
 const pngLimit = 8 * 1024 * 1024;

@@ -28,7 +28,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const [marks, paint] = useState<Mark[]>([]);
   const [tool, choose] = useState<Mark['mode']>('keep');
   const [radius, resize] = useState(4);
-  const [prompts, write] = useState(new Map<string, string>());
+  const [prompts, write] = useState(new Map<string, { text: string }>());
   const [error, fail] = useState('');
   const [busy, wait] = useState(false);
   const [pending, setPending] = useState(false);
@@ -38,7 +38,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const { scene } = controller;
   const element = scene.hierarchy.elements.find(e => e.id === selected);
   const variant = element && 'variantId' in element ? scene.variants.find(v => v.id === element.variantId) : undefined;
-  const prompt = prompts.get(selected) ?? '';
+  const draft = prompts.get(selected);
+  const prompt = draft?.text ?? '';
   const concept = conceptId ?? scene.variants.find(v => v.assetId === variant?.assetId)?.sourceId
     ?? scene.variants[0]?.sourceId;
   const ready = controller.ready && !offline && !busy;
@@ -56,7 +57,10 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     ? variant && mode.id === variant.id ? inspect(scene, selected, zoom, false, { kind: 'mask', variant, brush }) : undefined
     : mode && inspect(scene, selected, zoom, isolated, mode);
 
-  useEffect(() => () => { generation.current++; }, []);
+  useEffect(() => () => {
+    generation.current++;
+    setPending(false);
+  }, []);
   function select(id: string) {
     generation.current++;
     setPending(false);
@@ -141,13 +145,16 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     const done = await send('/refinements', { payload, ...(change.kind === 'mask' && {
       sourceId: variant.sourceId, maskId: variant.maskId,
     }) });
-    if (done && generation.current === token) {
+    if (done) {
       if (change.kind === 'prompt') write(previous => {
+        // Selection can change while submitting. Clear only the exact draft
+        // we sent, even if a new draft happens to have the same words.
+        if (previous.get(selected) !== draft) return previous;
         const next = new Map(previous);
         next.delete(selected);
         return next;
       });
-      select(selected);
+      if (generation.current === token) select(selected);
     }
   }
   function compareIssue({ elementId, region }: IssueEntry['message'], jobId: string) {
@@ -209,12 +216,13 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     {(!inspection || mode?.kind !== 'mask') && variant && <>
       {flags.map(flag => <div key={flag.issueId} className="live-issue">
         <p>{flag.text}</p>
-        {element && (element.kind === 'prop' || element.kind === 'background') &&
+        {element && 'variantId' in element &&
           <label>Retry method<select value={strategies.get(flag.issueId) ?? ''}
             onChange={e => setStrategies(new Map(strategies).set(flag.issueId, e.target.value))}>
             <option value="">Saved method</option>
-            {element.kind === 'prop' ? <>
-              <option value="extract">Extract again</option><option value="regenerate">Regenerate</option>
+            {element.kind !== 'background' ? <>
+              <option value="extract">Extract again</option>
+              <option value="regenerate">{element.kind === 'frame' ? 'Regenerate frame' : 'Regenerate'}</option>
             </> : <>
               <option value="reconstruct">Local fill</option><option value="inpaint">New background</option>
             </>}
@@ -239,7 +247,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   </div>;
   return <SceneEditor controller={controller} title={project.name} session={document.session}
     artwork={document.artwork} controls={status} production={{
-      selected, select, inspection, inspector,
+      selected, inspection, inspector, pending,
+      select: id => {
+        // A drag reselects its target even while the mask is suspended.
+        if (id !== selected || mode?.kind !== 'mask') select(id);
+      },
       toolbar: <Button disabled={!concept} onClick={() => compare('')}>Compare concept</Button>,
       flag: id => {
         const issue = issues.findLast(issue => issue.elementId === id);
@@ -249,16 +261,15 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       },
     }} chat={(_, canGenerate) => <>
       <GenerationReady value={ready && canGenerate}>{info}</GenerationReady>
-      {snapshot.jobs.filter(j => j.state === 'blocked').map(job => {
-        const entry = entries.find(e => e.jobId === job.id && (
-          (e.message.kind === 'prompt' && e.message.elementId) || (e.message.kind === 'action' &&
-          ['refine', 'retryElement'].includes(e.message.action.kind))));
-        return entry && <Blocked key={job.id} path={document.path} entries={entries}
-          {...{ entry, scene, signal, expire, send }} ready={ready && canGenerate} />;
-      })}
+      {snapshot.jobs.filter(j => j.state === 'blocked').map(job =>
+        <Blocked key={job.id} path={document.path} jobId={job.id}
+          {...{ scene, signal, expire, send }} ready={ready && canGenerate} />)}
       {element?.kind === 'prop' && variant && !inspection && <>
         <label>Refine {element.name}<textarea className="live-prompt" aria-label="Refinement prompt" rows={2}
-          value={prompt} maxLength={8192} disabled={busy} onChange={e => write(new Map(prompts).set(selected, e.target.value))} /></label>
+          value={prompt} maxLength={8192} onChange={e => {
+            const text = e.target.value;
+            write(previous => new Map(previous).set(selected, { text }));
+          }} /></label>
         <Button disabled={!ready || !canGenerate || !prompt.trim()}
           onClick={() => refine({ kind: 'prompt', prompt })}>Generate variant</Button>
       </>}

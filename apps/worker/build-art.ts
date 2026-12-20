@@ -66,11 +66,45 @@ function nearlyUnchanged(plate: Image, concept: Image, region: Region, gap?: Reg
   return true;
 }
 
+export function plateWarnings(layer: NonNullable<OperationResult['layer']>, findings: ReturnType<typeof assessPlate>) {
+  const warnings = findings.filter(f => f.category === 'smooth-patch').map(({ region }) => ({
+    region, text: 'Check this unusually smooth rectangle in the background. Compare with the surrounding scenery or Retry element.',
+  }));
+  // A texture repair can erase the seam that would otherwise prompt
+  // inspection. Use only indices into the verified operation's regions.
+  const repaired = layer.settings?.repairedRegions;
+  if (layer.processing === 'plate-v4' && layer.operation.kind === 'inpaint' && Array.isArray(repaired)) {
+    const indices = new Set(repaired);
+    for (const [i, region] of layer.operation.regions.entries()) {
+      if (indices.has(i)) warnings.push({ region, text: 'Check the repaired background texture for seams or repeated details.' });
+    }
+  }
+  return warnings;
+}
+
+export function inspectFrame(input: Parameters<typeof assessFrame>[0] & { frame: OperationResult }) {
+  const { pivot, findings } = assessFrame(input);
+  if (!pivot || findings.some(f => f.category !== 'rail-gap')) return;
+  const { opening } = input.grid;
+  const warnings = findings.map<Omit<Issue, 'elementId'> & { origin: 'rail' | 'layer' }>(({ region }) => {
+    const side = region.y < opening.y ? 'top' : region.y >= opening.y + opening.height ? 'bottom'
+      : region.x < opening.x ? 'left' : 'right';
+    return { region, origin: 'rail', text: 'The ' + side + ' frame rail may be missing. Compare with the concept or retry using Regenerate frame.' };
+  });
+  // Even a narrow restored strip can hide a missing side from the gap check.
+  const restored = input.frame.layer?.settings?.restoredRailPixels;
+  if (typeof restored === 'number' && restored > 0) {
+    warnings.push({ region: input.crop.region, origin: 'layer',
+      text: 'Parts of the frame rails were restored automatically. Check all four edges against the concept or retry using Regenerate frame.' });
+  }
+  return { pivot, warnings };
+}
+
 export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: OperationResult, concept: Image) {
   const { layer, dimensions: output, rgba } = result;
   const { source, grid } = plan;
   const { region, id: elementId } = subject;
-  const issues: Issue[] = [];
+  const issues: (Issue & { origin?: 'rail' | 'layer' })[] = [];
   const flag = (text: string, area = region) => issues.push({ elementId, region: area, text });
   if (!layer || !equal(source, concept.dimensions)) return;
   if (subject.kind === 'background') {
@@ -80,8 +114,10 @@ export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: O
     if (!frame || (nearlyUnchanged(result, concept, frame, grid.opening)
       && occluded.every(area => nearlyUnchanged(result, concept, area)))) return;
     const findings = assessPlate({ source, plate: result, concept, occluded, frame: { region: frame, opening: grid.opening } });
+    for (const warning of plateWarnings(layer, findings)) flag(warning.text, warning.region);
     for (const finding of findings) {
       if (finding.category === 'hole' || finding.category === 'unavailable') return;
+      if (finding.category === 'smooth-patch') continue;
       if (finding.category === 'residual') {
         if (finding.evidence.insideOpening) {
           flag('Check the reel opening for possible painted symbols. These residual shapes may be scenery.', finding.region);
@@ -103,8 +139,9 @@ export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: O
     || variant.alpha.some((a, i) => a !== rgba[i * 4 + 3])) return;
   if (subject.kind === 'frame') {
     if (!equal(layer.opening, grid.opening)) return;
-    const advice = assessFrame({ crop: variant.crop, frame: result, grid });
-    if (!advice.pivot || advice.findings.length) return;
+    const advice = inspectFrame({ crop: variant.crop, frame: result, grid, concept });
+    if (!advice) return;
+    for (const warning of advice.warnings) issues.push({ elementId, ...warning });
     return { pivot: advice.pivot, issues };
   }
   if (!layer.lighting || !variant.effects) return;
