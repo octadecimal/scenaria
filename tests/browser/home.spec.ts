@@ -544,6 +544,9 @@ test('session recovery keeps an unfinished grid value on a same-direction confli
   demo.publish(row, row.snapshot.jobs[0]!);
   await expect(page.getByText(/plan changed elsewhere/)).toBeVisible();
   await expect(columns).toHaveValue('7');
+  await columns.fill('8');
+  await expect(page.getByText(/plan changed elsewhere/)).toBeVisible();
+  await expect(page.getByRole('spinbutton', { name: 'X', exact: true })).toHaveValue('60');
   await expect(button(page, 'Build Scene').first()).toBeDisabled();
   await button(page, 'Use saved plan').click();
   await expect(columns).toHaveValue('5');
@@ -1235,9 +1238,8 @@ test('uncertain sign-out permits a verified return to the same unsent draft', as
   await tab.close();
 });
 
-test('focused grid uses the reopened approval ID after a lost confirmation', async ({ page, context }) => {
-  const row = await create(page, 'focused-grid');
-  const tab = await context.newPage();
+async function reopenWithFocusedGrid(page: Page, tab: Page, user: string, restoreColumns: boolean) {
+  const row = await create(page, user);
   let offline = true;
   await page.route('**/concepts', route => offline ? route.abort() : route.continue());
   await page.route('**/confirm', async route => {
@@ -1251,6 +1253,7 @@ test('focused grid uses the reopened approval ID after a lost confirmation', asy
   await tab.goto(page.url());
   const columns = page.getByRole('spinbutton', { name: 'Columns' });
   await columns.fill('6');
+  if (restoreColumns) await columns.fill('5');
   await button(tab, 'Edit plan').click();
   await expect(button(tab, 'Build Scene').first()).toBeEnabled();
   const reopened = row.concepts.directions[0]!.plan;
@@ -1258,6 +1261,12 @@ test('focused grid uses the reopened approval ID after a lost confirmation', asy
   demo.publish(row, row.snapshot.jobs[0]!);
   await expect(page.getByText('Reconnecting…')).toHaveCount(0);
   await expect(columns).toBeFocused();
+  return { row, columns, reopened };
+}
+
+test('focused grid uses the reopened approval ID after a lost confirmation', async ({ page, context }) => {
+  const tab = await context.newPage();
+  const { row, columns, reopened } = await reopenWithFocusedGrid(page, tab, 'focused-grid', false);
   await columns.fill('7');
   const save = page.waitForResponse('**/draft');
   await confirmBuild(page);
@@ -1268,3 +1277,38 @@ test('focused grid uses the reopened approval ID after a lost confirmation', asy
   });
   await tab.close();
 });
+
+for (const reopen of [false, true]) {
+  const update = reopen ? 'second reopen' : 'draft save';
+  test('focused grid follows the latest opening and symbols after a ' + update, async ({ page, context }) => {
+    const tab = await context.newPage();
+    const { row, columns } = await reopenWithFocusedGrid(page, tab, 'grid-' + Number(reopen), true);
+    // The first edit matched the confirmed plan and retired without a blur.
+    // Change the opening and shorten the symbol sequence in the other tab.
+    await button(tab, 'Edit').click();
+    await tab.getByRole('spinbutton', { name: 'Width', exact: true }).fill('160');
+    await tab.getByRole('spinbutton', { name: 'X', exact: true }).fill('90');
+    await tab.getByRole('spinbutton', { name: 'Columns' }).fill('4');
+    if (!reopen) await tab.route('**/confirm', route => route.abort());
+    await confirmBuild(tab);
+    if (reopen) {
+      await button(tab, 'Edit plan').click();
+      await expect(button(tab, 'Build Scene').first()).toBeEnabled();
+    } else await expect(tab.getByText(/Could not submit/)).toBeVisible();
+    const latest = row.concepts.directions[0]!.plan;
+    expect(latest.grid.symbols).toHaveLength(12);
+    demo.publish(row, row.snapshot.jobs[0]!);
+    await expect(columns).toHaveValue('4');
+    await expect(columns).toBeFocused();
+    await expect(page.getByRole('spinbutton', { name: 'X', exact: true })).toHaveValue('90');
+    await columns.fill('7');
+    await confirmBuild(page);
+    await expect(button(page, 'Edit plan')).toBeVisible();
+    const { symbols } = latest.grid;
+    expect(row.concepts.current!.frozen.approval).toEqual({
+      ...latest, planRevision: latest.planRevision + 1,
+      grid: { ...latest.grid, columns: 7, symbols: [...symbols, ...symbols.slice(0, 9)] },
+    });
+    await tab.close();
+  });
+}
