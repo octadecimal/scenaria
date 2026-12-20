@@ -30,19 +30,35 @@ adapter, a trusted handler and a shutdown signal to `runWorker`. It drains
 one step at a time, polling when idle. Abort the loop signal to stop after
 the current turn. A hard worker crash does not trigger automatic replay.
 
-- Derive the next operation in `input` from the immutable request and the
-  last checkpoint. Each dispatch gets a fresh correlation ID. An offline
-  probe or provider error with kind `unavailable` (confirmed no dispatch)
-  waits with exponential backoff from one second to one minute.
+- Derive the next operation in `input` from the immutable request, last
+  checkpoint and optional `retryContext`. For a local assessment, return
+  `{ local: async () => decision }`. It runs outside the transaction and
+  uses the same publication guards. It skips the probe, dispatch and
+  `prepare`, so a worker can run it with an undefined provider.
+- Each operation reserves the job while probing. Pause and cancel revoke
+  that reservation immediately. The worker rechecks ownership and records
+  `running` together before dispatch. Each dispatch gets a fresh ID.
+  The optional `probe(workflow, signal)` distinguishes offline providers
+  from unknown workflows and missing dependencies, which block the job.
+  Older adapters can still use `available`.
+- An offline probe or provider error with kind `unavailable` (confirmed
+  no dispatch) waits with exponential backoff from one second to one
+  minute. Repeated offline probes leave the journal unchanged.
 - Return provider error kind `failed` only for confirmed failures. A lost
   reply, unknown error or dispatch timeout interrupts the attempt.
 - In `prepare`, stage pixels outside the transaction. Return `reject` for
   a rejected result, `blocked` to stop, or `advance` with a complete JSON
   checkpoint and progress. Progress 1 commits the final result. Confirmed
   failures and rejected results allow two retries per step and six per job.
+  A rejection may carry JSON `retryContext`, such as a revised region.
+  The worker retains it separately from the last successful checkpoint
+  until the next advance.
 - In `canPublish`, read the current revision and locks through the supplied
   snapshot. Return false to block stale work. In synchronous `publish`,
   commit related references and revisions using the supplied transaction.
   The worker checks claim ownership in that same write transaction and
   commits the checkpoint and journal entry with those writes. Unexpected
   handler errors interrupt the job and propagate to the host.
+- If SQLite reports busy before entering a transaction callback, the
+  worker retries after 10, 20 and 40 ms in addition to SQLite's own wait.
+  It never replays the callback or the provider on database contention.

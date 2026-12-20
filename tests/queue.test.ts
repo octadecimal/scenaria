@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { EventEnvelope, type ImageOperations, type OperationResult } from '../libs/contracts/index.ts';
+import { EventEnvelope, type ImageOperations, type OperationResult, type Workflow } from '../libs/contracts/index.ts';
 import { eventsAfter, openDatabase } from '../libs/persistence/src/index.ts';
 import {
   claimNext, controlJob, enqueue, getJob, projectJobs, queueMigrations, retryWarning, settle, type Control,
@@ -357,4 +357,212 @@ test('a publication error rolls back the result and never retries blindly', asyn
 test('request payloads cannot silently lose keys on persistence', t => {
   const { db } = fixture(t);
   assert.throws(() => db.write(tx => enqueue(tx, 'p', 'a', { ['__proto__']: 'discarded' })));
+});
+
+test('offline probe claims are exclusive and invisible until dispatch succeeds', async t => {
+  const { db, submit, events, read } = fixture(t);
+  const { id } = submit();
+  const states = () => events().map(e => e.type === 'job' && e.state);
+  let online = false;
+  const observed: string[] = [];
+  const provider = {
+    ...fakeOperations,
+    async probe(workflow: Workflow, signal?: AbortSignal) {
+      observed.push(read(id).state);
+      assert.deepEqual(workflow, { id: 'garden', version: 'v1' });
+      assert.ok(signal);
+      assert.equal(await runTurn(db, fakeOperations, handler), false);
+      return online ? 'ready' as const : 'offline' as const;
+    },
+    async available() { throw new Error('legacy probe should not run'); },
+    async run(...args: Parameters<ImageOperations['run']>) {
+      assert.equal(read(id).state, 'running');
+      return fakeOperations.run(...args);
+    },
+  };
+  await runTurn(db, provider, handler);
+  const second = read(id).readyAt;
+  await runTurn(db, provider, handler, { now: () => second });
+  assert.deepEqual(states(), ['queued', 'waiting']);
+  online = true;
+  const third = read(id).readyAt;
+  await runTurn(db, provider, handler, { now: () => third });
+  assert.deepEqual(observed, ['queued', 'waiting', 'waiting']);
+  assert.deepEqual(states(), ['queued', 'waiting', 'running', 'completed']);
+  assert.equal(read(id).retries, 0);
+});
+
+for (const reason of ['unknown_workflow', 'missing_dependency'] as const) {
+  test(`${reason} blocks the job without dispatch or retry`, async t => {
+    const { db, submit, events, read } = fixture(t);
+    const { id } = submit();
+    const provider = { ...fakeOperations, async probe() { return reason; } };
+    await runTurn(db, provider, handler);
+    assert.equal(read(id).state, 'blocked');
+    assert.equal(read(id).retries, 0);
+    assert.equal(await runTurn(db, provider, handler), false);
+    assert.deepEqual(events().map(e => e.type === 'job' && e.state), ['queued', 'blocked']);
+  });
+}
+
+for (const kind of ['pause', 'cancel'] as const) {
+  test(`${kind} immediately revokes the reservation and fences a late probe reply`, async t => {
+    const { db, path, submit, events, read, published } = fixture(t);
+    const { id } = submit();
+    const api = openDatabase(path);
+    const probing = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<boolean>();
+    const turn = runTurn(db, {
+      ...fakeOperations,
+      async available() { probing.resolve(); return ready.promise; },
+    }, handler);
+    try {
+      await probing.promise;
+      const stopped = api.write(tx => controlJob(tx, 'p', id, { kind }));
+      if (kind === 'pause') api.write(tx => controlJob(tx, 'p', id, { kind: 'resume' }));
+      assert.equal(stopped.claim, null);
+      assert.equal(stopped.state, kind === 'pause' ? 'paused' : 'cancelled');
+    } finally {
+      ready.resolve(true);
+      await turn;
+      api.close();
+    }
+    assert.equal(read(id).state, kind === 'pause' ? 'queued' : 'cancelled');
+    assert.deepEqual(published(), []);
+    assert.equal(events().some(e => e.type === 'job' && e.state === 'running'), false);
+  });
+}
+
+test('retry context survives waiting and budgeted retries separately from the last good checkpoint', async t => {
+  const { db, submit, read, published } = fixture(t);
+  const { id } = submit();
+  const retryContext = { region: 'left', action: 'regenerate' };
+  await runTurn(db, fakeOperations, {
+    ...handler, async prepare() { return { kind: 'advance', progress: 0.5, checkpoint: 'plate' }; },
+  });
+  await runTurn(db, fakeOperations, {
+    ...handler, async prepare() { return { kind: 'reject', retryContext }; },
+  });
+  await runTurn(db, { ...fakeOperations, async available() { return false; } }, handler, { now: () => 0 });
+  await runTurn(db, {
+    ...fakeOperations, async run() { throw Object.assign(new Error(), { kind: 'failed' }); },
+  }, handler);
+  assert.equal(read(id).checkpoint, 'plate');
+  assert.equal(read(id).stepRetries, 2);
+  assert.deepEqual(read(id).retryContext, retryContext);
+  assert.deepEqual(published(), ['build']);
+  await runTurn(db, fakeOperations, {
+    ...handler,
+    input(job) {
+      assert.deepEqual(job.retryContext, retryContext);
+      return handler.input(job);
+    },
+  });
+  assert.equal(read(id).retryContext, undefined);
+  assert.equal(read(id).stepRetries, 0);
+  assert.equal(read(id).retries, 2);
+});
+
+test('post-publication local turns share the commit guard without touching a provider', async t => {
+  const { db, submit, read, published, control } = fixture(t);
+  for (const action of ['complete', 'lock', 'cancel']) {
+    const { id } = submit(action);
+    await runTurn(db, fakeOperations, {
+      ...handler, async prepare() { return { kind: 'advance', progress: 0.5, checkpoint: 'scene' }; },
+    });
+    await runTurn(db, undefined, {
+      ...handler,
+      input(job) {
+        assert.equal(job.checkpoint, 'scene');
+        return {
+          async local() {
+            assert.equal(read(id).state, 'running');
+            if (action === 'lock') db.write(tx => tx.run('UPDATE scene SET locked = 1'));
+            if (action === 'cancel') control(id, { kind: 'cancel' });
+            return { kind: 'advance', checkpoint: 'review', progress: 1 };
+          },
+        };
+      },
+    });
+    assert.equal(read(id).state, action === 'complete' ? 'completed' : action === 'lock' ? 'blocked' : 'cancelled');
+    assert.equal(read(id).checkpoint, action === 'complete' ? 'review' : 'scene');
+    db.write(tx => tx.run('UPDATE scene SET locked = 0'));
+  }
+  assert.deepEqual(published(), ['complete', 'complete', 'lock', 'cancel']);
+});
+
+const busy = () => Object.assign(new Error('transient busy'), { errcode: 261 });
+
+test('persistent claim contention stops after three retries and leaves the job eligible', async t => {
+  const { db, submit, read } = fixture(t);
+  const { id } = submit();
+  let attempts = 0;
+  await assert.rejects(runTurn({
+    ...db, write() { attempts++; throw busy(); },
+  }, fakeOperations, handler), /transient busy/);
+  assert.equal(attempts, 4);
+  assert.equal(read(id).state, 'queued');
+  assert.equal(read(id).claim, null);
+});
+
+test('pre-callback contention on claims, dispatch and settlement never replays provider or publisher', async t => {
+  const { db, submit, read, published } = fixture(t);
+  const { id } = submit();
+  let calls = 0;
+  let writes = 0;
+  const contended: typeof db = {
+    ...db,
+    write(work) {
+      if (++writes % 2 === 1) throw busy();
+      return db.write(work);
+    },
+  };
+  await runTurn(contended, {
+    ...fakeOperations, async run(...args) { calls++; return fakeOperations.run(...args); },
+  }, handler);
+  assert.equal(read(id).state, 'completed');
+  assert.equal(calls, 1);
+  assert.deepEqual(published(), ['build']);
+});
+
+test('a transient busy cancellation poll does not interrupt in-flight work', async t => {
+  const { db, submit, read } = fixture(t);
+  const { id } = submit();
+  const polled = Promise.withResolvers<void>();
+  let started = false;
+  let reads = 0;
+  const contended: typeof db = {
+    ...db,
+    read(work) {
+      if (started && ++reads === 1) throw busy();
+      if (started) polled.resolve();
+      return db.read(work);
+    },
+  };
+  await runTurn(contended, {
+    ...fakeOperations,
+    async run(...args) {
+      started = true;
+      await polled.promise;
+      return fakeOperations.run(...args);
+    },
+  }, handler, { timeoutMs: 3000 });
+  assert.equal(read(id).state, 'completed');
+});
+
+test('a busy error inside the publisher is never replayed', async t => {
+  const { db, submit, read, published } = fixture(t);
+  const { id } = submit();
+  let calls = 0;
+  await assert.rejects(runTurn(db, fakeOperations, {
+    ...handler,
+    publish(...args) {
+      calls++;
+      handler.publish(...args);
+      throw busy();
+    },
+  }), /transient busy/);
+  assert.equal(calls, 1);
+  assert.deepEqual(published(), []);
+  assert.equal(read(id).state, 'interrupted');
 });
