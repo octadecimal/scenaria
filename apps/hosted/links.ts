@@ -3,7 +3,7 @@ import { hasFile } from '../../libs/artwork/index.ts';
 import { conceptWorkflow } from '../../libs/concepts/index.ts';
 import { ConceptDraft } from '../../libs/contracts/concepts.ts';
 import { ConceptRequest, FrozenApproval, JobPayload, ProjectEvent, type JobResult } from '../../libs/contracts/jobs.ts';
-import { requestMessage } from '../../libs/jobs/index.ts';
+import { requestMessage, validateBuildResult } from '../../libs/jobs/index.ts';
 import type { Snapshot } from '../../libs/persistence/src/index.ts';
 import { getJob, jobByRequest } from '../../libs/queue/index.ts';
 
@@ -16,6 +16,13 @@ type Index = ReadonlyMap<string, string>;
 export function validateResult(tx: Snapshot, project: string, result: JobResult, revisions: Index) {
   if (result.kind === 'build' && revisions.get(result.revisionId) !== project) {
     throw new RecoveryError('Build result revision missing from job project');
+  }
+  if (result.kind === 'build' && result.alternatives?.length) {
+    try {
+      return validateBuildResult(tx, project, result);
+    } catch {
+      throw new RecoveryError('Invalid build alternative');
+    }
   }
   const links = result.kind === 'concept' ? [result.conceptId, result.thumbnailId]
     : result.kind === 'candidate' ? [result.variantId] : result.previews;

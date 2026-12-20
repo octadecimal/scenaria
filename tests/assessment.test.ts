@@ -107,6 +107,53 @@ test('checks repaired boundaries and copied silhouettes but always defers hidden
   assert.ok(assessPlate(input).some(f => f.category === 'seam'));
 });
 
+test('opening contours are independent of both frame rims', () => {
+  const frame = { region: frameCrop.region, opening: grid.opening };
+  const original = image('plate-1');
+  const base = [30, 60, 90, 255];
+  paint(original, { x: 0, y: 0, ...source }, base);
+  paint(original, frame.region, gold);
+  paint(original, frame.opening, base);
+  const residuals = () => assessPlate({ source, concept: original, plate: original, occluded: [], frame })
+    .filter(f => f.category === 'residual');
+  const perimeter = (box: Region) => 2 * (box.width + box.height);
+  const rails = perimeter(frame.region) + perimeter(frame.opening);
+  assert.deepEqual(residuals().map(f => [f.region, f.evidence.pixels]), [[frame.region, rails]]);
+  const detail = { x: 90, y: 50, width: 22, height: 18 };
+  paint(original, detail, gold);
+  const findings = residuals();
+  assert.deepEqual(findings.map(f => [f.region, f.evidence.pixels]),
+    [[frame.region, rails], [frame.opening, perimeter(detail)]]);
+  assert.equal(findings[0]?.evidence.insideOpening, undefined);
+  assert.equal(findings[1]?.evidence.insideOpening, true);
+  assert.equal(findings[1]?.action, 'review');
+});
+
+test('a tight crop still checks the subject boundary and ignores reversed contrast', () => {
+  const region = { x: 10, y: 20, width: 8, height: 12 };
+  const original = image('plate-1'), shifted = image('plate-1');
+  paint(original, { x: 0, y: 0, ...source }, [10, 20, 30, 255]);
+  paint(original, region, [95, 105, 115, 255]);
+  paint(shifted, { x: 0, y: 0, ...source }, [70, 80, 90, 255]);
+  paint(shifted, region, [155, 165, 175, 255]);
+  const check = () => assessPlate({ source, concept: original, plate: shifted, occluded: [region] })
+    .find(f => f.category === 'residual');
+  assert.deepEqual(check()?.evidence, { pixels: 40, edgePixels: 40 });
+  paint(shifted, { x: 0, y: 0, ...source }, [155, 165, 175, 255]);
+  paint(shifted, region, [70, 80, 90, 255]);
+  assert.equal(check(), undefined);
+});
+
+test('a consistent gain and offset preserve contour direction even below the original edge threshold', () => {
+  const region = { x: 10, y: 20, width: 8, height: 12 };
+  const original = image('plate-1'), shifted = image('plate-1');
+  paint(original, { x: 0, y: 0, ...source }, [30, 20, 10, 255]);
+  paint(original, region, [80, 60, 40, 255]);
+  shifted.rgba.set(original.rgba.map((v, i) => i % 4 === 3 ? v : Math.round(v * 0.3 + 69)));
+  const findings = assessPlate({ source, concept: original, plate: shifted, occluded: [region] });
+  assert.deepEqual(findings.find(f => f.category === 'residual')?.evidence, { pixels: 40, edgePixels: 40 });
+});
+
 test('ignores the grid, known edits and small channel noise, including their boundaries', () => {
   const composition = image('painting');
   const edit = { x: 0, y: 0, width: 30, height: 80 };

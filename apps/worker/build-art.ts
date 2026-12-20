@@ -25,16 +25,20 @@ export async function readImage(store: Store, project: string, id: string): Prom
   return { dimensions: { width, height }, rgba };
 }
 
-export async function renderBuild(store: Store, scene: BuiltScene): Promise<Image> {
+export async function renderLayers(store: Store, scene: BuiltScene) {
   const { sprites } = drawScene(scene);
   const dimensions = scene.layouts.landscape.size;
-  const images = new Map<string, Uint8Array>();
+  const images = new Map<string, Image['rgba']>();
   for (const { kind, imageId } of sprites) {
     if (kind !== 'reels' && !images.has(imageId)) {
       images.set(imageId, (await readImage(store, scene.projectId, imageId)).rgba);
     }
   }
-  return { dimensions, rgba: composite(dimensions, sprites, images) };
+  return { composition: { dimensions, rgba: composite(dimensions, sprites, images) }, images };
+}
+
+export async function renderBuild(store: Store, scene: BuiltScene): Promise<Image> {
+  return (await renderLayers(store, scene)).composition;
 }
 
 export function overlaps(a: Region, b: Region) {
@@ -43,11 +47,14 @@ export function overlaps(a: Region, b: Region) {
 
 // Judge removal where the subjects were. A changed sky or small encoding
 // differences elsewhere cannot establish that the scenery was recovered.
-function nearlyUnchanged(plate: Image, concept: Image, region: Region) {
-  const limit = region.width * region.height * 0.05;
+function nearlyUnchanged(plate: Image, concept: Image, region: Region, gap?: Region) {
+  const area = region.width * region.height - (gap ? gap.width * gap.height : 0);
+  if (area <= 0) return false;
+  const limit = area * 0.05;
   let changed = 0;
   for (let y = region.y; y < region.y + region.height; y++) {
     for (let x = region.x; x < region.x + region.width; x++) {
+      if (gap && x >= gap.x && y >= gap.y && x < gap.x + gap.width && y < gap.y + gap.height) continue;
       const i = (y * plate.dimensions.width + x) * 4;
       for (let c = i; c < i + 3; c++) {
         if (Math.abs(plate.rgba[c]! - concept.rgba[c]!) <= 16) continue;
@@ -67,12 +74,23 @@ export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: O
   const flag = (text: string, area = region) => issues.push({ elementId, region: area, text });
   if (!layer || !equal(source, concept.dimensions)) return;
   if (subject.kind === 'background') {
-    if (layer.operation.kind !== 'inpaint' || !equal(source, output)
-      || layer.operation.regions.every(area => nearlyUnchanged(result, concept, area))) return;
-    const findings = assessPlate({ source, plate: result, concept, occluded: layer.operation.regions });
+    if (layer.operation.kind !== 'inpaint' || !equal(source, output)) return;
+    // The verified request lists the frame first, then each prop.
+    const [frame, ...occluded] = layer.operation.regions;
+    if (!frame || (nearlyUnchanged(result, concept, frame, grid.opening)
+      && occluded.every(area => nearlyUnchanged(result, concept, area)))) return;
+    const findings = assessPlate({ source, plate: result, concept, occluded, frame: { region: frame, opening: grid.opening } });
     for (const finding of findings) {
       if (finding.category === 'hole' || finding.category === 'unavailable') return;
-      if (finding.category === 'residual' && nearlyUnchanged(result, concept, finding.region)) return;
+      if (finding.category === 'residual') {
+        if (finding.evidence.insideOpening) {
+          flag('Check the reel opening for possible painted symbols. These residual shapes may be scenery.', finding.region);
+          continue;
+        }
+        const { pixels: retained, edgePixels: total } = finding.evidence;
+        if (total && retained >= 16 && retained >= total * 0.85) return;
+        if (nearlyUnchanged(result, concept, finding.region, equal(finding.region, frame) ? grid.opening : undefined)) return;
+      }
       flag(finding.category === 'occluded' ? 'Inspect the newly generated scenery behind this layer.'
         : 'Check the plate for a possible ' + finding.category + '.', finding.region);
     }

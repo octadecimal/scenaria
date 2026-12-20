@@ -20,10 +20,21 @@ initial revision, its `build` result and progress commit together. A stopped
 pre-initialization job keeps its previews for inspection. Correct the plan
 and confirm a fresh job. Element retry needs a saved scene.
 
-Reject a likely copy of the painting if at least 95% of pixels in each
-removal rectangle match within 16 levels per RGB channel, or if one such
-rectangle retains strong original contours. This heuristic can reject a
-legitimate repair of a very small subject in a large, uniform crop.
+Reject a likely copy of the painting if at least 95% of pixels in every
+removal rectangle match within 16 levels per RGB channel. For the frame,
+judge the rails and both rims independently of the opening. Check each
+removal rectangle for [surviving contours](../../libs/assessment/README.md#synthetic-calibration).
+Reject a residual when at least 16 edges and 85% of the original strong
+edges match, or when that rectangle also passes the 95% pixel test.
+Otherwise flag the residual for inspection. Small subjects in a uniform
+crop and strong scenery edges can cause false rejections. Displaced
+contours, nonlinear recoloring, clipping and detail below the original
+edge threshold can still escape detection.
+
+The plate check separately counts contours wholly inside the reel opening.
+A match flags the opening for inspection without triggering a retry or
+rejection. Painted symbols can show through transparent parts of runtime
+symbols, but scenery visible through the frame can also match.
 
 Review renders the first saved revision with the shared CPU compositor.
 The job result continues to identify that revision even as edits advance
@@ -36,9 +47,22 @@ area. Require exact reference alpha, agreement with visible concept RGB
 within 16 levels, and no lighting warning to select the replacement.
 Use the original revision and selection as edit preconditions. A concurrent
 move survives. A lock, incompatible edit or uncertain candidate leaves the
-new artwork available in the appended previews.
-Automatic correction is off by default. With a reference, an applied
-correction replaces that prop's old findings with a comparison invitation.
+new artwork available in the appended previews. For comparison, read
+`result.alternatives ?? []` from the build snapshot or result event.
+Each entry pairs an `elementId` with a full `variant` (`VariantRef`).
+Use its preview ID, crop, pivot and own glow and shadow IDs with the
+current placement. Its presence never selects it. Older builds omit
+this field. Publication and recovery validate the link against the first
+revision and the stored artwork, including its parent.
+
+Automatic correction is off by default. Applying a verified correction
+clears the replaced prop's cutout and lighting warnings. Saving an
+alternative leaves those warnings intact. First-pass comparison regions
+remain available, including those inside a corrected crop. A region
+is linked to a cutout only when exactly one artwork mask covers its entire
+box opaquely. The plate carries mixed or ambiguous regions and overflow.
+Comparison alone cannot establish which layer caused a difference.
+Untagged findings in older checkpoints are retained.
 An exhausted correction leaves a warning and moves on to the next prop.
 Each operation still has at most two retries and the job has six in total.
 
@@ -46,9 +70,10 @@ Each operation still has at most two retries and the job has six in total.
 
 Run `node --test tests/build.test.ts tests/layer-publication.test.ts`.
 Set `SCENERRA_BUILD_PROOF` to an existing empty test directory to also
-write the registered concept, first composition, artist edit and review
-JSON. The fixture uses the actual layer processor with synthetic sampling
-and segmentation rasters, temporary SQLite and the private artwork store.
+write the registered concept, first composition, artist edit, review
+JSON and regression examples. The fixture uses the actual layer processor
+with synthetic sampling and segmentation rasters, temporary SQLite and
+the private artwork store.
 No live image service or browser participates in the build.
 
 The two rectangular props are solid between x = 16–35 and 284–303 at
@@ -67,6 +92,19 @@ Ran the slice 17 checks offline on the saved 960 × 544 Harbor and Desert
 images from the [layer engineering runs](../../libs/provider/layer-proof.md).
 The comparisons below use the recorded visual observations from those runs.
 Human comparison of flags and misses remains open.
+
+Replayed the worker's plate check on the saved outputs using the original
+frame and two prop crops. Both independent plates passed. Both concepts
+were blocked when copied exactly, brightened by 17 levels, darkened to
+70%, or scaled to 47%, 40% or 30% with 69 added to each channel. These
+controls rounded and clamped RGB to bytes and preserved alpha. Each kept
+every measured strong contour in all three crops. **All six visually
+poor reconstructions also passed the copy check.** With the worker crops,
+only the full-denoise plates had seam flags, at the Harbor kettle and
+Desert cactus. The tight Harbor repair retained 162 of 163 strong edge
+pairs inside the opening and triggered an advisory there. Its scenery
+illustrates why this warning cannot establish that symbols remain. The
+seam counts below use the historical removal rectangles.
 
 - With the actual frame and prop crops, both independent plates produced
   three occlusion reminders each and no other findings. Using the broad

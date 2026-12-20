@@ -20,8 +20,13 @@ No function runs operations, mutates artwork or consumes retries.
    distinguish grounding from truncation.
    `assessFrame` checks the crop against the approved opening and returns
    its center in output coordinates.
-2. Call `assessPlate` on the full-size plate. Pass all hidden source regions
-   as `occluded`, even if the fill looks convincing. Use `prioritize` on
+2. Call `assessPlate` on the full-size plate. Pass the registered frame
+   separately as `frame: { region, opening }` and the other hidden source
+   regions as `occluded`, even if the fill looks convincing. Edges across
+   the opening's rim count toward the rails. Pairs wholly inside the opening
+   have a separate contour count. A match produces a `residual` at the
+   opening with `evidence.insideOpening` set to true. Use it only to warn
+   about possible painted symbols, since scenery can match too. Use `prioritize` on
    combined findings. Holes and blocked cells come first. An unavailable
    check cannot establish readiness. The worker owns required-role checks,
    locks, cancellation and retry limits.
@@ -58,6 +63,15 @@ cell. Cells without a complete sample need review.
 Seams require a new contrast step along 15% of a
 repair perimeter and residuals require half the original strong edges to
 survive. Both need at least four samples and only suggest inspection.
+Check the perimeter as well as the interior for copied contours. Compare
+the directions of signed RGB steps at the same location using cosine
+similarity. Positive gain and constant offsets preserve direction. A step
+of at least 20 levels matches when the directions agree within 45 degrees
+or either endpoint stays within 16 levels of the original. Weaker steps
+need directional agreement both locally and across the region's original
+strong edges. For a residual, `evidence.pixels` counts matching pairs
+and `edgePixels` counts the original strong pairs. The build worker
+decides which matches to retry.
 
 Alpha at 128 defines the prop silhouette. Allow a one-pixel fringe in
 either direction. Connected differences of eight or more output pixels
