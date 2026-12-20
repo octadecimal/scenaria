@@ -116,6 +116,12 @@ the approved concept in Chat. Let the artist compare the whole scene or
 select a change to focus the canvas and open the comparison slider over
 that region.
 
+**D31 · Imperfect results.** When a visible flaw remains after automatic
+retries, keep the best editable result on the canvas. Flag the element
+in the Hierarchy and explain the issue in the art director's completion
+summary. Offer **Refine** for guided correction and **Retry** for another
+attempt. The artist can continue working elsewhere in the scene.
+
 **D2 · The artist has priority.** The art director can evaluate, retry and
 place artwork autonomously. Show concise progress with expandable detail.
 Support pause, resume, stop, immediate steering and queued follow-ups.
@@ -279,8 +285,8 @@ Generating a faithful one from a flat concept remains an open challenge.
 
 ## Where to resume
 
-1. Decide what the artist sees when one element still has a visible flaw
-   after automatic retries and the rest of the scene is ready to edit.
+1. Decide how the art director allocates automatic retries between a
+   complete first pass and improvements to individual elements.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
