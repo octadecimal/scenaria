@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -12,16 +13,19 @@ import { scene } from '../libs/testing/scenes.ts';
 import type { Edit } from '../libs/scene/index.ts';
 import { seedArtwork } from './revision-fixture.ts';
 import sharp from 'sharp';
-import { BuiltScene, type ImageOperations, type OperationResult } from '../libs/contracts/index.ts';
+import { BuiltScene, RetryElement, type ImageOperations, type OperationResult } from '../libs/contracts/index.ts';
 import { drawScene, transformPoint } from '../libs/scene/index.ts';
 import { endpoint } from '../libs/provider/tests/endpoint.ts';
 import { runTurn } from '../apps/worker/runner.ts';
 import { syntheticImages } from '../libs/testing/images.ts';
 import { appendChat, publishResult, submitJob } from '../libs/jobs/index.ts';
-import { claimNext, settle } from '../libs/queue/index.ts';
+import { claimNext, getJob, settle } from '../libs/queue/index.ts';
 import { selectLayerWorkflow } from '../libs/provider/index.ts';
 import { refinementHandler, refinementResolver } from '../apps/worker/refinements.ts';
 import { layerProvider } from '../apps/worker/layer-provider.ts';
+import { backupPoint, restorePoint, type PrivateStore } from '../apps/hosted/recovery.ts';
+import { candidate, frozen } from '../libs/refinements/index.ts';
+import { artworkStore } from '../libs/artwork/index.ts';
 import 'tsx/esm';
 
 const { createApi } = await import('../apps/api/http.ts');
@@ -29,7 +33,7 @@ const { createApi } = await import('../apps/api/http.ts');
 async function fixture(t: TestContext, nested = false) {
   const dir = mkdtempSync(join(tmpdir(), 'refine-'));
   const artworkRoot = join(dir, 'art');
-  const db = openDatabase(join(dir, 'test.sqlite'));
+  const db = openDatabase(join(dir, 'scenerra.sqlite'));
   const origin = 'https://studio.example';
   const app = await createApi({ db, origin, key: randomBytes(32), artworkRoot });
   t.after(async () => {
@@ -116,7 +120,7 @@ async function fixture(t: TestContext, nested = false) {
     return (options: object = {}) => post('/jobs/' + job.id + '/control',
       { kind: 'retryElement', elementId, issueId, requestId: randomUUID(), ...options });
   }
-  return { db, artworkRoot, scope, first, mask, target, post, get, stranger, turn, flag };
+  return { dir, db, artworkRoot, scope, first, mask, target, post, get, stranger, turn, flag };
 }
 
 test('only the owner can submit marks against the matching full source and mask', async t => {
@@ -143,7 +147,7 @@ test('only the owner can submit marks against the matching full source and mask'
 });
 
 test('an edge correction and a new design follow the moved anchor and survive reopening', async t => {
-  const { post, get, mask, first, stranger, turn } = await fixture(t);
+  const { dir, post, get, mask, first, stranger, turn, flag, scope } = await fixture(t);
   const edit = async (target: string, edit: object) => {
     const expectedRevision = (await get('/scene')).json().scene.revisionId;
     const response = await post('/scene/commands', {
@@ -243,6 +247,41 @@ test('an edge correction and a new design follow the moved anchor and survive re
     generated.subarray(4 * (5 * 44 + 12), 4 * (5 * 44 + 12) + 3));
   const returned = await edit('left', { type: 'SelectVariant', variantId: 'left-1' });
   assert.deepEqual(drawScene(returned).sprites, drawScene(moved).sprites);
+
+  // Include both the candidate selection journal and a pending retry in
+  // a full private-store recovery, using a fresh database connection.
+  const pending = await flag('left')({ strategy: 'extract', workflow: 'latest' });
+  assert.equal(pending.statusCode, 200, pending.body);
+  const objects = new Map<string, Buffer>();
+  const store: PrivateStore = {
+    async put(key, file) { objects.set(key, await readFile(file)); },
+    async get(key, file) { await writeFile(file, objects.get(key)!); },
+  };
+  const point = await backupPoint(dir, store);
+  const destination = join(dir, 'restored');
+  await mkdir(destination);
+  await restorePoint(point, destination, store);
+  const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+  try {
+    const retryId = pending.json().id;
+    restored.read(tx => {
+      assert.deepEqual(openScene(tx, scope).scene, returned);
+      assert.equal(candidate(tx, scope, designId).artwork.prompt, prompt);
+      const retry = getJob(tx, scope.projectId, retryId)!;
+      assert.equal(retry.state, 'paused');
+      const payload = RetryElement.parse(retry.payload);
+      assert.equal(payload.strategy, 'extract');
+      assert.equal(payload.workflow, 'latest');
+      const saved = frozen(tx, scope.projectId, retryId);
+      assert.equal(saved.parent.id, 'left-1');
+      assert.deepEqual(saved.workflow, selectLayerWorkflow('extract'));
+    });
+    const files = artworkStore(restored, join(destination, 'art'));
+    for (const fileId of ['painting', 'left-cutout', item.artwork.variant.maskId, generatedVariant.sourceId]) {
+      const originalBytes = (await get('/files/' + fileId)).rawPayload;
+      assert.deepEqual((await files.read(scope.projectId, fileId)).bytes, originalBytes);
+    }
+  } finally { restored.close(); }
 });
 
 function designPng() {
