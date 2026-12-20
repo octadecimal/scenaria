@@ -1,0 +1,162 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
+import { EventEnvelope, Id, JobState } from '../contracts/index.ts';
+import { appendEvent, type Migration, type Snapshot, type Transaction } from '../persistence/src/index.ts';
+
+// Keep the validated job snapshot together. Only scheduling and lookup fields need indexes.
+export const queueMigrations: readonly Migration[] = [{
+  id: 800,
+  sql: `
+    CREATE TABLE worker_jobs (
+      job TEXT NOT NULL CHECK (json_valid(job)),
+      turn INTEGER NOT NULL,
+      id TEXT GENERATED ALWAYS AS (job ->> '$.id') NOT NULL UNIQUE,
+      project TEXT GENERATED ALWAYS AS (job ->> '$.projectId') NOT NULL,
+      request TEXT GENERATED ALWAYS AS (job ->> '$.requestId') NOT NULL,
+      state TEXT GENERATED ALWAYS AS (job ->> '$.state') NOT NULL,
+      ready_at INTEGER GENERATED ALWAYS AS (job ->> '$.readyAt') NOT NULL,
+      UNIQUE (project, request)
+    ) STRICT;
+    CREATE INDEX worker_turn ON worker_jobs(turn);
+    CREATE INDEX worker_ready ON worker_jobs(turn, ready_at) WHERE state IN ('queued', 'waiting');
+  `,
+}];
+
+const count = z.int().nonnegative();
+const Job = z.strictObject({
+  id: Id, projectId: Id, requestId: Id, payload: z.json(),
+  state: JobState, progress: z.number().min(0).max(1), checkpoint: z.json(),
+  attempt: z.int().positive(), claim: Id.nullable(), pauseRequested: z.boolean(),
+  retries: count, stepRetries: count, probes: count, readyAt: count,
+});
+export type Job = Readonly<z.infer<typeof Job>>;
+export type Claim = Job & { claim: string };
+
+function parse(row: ReturnType<Snapshot['get']>) {
+  return row && Job.parse(JSON.parse(String(row.job)));
+}
+
+export function getJob(tx: Snapshot, project: string, id: string): Job | undefined {
+  return parse(tx.get('SELECT job FROM worker_jobs WHERE project = ? AND id = ?', project, id));
+}
+
+export function projectJobs(tx: Snapshot, project: string): Job[] {
+  return tx.all('SELECT job FROM worker_jobs WHERE project = ? ORDER BY rowid', project)
+    .map(row => parse(row)!);
+}
+
+function save(tx: Transaction, next: Job): Job {
+  const job = Job.parse(next);
+  const encoded = JSON.stringify(job);
+  if (!isDeepStrictEqual(next, JSON.parse(encoded))) throw new Error('Job must round-trip through JSON');
+  // BEGIN IMMEDIATE serializes both allocation of the next turn and the state transition.
+  tx.run(`INSERT INTO worker_jobs(job, turn)
+    VALUES (?, (SELECT COALESCE(MAX(turn), 0) + 1 FROM worker_jobs))
+    ON CONFLICT(id) DO UPDATE SET job = excluded.job, turn = excluded.turn`, encoded);
+  const { id: jobId, projectId, state, progress } = job;
+  const event = EventEnvelope.shape.event.parse({ type: 'job', jobId, state, progress });
+  appendEvent(tx, projectId, JSON.stringify(event));
+  return job;
+}
+
+export function enqueue(tx: Transaction, projectId: string, requestId: string, payload: Job['payload']) {
+  const existing = parse(tx.get(
+    'SELECT job FROM worker_jobs WHERE project = ? AND request = ?', projectId, requestId));
+  if (existing) {
+    if (!isDeepStrictEqual(existing.payload, payload)) throw new Error('Request ID reused with different payload');
+    return existing;
+  }
+  return save(tx, {
+    id: randomUUID(), projectId, requestId, payload, state: 'queued', progress: 0, checkpoint: null,
+    attempt: 1, claim: null, pauseRequested: false, retries: 0, stepRetries: 0, probes: 0, readyAt: 0,
+  });
+}
+
+export const retryWarning = 'Previous work may still be running. Retrying can run the operation again.';
+export type Control =
+  | { kind: 'cancel' | 'pause' | 'resume' | 'dismiss' }
+  | { kind: 'retry'; attempt: number; acknowledged: boolean };
+
+export function controlJob(tx: Transaction, project: string, id: string, command: Control) {
+  const job = getJob(tx, project, id);
+  if (!job) throw new Error('Unknown job');
+  const { state } = job;
+  switch (command.kind) {
+    case 'pause':
+      if (state === 'running') return save(tx, { ...job, pauseRequested: true });
+      if (state === 'queued' || state === 'waiting') return save(tx, { ...job, state: 'paused' });
+      break;
+    case 'resume':
+      if (state === 'paused') return save(tx, { ...job, state: job.probes ? 'waiting' : 'queued' });
+      if (state === 'running' && job.pauseRequested) return save(tx, { ...job, pauseRequested: false });
+      break;
+    case 'cancel':
+      if (['queued', 'waiting', 'running', 'paused'].includes(state)) {
+        return save(tx, { ...job, state: 'cancelled', claim: null, pauseRequested: false });
+      }
+      break;
+    case 'dismiss':
+      if (state === 'interrupted') return save(tx, { ...job, state: 'cancelled' });
+      break;
+    case 'retry':
+      if (state === 'interrupted' && command.attempt === job.attempt && command.acknowledged === true) {
+        return save(tx, { ...job, state: 'queued', attempt: job.attempt + 1 });
+      }
+      break;
+  }
+  throw new Error(`Cannot ${command.kind} a ${state} job`);
+}
+
+export function claimNext(tx: Transaction, now: number): Claim | undefined {
+  const job = parse(tx.get(`SELECT job FROM worker_jobs
+    WHERE state IN ('queued', 'waiting') AND ready_at <= ? ORDER BY turn LIMIT 1`, now));
+  if (!job) return;
+  const claim = randomUUID();
+  return { ...save(tx, { ...job, state: 'running', claim }), claim };
+}
+
+export function currentClaim(tx: Snapshot, claimed: Claim) {
+  const job = getJob(tx, claimed.projectId, claimed.id);
+  if (job?.state === 'running' && job.claim === claimed.claim && job.attempt === claimed.attempt) return job;
+}
+
+export type Advance = { kind: 'advance'; progress: number; checkpoint: Job['checkpoint'] };
+export type Decision = Advance | { kind: 'reject' | 'blocked' };
+export type Outcome = Decision | { kind: 'offline' | 'interrupted' | 'yield' };
+export interface Publisher {
+  canPublish(tx: Snapshot, job: Job, step: Advance): boolean;
+  publish(tx: Transaction, job: Job, step: Advance): undefined;
+}
+
+export function settle(
+  tx: Transaction, claimed: Claim, outcome: Outcome,
+  publisher: Publisher, now: number,
+) {
+  const job = currentClaim(tx, claimed);
+  if (!job) return;
+  const released = { ...job, claim: null, pauseRequested: false, readyAt: 0, probes: 0 };
+  const next = job.pauseRequested ? 'paused' : 'queued';
+  switch (outcome.kind) {
+    case 'yield':
+      return save(tx, { ...released, state: next });
+    case 'offline': {
+      const delay = Math.min(60_000, 1_000 * 2 ** job.probes);
+      return save(tx, { ...released, state: job.pauseRequested ? 'paused' : 'waiting',
+        probes: job.probes + 1, readyAt: now + delay });
+    }
+    case 'interrupted':
+    case 'blocked':
+      return save(tx, { ...released, state: outcome.kind });
+    case 'reject':
+      if (job.stepRetries >= 2 || job.retries >= 6) return save(tx, { ...released, state: 'failed' });
+      return save(tx, { ...released, state: next, retries: job.retries + 1, stepRetries: job.stepRetries + 1 });
+    case 'advance': {
+      if (outcome.progress < job.progress) throw new Error('Job progress cannot move backwards');
+      if (publisher.canPublish(tx, job, outcome) !== true) return save(tx, { ...released, state: 'blocked' });
+      publisher.publish(tx, job, outcome);
+      return save(tx, { ...released, state: outcome.progress === 1 ? 'completed' : next,
+        checkpoint: outcome.checkpoint, progress: outcome.progress, stepRetries: 0 });
+    }
+  }
+}
