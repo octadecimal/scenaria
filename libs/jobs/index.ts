@@ -169,11 +169,17 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
       if ((source.state !== 'completed' && !stopped.includes(source.state)) || !view(tx, source).result) {
         throw new InvalidTransition();
       }
-      const previous = tx.get('SELECT job FROM issue_retries WHERE project = ? AND issue = ?',
-        project, payload.issueId);
-      if (previous && !stopped.includes(requireJob(tx, project, String(previous.job)).state)) {
-        throw new InvalidTransition();
-      }
+      // BEGIN IMMEDIATE keeps this check and enqueue together. A completed
+      // retry consumes its own report, but an unresolved one blocks all
+      // reports for that element on the same source job, even if interrupted.
+      const conflict = tx.get(`SELECT 1 FROM issue_retries r
+        JOIN worker_jobs w ON w.project = r.project AND w.id = r.job
+        WHERE r.project = ? AND w.job ->> '$.payload.jobId' = ?
+          AND w.job ->> '$.payload.elementId' = ?
+          AND w.state NOT IN ('failed', 'blocked', 'cancelled')
+          AND (w.state <> 'completed' OR r.issue = ?) LIMIT 1`,
+      project, payload.jobId, payload.elementId, payload.issueId);
+      if (conflict) throw new InvalidTransition();
       break;
     }
   }

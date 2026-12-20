@@ -417,6 +417,75 @@ test('two passes and a retry publish distinct reports for the same flaw', async 
   assert.deepEqual(await state(), saved);
 });
 
+async function flaggedSource(f: Fixture, requestId: string) {
+  const source = (await f.request('/jobs', { ...command, requestId })).json();
+  const issues = { first: '', second: '', right: '' };
+  for (const pass of ['first', 'second'] as const) {
+    await runTurn(f.worker, fakeOperations, {
+      ...handler,
+      async prepare() { return { kind: 'advance', progress: pass === 'first' ? 0.5 : 1, checkpoint: null }; },
+      publish(tx, job) {
+        const report = (elementId: string) => reportIssue(tx, job.projectId, job.id,
+          { elementId, text: 'Check the edge' });
+        issues[pass] = report('left');
+        if (pass === 'second') issues.right = report('right');
+        publishResult(tx, job.projectId, job.id, { kind: 'concept', conceptId: 'art' });
+      },
+    });
+  }
+  return { route: '/jobs/' + source.id + '/control', issues };
+}
+
+test('concurrent reports share one active retry per source and element', async t => {
+  const f = await fixture(t);
+  await artwork(f);
+  const { route, issues } = await flaggedSource(f, 'source');
+  const other = await flaggedSource(f, 'other');
+  const state = async () => JobSnapshot.parse((await f.request('/jobs')).json());
+  const before = await state();
+  const actions = [
+    { ...retry, issueId: issues.first },
+    { ...retry, requestId: 'r2', issueId: issues.second },
+  ];
+  const results = await Promise.all(actions.map(action => f.request(route, action)));
+  assert.deepEqual(results.map(r => r.statusCode).sort(), [200, 409]);
+  const accepted = results.findIndex(r => r.statusCode === 200);
+  const original = results[accepted]!.json();
+  const saved = await state();
+  assert.equal(saved.jobs.length, before.jobs.length + 1);
+  assert.equal(saved.chat.entries.length, before.chat.entries.length + 1);
+  assert.equal((await f.request(route, actions[accepted]!)).json().id, original.id);
+  assert.deepEqual(await state(), saved);
+  assert.equal((await f.request(route, { ...retry, requestId: 'right', issueId: issues.right,
+    elementId: 'right' })).statusCode, 200);
+  assert.equal((await f.request(other.route, { ...retry, requestId: 'another', issueId: other.issues.first })).statusCode, 200);
+
+  await runTurn(f.worker, fakeOperations, { ...handler, publish() {} });
+  assert.equal((await f.request('/jobs/' + original.id)).json().state, 'completed');
+  assert.equal((await f.request(route, { ...actions[accepted], requestId: 'duplicate' })).statusCode, 409);
+  assert.equal((await f.request(route, actions[1 - accepted]!)).statusCode, 200);
+});
+
+test('another report cannot bypass a paused or interrupted retry', async t => {
+  const f = await fixture(t);
+  await artwork(f);
+  const { route, issues } = await flaggedSource(f, 'source');
+  const first = { ...retry, issueId: issues.first };
+  const second = { ...retry, issueId: issues.second, requestId: 'r2' };
+  const job = (await f.request(route, first)).json();
+  const control = '/jobs/' + job.id + '/control';
+  assert.equal((await f.request(control, { kind: 'pause' })).json().state, 'paused');
+  assert.equal((await f.request(route, second)).statusCode, 409);
+  await f.request(control, { kind: 'resume' });
+  await runTurn(f.worker, { ...fakeOperations, async run() { throw new Error('lost'); } }, handler);
+  await f.restart();
+  assert.equal((await f.request(route, first)).json().state, 'interrupted');
+  assert.equal((await f.request(route, second)).statusCode, 409);
+  assert.equal((await f.request(control, { kind: 'dismiss', attempt: 1 })).json().state, 'cancelled');
+  assert.equal((await f.request(route, second)).statusCode, 200);
+  assert.equal((await f.request(route, first)).json().id, job.id);
+});
+
 async function endJob(f: Fixture, id: string, state: 'blocked' | 'failed' | 'cancelled') {
   if (state === 'cancelled') {
     await f.request('/jobs/' + id + '/control', { kind: 'cancel' });

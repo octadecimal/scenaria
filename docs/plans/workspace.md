@@ -458,6 +458,8 @@ Rules:
 - Use `reportIssue` for a fresh `issueId` on every report, even for the
   same flaw on a later pass or retry. The retry input's `issueId` only
   locates the original report.
+- Allow one active retry per project, source job and element across all
+  reports. Resolve interrupted work before starting another retry.
 - Subscribe after the snapshot cursor and fetch state again on gaps.
   Never submit on reconnect. Abort and clear state on access loss.
 
