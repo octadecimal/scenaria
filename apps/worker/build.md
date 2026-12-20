@@ -41,6 +41,10 @@ frame with the concept on all four sides and report each suspect band
 on the frame itself. Regenerate frame requests new rails around the saved
 opening. Check retry candidates against the concept from the scene's
 initialization receipt, even after regeneration replaces the source.
+When extraction restores any rail pixels, ask the artist to inspect all
+four edges on builds and candidates. A narrow strip can hide a missing
+outer edge. This caution alone neither triggers regeneration nor assigns
+differences across the whole crop to the frame.
 Separately flag a smooth rectangular patch surrounded by textured
 scenery on the background. For plate-v4, check every removal rectangle
 identified by the zero-based indices in `layer.settings.repairedRegions`

@@ -82,15 +82,21 @@ export function plateWarnings(layer: NonNullable<OperationResult['layer']>, find
   return warnings;
 }
 
-export function inspectFrame(input: Parameters<typeof assessFrame>[0]) {
+export function inspectFrame(input: Parameters<typeof assessFrame>[0] & { frame: OperationResult }) {
   const { pivot, findings } = assessFrame(input);
   if (!pivot || findings.some(f => f.category !== 'rail-gap')) return;
   const { opening } = input.grid;
-  const warnings = findings.map(({ region }) => {
+  const warnings = findings.map<Omit<Issue, 'elementId'> & { origin: 'rail' | 'layer' }>(({ region }) => {
     const side = region.y < opening.y ? 'top' : region.y >= opening.y + opening.height ? 'bottom'
       : region.x < opening.x ? 'left' : 'right';
-    return { region, text: 'The ' + side + ' frame rail may be missing. Compare with the concept or retry using Regenerate frame.' };
+    return { region, origin: 'rail', text: 'The ' + side + ' frame rail may be missing. Compare with the concept or retry using Regenerate frame.' };
   });
+  // Even a narrow restored strip can hide a missing side from the gap check.
+  const restored = input.frame.layer?.settings?.restoredRailPixels;
+  if (typeof restored === 'number' && restored > 0) {
+    warnings.push({ region: input.crop.region, origin: 'layer',
+      text: 'Parts of the frame rails were restored automatically. Check all four edges against the concept or retry using Regenerate frame.' });
+  }
   return { pivot, warnings };
 }
 
@@ -98,7 +104,7 @@ export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: O
   const { layer, dimensions: output, rgba } = result;
   const { source, grid } = plan;
   const { region, id: elementId } = subject;
-  const issues: Issue[] = [];
+  const issues: (Issue & { origin?: 'rail' | 'layer' })[] = [];
   const flag = (text: string, area = region) => issues.push({ elementId, region: area, text });
   if (!layer || !equal(source, concept.dimensions)) return;
   if (subject.kind === 'background') {
@@ -135,7 +141,7 @@ export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: O
     if (!equal(layer.opening, grid.opening)) return;
     const advice = inspectFrame({ crop: variant.crop, frame: result, grid, concept });
     if (!advice) return;
-    for (const warning of advice.warnings) flag(warning.text, warning.region);
+    for (const warning of advice.warnings) issues.push({ elementId, ...warning });
     return { pivot: advice.pivot, issues };
   }
   if (!layer.lighting || !variant.effects) return;

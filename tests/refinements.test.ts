@@ -191,6 +191,32 @@ function memoryStore(): PrivateStore {
   };
 }
 
+test('preservation retries keep full color unless upgraded, while an artist redesign uses the latest graph', async t => {
+  const { flag, dir, db, scope, post, target } = await fixture(t);
+  const spec = (id: string) => db.read(tx => frozen(tx, scope.projectId, id));
+  const defaults: string[] = [];
+  const reports = ['frame', 'left'].map(id => ({ retry: flag(id), latest: flag(id) }));
+  for (const { retry, latest } of reports) {
+    const id = (await retry({ strategy: 'regenerate' })).json().id;
+    defaults.push(id);
+    assert.deepEqual(spec(id).workflow, { id: 'flux-variant', version: 'v1' });
+    const upgrade = (await latest({ strategy: 'regenerate', workflow: 'latest' })).json();
+    assert.deepEqual(spec(upgrade.id).workflow, { id: 'flux-variant', version: 'v2' });
+    assert.deepEqual(spec(upgrade.id).operation, spec(id).operation);
+  }
+  const artist = await post('/refinements', { requestId: 'redesign', payload: {
+    kind: 'refine', ...target, change: { kind: 'prompt', prompt: 'Make a blue glass orb' },
+  } });
+  assert.deepEqual(spec(artist.json().id).workflow, { id: 'flux-variant', version: 'v2' });
+  await backupPoint(dir, memoryStore());
+  // A previously queued preservation retry may have frozen v2 before the default changed.
+  for (const id of defaults) {
+    db.write(tx => tx.run("UPDATE refinements SET spec=json_set(spec,'$.workflow.version','v2') WHERE job=?", id));
+  }
+  await backupPoint(dir, memoryStore());
+  for (const id of defaults) assert.equal(spec(id).workflow.version, 'v2');
+});
+
 test('recovery checks the frozen request, revision, input files and candidate against its job', async t => {
   const { dir, db, mask, post, turn, flag } = await fixture(t);
   const retry = flag('left');
