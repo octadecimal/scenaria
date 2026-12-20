@@ -462,8 +462,28 @@ test('concurrent reports share one active retry per source and element', async t
 
   await runTurn(f.worker, fakeOperations, { ...handler, publish() {} });
   assert.equal((await f.request('/jobs/' + original.id)).json().state, 'completed');
-  assert.equal((await f.request(route, { ...actions[accepted], requestId: 'duplicate' })).statusCode, 409);
   assert.equal((await f.request(route, actions[1 - accepted]!)).statusCode, 200);
+  assert.equal((await f.request(route, { ...actions[accepted], requestId: 'duplicate' })).statusCode, 409);
+});
+
+test('a completed retry allows a new request for the same report and both IDs replay', async t => {
+  const f = await fixture(t);
+  await artwork(f);
+  const { route, issues } = await flaggedSource(f, 'source');
+  const first = { ...retry, issueId: issues.first };
+  const original = (await f.request(route, first)).json();
+  await runTurn(f.worker, fakeOperations, { ...handler, publish() {} });
+  assert.equal((await f.request('/jobs/' + original.id)).json().state, 'completed');
+  const second = { ...first, requestId: 'r2' };
+  const next = await f.request(route, second);
+  assert.equal(next.statusCode, 200);
+  assert.notEqual(next.json().id, original.id);
+  await f.restart();
+  const saved = (await f.request('/jobs')).json();
+  assert.equal((await f.request(route, first)).json().id, original.id);
+  assert.equal((await f.request(route, second)).json().id, next.json().id);
+  assert.equal((await f.request(route, { ...first, requestId: 'r3' })).statusCode, 409);
+  assert.deepEqual((await f.request('/jobs')).json(), saved);
 });
 
 test('another report cannot bypass a paused or interrupted retry', async t => {
@@ -513,8 +533,6 @@ for (const state of ['blocked', 'failed', 'cancelled'] as const) {
     assert.notEqual(replacement.json().id, first.id);
     assert.equal((await f.request(route, retry)).json().id, first.id);
     assert.equal((await f.request(route, { ...retry, requestId: 'r3' })).statusCode, 409);
-    await runTurn(f.worker, fakeOperations, { ...handler, publish() {} });
-    assert.equal((await f.request(route, { ...retry, requestId: 'r4' })).statusCode, 409);
   });
 
   test('retry a flagged element after a usable pass ends ' + state, async t => {

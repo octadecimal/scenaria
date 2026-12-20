@@ -130,10 +130,11 @@ state on logout, project switch, denial or account change.
   The source needs a saved result. Blocked, failed or cancelled work with
   a usable pass also qualifies. Reuse the same request ID to retrieve the
   retry. Only one retry can be active per project, source job and element.
-  A different report for that element returns 409 while a retry is queued,
-  waiting, running, paused or interrupted. Resolve an interruption first.
-  After completion, a new request must target a different report. After a
-  failed, blocked or cancelled retry, a new request may reuse the report.
+  A new request for any report on that element returns 409 while a retry
+  is queued, waiting, running, paused or interrupted. Resolve an interruption
+  first. Once the retry completes, fails, is blocked or is cancelled, use a
+  new request ID to retry the same report or a different one. Earlier IDs
+  still retrieve their original jobs.
 - GET `/events?after=CURSOR` streams ordered project events. Last-Event-ID
   takes precedence. Ignore sequences already seen. On a gap, reset event
   or stream error fetch a fresh snapshot, then subscribe after its cursor.

@@ -459,7 +459,9 @@ Rules:
   same flaw on a later pass or retry. The retry input's `issueId` only
   locates the original report.
 - Allow one active retry per project, source job and element across all
-  reports. Resolve interrupted work before starting another retry.
+  reports. Resolve interrupted work before starting another retry. After
+  completion, a new request ID can retry the same report. Replaying an
+  earlier request ID returns its original job.
 - Subscribe after the snapshot cursor and fetch state again on gaps.
   Never submit on reconnect. Abort and clear state on access loss.
 
