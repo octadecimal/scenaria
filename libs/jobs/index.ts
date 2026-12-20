@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { hasFile } from '../artwork/index.ts';
+import { BuiltScene } from '../contracts/scene.ts';
 import {
   ChatMessage, ChatPage, JobPayload, JobResult, JobSnapshot, JobView, ProjectEvent,
   type JobControl,
@@ -62,6 +63,13 @@ function checkFiles(tx: Snapshot, project: string, ids: string[]) {
   if (ids.some(id => !hasFile(tx, project, id))) throw new MissingReference();
 }
 
+function projectRevision(tx: Snapshot, project: string, revision: string) {
+  const row = tx.get(`SELECT document FROM scene_revisions r JOIN scenes s ON r.scene = s.id
+    WHERE s.project_id = ? AND r.id = ?`, project, revision);
+  if (!row) throw new MissingReference();
+  return BuiltScene.parse(JSON.parse(String(row.document)));
+}
+
 // Call in the worker's guarded publication transaction. A staged build may update previews.
 export function publishResult(tx: Transaction, project: string, jobId: string, input: JobResult) {
   requireJob(tx, project, jobId);
@@ -70,7 +78,10 @@ export function publishResult(tx: Transaction, project: string, jobId: string, i
     case 'concept':
       checkFiles(tx, project, [result.conceptId, ...result.thumbnailId ? [result.thumbnailId] : []]);
       break;
-    case 'build': checkFiles(tx, project, result.previews); break;
+    case 'build':
+      projectRevision(tx, project, result.revisionId);
+      checkFiles(tx, project, result.previews);
+      break;
     case 'candidate': checkFiles(tx, project, [result.variantId]); break;
   }
   tx.run(`INSERT INTO job_results(project, job, result) VALUES (?, ?, ?)
@@ -122,7 +133,15 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
   }
   switch (payload.kind) {
     case 'concept': checkFiles(tx, project, payload.references); break;
-    case 'refine': checkFiles(tx, project, [payload.variantId]); break;
+    case 'refine': {
+      const scene = projectRevision(tx, project, payload.revisionId);
+      const element = scene.hierarchy.elements.find(item => item.id === payload.elementId);
+      if (!element || !('variantId' in element) || element.variantId !== payload.variantId) {
+        throw new MissingReference();
+      }
+      checkFiles(tx, project, [payload.variantId]);
+      break;
+    }
     case 'build':
       if (payload.approval.projectId !== project || !tx.get(
         'SELECT 1 FROM scenes WHERE project_id = ? AND id = ?', project, payload.approval.sceneId,

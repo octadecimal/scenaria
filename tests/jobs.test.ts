@@ -9,7 +9,10 @@ import sharp from 'sharp';
 import { runTurn, type Handler } from '../apps/worker/runner.ts';
 import { artworkStore } from '../libs/artwork/index.ts';
 import { ProjectEvent, JobSnapshot, JobPayload, ConfirmPlan, SelectCandidate } from '../libs/contracts/index.ts';
-import { appendChat, publishResult } from '../libs/jobs/index.ts';
+import { appendChat, MissingReference, publishResult, submitJob } from '../libs/jobs/index.ts';
+import { appMigrations } from '../libs/migrations/index.ts';
+import { initialize } from '../libs/revisions/index.ts';
+import { seedArtwork } from './revision-fixture.ts';
 import { approval } from '../libs/testing/index.ts';
 import { fakeOperations } from '../libs/testing/operations.ts';
 import { retryWarning } from '../libs/queue/index.ts';
@@ -28,6 +31,8 @@ async function fixture(t: TestContext) {
   const path = join(dir, 'test.sqlite');
   const key = randomBytes(32);
   const worker = openDatabase(path);
+  // Exercise an upgrade from a database last opened by the revision API.
+  worker.migrate(appMigrations.filter(migration => migration.id <= 1100));
   let db = openDatabase(path);
   const start = async () => {
     const app = await createApi({ db, key, origin, artworkRoot: dir });
@@ -69,7 +74,7 @@ async function fixture(t: TestContext) {
   const base = '/projects/' + projectId;
   const request = (route: string, body?: object, headers = owner) =>
     app.inject({ url: base + route, headers, ...(body ? { method: 'POST' as const, payload: body } : {}) });
-  return { request, restart, other, owner, worker, projectId, store: artworkStore(worker, dir),
+  return { request, restart, other, owner, worker, projectId, dir, store: artworkStore(worker, dir),
     url: async () => await app.getUrl() + base };
 }
 
@@ -456,4 +461,46 @@ test('maximum multibyte and escaped prompts survive the bounded submission route
   }
   assert.equal((await request('/jobs', { ...command, payload: { ...payload, prompt: 'x'.repeat(200000) } })).statusCode, 413);
   assert.equal((await request('/jobs/x/control', { kind: 'x'.repeat(18000) })).statusCode, 413);
+});
+
+test('scene revision and job results share the same project journal after migration', async t => {
+  const f = await fixture(t);
+  const { projectId, worker } = f;
+  const { sceneId } = (await f.request('')).json();
+  const ownerId = String(worker.read(tx => tx.get('SELECT owner_id FROM projects WHERE id = ?', projectId))!.owner_id);
+  const { plan, command } = await seedArtwork(worker, f.dir, projectId, sceneId);
+  const build = worker.write(tx => submitJob(tx, projectId, 'build', {
+    kind: 'build', approval: plan, references: [],
+  }));
+  const before = (await f.request('/scene')).json();
+  assert.equal(before.scene.state, 'unbuilt');
+  const live = await stream(f, before.cursor);
+  assert.throws(() => worker.write(tx => publishResult(tx, projectId, build.id, {
+    kind: 'build', revisionId: 'unrelated', previews: [],
+  })), MissingReference);
+  await runTurn(worker, fakeOperations, {
+    ...handler,
+    publish(tx) {
+      const { scene } = initialize(tx, { ownerId, projectId }, plan, command, 'build');
+      publishResult(tx, projectId, build.id, {
+        kind: 'build', revisionId: scene.revisionId, previews: ['painting'],
+      });
+    },
+  });
+  const { scene, cursor } = (await f.request('/scene')).json();
+  assert.equal(scene.state, 'built');
+  const state = JobSnapshot.parse((await f.request('/jobs')).json());
+  assert.equal(state.cursor, cursor);
+  assert.deepEqual(state.jobs[0]?.result, { kind: 'build', revisionId: scene.revisionId, previews: ['painting'] });
+  assert.equal((await live.next())?.event.type, 'job');
+  assert.deepEqual((await live.next())?.event, { type: 'revision', sceneId, revisionId: scene.revisionId });
+  assert.equal((await live.next())?.event.type, 'result');
+  assert.equal((await live.next())?.sequence, cursor);
+  await live.close();
+  const refine = { kind: 'refine', revisionId: scene.revisionId, elementId: 'left', variantId: 'left-1',
+    change: { kind: 'prompt', prompt } } as const;
+  assert.throws(() => worker.write(tx => submitJob(tx, projectId, 'target', {
+    ...refine, elementId: 'right',
+  })), MissingReference);
+  assert.equal(worker.write(tx => submitJob(tx, projectId, 'target', refine)).state, 'queued');
 });
