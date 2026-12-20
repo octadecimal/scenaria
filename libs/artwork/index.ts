@@ -248,8 +248,7 @@ export function artworkStore(db: ReturnType<typeof openDatabase>, directory: str
     return { batch, pending, metadata };
   }
 
-  async function publish(project: string, input: Artwork, files: readonly FileInput[],
-    commit?: (tx: Transaction) => void) {
+  async function stageBatch(project: string, input: Artwork, files: readonly FileInput[]) {
     Id.parse(project);
     const record = Artwork.parse(input);
     const { batch, metadata, pending } = await prepare(project, record, files);
@@ -262,17 +261,37 @@ export function artworkStore(db: ReturnType<typeof openDatabase>, directory: str
       await fs.rename(folder, published);
       folder = published;
       await syncDirectory(root);
+      return { batch, folder, insert: (tx: Transaction) => save(tx, project, record, metadata) };
+    } catch (error) {
+      return abandon(folder, batch, error);
+    }
+  }
+
+  async function abandon(folder: string, batch: string, error: unknown): Promise<never> {
+    try {
+      await quarantine(folder, batch);
+    } catch (secondary) {
+      throw new AggregateError([error, secondary], 'Artwork publication and quarantine failed', { cause: error });
+    }
+    throw error;
+  }
+
+  // A worker may lose its claim before settlement. Only the supplied transaction
+  // makes the batch visible. Offline quarantine handles any uncommitted batches.
+  async function stagePublication(project: string, input: Artwork, files: readonly FileInput[]) {
+    return (await stageBatch(project, input, files)).insert;
+  }
+
+  async function publish(project: string, input: Artwork, files: readonly FileInput[],
+    commit?: (tx: Transaction) => void) {
+    const { batch, folder, insert } = await stageBatch(project, input, files);
+    try {
       db.write(tx => {
-        save(tx, project, record, metadata);
+        insert(tx);
         return commit?.(tx);
       });
     } catch (error) {
-      try {
-        await quarantine(folder, batch);
-      } catch (secondary) {
-        throw new AggregateError([error, secondary], 'Artwork publication and quarantine failed', { cause: error });
-      }
-      throw error;
+      await abandon(folder, batch, error);
     }
   }
 
@@ -292,5 +311,5 @@ export function artworkStore(db: ReturnType<typeof openDatabase>, directory: str
     return count;
   }
 
-  return { publish, read, quarantineOrphans };
+  return { publish, stagePublication, read, quarantineOrphans };
 }
