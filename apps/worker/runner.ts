@@ -194,17 +194,35 @@ export async function runTurn(
   return true;
 }
 
+async function waitForWork(ms: number, signal: AbortSignal) {
+  try {
+    await delay(ms, undefined, { signal });
+  } catch (error) {
+    if (!signal.aborted) throw error;
+  }
+}
+
 // Graceful shutdown finishes the current step. No API or browser connection
 // participates in dispatch, backoff, or publication.
 export async function runWorker(
   db: Database, provider: Provider | undefined, handler: Handler, signal: AbortSignal, options: Options = {},
 ) {
-  db.migrate(appMigrations);
+  // Even an up-to-date schema needs a writer. Migration rolls back as a
+  // unit and has no job callbacks, so a busy attempt can safely restart.
+  let wait = 10;
+  while (!signal.aborted) {
+    try {
+      db.migrate(appMigrations);
+      break;
+    } catch (error) {
+      if (!isBusy(error)) throw error;
+    }
+    await waitForWork(wait, signal);
+    wait = Math.min(wait * 2, 250);
+  }
   while (!signal.aborted) {
     if (!await runTurn(db, provider, handler, { ...options, signal })) {
-      await delay(options.pollMs ?? 250, undefined, { signal }).catch(error => {
-        if (!signal.aborted) throw error;
-      });
+      await waitForWork(options.pollMs ?? 250, signal);
     }
   }
 }
