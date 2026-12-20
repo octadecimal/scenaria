@@ -5,6 +5,21 @@ first milestone, mockups, and feasibility findings. Start planning work at the
 [planning index](docs/plans.md), then read the relevant plans and their
 dependencies.
 
+## Changing generation defaults
+
+Use successful feasibility studies as baselines for the behavior they
+demonstrated. Distinguish recommendations from approved decisions. For
+example, [Moonlit Cove](docs/design/README.md#d10--decomposition-evidence)
+generated the background and movable layers without concept pixels. It
+showed that moving props revealed intact scenery. The composition still
+differed from the concept after manual adjustments.
+
+Before replacing a validated approach, compare the original method and
+the alternative on the same scenes with the same acceptance criteria.
+Record the inputs, manual steps, results and trade-offs in the relevant
+plan. Update the design decision and its rationale before changing the
+production default. Keep engineering results separate from artist acceptance.
+
 ## Checks
 
 From the repository root, run `npm run upshot -- plans check` with Node.js 24
