@@ -8,7 +8,8 @@ import { test, type TestContext } from 'node:test';
 import { EventEnvelope, type ImageOperations, type OperationResult, type Workflow } from '../libs/contracts/index.ts';
 import { eventsAfter, openDatabase } from '../libs/persistence/src/index.ts';
 import {
-  claimNext, controlJob, enqueue, getJob, projectJobs, queueMigrations, retryWarning, settle, type Control,
+  beginDispatch, claimNext, controlJob, enqueue, getJob, projectJobs, queueMigrations, releaseReservation, reserveNext,
+  retryWarning, settle, type Control,
 } from '../libs/queue/index.ts';
 import { approval } from '../libs/testing/index.ts';
 import { fakeOperations } from '../libs/testing/operations.ts';
@@ -566,4 +567,92 @@ test('a busy error inside the publisher is never replayed', async t => {
   assert.equal(calls, 1);
   assert.deepEqual(published(), []);
   assert.equal(read(id).state, 'interrupted');
+});
+
+test('a busy get inside cancellation snapshots retries only the read across poll intervals', async t => {
+  const { db, submit, read, published } = fixture(t);
+  const { id } = submit();
+  const checked = Promise.withResolvers<void>();
+  let calls = 0;
+  let polls = 0;
+  const contended: typeof db = {
+    ...db,
+    read(work) {
+      return db.read(tx => work({
+        ...tx,
+        get(...args) {
+          if (++polls <= 5) throw busy();
+          checked.resolve();
+          return tx.get(...args);
+        },
+      }));
+    },
+  };
+  await runTurn(contended, {
+    ...fakeOperations,
+    async run(...args) {
+      calls++;
+      await checked.promise;
+      return fakeOperations.run(...args);
+    },
+  }, handler, { timeoutMs: 3000 });
+  assert.equal(read(id).state, 'completed');
+  assert.equal(calls, 1);
+  assert.deepEqual(published(), ['build']);
+});
+
+for (const failures of [4, 8]) {
+  test(`dispatch contention with ${failures} busy writes leaves undispatched work recoverable`, async t => {
+    const { db, submit, read, events, published } = fixture(t);
+    const { id } = submit();
+    let posts = 0;
+    let failuresLeft = 0;
+    const contended: typeof db = {
+      ...db,
+      write(work) {
+        if (failuresLeft > 0) {
+          failuresLeft--;
+          throw busy();
+        }
+        return db.write(work);
+      },
+    };
+    const provider: ImageOperations = {
+      async available() { failuresLeft = failures; return true; },
+      async run(...args) { posts++; return fakeOperations.run(...args); },
+    };
+    await runTurn(contended, provider, handler, { now: () => 1000 });
+    assert.equal(posts, 0);
+    assert.equal(failuresLeft, 0);
+    const job = read(id);
+    assert.equal(job.state, 'queued');
+    assert.equal(job.retries, 0);
+    assert.deepEqual(events().map(e => e.type === 'job' && e.state), ['queued']);
+    if (failures === 4) assert.equal(job.claim, null);
+    else assert.equal(db.write(tx => reserveNext(tx, 1001)), undefined);
+    const now = failures === 4 ? 1001 : 61_000;
+    await runTurn(db, { ...provider, available: fakeOperations.available }, handler, { now: () => now });
+    assert.equal(posts, 1);
+    assert.equal(read(id).state, 'completed');
+    assert.deepEqual(published(), ['build']);
+  });
+}
+
+test('expired reservations cannot start or settle over a new claim and running jobs never expire', t => {
+  const { db, submit, read, events } = fixture(t);
+  const { id } = submit();
+  const old = db.write(tx => reserveNext(tx, 0)!);
+  assert.equal(db.write(tx => beginDispatch(tx, old, 60_000)), undefined);
+  const next = db.write(tx => reserveNext(tx, 60_000)!);
+  assert.notEqual(next.claim, old.claim);
+  db.write(tx => {
+    assert.equal(beginDispatch(tx, old, 60_001), undefined);
+    assert.equal(settle(tx, old, { kind: 'offline' }, handler, 60_001), undefined);
+    releaseReservation(tx, old);
+    assert.equal(beginDispatch(tx, next, 60_001)?.state, 'running');
+    releaseReservation(tx, next);
+  });
+  assert.equal(db.write(tx => reserveNext(tx, 86_400_000)), undefined);
+  assert.equal(read(id).claim, next.claim);
+  assert.deepEqual(events().map(e => e.type === 'job' && e.state), ['queued', 'running']);
 });

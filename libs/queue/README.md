@@ -38,6 +38,10 @@ the current turn. A hard worker crash does not trigger automatic replay.
 - Each operation reserves the job while probing. Pause and cancel revoke
   that reservation immediately. The worker rechecks ownership and records
   `running` together before dispatch. Each dispatch gets a fresh ID.
+  If contention prevents dispatch, the worker releases its reservation.
+  If cleanup also fails, another worker can replace the token once the
+  probe timeout plus ten seconds has elapsed. Only queued or waiting jobs
+  are eligible. Running jobs never expire or restart automatically.
   The optional `probe(workflow, signal)` distinguishes offline providers
   from unknown workflows and missing dependencies, which block the job.
   Older adapters can still use `available`.
@@ -61,4 +65,6 @@ the current turn. A hard worker crash does not trigger automatic replay.
   handler errors interrupt the job and propagate to the host.
 - If SQLite reports busy before entering a transaction callback, the
   worker retries after 10, 20 and 40 ms in addition to SQLite's own wait.
-  It never replays the callback or the provider on database contention.
+  The read-only cancellation poll can also retry a busy query in a fresh
+  snapshot and continue on the next poll until the operation deadline.
+  Contention never replays a write callback or a provider call.

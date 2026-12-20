@@ -2,7 +2,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { OperationInput, type ImageOperations, type OperationResult, type Workflow } from '../../libs/contracts/index.ts';
 import type { openDatabase } from '../../libs/persistence/src/index.ts';
 import {
-  beginDispatch, currentClaim, reserveNext, settle, type Claim, type Decision, type Job, type Outcome, type Publisher,
+  beginDispatch, currentClaim, releaseReservation, reserveNext, settle,
+  type Claim, type Decision, type Job, type Outcome, type Publisher,
 } from '../../libs/queue/index.ts';
 import { runOperation } from './index.ts';
 
@@ -22,10 +23,16 @@ interface Options {
   pollMs?: number;
 }
 
-// SQLite can return extended BUSY errors even with busy_timeout. Once the
-// callback starts, neither its side effects nor a failed commit can be replayed.
+function isBusy(error: unknown) {
+  return error instanceof Error && 'errcode' in error
+    && typeof error.errcode === 'number' && (error.errcode & 0xff) === 5;
+}
+
+// A cancellation poll is a pure SELECT and may restart in a fresh snapshot.
+// A write callback or a failed commit must never be replayed.
 async function transaction<Tx, T>(
-  open: <R>(work: (tx: Tx) => R) => R, work: (tx: Tx) => T, signal?: AbortSignal,
+  open: <R>(work: (tx: Tx) => R) => R, work: (tx: Tx) => T,
+  poll?: { readOnly: true; signal: AbortSignal },
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     let entered = false;
@@ -35,9 +42,8 @@ async function transaction<Tx, T>(
         return work(tx);
       });
     } catch (error) {
-      if (entered || attempt >= 3 || !(error instanceof Error) || !('errcode' in error)
-        || typeof error.errcode !== 'number' || (error.errcode & 0xff) !== 5) throw error;
-      await delay(10 * 2 ** attempt, undefined, { signal });
+      if ((entered && !poll?.readOnly) || attempt >= 3 || !isBusy(error)) throw error;
+      await delay(10 * 2 ** attempt, undefined, { signal: poll?.signal });
     }
   }
 }
@@ -54,12 +60,15 @@ async function bounded<T>(
   let poll = setTimeout(checkClaim, 250);
   async function checkClaim() {
     try {
-      const active = await transaction(db.read, tx => currentClaim(tx, job), polling.signal);
+      const active = await transaction(db.read, tx => currentClaim(tx, job),
+        { readOnly: true, signal: polling.signal });
       if (!active) controller.abort();
-      else if (!polling.signal.aborted) poll = setTimeout(checkClaim, 250);
     } catch (error) {
-      if (!polling.signal.aborted) controller.abort(error);
+      // A busy snapshot says nothing about ownership. The operation deadline
+      // still applies and publication always checks the claim in a write.
+      if (!polling.signal.aborted && !isBusy(error)) controller.abort(error);
     }
+    if (!signal.aborted && !polling.signal.aborted) poll = setTimeout(checkClaim, 250);
   }
   try {
     const aborted = new Promise<never>((_, reject) => {
@@ -75,9 +84,9 @@ async function bounded<T>(
 
 async function perform(
   db: Database, reserved: Claim, provider: Provider | undefined, handler: Handler, options: Options,
+  start: () => Promise<Claim | undefined>,
 ): Promise<Outcome> {
   const step = handler.input(reserved);
-  const start = () => transaction(db.write, tx => beginDispatch(tx, reserved));
   if ('local' in step) {
     if (!await start()) return { kind: 'yield' };
     return step.local();
@@ -126,12 +135,28 @@ export async function runTurn(
   db: Database, provider: Provider | undefined, handler: Handler, options: Options = {},
 ) {
   const now = options.now ?? Date.now;
-  const job = await transaction(db.write, tx => reserveNext(tx, now()));
+  const job = await transaction(db.write, tx => reserveNext(tx, now(), options.probeTimeoutMs));
   if (!job) return false;
+  let started = false;
+  const start = async () => {
+    const running = await transaction(db.write, tx => beginDispatch(tx, job, now()));
+    started = !!running;
+    return running;
+  };
   try {
-    const outcome = await perform(db, job, provider, handler, options);
+    const outcome = await perform(db, job, provider, handler, options, start);
     await transaction(db.write, tx => settle(tx, job, outcome, handler, now()));
   } catch (error) {
+    if (!started && isBusy(error)) {
+      // No provider or local step started. If cleanup is also busy, the
+      // reservation will expire without changing progress or the retry budget.
+      try {
+        await transaction(db.write, tx => releaseReservation(tx, job));
+      } catch (cleanupError) {
+        if (!isBusy(cleanupError)) throw cleanupError;
+      }
+      return false;
+    }
     // Unexpected handler or publication failures roll back all writes. Never
     // silently rerun a step whose provider may already have done the work.
     await transaction(db.write, tx => settle(tx, job, { kind: 'interrupted' }, handler, now()));
