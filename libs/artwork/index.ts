@@ -24,7 +24,7 @@ export const artworkMigrations: readonly Migration[] = [{
   `,
 }];
 
-export const Artwork = z.strictObject({
+const StoredArtwork = z.strictObject({
   variant: VariantRef,
   prompt: z.string(),
   provider: Id,
@@ -33,23 +33,34 @@ export const Artwork = z.strictObject({
   settings: z.record(z.string(), z.json()),
   references: z.array(Id),
   derivatives: z.array(Id),
-}).refine(({ variant, references, derivatives }) => {
-  const { id, sourceId, maskId, effects, crop: { source, region, output } } = variant;
+});
+export type Artwork = z.infer<typeof StoredArtwork>;
+
+function lineage({ variant, references, derivatives }: Artwork) {
+  const { id, sourceId, maskId, effects } = variant;
+  const inputs = [...references];
+  if (sourceId !== id) inputs.push(sourceId);
+  if (maskId) inputs.push(maskId);
+  const outputs = effects ? [...derivatives, effects.shadow, effects.glow] : derivatives;
+  return { inputs, outputs };
+}
+
+export const Artwork = StoredArtwork.refine(record => {
+  const { id, sourceId, crop: { source, region, output } } = record.variant;
   const original = region.x === 0 && region.y === 0
     && region.width === source.width && region.height === source.height
     && output.width === source.width && output.height === source.height;
-  const inputs = new Set([sourceId, ...references]);
-  return (id !== sourceId || original)
-    && id !== maskId && id !== effects?.shadow && id !== effects?.glow
-    && !references.includes(id) && derivatives.every(file => file !== id && !inputs.has(file));
+  const { inputs, outputs } = lineage(record);
+  const inputIds = new Set(inputs);
+  return (id !== sourceId || original) && !inputIds.has(id)
+    && outputs.every(file => file !== id && !inputIds.has(file));
 }, 'Contradictory artwork lineage');
-export type Artwork = z.infer<typeof Artwork>;
 
 export function getArtwork(tx: Snapshot, project: string, variantId: string): Artwork {
   const row = tx.get('SELECT record FROM artwork_variants WHERE project = ? AND id = ?',
     Id.parse(project), Id.parse(variantId));
   if (!row) throw new Error('Unknown artwork variant');
-  return Artwork.parse(JSON.parse(String(row.record)));
+  return StoredArtwork.parse(JSON.parse(String(row.record)));
 }
 
 const FileInfo = Dimensions.extend({
@@ -120,12 +131,10 @@ async function stage(folder: string, files: Map<string, FileInfo>, pending: Map<
   await syncDirectory(folder);
 }
 
-// An input produces a variant, which in turn produces its derivatives.
-// Reusing a derivative is safe unless it already leads back to an input.
+// Reusing an output is safe unless it already leads back to an input.
 function checkLineage(tx: Transaction, project: string, record: Artwork, files: Map<string, FileInfo>) {
-  const { variant, references, derivatives } = record;
-  const inputs = variant.sourceId === variant.id ? references : [...references, variant.sourceId];
-  const reused = derivatives.filter(id => !files.has(id));
+  const { inputs, outputs } = lineage(record);
+  const reused = outputs.filter(id => !files.has(id));
   if (!reused.length || !inputs.length) return;
   const cycle = tx.get(`
     WITH RECURSIVE variants AS (
@@ -133,9 +142,13 @@ function checkLineage(tx: Transaction, project: string, record: Artwork, files: 
     ), edges(parent, child) AS (
       SELECT json_extract(record, '$.variant.sourceId'), id FROM variants
       UNION ALL
+      SELECT json_extract(record, '$.variant.maskId'), id FROM variants
+      UNION ALL
       SELECT value, variants.id FROM variants, json_each(record, '$.references')
       UNION ALL
       SELECT variants.id, value FROM variants, json_each(record, '$.derivatives')
+      UNION ALL
+      SELECT variants.id, value FROM variants, json_each(record, '$.variant.effects')
     ), descendants(id) AS (
       SELECT value FROM json_each(?)
       UNION

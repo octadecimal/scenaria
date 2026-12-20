@@ -171,6 +171,67 @@ test('rejects cyclic derivatives across saved sources and references but allows 
     [file('a'), file('b'), file('c')]);
 });
 
+test('an effect cannot also be the source, mask or generation reference of its own variant', async t => {
+  const { store } = await fixture(t);
+  const bytes = await png(4, 3);
+  const a = original('a');
+  const effects = { shadow: 'dark', glow: 'light' };
+  const output = { ...a.variant, effects };
+  const files = ['a', 'dark', 'light'].map(id => ({ id, bytes }));
+  for (const input of [
+    { ...a, variant: output, references: ['dark'] },
+    { ...a, variant: { ...output, sourceId: 'light' } },
+    { ...a, variant: { ...output, maskId: 'dark' } },
+    { ...a, variant: { ...a.variant, maskId: 'dark' }, derivatives: ['dark', 'light'] },
+  ]) {
+    await assert.rejects(store.publish('demo', input, files), /lineage/i);
+  }
+});
+
+test('lineage follows stored and reused effects and masks without blocking legitimate sharing', async t => {
+  const { store, db } = await fixture(t);
+  const bytes = await png(4, 3);
+  const file = (id: string) => ({ id, bytes });
+  const effects = { shadow: 'dark', glow: 'light' };
+  const a = original('a');
+  await store.publish('demo', {
+    ...a, variant: { ...a.variant, effects, maskId: 'mask' }, derivatives: ['preview'],
+  }, ['a', 'dark', 'light', 'mask', 'preview'].map(file));
+
+  const b = original('b');
+  for (const input of [
+    // a -> dark -> b -> a, and the same path through glow.
+    { ...b, variant: { ...b.variant, sourceId: 'dark' }, derivatives: ['a'] },
+    { ...b, references: ['light'], derivatives: ['a'] },
+    // An earlier derivative used as a new mask closes the loop.
+    { ...b, variant: { ...b.variant, maskId: 'preview' }, derivatives: ['a'] },
+    // mask -> a -> b -> mask, with the reused mask now an effect.
+    { ...b, references: ['a'], variant: { ...b.variant, effects: { ...effects, glow: 'mask' } } },
+  ]) {
+    await assert.rejects(store.publish('demo', input, [file('b')]), /lineage/i);
+    assert.throws(() => db.read(tx => getArtwork(tx, 'demo', 'b')), /Unknown artwork/);
+  }
+
+  const shared = { ...b, references: ['a'], variant: { ...b.variant, effects, maskId: 'mask' } };
+  await store.publish('demo', shared, [file('b')]);
+  assert.deepEqual(db.read(tx => getArtwork(tx, 'demo', 'b')), shared);
+});
+
+test('legacy lineage remains readable but cannot be published again', async t => {
+  const { store, db } = await fixture(t);
+  const a = original('a');
+  const files = [{ id: 'a', bytes: await png(4, 3) }];
+  await store.publish('demo', a, files);
+  const legacy = { ...a, references: ['a'] };
+  const replace = (value: unknown) => db.write(tx => tx.run(
+    "UPDATE artwork_variants SET record = ? WHERE project = 'demo' AND id = 'a'", JSON.stringify(value)));
+  replace(legacy);
+  assert.deepEqual(db.read(tx => getArtwork(tx, 'demo', 'a')), legacy);
+  await assert.rejects(store.publish('other', legacy, files), /lineage/i);
+  replace({ ...legacy, references: [42] });
+  assert.throws(() => db.read(tx => getArtwork(tx, 'demo', 'a')), /references/);
+});
+
 test('moving the storage root preserves both variants, original bytes and generation records', async t => {
   const first = await fixture(t);
   const original = await files();
