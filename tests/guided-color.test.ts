@@ -29,6 +29,14 @@ test('flat props take the requested color regardless of the original brightness'
   }
 });
 
+test('a barely visible edge does not shift a flat black or white target', () => {
+  for (const target of [0, 255]) {
+    const pixels = Uint8Array.of(128, 128, 128, 255, target, target, target, 1);
+    recolor(pixels, target === 0 ? '#000000' : '#ffffff');
+    assert.deepEqual(pixels.slice(0, 4), Uint8Array.of(target, target, target, 255));
+  }
+});
+
 test('visible tone dominates low-coverage fringe and retains dark and light gradients', () => {
   for (const base of [30, 240]) {
     for (const hex of ['#000000', '#ffffff', '#ff0000']) {

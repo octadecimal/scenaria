@@ -45,21 +45,23 @@ function tone(pixels: Uint8Array, i: number) {
 // near-transparent fringe can't set the paint color for the whole prop.
 export function recolor(pixels: Uint8Array, hex: string) {
   const weights = new Float64Array(256);
-  let total = 0;
+  let total = 0, peak = 0;
   for (let i = 0; i < pixels.length; i += 4) {
     const alpha = pixels[i + 3]!;
     if (!alpha) continue;
     weights[tone(pixels, i)]! += alpha;
+    peak = Math.max(peak, alpha);
     total += alpha;
   }
   if (!total) return;
   let center = 0, below = 0;
   while (below + weights[center]! < total / 2) below += weights[center++]!;
   const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
-  // Reserve room for shadows or highlights only when they exist. A flat
-  // prop takes the exact target even when the original is black or white.
-  const shadows = below > 0 ? Math.max(0, 40 - Math.max(...rgb)) : 0;
-  const highlights = below + weights[center]! < total ? Math.max(0, Math.min(...rgb) - 215) : 0;
+  // Reserve room for shading in proportion to coverage up to one solid
+  // sample. A lone faint outlier cannot shift a flat black or white prop.
+  const above = total - below - weights[center]!;
+  const shadows = Math.min(1, below / peak) * Math.max(0, 40 - Math.max(...rgb));
+  const highlights = Math.min(1, above / peak) * Math.max(0, Math.min(...rgb) - 215);
   const offset = shadows - highlights;
   const target = rgb.map(value => value + offset);
   for (let i = 0; i < pixels.length; i += 4) {

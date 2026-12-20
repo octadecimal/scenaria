@@ -231,8 +231,9 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   in `settings.color`. Each recolor uses that pre-color source through later
   mask edits, including any areas revealed by Keep. A generated design
   starts a new tone source.
-  A new full source carries the visible color into later brush edits while
-  retaining the original hidden pixels. Repeating a flagged color operation
+  A new full source carries only the current mask's color into later brush
+  edits. If you remove an area and recolor the remaining prop, Keep brings
+  back that area's original pixels. Repeating a flagged color operation
   uses that same input cutout. An explicit `regenerate` strategy requests
   image generation from the reported artwork. Previously queued image
   requests keep their saved workflow even when the text matches a color.
@@ -282,7 +283,8 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   current source pixels in place across crop changes, including when
   the original pivot came from an older contact rule. A pivot set or
   reset on the candidate takes precedence. Reset uses its inferred pivot.
-  Local color maps the current pivot across crops sharing a tone source.
+  Local color, mask corrections and extractions map the current pivot
+  across crops sharing a tone source, including retries of earlier flags.
   Generated designs have new pixels and use their own contact point.
   Saved pivots are unchanged. When switching from an older design with
   a pivot below its visible base, the new design can appear lower. Adjust

@@ -178,25 +178,31 @@ async function stageColor(store: Store, project: string, spec: Publication, inpu
   if (cut.width !== output.width || cut.height !== output.height || alpha.length !== output.width * output.height
     || !alpha.some(Boolean) || !alpha.every((v, i) => rgba[i * 4 + 3] === v)) throw new DamagedFile('Wrong mask');
 
-  // A future Keep stroke reads the full opaque source. Replace only visible
-  // samples and retain every hidden pixel, including those inside the crop.
-  const full = await readSource(store, project, spec);
-  if (full.some((value, i) => i % 4 === 3 && value !== 255)) throw new DamagedFile('Expected an opaque source');
-  // Use the pre-color tones at the current mask coordinates, including
-  // pixels revealed by Keep since the previous color was applied.
-  const tones = color.toneSourceId === sourceId ? full : await readSource(store, project, spec, color.toneSourceId);
-  function covered(copy: (cut: number, full: number) => void) {
+  // Validate the selected source, then start from freshly decoded pre-color
+  // pixels. A future Keep must never reveal paint removed by an earlier mask.
+  async function opaque(id: string) {
+    const pixels = await readSource(store, project, spec, id);
+    if (pixels.some((value, i) => i % 4 === 3 && value !== 255)) throw new DamagedFile('Expected an opaque source');
+    return pixels;
+  }
+  const current = await opaque(sourceId);
+  const full = color.toneSourceId === sourceId ? current : await opaque(color.toneSourceId);
+  function samples(copy: (cut: number, full: number) => void) {
     for (let i = 0; i < alpha.length; i++) {
-      if (!alpha[i]) continue;
       const x = region.x + i % output.width, y = region.y + Math.floor(i / output.width);
       copy(4 * i, 4 * (y * source.width + x));
     }
   }
-  covered((i, offset) => {
-    for (let c = 0; c < 3; c++) rgba[i + c] = tones[offset + c]!;
+  samples((i, offset) => {
+    // Preserve a cutout's own transparent RGB unless previous paint changed
+    // the underlying sample before it was masked out.
+    if (!rgba[i + 3] && current[offset] === full[offset] && current[offset + 1] === full[offset + 1]
+      && current[offset + 2] === full[offset + 2]) return;
+    for (let c = 0; c < 3; c++) rgba[i + c] = full[offset + c]!;
   });
   recolor(rgba, color.hex);
-  covered((i, offset) => {
+  samples((i, offset) => {
+    if (!rgba[i + 3]) return;
     for (let c = 0; c < 3; c++) full[offset + c] = rgba[i + c]!;
   });
   const variant = { ...input.variant, id: randomUUID(), sourceId: randomUUID() };
