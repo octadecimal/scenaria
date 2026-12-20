@@ -92,6 +92,7 @@ isolation from first prompt through reopen, using only the Scenerra UI.
 | Temple of the Sun baseline | Desktop ComfyUI through Scenerra | Completed the UI steps through reopen and another edit. Assembly and prompted fidelity failed the artistic check. |
 | Temple of the Sun repeat | Fresh engineering prompt with the v2 defaults | Completed the UI steps. The plate and prop contact improved. Frame and prompt fidelity still failed. |
 | Midnight Arctic Conservatory | Second engineering-selected theme with the v2 defaults | Completed the UI steps. Background, frame and prompt fidelity failed. |
+| Temple and Conservatory follow-up | Two fresh engineering projects with Local fill and separate direct color and design requests | Both completed the UI steps. The frames and direct color passed the observed checks. Local fill and generated design fidelity still failed. |
 | Fresh owner theme | Owner supplies prompt at test time | Pending. |
 
 ### Temple of the Sun baseline · 20 December 2026
@@ -145,3 +146,40 @@ and preserve projects through reopen. The generated assembly and the two
 prompted replacements still need better artistic fidelity. Live visual
 comparison covers what the UI exposes. The automated journey checks cover
 mask bytes and changes outside the edited footprints.
+
+### Local fill and direct color rehearsals with base `93376e8` · 20 December 2026
+
+Engineering submitted two fresh projects through Scenerra on the isolated
+Desktop stack. Both concept prompts explicitly requested four rails and a
+continuous bottom bar. The Conservatory is an engineering theme. The
+owner-supplied theme and owner acceptance remain pending.
+
+| Step | Temple of the Sun | Midnight Arctic Conservatory |
+| --- | --- | --- |
+| Concept and approval | Pass for the planned structure. The first concept had a continuous, thin bottom rail and two separated sphinxes. Used Exact grid, corrected the opening and all three crops, and approved the plan. | Structure pass after two concept variations. The first concept drew the window without a separate frame. The second drew an arch and clipped the telescope. The third gave the frame four complete rails and a usable telescope, but replaced the midnight sky with daylight and added a second urn. Used Exact grid and corrected the opening and all three crops before approval. |
+| Assembly and layout | Frame and placement pass, Local fill fail. All 15 cells drew inside an intact four-sided gold frame. The plate preserved the original wall and floor around the removal areas. Solo exposed a pale, object-filled panel behind the frame and hard seams at both old prop sites. The sphinx moved and resized with its glow. Hiding the right sphinx revealed a visible patch at its former location. | Frame and placement pass, Local fill fail. All 15 cells drew inside the four-sided frame. Solo revealed duplicated window geometry and flower pots inside the removal areas. Moving and resizing the telescope carried its glow. Hiding the right urn revealed a rectangular pane patch. The subtle contact shadows could not be judged separately in either scene. |
+| Whole-background retry | Compared and applied the independent regeneration. Solo showed a continuous turquoise wall and floor with the invented objects gone. It traded the original block wall, stone paving and shadows for a plain wall, a different floor texture and window-like shadows. | Compared the independent regeneration and kept the original plate. The retry replaced the glasshouse with a painted wooden veranda. The default plate's seams and duplicate objects remained. |
+| Keep and Remove, then whole-prop color | Compared and applied the guided candidate in Isolated and In scene views. The direct cobalt request recolored the sphinx and its plinth, kept the silhouette and contact visually fixed, and left the surroundings unchanged by eye. | Compared and applied the guided candidate in both views. The direct red request recolored the entire telescope and tripod. The outline, feet and surrounding scenery appeared unchanged. |
+| Distinct prompted design | Fidelity fail. The generated sphinx changed its head and color and kept approximate floor contact. The requested two-step sandstone base and gold collar were absent, and the apparent wing treatment was ambiguous. | Fidelity fail. The generation produced a brass scope and carved wooden stand. The tube was nearly horizontal, there was no distinct finder, and the feet and floor contact changed. |
+| Reopen and independence | Pass for observable state. Switched between the original and generated design. Reopened from Home after closing the tab. The hidden sphinx, selected background, four prop versions, settings, flags and prompt history returned. Saved another move and verified it again after the other project changed. | Pass for observable state. Switched between the original and generated design, closed the tab, reopened from Home, and saved another move. The hidden urn, four prop versions, settings, flags and prompt history returned independently. |
+
+The configured workflow path was `flux-concept/v1`, `flux-plate/v3`,
+`biref-cut/v3`, `guided-mask/v2`, `guided-color/v1`, and
+`flux-variant/v2`. Each project submitted one explicit whole-background
+retry using `flux-empty/v2`. Layer-level automatic retries remain unknown
+from the UI.
+
+| Time from submission to observed result | Temple | Conservatory |
+| --- | ---: | ---: |
+| Concept or variation | ≤65 s | ≤85 s, ≤40 s, ≤55 s |
+| Scene build | ≤80 s | ≤80 s |
+| Guided correction | ≤35 s | ≤45 s |
+| Whole-prop color | ≤15 s | ≤15 s |
+| Generated design | ≤85 s | ≤50 s |
+| Whole-background retry | ≤115 s | ≤125 s |
+
+Times are rounded observation bounds and include queueing and inspection
+delay. The UI observations cover the visible assets and comparison
+views. The synthetic tests check mask bytes, exact plate pixels, and
+isolation outside the edited footprints. These rehearsals leave artistic
+acceptance open for both scenes.
