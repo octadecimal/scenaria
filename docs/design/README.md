@@ -403,6 +403,14 @@ against the approved concept and can request a correction or retry
 the art director can recommend a new extraction. The worker checks the
 retry limit and runs the next step. Scene edits follow D66.
 
+**D69 · Curated ComfyUI workflows.** Start with one tested, version-controlled
+workflow for each operation the ComfyUI adapter supports, such as concept
+generation, extraction, inpainting and asset regeneration. The adapter maps
+prompts, reference images, masks, seeds and other supported settings to
+workflow inputs and returns the results to Scenerra. Keep ComfyUI graph
+details inside the adapter so artists can work entirely in Scenerra (D48).
+Record the workflow ID and version with each resulting variant (D2).
+
 **D64 · HTTP commands and Server-Sent Events.** Send commands such as
 starting or cancelling generation over HTTP. Stream generation progress,
 Chat responses and art director updates from the NestJS API to the editor
@@ -615,8 +623,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide how the ComfyUI adapter selects workflows for each image
-   operation. The client direction is strict TypeScript, React,
+1. Decide which workflow version to use when refining an older artwork
+   variant. The client direction is strict TypeScript, React,
    Tailwind, shadcn/Radix, Hookstate, TanStack Router and PixiJS.
 2. Define the minimum scene document, asset identity and layout rules.
    When adding the second layout, specify how to resolve an override if
@@ -674,6 +682,12 @@ Reconcile that work with the saved scene before applying it.
 **WebSockets (D64).** Keep event payloads independent of SSE so future
 features such as live collaborative editing can use WebSockets for
 frequent two-way updates without changing how jobs are stored or run.
+
+**Workflow presets and imports (D69).** Later, let the artist or art
+director choose among tested presets for style, speed or quality. Also
+allow power users to import custom ComfyUI workflows and map their
+inputs and outputs to the same operations. Keep a default for each
+operation so artists can continue without choosing a workflow.
 
 **Greater art director autonomy (D68).** Keep individual production
 operations reusable so the art director can later choose which tool
