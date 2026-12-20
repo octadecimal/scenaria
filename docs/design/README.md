@@ -205,6 +205,14 @@ within the configured limits. For example, a reel frame that cannot fit
 the required grid takes priority over a halo around a flame. Finish a
 first pass of the whole composition before retrying cosmetic flaws.
 
+**D73 · Targeted visual review.** For the first milestone, compare the
+first usable composition with the approved concept. Inspect individual
+elements only where the comparison reveals a problem. For example, if
+a flame looks clipped, examine that brazier against the corresponding
+part of the concept. Keep the canvas editable during review (D22).
+Assembly blockers still get immediate attention (D32). Use the worker's
+retry limits and flag any remaining issues for the artist (D31, D68).
+
 **D31 · Imperfect results.** When a visible flaw remains after automatic
 retries, keep the best editable result on the canvas. Flag the element
 in the Hierarchy and explain the issue in the art director's completion
@@ -642,8 +650,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide when the art director should visually review generated artwork
-   during the first Build Scene workflow (D15, D32, D68).
+1. Use the two-theme test (D47–48) to check the first batch's scope
+   before formal planning. Keep the evaluation modes beyond D73 for later.
    The client direction is strict TypeScript, React,
    Tailwind, shadcn/Radix, Hookstate, TanStack Router and PixiJS.
 2. Define the minimum scene document, asset identity and layout rules.
@@ -714,6 +722,11 @@ director choose among tested presets for style, speed or quality. Also
 allow power users to import custom ComfyUI workflows and map their
 inputs and outputs to the same operations. Keep a default for each
 operation so artists can continue without choosing a workflow.
+
+**Configurable visual review (D73).** Later, offer Fast, Balanced and
+Thorough modes with different limits on visual checks and retries.
+Keep the initial targeted review as the baseline for comparing those
+modes on quality, generation time and cost.
 
 **Greater art director autonomy (D68).** Keep individual production
 operations reusable so the art director can later choose which tool
