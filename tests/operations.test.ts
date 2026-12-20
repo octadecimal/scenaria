@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { OperationResult } from '../libs/contracts/index.ts';
+import { OperationInput } from '../apps/api/index.ts';
+import { runOperation } from '../apps/worker/index.ts';
+import { approval, fakeOperations, scene, syntheticImages } from '../libs/testing/index.ts';
+
+test('rejects a truncated operation result before passing pixels to a consumer', () => {
+  const result = {
+    requestId: 'r', workflow: { id: 'fake', version: 'v1' }, provider: 'fake', model: 'test',
+    dimensions: { width: 2, height: 1 }, rgba: new Uint8Array(4),
+  };
+  assert.equal(OperationResult.safeParse(result).success, false);
+});
+
+test('validates a synthetic request through both boundaries and correlates its response', async () => {
+  const request = {
+    requestId: 'req', workflow: { id: 'garden', version: 'v1' },
+    operation: { kind: 'concept', prompt: '  twilight  ', dimensions: approval.source, references: [] },
+  };
+  const input = OperationInput.parse(request);
+  assert.deepEqual(input, request);
+  const { signal } = new AbortController();
+  const result = await runOperation(fakeOperations, input, signal);
+  assert.equal(result.requestId, 'req');
+  assert.deepEqual(result.rgba, syntheticImages().get('painting'));
+  assert.equal(await fakeOperations.available({ id: 'garden', version: 'v2' }), false);
+  await assert.rejects(runOperation(fakeOperations, input, AbortSignal.abort()), { name: 'AbortError' });
+  await assert.rejects(runOperation(fakeOperations, { ...request, endpoint: 'forbidden' }, signal));
+  for (const patch of [{ requestId: 'other' }, { workflow: { id: 'garden', version: 'v2' } }]) {
+    const wrong = { ...fakeOperations, run: async () => ({ ...result, ...patch }) };
+    await assert.rejects(runOperation(wrong, input, signal), /mismatch/);
+  }
+});
+
+test('resolves every synthetic source, layer, cutout and effect to registered RGBA bytes', () => {
+  const images = syntheticImages();
+  for (const variant of scene().variants) {
+    const { source, output } = variant.crop;
+    assert.equal(images.get(variant.sourceId)?.length, source.width * source.height * 4);
+    for (const id of [variant.id, variant.maskId, ...Object.values(variant.effects ?? {})]) {
+      if (id) assert.equal(images.get(id)?.length, output.width * output.height * 4);
+    }
+  }
+  assert.notDeepEqual(images.get('painting'), images.get('plate-1'));
+});

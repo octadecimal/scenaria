@@ -11,3 +11,47 @@ reopens the project with both versions of the artwork intact.
   the interactions offline with simulated results.
 - The [planning index](docs/plans.md) lists plans. See the
   [contributor guide](AGENTS.md) for validation commands.
+
+## Local contract checks
+
+Use Node.js 24 and npm 11. From a clean checkout, install the locked
+dependencies and Chromium headless shell once.
+
+```sh
+npm ci
+npx playwright install --with-deps chromium --only-shell
+```
+
+The following checks work offline after installation. Playwright starts a
+private preview on loopback port 4284 and closes it after the journey.
+
+```sh
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm run test:browser
+```
+
+For interactive inspection, run `npm run preview` after the build and open
+the printed URL. Switch between five roles, a nested group and an unbuilt
+scene. Expand **Validated JSON** to inspect the selected document. The React
+host shows synthetic source pixels and a hierarchy. It has no product routes,
+database or live image provider. Stop it with Ctrl+C.
+
+## Shared boundaries
+
+- [Contracts](libs/contracts/index.ts) exports Zod values and inferred types
+  under the same names. Parse unknown inputs at the boundary. The
+  [API](apps/api/index.ts) exposes parsers and the [worker](apps/worker/index.ts)
+  checks operation requests and correlated results. Neither starts a service.
+- In version 1, ordered roots and child IDs are frontmost first. Positions
+  are parent-local anchor points. Pivots use cropped output pixels. The grid
+  opening uses scene pixels, symbols are row-major and rotation uses radians.
+  Each prop has ordered artwork, glow and shadow children. Effect tint belongs
+  to the sprite, local transform and opacity to its layout placement, and
+  both alpha mask IDs to the bound variant. File existence and ownership
+  need a repository lookup outside the document schema.
+- [Test helpers](libs/testing/index.ts) supply a frozen-plan example, scene
+  factories, RGBA images keyed by ID and a fixed fake response for workflow
+  `garden` version `v1`. Use these from tests and the component harness only.

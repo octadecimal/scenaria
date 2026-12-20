@@ -11,7 +11,7 @@ jobs:
   check:
     name: check
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,3 +21,10 @@ jobs:
           node-version: "24"
       - run: npm run upshot -- plans check
       - run: node tools/check-mockups.mjs
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run test:browser

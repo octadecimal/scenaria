@@ -2,6 +2,31 @@
   "name": "scenerra",
   "private": true,
   "scripts": {
-    "upshot": "npx --yes github:octadecimal/upshot#e2081d38b17dae8f8e062b042d9b773a1fa35708"
+    "upshot": "npx --yes github:octadecimal/upshot#e2081d38b17dae8f8e062b042d9b773a1fa35708",
+    "lint": "oxlint --deny-warnings apps libs tests tools playwright.config.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test",
+    "build": "tsc -p tsconfig.build.json && vite build apps/editor --outDir ../../dist/harness --emptyOutDir",
+    "preview": "vite preview apps/editor --outDir ../../dist/harness --host 127.0.0.1 --strictPort",
+    "test:browser": "playwright test"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=24",
+    "npm": ">=11"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "oxlint": "1.98.0",
+    "typescript": "6.0.3",
+    "vite": "8.4.4"
   }
 }
