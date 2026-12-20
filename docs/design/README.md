@@ -367,6 +367,37 @@ the empty background and movable elements separately. Keep guided extraction
 and background repair available for existing artwork. The choice of default
 technique for each source remains a recommendation.
 
+### Studies 4–6 · Aurora Palace
+
+These studies used one winter scene with manual assistance and one seed
+per subject. The 19 local ComfyUI workflows took 305 seconds of cumulative
+request time. Repeatability across other concepts remains open.
+
+**Study 4, concept fidelity.** With prompts and seeds held constant, using
+reference images at 0.42 denoise increased normalized silhouette overlap
+from 65.1% to 85.5% for the sorceress and from 62.2% to 87.7% for the owl.
+The scores measure outlines. Faces, trim and lighting still varied. The
+closest assembly reused visible frame pixels, mirrored a hidden rail and
+needed a hand-corrected staff mask.
+
+**Study 5, shared artwork.** A center crop lost both figures and clipped
+the outer reels. Repositioning the same assets and adjusting the background
+crop kept all 15 cells clear in Landscape and Portrait without regenerating
+artwork. This supports the separation of artwork and layout in D40.
+
+**Study 6, targeted refinement.** Replacing the owl with a fox worked after
+softening the edge of the snow. Two attempts to regenerate a different
+gown color changed other details of the sorceress and left much of the gown
+blue. A targeted recolor preserved the silhouette. Across 18 edit pairs,
+no pixels changed outside the edited group's old and new footprints,
+including shadows. Independent assembly of 28 renders matched within one
+level per RGB channel.
+
+For D41, assess isolation and artistic fidelity separately. A change can
+stay inside the selected group and still miss the request. Consider a
+direct color adjustment for precise recoloring and an in-place comparison
+with the preserved original for generated replacements.
+
 ## Where to resume
 
 1. Decide whether the first batch ends with saving and reopening in the
