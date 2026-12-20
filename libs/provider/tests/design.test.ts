@@ -97,6 +97,7 @@ type SupportFixture = 'steps' | 'soft' | 'sloped' | 'fractional' | 'contact-shad
   | 'iron' | 'midtone' | 'same-tint' | 'same-tint-gap' | 'off-grid' | 'fractional-shadow' | 'fractional-crease'
   | 'native-slope' | 'native-shadow' | 'native-crease' | 'vein' | 'native-gap' | 'diagonal-gap'
   | 'native-ramp' | 'half-edge' | 'dark-slanted-edge' | 'thick-vein' | 'matte-gap'
+  | 'steep-gap' | 'thick-steep-gap'
   | 'shoulder' | 'shoulder-gap' | 'one-shoulder'
   | 'shadow' | 'seam' | 'detached' | 'detached-near' | 'detached-lower' | 'fractional-gap'
   | 'tripod' | 'removed' | 'faint';
@@ -115,7 +116,7 @@ async function supportFixture(kind: SupportFixture, workflow = selectLayerWorkfl
     'iron', 'midtone', 'same-tint', 'same-tint-gap', 'off-grid', 'fractional-shadow', 'fractional-crease',
     'native-slope', 'native-shadow', 'native-crease', 'vein', 'native-gap', 'diagonal-gap',
     'shoulder', 'shoulder-gap', 'one-shoulder', 'fractional-gap',
-    'native-ramp', 'half-edge', 'dark-slanted-edge', 'thick-vein', 'matte-gap'].includes(kind);
+    'native-ramp', 'half-edge', 'dark-slanted-edge', 'thick-vein', 'matte-gap', 'steep-gap', 'thick-steep-gap'].includes(kind);
   for (let j = 0; j < job.size.height; j++) for (let i = 0; i < job.size.width; i++) {
     const x = i * region.width / job.size.width;
     const y = j * region.height / job.size.height;
@@ -179,7 +180,10 @@ async function supportFixture(kind: SupportFixture, workflow = selectLayerWorkfl
       pixel = kind === 'vein' ? [169, 168, 165, 0] : background;
     }
     const steepVein = 386 + Math.floor((i - 204) / 5);
-    if (kind === 'thick-vein' && lower && j >= steepVein && j < steepVein + 2) pixel = [169, 168, 165, 0];
+    if (lower && j >= steepVein && j < steepVein + (kind === 'steep-gap' ? 1 : 2)) {
+      if (kind === 'thick-vein') pixel = [169, 168, 165, 0];
+      if (kind === 'steep-gap' || kind === 'thick-steep-gap') pixel = background;
+    }
     decoded.set(pixel, (j * job.size.width + i) * 4);
   }
   return { ...(await job.finish(decoded)), oldMask };
@@ -304,8 +308,8 @@ test('resampling a fractional backdrop gap does not join the detached lower slab
   assert.equal(variant.alpha[69 * region.width + 64], 0);
 });
 
-test('a thin diagonal of plain backdrop separates the lower slab', async () => {
-  const { variant } = await supportFixture('diagonal-gap');
+for (const kind of ['diagonal-gap', 'steep-gap', 'thick-steep-gap'] as const) test(`a ${kind} separates the lower slab`, async () => {
+  const { variant } = await supportFixture(kind);
   assert.ok(variant);
   assert.equal(variant.alpha[61 * region.width + 64], 255);
   assert.equal(variant.alpha[74 * region.width + 64], 0);
