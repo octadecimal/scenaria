@@ -57,9 +57,17 @@ function migrate(db: DatabaseSync, migrations: readonly Migration[]) {
 const busyTimeout = 2000;
 const connectionSettings = new Set(["foreign_keys", "journal_mode", "busy_timeout", "query_only"]);
 
+function isBusy(error: unknown) {
+  if (!(error instanceof Error) || !("errcode" in error) || typeof error.errcode !== "number") {
+    return false;
+  }
+  // Extended results such as SQLITE_BUSY_RECOVERY (261) retain SQLITE_BUSY in the low byte.
+  return (error.errcode & 0xff) === 5;
+}
+
 function enableWal(db: DatabaseSync) {
-  // Two first opens can race to upgrade a rollback journal. SQLite can return
-  // SQLITE_BUSY immediately on that lock upgrade, bypassing its busy handler.
+  // Concurrent opens can bypass SQLite's busy handler during journal conversion
+  // or WAL recovery. Share one deadline across all busy results.
   const deadline = performance.now() + busyTimeout;
   const delay = new Int32Array(new SharedArrayBuffer(4));
   for (;;) {
@@ -70,12 +78,7 @@ function enableWal(db: DatabaseSync) {
       return;
     } catch (error) {
       const remaining = deadline - performance.now();
-      if (
-        !(error instanceof Error && "errcode" in error && error.errcode === 5) ||
-        remaining <= 0
-      ) {
-        throw error;
-      }
+      if (!isBusy(error) || remaining <= 0) throw error;
       Atomics.wait(delay, 0, 0, Math.min(10, remaining));
     }
   }
