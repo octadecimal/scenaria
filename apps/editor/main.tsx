@@ -14,7 +14,10 @@ if (location.pathname === '/concept-review' || location.pathname === '/concept-r
   await import('./harness.css');
   document.title = 'Scenerra · Component harness';
   root.render(<main><Harness /></main>);
-} else {
+} else if (location.pathname === '/workspace' || location.pathname === '/workspace/') {
   const { EmberApp } = await import('./EmberApp.tsx');
   root.render(<EmberApp />);
+} else {
+  const { Editor } = await import('./home/Editor.tsx');
+  root.render(<Editor />);
 }

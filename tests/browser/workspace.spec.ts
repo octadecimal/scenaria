@@ -20,7 +20,7 @@ async function controlledSize(divider: Locator, dimension: 'width' | 'height') {
 for (const width of [1280, 1440]) {
   test(`opens and arranges the Ember workspace at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto('/');
+    await page.goto('/workspace');
     await expect(page.getByRole('heading', { name: 'What scene should we build?' })).toBeVisible();
     await page.keyboard.press('Tab');
     await expect(page.getByRole('link', { name: 'Scenerra Home' })).toBeFocused();
@@ -89,7 +89,7 @@ for (const width of [1280, 1440]) {
 }
 
 test('validates a prompt before opening a synthetic concept', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/workspace');
   const submit = page.getByRole('button', { name: 'Preview concept' });
   await submit.click();
   await expect(page.getByRole('alert')).toHaveText('Describe your scene to continue.');
@@ -104,7 +104,7 @@ test('validates a prompt before opening a synthetic concept', async ({ page }) =
 
 test('reserves the selected panel height even when Chat overflows', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto('/');
+  await page.goto('/workspace');
   await page.getByRole('textbox', { name: 'Scene prompt' }).fill('A scene with warm lanterns '.repeat(100).slice(0, 2500));
   await page.getByRole('button', { name: 'Preview concept' }).click();
   const divider = page.getByRole('separator', { name: 'Resize Chat' });
@@ -136,7 +136,7 @@ test('reserves the selected panel height even when Chat overflows', async ({ pag
 });
 
 test('exposes panel hints during focus or hover and dismisses them with Escape', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/workspace');
   await page.getByRole('button', { name: 'Open Moonlit Garden' }).click();
   const hint = page.getByRole('tooltip', { name: 'Hide Inspector' });
   const inspector = page.getByRole('button', { name: 'Hide Inspector' });
