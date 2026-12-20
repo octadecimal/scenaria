@@ -79,6 +79,13 @@ concept, build the scene, move one prop, hide the other and refine a
 selected prop by prompt. Save and reopen to check placement, visibility,
 draw order and access to both the original and the new variant.
 
+**D48 · Complete both runs through Scenerra.** From the first prompt
+through reopening the saved project, the artist uses only Scenerra's UI.
+Guided corrections, retries and manual placement are valid. Scenerra can
+call ComfyUI and other services behind the scenes. If either run requires
+the artist to operate ComfyUI, repair files externally or run a script,
+record the missing capability and repeat that run after addressing it.
+
 ## Design references
 
 | Reference | What to carry forward |
@@ -431,8 +438,8 @@ with the preserved original for generated replacements.
 
 ## Where to resume
 
-1. Decide whether both validation runs must be completed through Scenerra
-   or can include disclosed manual repairs outside the editor.
+1. Decide how artists mark areas to keep or remove and check the resulting
+   cutout against the scene without leaving Scenerra.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, job tracking and the backend. The client
