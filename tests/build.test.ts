@@ -884,6 +884,42 @@ test('a new confirmation dispatches the empty plate from the approved art direct
   assert.ok(Number.isInteger(input.seed));
 });
 
+test('new independent approvals direct named and generic props as centered studio assets', async t => {
+  const f = await confirmed(t, plan => { plan.elements.find(e => e.id === 'right')!.name = 'Right subject'; });
+  const w = worker(f, currentApproval);
+  await w.turn();
+  const job = w.read();
+  const checkpoint = job.checkpoint;
+  assert.ok(checkpoint && typeof checkpoint === 'object' && !Array.isArray(checkpoint));
+  const frame = w.handler.input({ ...job, checkpoint: { ...checkpoint, previews: ['plate'] } });
+  assert.ok('operation' in frame && frame.operation.kind === 'regenerate');
+  assert.deepEqual(frame.workflow, { id: 'flux-artwork', version: 'v2' });
+  assert.match(frame.operation.prompt, /four complete rails.*200:120.*Approved frame: Gilded frame/si);
+
+  for (const [id, previews] of [['left', ['plate', 'frame']], ['right', ['plate', 'frame', 'left']]] as const) {
+    const input = w.handler.input({ ...job, checkpoint: { ...checkpoint, previews: [...previews] } });
+    assert.ok('operation' in input && input.operation.kind === 'regenerate');
+    assert.deepEqual(input.workflow, { id: 'flux-artwork', version: 'v2' });
+    const element = f.payload.approval.elements.find(e => e.id === id);
+    assert.ok(element?.kind === 'prop');
+    assert.deepEqual(input.operation.region, element.region);
+    const { prompt } = input.operation;
+    assert.match(prompt, /centered standalone/i);
+    assert.match(prompt, /70–80%.*corresponding image dimension/i);
+    assert.match(prompt, /entire.*base.*room.*glow and shadow/i);
+    assert.match(prompt, /solid neutral studio background/i);
+    assert.match(prompt, /omit.*landscape.*horizon/i);
+    assert.match(prompt, /placement.*assembly/i);
+    assert.match(prompt, /palette.*materials.*style/i);
+    assert.ok(prompt.includes(artDirection));
+    if (id === 'left') assert.ok(prompt.includes('Approved subject: Left lantern.'));
+    else {
+      assert.match(prompt, /choose one prominent thematic accent/i);
+      assert.doesNotMatch(prompt, /right side|right subject|approved subject/i);
+    }
+  }
+});
+
 test('a new build with an opening touching the frame edge stops before sampling', async t => {
   const f = await fixture(t, plan => { plan.grid.opening.x = 52; });
   const w = worker(f);
@@ -981,12 +1017,13 @@ test('Keep strokes stay inside independently generated pixels after applying and
   finally { restored.db.close(); }
 });
 
-test('independent artwork builds the exact grid, reopens after recovery and keeps explicit repair methods', async t => {
+test('saved independent v1 artwork replays the approved build, exact grid and repair methods', async t => {
   const f = await confirmed(t, plan => {
     plan.elements.find(e => e.id === 'right')!.name = 'Right subject';
   });
   const { db, store, scope, root } = f;
   const { projectId } = scope;
+  db.write(tx => tx.run("UPDATE worker_jobs SET job=json_set(job,'$.checkpoint.workflows.regenerate.version','v1') WHERE id=?", f.id));
   let obscureOpening = true;
   const w = worker(f, currentApproval, (rgba, _width, { workflow, operation }) => {
     if (!obscureOpening || workflow.id !== 'flux-artwork' || operation.kind !== 'regenerate'
@@ -1025,6 +1062,13 @@ test('independent artwork builds the exact grid, reopens after recovery and keep
       : /foreground subject described for the right side/i);
     if (index < 2) assert.match(input.operation.prompt, /8 pixels from the left and 8 from the top.*8 top, 8 right, 8 bottom and 8 left/s);
   }
+  assert.ok(right!.operation.kind === 'regenerate');
+  assert.equal(right!.operation.prompt,
+    'Paint one isolated foreground object on a plain solid backdrop, with a clean silhouette. '
+    + 'Show the entire object and its base or feet with clear margin on every side. '
+    + 'Use the concept palette, materials and style. Omit other objects, scenery, ground shadows and text.\n'
+    + 'Use the foreground subject described for the right side. If unspecified, choose one suited to the setting.\n'
+    + `Concept direction: ${artDirection}`);
   assert.notEqual(frameFailure!.seed, frame!.seed);
   assert.deepEqual(frameFailure!.operation, frame!.operation);
   assert.equal(new Set(w.calls.map(call => call.seed)).size, 5);
@@ -1060,10 +1104,10 @@ test('independent artwork builds the exact grid, reopens after recovery and keep
   assert.notDeepEqual([...before.rgba.subarray(originalPropPixel, originalPropPixel + 4)], originalPlatePixel);
   assert.deepEqual([...after.rgba.subarray(originalPropPixel, originalPropPixel + 4)], originalPlatePixel);
 
-  const repair = (elementId: string, strategy?: 'extract' | 'reconstruct') => db.write(tx => {
+  const repair = (elementId: string, strategy?: 'extract' | 'reconstruct', workflow?: 'latest') => db.write(tx => {
     const issueId = reportIssue(tx, projectId, f.id, { elementId, text: 'Inspect this artwork.' });
-    const action = { kind: 'retryElement', elementId, issueId, ...(strategy && { strategy }) } as const;
-    const { id } = changeJob(tx, projectId, f.id, { ...action, requestId: `repair-${elementId}-${strategy ?? 'saved'}` });
+    const action = { kind: 'retryElement', elementId, issueId, ...(strategy && { strategy }), ...(workflow && { workflow }) } as const;
+    const { id } = changeJob(tx, projectId, f.id, { ...action, requestId: `repair-${elementId}-${strategy ?? workflow ?? 'saved'}` });
     freezeRetry(tx, scope, id, { ...action, jobId: f.id });
     return { id, spec: frozen(tx, projectId, id) };
   });
@@ -1082,6 +1126,9 @@ test('independent artwork builds the exact grid, reopens after recovery and keep
   assert.deepEqual(fallback.spec.workflow, { id: 'flux-plate', version: 'v6' });
   assert.equal(fallback.spec.operation.kind, 'inpaint');
   assert.equal(fallback.spec.operation.sourceId, conceptId);
+  const upgrade = repair('right', undefined, 'latest');
+  assert.deepEqual(upgrade.spec.workflow, { id: 'flux-artwork', version: 'v2' });
+  assert.deepEqual(upgrade.spec.operation, right!.operation);
 
   const { db: reopened, root: restored } = await recovered(f);
   try {
@@ -1091,12 +1138,14 @@ test('independent artwork builds the exact grid, reopens after recovery and keep
     assert.deepEqual((await renderBuild(artworkStore(reopened, restored), saved)).rgba, after.rgba);
     assert.deepEqual(reopened.read(tx => getJob(tx, projectId, f.id))?.checkpoint, w.read().checkpoint);
     assert.deepEqual(reopened.read(tx => frozen(tx, projectId, fallback.id)), fallback.spec);
+    assert.deepEqual(reopened.read(tx => frozen(tx, projectId, upgrade.id)), upgrade.spec);
   } finally { reopened.close(); }
 
   const refine = refinementHandler(db, root);
   await w.turn(refine);
   await w.turn(refine);
-  for (const { id, spec } of [extraction, fallback]) {
+  await w.turn(refine);
+  for (const { id, spec } of [extraction, fallback, upgrade]) {
     const result = f.state().jobs.find(j => j.id === id)!.result;
     assert.ok(result?.kind === 'candidate');
     assert.deepEqual(db.read(tx => getArtwork(tx, projectId, result.variantId)).workflow, spec.workflow);

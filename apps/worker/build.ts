@@ -68,11 +68,13 @@ function validGeometry(plan: ApprovedBreakdown, independent: boolean) {
     && opening.width >= columns && opening.height >= rows && symbols.every(id => provisionalSymbols.includes(id));
 }
 
+const genericProp = /^((left|right) )?(subject|prop)$/i;
+
 function direction(subject: Subject, plan: ApprovedBreakdown, artDirection: string) {
   const { name, kind } = subject;
   const label = name.trim();
   const named = kind === 'background' ? !/^(background|scenery)$/i.test(label)
-    : kind === 'frame' ? !/^(reel )?frame$/i.test(label) : !/^((left|right) )?(subject|prop)$/i.test(label);
+    : kind === 'frame' ? !/^(reel )?frame$/i.test(label) : !genericProp.test(label);
   const { x, y, width, height } = plan.grid.opening;
   const { region } = subject;
   const left = x - region.x, top = y - region.y;
@@ -95,7 +97,19 @@ function direction(subject: Subject, plan: ApprovedBreakdown, artDirection: stri
   const subjectDirection = named ? `\nApproved ${kind === 'prop' ? 'subject' : kind}: ${label}.`
     : kind === 'prop' && side ? `\nUse the foreground subject described for the ${side} side. If unspecified, choose one suited to the setting.`
       : kind === 'prop' ? '\nChoose one foreground object that suits the setting.' : '';
-  return `${instruction}${subjectDirection}\nConcept direction: ${artDirection}`.slice(0, 8192).toWellFormed();
+  return `${instruction}${subjectDirection}\nConcept direction: ${artDirection}`;
+}
+
+function studioPropDirection(name: string, artDirection: string) {
+  const label = name.trim();
+  const subject = genericProp.test(label) ? 'Choose one prominent thematic accent from the concept direction.'
+    : `Approved subject: ${label}.`;
+  return `${subject}\nPaint one prominent, centered standalone object with a clean silhouette. `
+    + 'Frame it so its longest side fills 70–80% of the corresponding image dimension. '
+    + 'Show the entire object and its base or feet, with breathing room on all sides for glow and shadow. '
+    + 'Use a solid neutral studio background. Omit the landscape, horizon, other objects, cast shadows and text. '
+    + 'Use the concept palette, materials, lighting and art style. Leave scene placement to assembly.\n'
+    + `Concept direction: ${artDirection}`;
 }
 
 function request(job: Job, plan: ApprovedBreakdown, state: State) {
@@ -104,7 +118,10 @@ function request(job: Job, plan: ApprovedBreakdown, state: State) {
   const source = { sourceId: plan.conceptId, dimensions: plan.source };
   const { region, name, kind } = subject;
   if ('artDirection' in state) {
-    const prompt = direction(subject, plan, state.artDirection);
+    const artwork = state.workflows.regenerate;
+    const studioProp = kind === 'prop' && artwork.id === 'flux-artwork' && artwork.version === 'v2';
+    const prompt = (studioProp ? studioPropDirection(name, state.artDirection)
+      : direction(subject, plan, state.artDirection)).slice(0, 8192).toWellFormed();
     const operation: OperationInput['operation'] = kind === 'background'
       ? { kind: 'inpaint', ...source, regions: layers.slice(1).map(e => e.region), prompt }
       : { kind: 'regenerate', ...source, region, prompt };

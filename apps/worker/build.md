@@ -12,11 +12,16 @@ reservation and frozen plan before posting a stop message and any saved
 review findings. Only a running claim can publish artwork.
 
 New confirmations pin `flux-scenery/v1` for the clean background and
-`flux-artwork/v1` for the frame and props in the private checkpoint. It also
+`flux-artwork/v2` for the frame and props in the private checkpoint. It also
 retains the prompt from the approved concept's immutable artwork record.
 Each request combines that direction with the approved element's role and
 description. The frame request includes the measured opening aspect, position
 and rail thicknesses. Leave room on all four sides of the approved opening.
+The v2 prop request asks for one centered studio asset. Its longest side
+fills 70–80% of the corresponding image dimension, with margin for lighting
+and a solid neutral background. Named props retain the approved name. For a
+generic role, use one prominent accent from the concept direction. The
+approved scene positions place the assets during assembly.
 Approved regions register the generated layers and the exact runtime grid.
 The artwork records retain the final prompts, seeds, generated RGB, masks
 and effect files. Keep strokes clip at the real bounds of the generated
@@ -24,7 +29,10 @@ source, including after a saved correction or recolor. Automatic retries
 keep the same method and vary the seed by retry count. An interrupted
 dispatch reuses its seed when resumed.
 
-Saved legacy checkpoints retain their methods and versions. A legacy job
+Saved independent v1 checkpoints retain their workflow and prompt wording.
+Repeating a saved operation retains its prompt, including when the artist
+explicitly selects the latest workflow version. Saved legacy checkpoints
+retain their methods and versions. A legacy job
 queued before its first turn uses Local fill (`flux-plate/v6`, processing
 `plate-v8`), extraction and reference-guided correction. A retry by saved
 method keeps its workflow family. The explicit Local fill and Regenerate
