@@ -7,9 +7,10 @@ import { recoverRails } from './rails.ts';
 import { recoverMolding } from './molding.ts';
 import { boundaryGuide, boundaryPlate } from './boundary-plate.ts';
 import { lightingGuide } from './lighting-plate.ts';
-import { designGuide, designPrompt } from './design.ts';
+import { designGuide, designPrompt, isDesignProcessing } from './design.ts';
 import { registeredGuide, registeredPlate } from './registered-plate.ts';
 import { repairFlatRegions, sceneryGuide } from './scenery.ts';
+import { recoverSupport } from './support.ts';
 
 type Layer = Exclude<OperationInput['operation'], { kind: 'concept' }>;
 export type LayerResolver = (operation: Layer, signal: AbortSignal) => Promise<{
@@ -102,7 +103,7 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
       .extract({ ...output, left: region.x, top: region.y }).raw().toBuffer();
     const crop = { source: size, region, output };
     const sampling = operation.kind === 'regenerate';
-    const design = processing === 'design-v1';
+    const design = isDesignProcessing(processing);
     if (design && (!sampling || opening)) reject('Expected a prop redesign');
     const guide = design ? designGuide(original, operation.sourceId, region, prior) : undefined;
     const scale = (design ? 768 : 512) / Math.max(output.width, output.height);
@@ -150,6 +151,9 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
           restoredRailPixels = recoverRails(alpha, source, size, region, opening, processing !== 'cutout-v3');
           if (processing === 'cutout-v6') restoredRailPixels += recoverMolding(alpha, source, size, region, opening);
         }
+        const restoredSupportPixels = processing === 'design-v2'
+          ? recoverSupport(alpha, unmasked, prior!.alpha, output, { ...render, rgba: decoded, alpha: coverage })
+          : undefined;
         if (opening) punch(alpha, region, opening);
         const rgba = new Uint8Array(unmasked);
         for (let i = 0; i < alpha.length; i++) rgba[i * 4 + 3] = alpha[i]!;
@@ -157,7 +161,8 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
         return {
           result: OperationResult.parse({ ...base, dimensions: output, rgba }),
           provenance: { ...provenance, lightingClearance: opening ? undefined : lightingClearance(alpha, output),
-            ...(restoredRailPixels !== undefined ? { settings: { restoredRailPixels } } : {}) },
+            ...(restoredRailPixels !== undefined ? { settings: { restoredRailPixels } } : {}),
+            ...(restoredSupportPixels !== undefined ? { settings: { ...provenance.settings, restoredSupportPixels } } : {}) },
           variant: { crop, unmasked, alpha, effects },
         };
       },

@@ -28,7 +28,8 @@ import { lighting } from '../libs/provider/masks.ts';
 import { layerProvider } from '../apps/worker/layer-provider.ts';
 import { backupPoint, restorePoint, type PrivateStore } from '../apps/hosted/recovery.ts';
 import { applyCandidate, candidate, frozen, requestRefinement, upgradedBy } from '../libs/refinements/index.ts';
-import { artworkStore, getArtwork } from '../libs/artwork/index.ts';
+import { artworkStore, getArtwork, type Artwork } from '../libs/artwork/index.ts';
+import { steppedBasePixels, steppedBasePrompt } from './live-provider.ts';
 import 'tsx/esm';
 
 const { createApi } = await import('../apps/api/http.ts');
@@ -571,7 +572,7 @@ for (const version of ['v1', 'v2'] as const) {
     await turn(png);
     assert.equal((await result(older.id)).artwork.workflow.version, version);
     const fresh = await submit('Add two wheels');
-    assert.equal(saved(fresh.id).workflow.version, 'v3');
+    assert.equal(saved(fresh.id).workflow.version, 'v4');
     assert.deepEqual(saved(fresh.id).designInput, original.artwork.variant);
     await turn(await designPng());
     const generated = await result(fresh.id);
@@ -594,7 +595,7 @@ for (const version of ['v1', 'v2'] as const) {
     const details = async () => (await get('/refinements/' + blocked.id)).json();
     assert.equal((await details()).canUpgrade, true);
     const upgrade = await retry(repeated.jobId, { workflow: 'latest', upgradeOf: blocked.id });
-    assert.equal(saved(upgrade.id).workflow.version, 'v3');
+    assert.equal(saved(upgrade.id).workflow.version, 'v4');
     assert.deepEqual(saved(upgrade.id).operation, saved(original.jobId).operation);
     assert.deepEqual(saved(upgrade.id).designInput, first.variants.find(v => v.id === 'left-1'));
     assert.equal((await details()).upgradedBy, upgrade.id);
@@ -632,7 +633,7 @@ for (const selection of ['unrelated design', 'same crop with another mask']) {
     });
     await backupPoint(dir, memoryStore());
     const latest = await retry(repeat.id, { workflow: 'latest' });
-    assert.equal(saved(latest.id).workflow.version, 'v3');
+    assert.equal(saved(latest.id).workflow.version, 'v4');
     assert.deepEqual(saved(latest.id).designInput, source);
     await turn(await designPng());
     const candidate = await result(latest.id);
@@ -674,7 +675,7 @@ test('design upgrades stop at unrelated operations and reject cyclic, missing or
 });
 
 async function checkRestoredDesign(dir: string, project: string, saved: (id: string) => ReturnType<typeof frozen>,
-  ids: string[]) {
+  ids: string[], published?: Artwork) {
   const store = memoryStore();
   const point = await backupPoint(dir, store);
   const destination = join(dir, 'design');
@@ -683,16 +684,26 @@ async function checkRestoredDesign(dir: string, project: string, saved: (id: str
   const restored = openDatabase(join(destination, 'scenerra.sqlite'));
   try {
     for (const id of ids) assert.deepEqual(restored.read(tx => frozen(tx, project, id)), saved(id));
+    if (published) {
+      const { id } = published.variant;
+      assert.deepEqual(restored.read(tx => getArtwork(tx, project, id)), published);
+      const file = await artworkStore(restored, join(destination, 'art')).read(project, id);
+      const cutout = await sharp(file.bytes).ensureAlpha().raw().toBuffer();
+      const foot = 4 * (78 * 40 + 20);
+      assert.deepEqual([...cutout.subarray(foot, foot + 4)], [218, 211, 192, 255]);
+    }
   } finally { restored.close(); }
 }
 
-test('generated design pins selected coverage across Apply, issue retry and recovery', async t => {
+for (const version of ['v3', 'v4']) test(`generated design ${version} pins selected coverage across Apply, retry and recovery`, async t => {
   const { db, scope, dir, color, apply, submit, result, retry, turn } = await colorSession(t);
   const blue = await color('blue');
   await apply(blue);
   const input = blue.artwork.variant;
-  const prompt = 'Redesign the lantern with an arched grip and two hinges';
+  const prompt = version === 'v4' ? steppedBasePrompt : 'Redesign the lantern with an arched grip and two hinges';
   const job = await submit(prompt);
+  if (version === 'v3') db.write(tx => tx.run(
+    "UPDATE refinements SET spec=json_set(spec,'$.workflow.version','v3') WHERE job=?", job.id));
   const saved = (id: string) => db.read(tx => frozen(tx, scope.projectId, id));
   assert.deepEqual(saved(job.id).designInput, input);
   const changeMask = (id: string) => db.write(tx => tx.run(
@@ -700,20 +711,27 @@ test('generated design pins selected coverage across Apply, issue retry and reco
   changeMask('right-cutout');
   await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
   changeMask(input.maskId!);
-  const png = await white(384, 768);
+  const png = version === 'v4'
+    ? await sharp(steppedBasePixels(384, 768), { raw: { width: 384, height: 768, channels: 4 } }).png().toBuffer()
+    : await white(384, 768);
   const server = await turn(png);
   const item = await result(job.id);
   const { artwork } = item;
   assert.equal(server.requests.filter(url => url.pathname === '/prompt').length, 1);
-  assert.deepEqual(artwork.workflow, { id: 'flux-variant', version: 'v3' });
+  assert.deepEqual(artwork.workflow, { id: 'flux-variant', version });
   assert.equal(artwork.prompt, prompt);
   assert.equal(artwork.settings.designVariantId, input.id);
   assert.deepEqual(artwork.settings.render, { width: 384, height: 768 });
+  const settings = artwork.settings.settings;
+  assert.ok(settings && typeof settings === 'object' && !Array.isArray(settings));
+  if (version === 'v4') assert.ok(typeof settings.restoredSupportPixels === 'number' && settings.restoredSupportPixels > 0);
+  else assert.equal(settings.restoredSupportPixels, undefined);
   assert.ok(artwork.references.includes(input.id) && artwork.references.includes(input.maskId!));
   await apply(item);
   const repeat = await retry(job.id);
   assert.deepEqual(saved(repeat.id).designInput, input);
-  await checkRestoredDesign(dir, scope.projectId, saved, [repeat.id]);
+  assert.deepEqual(saved(repeat.id).workflow, artwork.workflow);
+  await checkRestoredDesign(dir, scope.projectId, saved, [job.id, repeat.id], version === 'v4' ? artwork : undefined);
   const again = await turn(png);
   await result(repeat.id);
   assert.deepEqual(await again.uploads[0]!.arrayBuffer(), await server.uploads[0]!.arrayBuffer());
@@ -819,13 +837,13 @@ test('preservation retries keep full color unless upgraded, while an artist rede
     defaults.push(id);
     assert.deepEqual(spec(id).workflow, { id: 'flux-variant', version: 'v1' });
     const upgrade = (await latest({ strategy: 'regenerate', workflow: 'latest' })).json();
-    assert.deepEqual(spec(upgrade.id).workflow, { id: 'flux-variant', version: role === 'frame' ? 'v2' : 'v3' });
+    assert.deepEqual(spec(upgrade.id).workflow, { id: 'flux-variant', version: role === 'frame' ? 'v2' : 'v4' });
     assert.deepEqual(spec(upgrade.id).operation, spec(id).operation);
   }
   const artist = await post('/refinements', { requestId: 'redesign', payload: {
     kind: 'refine', ...target, change: { kind: 'prompt', prompt: 'Make a blue glass orb' },
   } });
-  assert.deepEqual(spec(artist.json().id).workflow, { id: 'flux-variant', version: 'v3' });
+  assert.deepEqual(spec(artist.json().id).workflow, { id: 'flux-variant', version: 'v4' });
   await backupPoint(dir, memoryStore());
   // A previously queued preservation retry may have frozen v2 before the default changed.
   for (const id of defaults) {

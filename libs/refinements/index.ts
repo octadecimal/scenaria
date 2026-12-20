@@ -8,7 +8,7 @@ import {
 import { appendChat, MissingReference, readJob, submitJob } from '../jobs/index.ts';
 import type { Snapshot, Transaction } from '../persistence/src/index.ts';
 import { withinBrushBudget } from '../provider/masks.ts';
-import { matchesDesign } from '../provider/design.ts';
+import { isDesignProcessing, matchesDesign } from '../provider/design.ts';
 import { lookupLayer, selectLayerWorkflow, selectRepairWorkflow } from '../provider/workflows.ts';
 import { getJob, InvalidTransition, type Job } from '../queue/index.ts';
 import { editScene, openRevision, openScene, RevisionConflict } from '../revisions/index.ts';
@@ -188,7 +188,7 @@ export function validateUpgrade(tx: Snapshot, project: string, job: string, requ
 // repairs without a matching reference retain the unmasked graph.
 export function bindDesign(tx: Snapshot, project: string, spec: Spec): Spec {
   const { operation, workflow, parent, prior } = spec;
-  if (lookupLayer(workflow)?.processing !== 'design-v1') return spec;
+  if (!isDesignProcessing(lookupLayer(workflow)?.processing)) return spec;
   if (operation.kind !== 'regenerate') throw new MissingReference();
   const unmasked = { ...spec, workflow: { id: workflow.id, version: 'v2' } };
   if (spec.role !== 'prop') return unmasked;
@@ -205,14 +205,14 @@ export function bindDesign(tx: Snapshot, project: string, spec: Spec): Spec {
     if (!prior || input.sourceId === operation.sourceId) return unmasked;
     const record = linkedArtwork(tx, project, input.id);
     if (record.workflow.id !== workflow.id || !equal(record.settings.operation, operation)) return unmasked;
-    const masked = lookupLayer(record.workflow)?.processing === 'design-v1';
+    const masked = isDesignProcessing(lookupLayer(record.workflow)?.processing);
     if (!masked && record.settings.inputVariantId === undefined) return unmasked;
     const id = Id.safeParse(masked ? record.settings.designVariantId : record.settings.inputVariantId);
     if (!id.success || !record.references.includes(id.data)) throw new MissingReference();
     const variantId = masked ? id.data : publishedInput(tx, project, record, operation);
     input = linkedArtwork(tx, project, variantId).variant;
     if (masked && (!input.maskId || !registered(input)
-      || !matchesDesign(record.settings, operation.prompt, input.maskId))) throw new MissingReference();
+      || !matchesDesign(record.settings, record.workflow, operation.prompt, input.maskId))) throw new MissingReference();
   }
 }
 
