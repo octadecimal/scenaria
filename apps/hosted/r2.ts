@@ -1,6 +1,26 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { backupPoint, restorePoint, type PrivateStore } from './recovery.ts';
+import { ZodError } from 'zod';
+import { ArtworkDigestMismatch, MissingArtworkFile } from '../../libs/artwork/index.ts';
+import { RevisionMissing } from '../../libs/revisions/index.ts';
+import { backupPoint, RecoveryError, restorePoint, type PrivateStore } from './recovery.ts';
+
+export function recoveryFailure(error: unknown) {
+  if (error instanceof RecoveryError) return error.message;
+  if (error instanceof MissingArtworkFile) return 'Missing artwork file. Check the artwork root and backup contents';
+  if (error instanceof ArtworkDigestMismatch) return 'Artwork digest mismatch. Check the source or use a different point';
+  if (error instanceof RevisionMissing) return 'Missing or inconsistent scene revision or artwork references';
+  if (error instanceof ZodError || error instanceof SyntaxError) return 'Invalid recovery metadata or stored record';
+  if (error instanceof Error && 'code' in error) {
+    switch (error.code) {
+      case 'ERR_SQLITE_ERROR': return 'SQLite operation failed. Check database integrity and sidecar access';
+      case 'EACCES': case 'EPERM': return 'Access denied. Check local file and directory permissions';
+      case 'ENOENT': return 'Local file or directory missing. Check the source and target paths';
+      case 'ENOSPC': return 'Insufficient space for recovery files';
+    }
+  }
+  return 'Recovery command failed. Check local storage and the recovery point';
+}
 
 // Run only with a dedicated bucket-scoped key. No default profile, credential
 // discovery, endpoint overrides, public URLs or credentials in arguments.
@@ -9,7 +29,7 @@ export function r2(config: NodeJS.ProcessEnv): PrivateStore {
   if (!R2_ACCOUNT || !/^[a-f0-9]{32}$/.test(R2_ACCOUNT) || !R2_BUCKET
     || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(R2_BUCKET)
     || !R2_ACCESS_KEY || !R2_SECRET_KEY || R2_PRIVATE !== 'yes') {
-    throw new Error('Missing private R2 configuration');
+    throw new RecoveryError('Missing or invalid private R2 configuration');
   }
   const args = ['--endpoint-url', `https://${R2_ACCOUNT}.r2.cloudflarestorage.com`,
     '--region', 'auto', '--no-cli-pager', 's3api'];
@@ -21,7 +41,9 @@ export function r2(config: NodeJS.ProcessEnv): PrivateStore {
   const transfer = async (op: string, key: string, ...tail: string[]) => {
     try {
       await promisify(execFile)('aws', [...args, op, '--bucket', R2_BUCKET, '--key', key, ...tail], { env });
-    } catch { throw new Error('Private R2 transfer failed'); }
+    } catch {
+      throw new RecoveryError('Private R2 transfer failed. Check AWS CLI, credentials, bucket access and object availability');
+    }
   };
   return {
     put: (key, file) => transfer('put-object', key, '--body', file, '--if-none-match', '*'),
@@ -38,9 +60,9 @@ if (import.meta.main) {
     } else if (action === 'restore' && directory && point) {
       await restorePoint(point, directory, r2(process.env));
       console.log('Restore verified with jobs disabled');
-    } else throw new Error();
-  } catch {
-    console.error('Recovery command failed. Do not use partial output.');
+    } else throw new RecoveryError('Expected backup DIRECTORY or restore DIRECTORY POINT_ID');
+  } catch (error) {
+    console.error(recoveryFailure(error) + '. Do not use partial output.');
     process.exitCode = 1;
   }
 }
