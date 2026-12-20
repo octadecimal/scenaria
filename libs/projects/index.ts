@@ -47,7 +47,9 @@ export function insertAccount(tx: Transaction, username: string, passwordHash: s
 }
 
 export function credentials(tx: Snapshot, username: string) {
-  const row = tx.get('SELECT id, password_hash FROM accounts WHERE username = ?', username);
+  const normalized = Username.safeParse(username);
+  if (!normalized.success) return undefined;
+  const row = tx.get('SELECT id, password_hash FROM accounts WHERE username = ?', normalized.data);
   return row && { id: Id.parse(row.id), hash: String(row.password_hash) };
 }
 
