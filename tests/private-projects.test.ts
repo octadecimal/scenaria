@@ -8,7 +8,8 @@ import test, { type TestContext } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { openDatabase } from '../libs/persistence/src/index.ts';
 import { SceneIdentity } from '../libs/contracts/index.ts';
-import { createProject, credentials, listProjects, projectMigrations } from '../libs/projects/index.ts';
+import { createProject, credentials, listProjects } from '../libs/projects/index.ts';
+import { appMigrations } from '../libs/migrations/index.ts';
 import 'tsx/esm';
 
 // Only the Nest adapter needs decorator compilation during source tests.
@@ -55,7 +56,7 @@ test('creation joins the caller transaction and persists a replay after reopenin
   const result = provision(path, 'Ada');
   assert.equal(result.status, 0);
   const owner = result.stdout.trim().split(' ').at(-1)!;
-  db.migrate(projectMigrations);
+  db.migrate(appMigrations);
   assert.throws(() => db.write(tx => {
     createProject(tx, owner, command);
     throw new Error('later write failed');
@@ -65,7 +66,7 @@ test('creation joins the caller transaction and persists a replay after reopenin
   assert.equal(first.created, true);
   const other = openDatabase(path);
   try {
-    other.migrate(projectMigrations);
+    other.migrate(appMigrations);
     assert.deepEqual(other.write(tx => createProject(tx, owner, command)),
       { created: false, project: first.project });
   } finally {

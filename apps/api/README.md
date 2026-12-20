@@ -34,13 +34,54 @@ shares that peer budget. Forwarded addresses are ignored.
 
 ## Integration
 
-Register `projectMigrations` from `libs/projects` with the complete migration
-list when wiring additional repositories into these entry points. Migration
+Use [appMigrations](../../libs/migrations/index.ts) for API, provisioning
+and worker startup. Append migrations to the shared list. Migration
 600 creates the account, session, project and scene identity tables. For
 protected commands, use `requireAccount` and `ownedProject` in the same
 snapshot or write transaction as the protected data. Never accept an owner
 from the client. Call `createProject` in the initial job transaction and
-enqueue only when it returns `created: true`. No built scene exists yet.
+enqueue only when it returns `created: true`. Projects start unbuilt.
 
-Run `node --test tests/private-projects.test.ts` for disposable database,
+## Scene revisions
+
+All routes below start with `/projects/:projectId/scene`. Use the session
+and mutation headers above. Scope pending edits to the signed-in account.
+
+| Request | Body and result |
+| --- | --- |
+| GET | Returns `{ scene, cursor }` in one read. Start with empty undo and redo stacks. |
+| POST `/commands` | Send `{ command, confirmation? }` with an [EditCommand](../../libs/scene/commands.ts). Save the returned `scene` and keep the guarded `inverse` in memory for manual undo. |
+| GET `/history` | Latest first. Each point includes its kind, time in milliseconds, actor, command ID, revision ID and changes. |
+| POST `/history` | Send `{ commandId, expectedRevision, name }` to label the current revision. Returns the named point. |
+| GET `/history/:revisionId` | Compare `current` and `target` documents and review the ordered `changes`. |
+| POST `/restore` | Send a fresh `commandId`, the reviewed current ID as `expectedRevision` and the target `revisionId`. Replace local state with the returned `scene` and clear undo and redo. |
+
+Retry the same input with the same command ID after a lost response. A 409
+with `code: conflict` includes the saved scene. Stop replay and review it.
+If a stale manual edit hits a lock, review the saved scene before issuing
+a new command. For a current manual command, a 409 with `code: locked`
+requires explicit consent to resend that command with its `confirmation`.
+
+Selecting an ID absent from the scene's variant catalog without supplying
+a variant record returns 409. A supplied record that passes scene validation
+but fails to match registered artwork in this project returns 404. A missing
+history target or inaccessible project also returns 404.
+
+Manual saves appear as one restore point after 30 seconds idle. A prompt,
+named point or restore closes a manual group immediately. Revisions remain
+available by ID, including those inside a group. A restore commits a new
+revision and retains newer artwork in the variant catalog. The comparison
+shows both documents, but the proposed changes and restore preserve current
+locks. A protected change blocks the entire restore. To change a lock, send
+an explicit `SetLock` edit and compare again against the new head.
+
+The worker calls [initialize or editScene](../../libs/revisions/index.ts)
+with its current transaction and trusted owner and project IDs. Check the
+claim and read the frozen approval in that transaction. The approval's
+`conceptId` identifies the project artwork file at the approved source size.
+Pass `{ actor: 'director', promptId }` for an automatic edit. Keep provider
+work outside the transaction. A competing artwork choice must stay a
+candidate for review. Never retry it by changing its expected revision.
+
+Run `node --test tests/private-projects.test.ts tests/revisions.test.ts tests/revision-api.test.ts` for disposable database,
 CLI and HTTP checks. The test loads the decorator compiler for Nest only.

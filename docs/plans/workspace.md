@@ -394,35 +394,23 @@ Rules:
 
 ### Slice 11: Transactional revisions and history
 
-- **Status:** in progress
+- **Status:** merged in #28
 - **Depends on:** Slice 5, Slice 6, Slice 7
-- **Merge:** after testing
+- **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The [revision repository](../../libs/revisions/index.ts) saves approved scenes
+and owner edits with command receipts and project events. The
+[API](../../apps/api/README.md#scene-revisions) groups manual saves after
+30 seconds idle and supports prompt points, named snapshots and restore.
 
-**Outcome** Reopening a project restores the current scene and earlier
-artwork choices (D42, D57, D60–62, D66–67).
+Rules:
 
-Compose 5's validator, 6's owner guard and 7's stable references in the
-scene repository and HTTP endpoints. Store complete snapshots, command
-receipts and attributed changes. Validate every nested reference. Create
-manual restore points after idle, distinct prompt points and named snapshots.
-Expose create, list, compare and restore endpoints. Restore as a new revision
-against the reviewed head using 5's validated commands. Check affected locks
-and ownership and keep all newer revisions accessible. Reject changed heads
-and incompatible structures without applying partial restores.
-
-Keep granular undo in memory. Accept 4a's transaction handle for the worker.
-Include scene, receipt and event in the same commit. On a stale base,
-accept only provably independent edits. Return a conflict with the saved
-revision otherwise.
-
-**Verify** Reopen from disk and compare IDs, selected variants, order and
-transforms. Simulate lost acknowledgments, reused IDs with different input,
-concurrent edits, failed commits, foreign variant IDs and history reads
-from another account. Confirm atomic rollback and no duplicate edits.
-Restore an older snapshot and recover the newer variant. Test blocked
-restores against locked and concurrently modified scenes.
+- Use `appMigrations` from `libs/migrations` for all application entry points.
+- Pass the current transaction and trusted owner and project to scene writes.
+  Verify the worker claim and frozen approval in that same transaction.
+- Retry identical commands with their original IDs. Compare and restore
+  against the reviewed head. Restore preserves current locks. Change locks
+  explicitly and keep manual undo and redo in the editor session.
 
 ### Slice 12: PixiJS scene and exact reels
 

@@ -1,6 +1,7 @@
 import { hash } from '@node-rs/argon2';
 import { openDatabase } from '../../libs/persistence/src/index.ts';
-import { insertAccount, projectMigrations, Username } from '../../libs/projects/index.ts';
+import { insertAccount, Username } from '../../libs/projects/index.ts';
+import { appMigrations } from '../../libs/migrations/index.ts';
 
 class UsageError extends Error {}
 
@@ -22,7 +23,7 @@ async function provision() {
   const passwordHash = await hash(password);
   const db = openDatabase(path);
   try {
-    db.migrate(projectMigrations);
+    db.migrate(appMigrations);
     const id = db.write(tx => insertAccount(tx, username.data, passwordHash));
     console.log('Created account', id);
   } finally {

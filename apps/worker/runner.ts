@@ -6,6 +6,7 @@ import {
   type Claim, type Decision, type Job, type Outcome, type Publisher,
 } from '../../libs/queue/index.ts';
 import { runOperation } from './index.ts';
+import { appMigrations } from '../../libs/migrations/index.ts';
 
 type Database = ReturnType<typeof openDatabase>;
 type Provider = ImageOperations & {
@@ -170,6 +171,7 @@ export async function runTurn(
 export async function runWorker(
   db: Database, provider: Provider | undefined, handler: Handler, signal: AbortSignal, options: Options = {},
 ) {
+  db.migrate(appMigrations);
   while (!signal.aborted) {
     if (!await runTurn(db, provider, handler, options)) {
       await delay(options.pollMs ?? 250, undefined, { signal }).catch(error => {

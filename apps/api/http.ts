@@ -14,9 +14,11 @@ import { z } from 'zod';
 import { Id } from '../../libs/contracts/index.ts';
 import type { openDatabase, Snapshot } from '../../libs/persistence/src/index.ts';
 import {
-  createProject, CreateProject, credentials, listProjects, ownedProject, projectMigrations,
+  createProject, CreateProject, credentials, listProjects, ownedProject,
   RequestConflict, revoke, sessionAccount, startSession, Username,
 } from '../../libs/projects/index.ts';
+import { appMigrations } from '../../libs/migrations/index.ts';
+import { revisionController } from './revisions.ts';
 
 declare module '@fastify/secure-session' {
   interface SessionData {
@@ -77,7 +79,7 @@ export async function createApi({ db, origin, key }: ApiOptions) {
   if (url.origin !== origin || (url.protocol !== 'https:' && !origin.startsWith('http://127.0.0.1:'))) {
     throw new Error('Expected an HTTPS origin or a loopback test origin');
   }
-  db.migrate(projectMigrations);
+  db.migrate(appMigrations);
   const adapter = new FastifyAdapter({ bodyLimit: 16 * 1024 });
   const server = adapter.getInstance();
   // A late guest response must never overwrite the cookie issued by a newer login.
@@ -176,7 +178,7 @@ export async function createApi({ db, origin, key }: ApiOptions) {
     }
   }
 
-  @Module({ controllers: [SessionController, ProjectsController] })
+  @Module({ controllers: [SessionController, ProjectsController, revisionController(db, requireAccount)] })
   class ApiModule {}
 
   const app = await NestFactory.create(ApiModule, adapter, { logger: false, abortOnError: false });
