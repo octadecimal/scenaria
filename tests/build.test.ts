@@ -98,6 +98,23 @@ test('a build without a current checkpoint blocks before sampling and allows pla
   assert.equal(f.db.read(tx => concepts(tx, f.scope.projectId).current?.canEdit), true);
 });
 
+for (const { name, progress, previews } of [
+  { name: 'a build has previews before its first step', progress: 0, previews: ['plate'] },
+  { name: 'a build has more previews than approved layers', progress: 0.5, previews: ['plate', 'frame', 'left', 'right', 'extra'] },
+]) {
+  test('blocks without dispatch when ' + name, async t => {
+    const f = await confirmed(t);
+    f.db.write(tx => tx.run(`UPDATE worker_jobs SET job=json_set(job,
+      '$.progress',?, '$.checkpoint.previews',json(?)) WHERE id=?`, progress, JSON.stringify(previews), f.id));
+    const w = worker(f, currentApproval);
+    await w.turn();
+    assert.equal(w.read().state, 'blocked');
+    assert.equal(w.calls.length, 0);
+    assert.equal(w.scene().state, 'unbuilt');
+    assert.equal(f.state().jobs.find(job => job.id === f.id)?.result, null);
+  });
+}
+
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 async function recovered(f: Fixture) {
   const objects = new Map<string, Buffer>();

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import sharp from 'sharp';
 import type { artworkStore } from '../../libs/artwork/index.ts';
-import { assessCutout, assessFrame, type assessPlate, type Image } from '../../libs/assessment/index.ts';
+import { assessFrame, type assessPlate, type Image } from '../../libs/assessment/index.ts';
 import {
   BuiltScene, type ApprovedBreakdown, type CropTransform, type Dimensions, type Element, type OperationResult,
   type Placement, type Region, type VariantRef,
@@ -158,10 +158,7 @@ export function assessLayer(plan: ApprovedBreakdown, subject: Subject, result: O
     }
   }
   if (layer.lightingClearance === 'tight') flag('The crop may clip the glow or shadow.');
-  const advice = assessCutout({ crop: variant.crop, cutout: result });
-  // Without an independent reference, infer a contact anchor but never shift
-  // the approved rectangle. The whole-image pass selects regions to inspect.
-  return { pivot: advice.pivot ?? propPivot(output, rgba), issues };
+  return { pivot: propPivot(output, rgba), issues };
 }
 
 export async function registeredSource(crop: CropTransform, unmasked: Uint8Array, base?: Uint8Array) {

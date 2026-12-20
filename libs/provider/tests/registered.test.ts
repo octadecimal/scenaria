@@ -149,9 +149,11 @@ for (const thickness of [20, 24]) {
   }
 }
 
-test('an unreliable striped guide cannot replace a different streak or panel without a warning', async () => {
+test('a panel replaced with uncertain striped texture is flagged for inspection', async () => {
   const job = await plate('flux-plate', paint((_, y) => [32, y % 4 < 2 ? 130 : 51, 111]), [crop]);
-  const { provenance } = await job.finish(paint(() => [95, 105, 120]));
+  const { result, provenance } = await job.finish(paint(() => [95, 105, 120]));
+  const green = result.rgba[(width * 60 + 90) * 4 + 1]!;
+  assert.ok(Math.abs(green - 130) < Math.abs(105 - 130));
   assert.ok(provenance.settings && 'uncertainRegions' in provenance.settings);
   assert.deepEqual(provenance.settings.uncertainRegions, [0]);
 });

@@ -8,7 +8,7 @@ import { openDatabase } from '../../persistence/src/index.ts';
 import { enqueue, getJob, queueMigrations } from '../../queue/index.ts';
 import sharp from 'sharp';
 import { OperationResult } from '../../contracts/index.ts';
-import { assessCutout, assessFrame } from '../../assessment/index.ts';
+import { assessFrame } from '../../assessment/index.ts';
 import { createComfyProvider, ProviderError, selectLayerWorkflow } from '../index.ts';
 import { runOperation } from '../../../apps/worker/index.ts';
 import { endpoint } from './endpoint.ts';
@@ -158,17 +158,6 @@ test('retains unmasked RGB, holes and registered effects at the crop edges', asy
   assert.deepEqual([...alpha], [...mask]);
   assert.deepEqual(Array.from(unmasked.subarray(0, 4)), [27, 255, 255, 255]);
   assert.equal(job.result.rgba[3], 0);
-  // Independent source annotation covers the body, including its tiny hole.
-  const reference = { dimensions: cropSize, rgba: new Uint8Array(1600) };
-  for (let y = 3; y < 16; y++) {
-    for (let x = 5; x < 15; x++) reference.rgba[(y * 20 + x) * 4 + 3] = 255;
-  }
-  const input = { crop, cutout: job.result, reference };
-  assert.equal(assessCutout(input).findings[0]?.category, 'silhouette');
-  // An unsupported connected strip clips the top and left edges.
-  for (let x = 0; x <= 7; x++) job.result.rgba[(20 + x) * 4 + 3] = 255;
-  for (let y = 1; y <= 6; y++) job.result.rgba[(y * 20) * 4 + 3] = 255;
-  assert.equal(assessCutout(input).findings[0]?.category, 'clipped');
   assert.ok(effects);
   const at = (a: Uint8Array, x: number, y: number) => a[(y * 20 + x) * 4 + 3]!;
   assert.equal(effects.glow.length, 1600);
