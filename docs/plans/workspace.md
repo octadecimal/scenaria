@@ -617,33 +617,22 @@ After saving, reopen with matching state and empty undo and redo stacks.
 
 ### Slice 17: Visual assessment and repair decisions
 
-- **Status:** in progress
+- **Status:** merged in #10
 - **Depends on:** Slice 4
-- **Merge:** after testing
+- **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+Added pure RGBA checks for extraction, placement pivots, plate repairs,
+frame clearance and registered composition differences. Synthetic image
+pairs exercise defect localization and the limits of automatic repair.
 
-**Outcome** A bounded director analyzes actual images and returns validated
-recommendations for the worker (D15, D20, D31–32, D65, D68, D73).
+Rules:
 
-Own pure image analysis against 4's coordinates and synthetic image pairs.
-Prefer extraction for a clean distinctive silhouette. Recommend a tighter
-crop or regeneration on clipping, missing regions or merged subjects.
-Check plate coverage, seams, possible residual silhouettes and frame
-clearance. Compare a registered composition to its concept using edge,
-region occupancy and color differences. Exclude
-intentional grid replacement and known artist changes. Only inspect implicated
-regions in detail after the global pass. Return category, region, evidence,
-confidence and an allowed next action. The worker controls all execution.
-
-**Verify** Inject known holes, duplicate flames, clipped edges, palette shifts
-and a blocked cell. Require blocker priority, localization and no correction
-for expected differences or pristine controls. Calibrate thresholds on safe
-example pairs. A low-confidence or unavailable assessment must surface a
-review request with Compare and Retry. Never claim a semantic match from
-pixel similarity. Unknown occluded content always needs artist inspection.
-Stop automatic changes if evidence is insufficient. Keep usable scenes
-editable while awaiting inspection.
+- Use `libs/assessment` with registered images. Findings use source pixels
+  and pivots use crop output pixels.
+- Prioritize holes and blocked cells. The worker controls execution and
+  retries. Exclude the grid and known artist changes from visual comparison.
+- Offer Compare and Retry for uncertain or unavailable checks. Always
+  inspect unknown hidden content and keep usable scenes editable.
 
 ### Slice 18: Build Scene orchestration
 
