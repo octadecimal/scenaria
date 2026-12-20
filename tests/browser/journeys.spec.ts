@@ -1,0 +1,332 @@
+import { expect, test, type Page } from '@playwright/test';
+import sharp from 'sharp';
+import { renderBuild } from '../../apps/worker/build.ts';
+import { getArtwork } from '../../libs/artwork/index.ts';
+import { BuiltScene } from '../../libs/contracts/index.ts';
+import { snapshot } from '../../libs/jobs/index.ts';
+import { projectJobs } from '../../libs/queue/index.ts';
+import { openScene } from '../../libs/revisions/index.ts';
+import { drawScene, gridCells } from '../../libs/scene/drawing.ts';
+import { symbolImage } from '../../libs/scene/symbols.ts';
+import { journeyPreview } from '../journey-preview.ts';
+import { themes } from '../journey-provider.ts';
+
+type Stack = Awaited<ReturnType<typeof journeyPreview>>;
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const saved = (page: Page) => expect(page.getByText('Saved', { exact: true })).toBeVisible();
+const getScene = (stack: Stack, projectId: string) => stack.db.read(tx =>
+  BuiltScene.parse(openScene(tx, { projectId, ownerId: stack.owner }).scene));
+
+test.use({ viewport: { width: 1680, height: 1000 }, deviceScaleFactor: 1 });
+
+async function signIn(page: Page, stack: Stack) {
+  await page.goto(stack.origin);
+  await page.getByLabel('Username').fill('artist');
+  await page.getByLabel('Password').fill('test');
+  await button(page, 'Sign in').click();
+  await expect(page.getByLabel('Scene prompt')).toBeVisible();
+}
+
+async function approve(page: Page, prompt: string) {
+  await page.getByLabel('Scene prompt').fill(prompt);
+  await button(page, 'Generate concept').click();
+  await button(page, 'Exact grid').click();
+  await expect(page.getByRole('group', { name: 'Exact grid' }).locator('canvas')).toHaveAttribute('width', '1152');
+  await button(page, 'Original').click();
+  await button(page, 'Edit').click();
+  await page.getByRole('button', { name: 'Left subject prop' }).click();
+  await page.getByLabel('Element name').fill('Left ornament');
+  await page.getByRole('button', { name: 'Runtime reels reels' }).click();
+  // Four scene pixels per source texel avoid nearest-neighbor ties in the comparison.
+  for (const [label, value] of [['X', '256'], ['Y', '144'], ['Width', '640'], ['Height', '384']] as const) {
+    await page.getByRole('spinbutton', { name: label, exact: true }).fill(value);
+  }
+  await button(page, 'Done').click();
+  await button(page, 'Build Scene').first().click();
+  await button(page, 'Confirm build').click();
+  return new URL(page.url()).pathname.split('/').at(-1)!;
+}
+
+async function built(page: Page) {
+  await expect(button(page, 'Left ornament')).toBeVisible({ timeout: 35_000 });
+  await expect(page.getByText(/Scene ready for editing/)).toBeVisible({ timeout: 35_000 });
+  await saved(page);
+}
+
+async function edit(page: Page, label: string, value: string) {
+  const field = page.getByLabel(label, { exact: true });
+  await field.fill(value);
+  await field.press('Enter');
+}
+
+async function canvasPixels(page: Page) {
+  // Read at one device pixel per scene pixel, excluding the DOM transform handle.
+  const style = await page.addStyleTag({ content: `
+    .scene-box { visibility:hidden }
+    .scene-board canvas { position:fixed !important; left:0; top:0;
+      z-index:1000; width:auto !important; height:auto !important }
+  ` });
+  try {
+    const captured = await page.locator('.scene-board canvas').screenshot();
+    const { data, info } = await sharp(captured).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    expect([info.width, info.height]).toEqual([1152, 672]);
+    return data;
+  } finally {
+    await style.evaluate(node => node.parentNode?.removeChild(node));
+  }
+}
+
+function maxError(a: Uint8Array, b: Uint8Array) {
+  expect(a.length).toBe(b.length);
+  let error = 0;
+  for (let i = 0; i < a.length; i++) error = Math.max(error, Math.abs(a[i]! - b[i]!));
+  return error;
+}
+
+function sample(rgba: Uint8Array, x: number, y: number) {
+  const start = 4 * (Math.floor(y) * 1152 + Math.floor(x));
+  return Array.from(rgba.subarray(start, start + 4));
+}
+
+async function comparePixels(page: Page, stack: Stack, scene: BuiltScene) {
+  const worker = (await renderBuild(stack.store, scene)).rgba;
+  let browser = Buffer.alloc(0);
+  await expect.poll(async () => {
+    browser = Buffer.from(await canvasPixels(page));
+    return maxError(worker, browser);
+  }, { timeout: 12_000 }).toBeLessThanOrEqual(3);
+  return browser;
+}
+
+test('two independent concepts become editable scenes with isolated, preserved refinements', async ({ page, context }) => {
+  test.setTimeout(150_000);
+  const stack = await journeyPreview();
+  const projects: { id: string; name: string; scene: BuiltScene }[] = [];
+  try {
+    await signIn(page, stack);
+    for (const theme of themes) {
+      const id = await approve(page, theme.prompt);
+      await built(page);
+      const initial = getScene(stack, id);
+      const nodes = initial.hierarchy.elements;
+      expect(initial.hierarchy.roots.map(key => nodes.find(node => node.id === key)?.kind))
+        .toEqual(['prop', 'prop', 'frame', 'reels', 'background']);
+      await button(page, 'Background').click();
+      await button(page, 'Solo').click();
+      await expect.poll(async () => sample(await canvasPixels(page), 105, 410)).toEqual([...theme.plate, 255]);
+      const plate = await canvasPixels(page);
+      expect(plate.equals(Buffer.alloc(plate.length, Buffer.from([...theme.plate, 255])))).toBe(true);
+      await button(page, 'Solo').click();
+      const full = await comparePixels(page, stack, initial);
+      const cells = gridCells(initial.grid);
+      const reels = drawScene(initial).sprites.filter(sprite => sprite.kind === 'reels');
+      expect(cells).toHaveLength(15);
+      expect(reels).toHaveLength(15);
+      for (const [i, cell] of cells.entries()) {
+        expect(reels[i]!.transform).toMatchObject({ tx: cell.x, ty: cell.y });
+        const symbol = symbolImage(cell.symbol);
+        const opaque = symbol.rgba.findIndex((value, offset) => offset % 4 === 3 && value === 255);
+        expect(opaque).toBeGreaterThan(0);
+        const texel = (opaque - 3) / 4;
+        const x = cell.x + (texel % symbol.width + .5) * cell.width / symbol.width;
+        const y = cell.y + (Math.floor(texel / symbol.width) + .5) * cell.height / symbol.height;
+        expect(sample(full, x, y)).toEqual(Array.from(symbol.rgba.subarray(opaque - 3, opaque + 1)));
+      }
+
+      await button(page, 'Right subject').click();
+      await button(page, 'Hide').click();
+      await saved(page);
+      await button(page, 'Left ornament').click();
+      const variant = page.getByLabel('Artwork variant');
+      const original = await variant.inputValue();
+      await edit(page, 'X', '260');
+      await edit(page, 'Scale X', '2');
+      await saved(page);
+      const moved = getScene(stack, id);
+      expect(moved.layouts.landscape.placements.left).toMatchObject({ position: { x: 260 }, scaleX: 2 });
+      const movedPixels = await comparePixels(page, stack, moved);
+      expect(sample(movedPixels, 105, 410)).toEqual(sample(plate, 105, 410));
+      expect(sample(movedPixels, 1020, 410)).toEqual(sample(plate, 1020, 410));
+      expect(sample(full, 105, 410)).not.toEqual(sample(plate, 105, 410));
+      expect(sample(full, 1020, 410)).not.toEqual(sample(plate, 1020, 410));
+      const left = nodes.find(node => node.kind === 'prop' && node.id === 'left');
+      expect(left?.kind).toBe('prop');
+      const children = left && 'children' in left ? left.children : [];
+      const effects = (scene: BuiltScene) => drawScene(scene).sprites.filter(s =>
+        children.includes(s.elementId) && (s.kind === 'shadow' || s.kind === 'glow'));
+      expect(effects(moved).map(s => s.kind).sort()).toEqual(['glow', 'shadow']);
+      for (const [i, effect] of effects(moved).entries()) {
+        expect(effect.imageId).toBe(effects(initial)[i]!.imageId);
+        expect(effect.transform.tx).not.toBe(effects(initial)[i]!.transform.tx);
+        expect(effect.transform.a).toBeCloseTo(effects(initial)[i]!.transform.a * 2);
+      }
+
+      await button(page, 'Refine cutout').click();
+      const marks = page.getByRole('img', { name: 'Mark source' });
+      await marks.waitFor();
+      const box = (await marks.boundingBox())!;
+      for (const [tool, x, y] of [['Keep', 105, 420], ['Remove', 120, 445]] as const) {
+        await button(page, tool).click();
+        await marks.click({ position: { x: x * box.width / 1152, y: y * box.height / 672 } });
+      }
+      await button(page, 'Refine marked area').click();
+      await button(page, 'Compare candidate 1').click();
+      await button(page, 'Isolated').click();
+      await expect(button(page, 'Isolated')).toHaveAttribute('aria-pressed', 'true');
+      await button(page, 'In scene').click();
+      await expect(page.getByRole('separator', { name: 'Compare scenes' })).toBeVisible();
+      await button(page, 'Apply candidate').click();
+      await expect(variant).not.toHaveValue(original);
+      await saved(page);
+      const corrected = await variant.inputValue();
+      const beforeVariant = getScene(stack, id);
+      const beforePixels = await comparePixels(page, stack, beforeVariant);
+      const markMask = await stack.store.read(id, beforeVariant.variants.find(v => v.id === corrected)!.maskId!);
+      const originalMask = await stack.store.read(id, beforeVariant.variants.find(v => v.id === original)!.maskId!);
+      expect(markMask.bytes.equals(originalMask.bytes)).toBe(false);
+
+      const refinement = 'Make the selected ornament cobalt blue';
+      await page.getByLabel('Refinement prompt').fill(refinement);
+      await button(page, 'Generate variant').click();
+      await button(page, 'Compare candidate 2').click();
+      await expect(page.getByRole('separator', { name: 'Compare scenes' })).toBeVisible();
+      await button(page, 'Apply candidate').click();
+      await expect(variant).not.toHaveValue(corrected);
+      await saved(page);
+      const afterVariant = getScene(stack, id);
+      const replacement = await variant.inputValue();
+      expect(replacement).not.toBe(original);
+      expect(afterVariant.layouts.landscape.placements.left).toEqual(beforeVariant.layouts.landscape.placements.left);
+      const afterPixels = await comparePixels(page, stack, afterVariant);
+      const without = structuredClone(afterVariant);
+      without.layouts.landscape.placements.left!.visible = false;
+      const unedited = (await renderBuild(stack.store, without)).rgba;
+      const previous = (await renderBuild(stack.store, beforeVariant)).rgba;
+      const next = (await renderBuild(stack.store, afterVariant)).rgba;
+      let differences = 0, cobalt = 0, changesOutsideGroup = 0;
+      for (let i = 0; i < next.length; i += 4) {
+        const a = beforePixels.subarray(i, i + 4), b = afterPixels.subarray(i, i + 4);
+        if (a.equals(b)) continue;
+        differences++;
+        if (b[0] === 43 && b[1] === 145 && b[2] === 247) cobalt++;
+        const basePixel = unedited.subarray(i, i + 4);
+        if (basePixel.every((value, c) => value === previous[i + c] && value === next[i + c])) changesOutsideGroup++;
+      }
+      expect(differences).toBeGreaterThan(1000);
+      expect(cobalt).toBeGreaterThan(1000);
+      expect(changesOutsideGroup).toBe(0);
+      await variant.selectOption(original);
+      await saved(page);
+      expect((await comparePixels(page, stack, getScene(stack, id))).equals(movedPixels)).toBe(true);
+      await variant.selectOption(replacement);
+      await saved(page);
+      const persisted = getScene(stack, id);
+      const jobLog = stack.db.read(tx => snapshot(tx, id));
+      expect(jobLog.chat.entries.map(e => e.message.kind)).toEqual(expect.arrayContaining(['prompt', 'issue', 'summary']));
+      expect(stack.db.read(tx => getArtwork(tx, id, replacement)).workflow).toEqual({ id: 'flux-variant', version: 'v1' });
+      const name = await page.locator('.app-location').textContent();
+      expect(name).toBeTruthy();
+      projects.push({ id, name: name!, scene: persisted });
+      await page.getByRole('link', { name: 'Scenerra Home' }).click();
+    }
+
+    await page.close();
+    const reopened = await context.newPage();
+    await reopened.goto(stack.origin);
+    for (const project of projects) {
+      await reopened.getByRole('button', { name: new RegExp(project.name) }).click();
+      await built(reopened);
+      expect(getScene(stack, project.id)).toEqual(project.scene);
+      await comparePixels(reopened, stack, project.scene);
+      await expect(reopened.getByRole('region', { name: 'Chat' })).toContainText('Make the selected ornament cobalt blue');
+      await reopened.getByRole('button', { name: /^Inspect / }).first().waitFor();
+      await button(reopened, 'Right subject').click();
+      await expect(button(reopened, 'Show')).toBeVisible();
+      await button(reopened, 'Show').click();
+      await saved(reopened);
+      expect(getScene(stack, project.id).layouts.landscape.placements.right!.visible).toBe(true);
+      for (const other of projects.filter(p => p.id !== project.id)) {
+        expect(getScene(stack, other.id).variants).toEqual(other.scene.variants);
+      }
+      await reopened.getByRole('link', { name: 'Scenerra Home' }).click();
+    }
+    expect(new Set(projects.flatMap(p => p.scene.variants.map(v => v.id))).size)
+      .toBe(projects.reduce((total, p) => total + p.scene.variants.length, 0));
+  } finally {
+    await context.close();
+    await stack.close();
+  }
+});
+
+test('provider outage, API restart during work, and browser disconnection preserve independent recovery paths',
+  async ({ page, context }) => {
+    test.setTimeout(90_000);
+    const stack = await journeyPreview();
+    const provider = stack.fixture!;
+    const writes: string[] = [];
+    page.on('request', req => {
+      if (req.method() === 'POST') writes.push(new URL(req.url()).pathname);
+    });
+    try {
+      await signIn(page, stack);
+      const release = provider.holdNextPlate();
+      const id = await approve(page, themes[0].prompt);
+      const state = () => stack.db.read(tx => projectJobs(tx, id));
+      const buildPath = '/projects/' + id + '/concepts/confirm';
+      await expect.poll(() => provider.calls.filter(op => op.operation === 'inpaint')).toHaveLength(1);
+      const build = state().find(job => job.state === 'running');
+      expect(build).toBeDefined();
+      await stack.stopApi();
+      release();
+      await expect.poll(() => state().find(job => job.id === build!.id)?.state).toBe('completed');
+      await stack.startApi();
+      await page.reload();
+      await built(page);
+      expect(state().map(job => job.attempt)).toEqual([1, 1]);
+      expect(writes.filter(path => path === buildPath)).toHaveLength(1);
+      expect(provider.calls.filter(op => op.operation === 'inpaint')).toHaveLength(1);
+
+      provider.setOnline(false);
+      await page.getByRole('link', { name: 'Scenerra Home' }).click();
+      await page.getByRole('button', { name: /Copper lanterns/ }).click();
+      await built(page);
+      await button(page, 'Left ornament').click();
+      await edit(page, 'X', '240');
+      await saved(page);
+      expect(getScene(stack, id).layouts.landscape.placements.left!.position.x).toBe(240);
+      await page.getByLabel('Refinement prompt').fill('Make this cobalt blue');
+      await button(page, 'Generate variant').click();
+      await expect.poll(() => state().at(-1)?.state).toBe('waiting');
+      expect(provider.calls.filter(op => op.operation === 'regenerate')).toHaveLength(0);
+      const waiting = state().at(-1)!;
+      provider.setOnline(true);
+      await button(page, 'Compare candidate 1').waitFor();
+      expect(state().at(-1)).toMatchObject({ id: waiting.id, state: 'completed', attempt: 1 });
+      expect(provider.calls.filter(op => op.operation === 'regenerate')).toHaveLength(1);
+
+      const attempts: string[] = [];
+      // The first save reaches SQLite but its response cannot reach the tab.
+      await page.route('**/scene/commands', async route => {
+        attempts.push(route.request().postData()!);
+        const response = await route.fetch();
+        expect(response.ok()).toBe(true);
+        if (attempts.length === 1) return route.abort();
+        await route.fulfill({ response });
+      });
+      await edit(page, 'X', '252');
+      await expect(page.getByText('Offline · unsaved')).toBeVisible();
+      expect(getScene(stack, id).layouts.landscape.placements.left!.position.x).toBe(252);
+      const savedRevision = getScene(stack, id).revisionId;
+      await button(page, 'Retry').click();
+      await saved(page);
+      expect(attempts).toEqual([attempts[0], attempts[0]]);
+      expect(getScene(stack, id).revisionId).toBe(savedRevision);
+      await page.reload();
+      await built(page);
+      await button(page, 'Left ornament').click();
+      await expect(page.getByLabel('X', { exact: true })).toHaveValue('252');
+    } finally {
+      await context.close();
+      await stack.close();
+    }
+  });
