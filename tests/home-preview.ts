@@ -16,7 +16,7 @@ type Example = {
   streams: Set<ServerResponse>;
 };
 
-export async function homePreview(port: number) {
+export async function homePreview(port: number, beforeSignOut?: () => Promise<void> | undefined) {
   const sessions = new Map<string, string>();
   const examples = new Map<string, Example>();
   const images = syntheticImages().get(approval.conceptId)!;
@@ -83,6 +83,7 @@ export async function homePreview(port: number) {
         return send({ account: { id: body.username, username: body.username }, csrfToken: token });
       }
       if (req.method === 'DELETE') {
+        await beforeSignOut?.();
         sessions.delete(auth);
         return send(null, 204);
       }
@@ -149,6 +150,7 @@ export async function homePreview(port: number) {
     if (!draft || (concepts.current && (item !== 'confirm'
       || concepts.current.frozen.approval.conceptId !== draft.plan.conceptId))) return send({}, 409);
     if (item === 'draft') {
+      if (body.plan.approvalId !== draft.plan.approvalId) return send({}, 409);
       const plan = { ...body.plan, planRevision: body.plan.planRevision + 1 };
       if (isDeepStrictEqual({ ...body, plan }, draft)) return send(draft);
       if (body.plan.planRevision !== draft.plan.planRevision) return send({}, 409);

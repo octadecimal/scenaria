@@ -33,6 +33,7 @@ export async function request(path: string, signal: AbortSignal, csrf?: string, 
     mode: 'same-origin', cache: 'no-store', signal,
     ...(csrf && {
       method: body === undefined ? 'DELETE' : 'POST',
+      keepalive: body === undefined && path === '/session',
       headers: { 'X-CSRF-Token': csrf, ...(body !== undefined && { 'Content-Type': 'application/json' }) },
       ...(body !== undefined && { body: JSON.stringify(body) }),
     }),

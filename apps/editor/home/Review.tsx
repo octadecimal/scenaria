@@ -224,7 +224,12 @@ function ProjectReview({ session, signal, expire, status, state, offline, client
       setEdits(previous => {
         const edit = previous.get(plan.conceptId);
         const base = edit?.base ?? saved.plan.planRevision;
-        return new Map(previous).set(plan.conceptId, { ...edit, base, plan: { ...plan, planRevision: base + 1 } });
+        // A focused grid field can still be staging symbols from before a
+        // reopen. Both identity fields must come from the tracked edit base.
+        const approvalId = edit?.plan.approvalId ?? saved.plan.approvalId;
+        return new Map(previous).set(plan.conceptId, {
+          ...edit, base, plan: { ...plan, approvalId, planRevision: base + 1 },
+        });
       });
     }}
     exactPreview={plan => <ExactPainting key={plan.conceptId} plan={plan} source={source(plan.conceptId)} />}

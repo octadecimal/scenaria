@@ -4,8 +4,9 @@ import { homePreview } from '../home-preview.ts';
 
 let demo: Awaited<ReturnType<typeof homePreview>>;
 let url: string;
+let beforeSignOut: (() => Promise<void>) | undefined;
 test.beforeAll(async () => {
-  demo = await homePreview(0);
+  demo = await homePreview(0, () => beforeSignOut?.());
   url = demo.server.resolvedUrls!.local[0]!;
 });
 test.afterAll(async () => { await demo?.server.close(); });
@@ -809,7 +810,7 @@ test('retry recovery hides other tabs after a revoked session loses its DELETE r
   await button(tab, 'Sign out').click();
   await expect(tab.getByText(/Could not verify sign-out/)).toBeVisible();
   await expect(project).toBeHidden({ timeout: 1500 });
-  await expect(button(page, 'Sign in')).toBeVisible();
+  await expect(button(page, 'Sign in')).toBeVisible(writeTimeout);
   await tab.close();
 });
 
@@ -1173,4 +1174,97 @@ test('direction identity clears private Home if the signing-out tab closes durin
   } finally {
     reply.release();
   }
+});
+
+for (const close of [true, false]) {
+  test('uncertain sign-out stays private through a late revocation after ' + (close ? 'close' : 'timeout'),
+    async ({ page, context }) => {
+      await page.goto(url);
+      await signIn(page, close ? 'close-first' : 'timeout-first');
+      await expect(page.getByText(/Your first project/)).toBeVisible();
+      const prompt = page.getByLabel('Scene prompt');
+      await prompt.fill('Private unsent prompt');
+      const tab = await context.newPage();
+      await tab.goto(url);
+      await expect(button(tab, 'Sign out')).toBeVisible();
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      beforeSignOut = () => {
+        started.resolve();
+        return release.promise;
+      };
+      let reloads = 0;
+      page.on('request', request => { if (request.url() === url + '/projects') reloads++; });
+      try {
+        await button(tab, 'Sign out').click();
+        await started.promise;
+        await expect(prompt).toBeHidden({ timeout: 1500 });
+        const check = page.waitForResponse('**/session', writeTimeout);
+        if (close) await tab.close({ runBeforeUnload: true });
+        else await expect(button(tab, 'Reconnect')).toBeEnabled(writeTimeout);
+        // The server still sees a valid session when the first check arrives.
+        expect((await (await check).json()).account).toBeTruthy();
+        release.resolve();
+        await expect(button(page, 'Sign in')).toBeVisible();
+        expect(reloads).toBe(0);
+      } finally {
+        release.resolve();
+        beforeSignOut = undefined;
+        if (!tab.isClosed()) await tab.close();
+      }
+    });
+}
+
+test('uncertain sign-out permits a verified return to the same unsent draft', async ({ page, context }) => {
+  await page.goto(url);
+  await signIn(page, 'still-valid');
+  await expect(page.getByText(/Your first project/)).toBeVisible();
+  const prompt = page.getByLabel('Scene prompt');
+  await prompt.fill('Keep this draft');
+  const tab = await context.newPage();
+  await tab.goto(url);
+  await expect(button(tab, 'Sign out')).toBeVisible();
+  await tab.route('**/session', route => route.abort());
+  await button(tab, 'Sign out').click();
+  await expect(button(tab, 'Reconnect')).toBeEnabled();
+  await expect(button(page, 'Continue session')).toBeEnabled(writeTimeout);
+  await expect(prompt).toBeHidden();
+  await button(page, 'Continue session').click();
+  await expect(prompt).toBeVisible();
+  await expect(prompt).toHaveValue('Keep this draft');
+  await tab.close();
+});
+
+test('focused grid uses the reopened approval ID after a lost confirmation', async ({ page, context }) => {
+  const row = await create(page, 'focused-grid');
+  const tab = await context.newPage();
+  let offline = true;
+  await page.route('**/concepts', route => offline ? route.abort() : route.continue());
+  await page.route('**/confirm', async route => {
+    await route.fetch();
+    await route.abort();
+  }, { times: 1 });
+  await button(page, 'Edit').click();
+  await page.getByRole('spinbutton', { name: 'X', exact: true }).fill('62');
+  await confirmBuild(page);
+  await expect(page.getByText(/Could not submit/)).toBeVisible();
+  await tab.goto(page.url());
+  const columns = page.getByRole('spinbutton', { name: 'Columns' });
+  await columns.fill('6');
+  await button(tab, 'Edit plan').click();
+  await expect(button(tab, 'Build Scene').first()).toBeEnabled();
+  const reopened = row.concepts.directions[0]!.plan;
+  offline = false;
+  demo.publish(row, row.snapshot.jobs[0]!);
+  await expect(page.getByText('Reconnecting…')).toHaveCount(0);
+  await expect(columns).toBeFocused();
+  await columns.fill('7');
+  const save = page.waitForResponse('**/draft');
+  await confirmBuild(page);
+  expect((await save).status()).toBe(200);
+  await expect(button(page, 'Edit plan')).toBeVisible();
+  expect(row.concepts.current!.frozen.approval).toMatchObject({
+    approvalId: reopened.approvalId, planRevision: reopened.planRevision + 1, grid: { columns: 7, opening: { x: 62 } },
+  });
+  await tab.close();
 });
