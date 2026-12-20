@@ -61,7 +61,21 @@ function validGeometry(plan: ApprovedBreakdown) {
     && opening.width >= columns && opening.height >= rows && symbols.every(id => provisionalSymbols.includes(id));
 }
 
-const genericProp = /^(?:(left|right) )?(?:subject|prop)$/i;
+const genericProp = /^(?:(?:left|right)\s+)?(?:subject|prop)$/i;
+
+// Only short labels borrow context. Keep descriptive directions self-contained
+// and discard concept clauses that specify objects by role, layout or geometry.
+function conceptContext(label: string, direction: string, reference: string) {
+  if (label.split(/\s+/).length > 4 || /[,;\r\n]|[.!?]\s+/.test(label)) return '';
+  const placement = /^(?:arrange|cent(?:er|re)|place|position|put)\b|\b(?:centered|centred|flanks?|flanked|(?:on|at|to) (?:the )?(?:left|right|either side|each side)|in the cent(?:er|re))\b/i;
+  const sceneRoles = /\b(?:reels?|slot symbols?|foreground (?:objects?|props?|subjects?))\b|\b(?:left|right|frame|props?)\s*:/i;
+  const geometry = /\d+\s*(?:[×x:]|\bby\b)\s*\d+/i;
+  const context = direction.split(/(?<=[.!?])\s+|[;\r\n]+/)
+    .map(clause => clause.trim())
+    .filter(clause => clause && !placement.test(clause) && !sceneRoles.test(clause) && !geometry.test(clause))
+    .join(' ');
+  return context ? `\n${reference} (use only details compatible with this layer): ${context}` : '';
+}
 
 function sceneryOrFrameDirection(subject: Subject, plan: ApprovedBreakdown, artDirection: string) {
   const { name, kind } = subject;
@@ -73,7 +87,6 @@ function sceneryOrFrameDirection(subject: Subject, plan: ApprovedBreakdown, artD
   const right = region.width - left - width, bottom = region.height - top - height;
   const instruction = kind === 'background'
     ? 'Paint an empty, unobstructed scenic environment edge to edge, with continuous ground and open foreground. '
-      + 'Use only the setting, palette, lighting and style from the concept direction. '
       + 'Omit foreground subjects, frames, reels, slot symbols, signage and text.'
     : 'Paint one isolated, straight-on rectangular reel frame with four complete rails and all outer edges in view. '
       + `Its single empty central opening has a ${width}:${height} width-to-height ratio. `
@@ -82,24 +95,22 @@ function sceneryOrFrameDirection(subject: Subject, plan: ApprovedBreakdown, artD
       + 'Align all four inner rails to the opening edges. '
       + 'Use a plain solid backdrop. Keep the opening clear of reels, symbols and text.';
   const subjectDirection = named ? `\nApproved ${kind}: ${label}.` : '';
-  return `${instruction}${subjectDirection}\nConcept direction: ${artDirection}`;
+  const reference = kind === 'background' ? 'Setting, palette, lighting and style reference'
+    : 'Theme, palette, materials and style reference for the frame finish';
+  return instruction + subjectDirection + conceptContext(label, artDirection, reference);
 }
 
 function studioPropDirection(name: string, artDirection: string, primary: boolean) {
   const label = name.trim();
-  const generic = genericProp.exec(label);
-  const role = generic?.[1]?.toLowerCase();
   const accent = primary ? 'the signature motif'
     : 'a complementary accessory with a distinct identity and silhouette from the signature motif';
-  const subject = !generic ? `Approved subject: ${label}.`
-    : role ? `Use the object named for the ${role} role in the concept direction. If unspecified, choose one prominent thematic accent as ${accent}.`
-      : `Choose one prominent thematic accent as ${accent}.`;
+  const subject = genericProp.test(label) ? `Choose one prominent thematic accent as ${accent}.` : `Approved subject: ${label}.`;
   return `${subject}\nPaint one prominent, centered standalone object with a clean silhouette. `
     + 'Frame it so its longest side fills 70–80% of the corresponding image dimension. '
     + 'Show the entire object and its base or feet, with breathing room on all sides for glow and shadow. '
     + 'Use a solid neutral studio background. Omit the landscape, horizon, other objects, cast shadows and text. '
-    + 'Use the concept palette, materials, lighting and art style. Leave scene placement to assembly.\n'
-    + `Concept direction: ${artDirection}`;
+    + 'Leave scene placement to assembly.'
+    + conceptContext(label, artDirection, 'Theme, palette, materials, lighting and art style reference for the isolated object');
 }
 
 function request(job: Job, plan: ApprovedBreakdown, state: State) {
