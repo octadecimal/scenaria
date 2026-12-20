@@ -80,6 +80,7 @@ test('lost create response reuses its ID, reload and reconnect replay only reads
 
 test('alternatives retain the prompt, exact pixels follow the opening and approval freezes the saved revision', async ({ page }) => {
   const row = await create(page, 'painter');
+  row.buildEnabled = true;
   const operations: string[] = [];
   page.on('request', req => {
     if (req.method() === 'POST') operations.push(req.url().split('/').at(-1)!);
@@ -182,6 +183,8 @@ test('expired session on reconnect removes private project and allows fresh sign
 
 test('a concurrent draft update dismisses confirmation and preserves local corrections', async ({ page }) => {
   const row = await create(page, 'colliding');
+  await button(page, 'Explore variations').click();
+  await expect(button(page, 'Concept 2')).toBeVisible();
   await button(page, 'Edit').click();
   const x = page.getByRole('spinbutton', { name: 'X', exact: true });
   await x.fill('62');
@@ -196,6 +199,11 @@ test('a concurrent draft update dismisses confirmation and preserves local corre
   await expect(page.getByText(/plan changed elsewhere/)).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(x).toHaveValue('62');
+  await expect(button(page, 'Build Scene').first()).toBeDisabled();
+  await button(page, 'Concept 2').click();
+  await expect(button(page, 'Build Scene').first()).toBeEnabled();
+  await expect(page.getByRole('alert')).toContainText('Concept 1');
+  await button(page, 'Concept 1').click();
   await button(page, 'Use saved plan').click();
   await expect(x).toHaveValue('64');
   expect(row.concepts.current).toBeNull();
@@ -220,4 +228,174 @@ test('lost variation reply keeps the text and retries the same request only on e
   await expect(text).toHaveValue('');
   expect(requests).toEqual([requests[0], requests[0]]);
   expect(row.snapshot.jobs).toHaveLength(2);
+});
+
+test('unfinished grid input survives a background job event', async ({ page }) => {
+  const row = await create(page, 'grid');
+  await button(page, 'Edit').click();
+  const columns = page.getByRole('spinbutton', { name: 'Columns' });
+  await columns.fill('6');
+  const job = row.snapshot.jobs[0]!;
+  job.state = 'waiting';
+  demo.publish(row, job);
+  await expect(page.getByText('Waiting', { exact: true })).toBeVisible();
+  await expect(columns).toBeFocused();
+  await expect(columns).toHaveValue('6');
+  await columns.press('Tab');
+  await button(page, 'Build Scene').first().click();
+  await expect(page.getByRole('dialog')).toContainText('6 × 3');
+});
+
+async function confirmBuild(page: Page) {
+  await button(page, 'Build Scene').first().click();
+  await button(page, 'Confirm build').click();
+}
+
+test('lost draft response recognizes the exact saved correction and allows explicit confirmation', async ({ page }) => {
+  const row = await create(page, 'draft');
+  let writes = 0;
+  await page.route('**/concepts/draft', async route => {
+    writes++;
+    await route.fetch();
+    await route.abort();
+  });
+  await button(page, 'Edit').click();
+  await page.getByRole('spinbutton', { name: 'X', exact: true }).fill('62');
+  await confirmBuild(page);
+  await expect(page.getByText(/Could not submit/)).toBeVisible();
+  expect(row.concepts.current).toBeNull();
+  await expect(page.getByText(/plan changed elsewhere/)).toHaveCount(0);
+  await expect(button(page, 'Build Scene').first()).toBeEnabled();
+  await confirmBuild(page);
+  await expect.poll(() => row.concepts.current?.frozen.approval.grid.opening.x).toBe(62);
+  expect(writes).toBe(1);
+});
+
+test('paged Chat keeps seen messages and bridges disjoint snapshots after a burst', async ({ page }) => {
+  const row = await create(page, 'history');
+  const { snapshot } = row;
+  const job = snapshot.jobs[0]!;
+  function append(until: number) {
+    while (snapshot.chat.entries.length < until) {
+      snapshot.chat.entries.push({ jobId: job.id, requestId: job.requestId, attempt: 1, sequence: ++snapshot.cursor,
+        message: { kind: 'director', text: 'Update ' + (snapshot.chat.entries.length + 1) } });
+    }
+  }
+  append(60);
+  await page.reload();
+  await page.route('**/chat?before=*', route => route.abort(), { times: 1 });
+  await button(page, 'Earlier messages').click();
+  await expect(page.getByRole('alert')).toContainText('Could not load earlier messages');
+  await button(page, 'Earlier messages').click();
+  await expect(page.getByText('Update 2', { exact: true })).toBeVisible();
+  for (const count of [63, 178]) {
+    if (count === 178) await page.route('**/chat?before=*', route => route.abort(), { times: 1 });
+    append(count);
+    demo.publish(row, job);
+    if (count === 178) await button(page, 'Retry Chat').click();
+    await expect(page.getByText('Update ' + count, { exact: true })).toBeVisible();
+    await expect(page.getByText(/^Update \d+$/)).toHaveText(
+      Array.from({ length: count - 1 }, (_, index) => 'Update ' + (index + 2)));
+  }
+});
+
+test('late logout broadcast leaves a newer account and its unsent prompt intact', async ({ page, context }) => {
+  await page.goto(url);
+  await signIn(page, 'outgoing');
+  await expect(page.getByText(/Your first project/)).toBeVisible();
+  const revoked = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route('**/session', async route => {
+    if (route.request().method() !== 'DELETE') return route.continue();
+    const response = await route.fetch();
+    revoked.resolve();
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  await button(page, 'Sign out').click();
+  await revoked.promise;
+  const tab = await context.newPage();
+  await tab.goto(url);
+  await signIn(tab, 'incoming');
+  await expect(tab.getByText(/Your first project/)).toBeVisible();
+  const prompt = tab.getByLabel('Scene prompt');
+  await prompt.fill('Do not reset this draft');
+  const checked = tab.waitForResponse('**/session');
+  release.resolve();
+  await checked;
+  await expect(page.getByText(/Your first project/)).toBeVisible();
+  await expect(prompt).toHaveValue('Do not reset this draft');
+  await tab.close();
+});
+
+test('missing artwork leaves the project open unless an access recheck fails', async ({ page }) => {
+  const row = await create(page, 'missing');
+  await page.route('**/files/*', route => route.fulfill({ status: 404 }));
+  await page.reload();
+  await expect(page.getByText('Artwork unavailable').first()).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Chat' })).toContainText('Paint the sky for missing');
+  await button(page, 'Exact grid').click();
+  await expect(page.getByText(/Grid unavailable/)).toBeVisible();
+  await button(page, 'Original').click();
+  await page.route('**/projects/' + row.project.projectId, route => route.fulfill({ status: 404 }));
+  await button(page, 'Exact grid').click();
+  await expect(page.getByLabel('Scene prompt')).toBeVisible();
+  await expect.poll(() => row.streams.size).toBe(0);
+});
+
+test('slow reads publish during a burst and coalesce outstanding invalidations', async ({ page }) => {
+  const row = await create(page, 'burst');
+  const first = Promise.withResolvers<void>();
+  const rest = Promise.withResolvers<void>();
+  let reads = 0;
+  await page.route('**/concepts', async route => {
+    await (++reads === 1 ? first.promise : rest.promise);
+    await route.continue();
+  });
+  const job = row.snapshot.jobs[0]!;
+  const read = page.waitForResponse('**/jobs');
+  job.state = 'waiting';
+  demo.publish(row, job);
+  await read;
+  await expect.poll(() => reads).toBe(1);
+  job.state = 'running';
+  for (let i = 0; i < 8; i++) demo.publish(row, job);
+  first.resolve();
+  try {
+    await expect(page.getByText('Waiting', { exact: true })).toBeVisible();
+  } finally {
+    rest.resolve();
+  }
+  await expect(page.getByText('Running', { exact: true })).toBeVisible();
+  expect(reads).toBe(2);
+});
+
+test('only explicit reconfirmation starts an available build from the frozen plan', async ({ page }) => {
+  const row = await create(page, 'frozen');
+  const commands: unknown[] = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/confirm')) {
+      const { conceptId, source, planRevision } = request.postDataJSON();
+      commands.push({ conceptId, source, planRevision });
+    }
+  });
+  await button(page, 'Edit').click();
+  await page.getByRole('spinbutton', { name: 'X', exact: true }).fill('62');
+  await confirmBuild(page);
+  await expect(page.getByText(/Build unavailable/)).toBeVisible();
+  await confirmBuild(page);
+  await expect(page.getByText(/Build unavailable/)).toBeVisible();
+  await expect(button(page, 'Build Scene').first()).toBeEnabled();
+  expect(row.concepts.current?.job).toBeNull();
+  row.buildEnabled = true;
+  await page.reload();
+  await button(page, 'Build Scene').first().click();
+  await button(page, 'Cancel').click();
+  expect(commands).toHaveLength(2);
+  expect(row.snapshot.jobs).toHaveLength(1);
+  await confirmBuild(page);
+  await expect(button(page, 'Scene approved').first()).toBeDisabled();
+  expect(row.snapshot.jobs).toHaveLength(2);
+  expect(commands).toEqual(Array(3).fill({ conceptId: 'painting-0', source: { width: 320, height: 180 }, planRevision: 2 }));
+  expect(row.concepts.current!.frozen.approval.grid.opening.x).toBe(62);
 });

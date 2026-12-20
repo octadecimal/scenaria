@@ -131,7 +131,6 @@ export function Editor() {
   });
 
   useEffect(() => {
-    channel.onmessage = expire;
     function restore(event: PageTransitionEvent) {
       if (event.persisted) location.reload();
     }
@@ -149,25 +148,33 @@ export function Editor() {
       channel.close();
       scope.abort();
     };
-  }, [channel, expire, scope, signal]);
+  }, [channel, scope, signal]);
 
   useEffect(() => {
     if (!session) return;
-    function check() {
-      if (document.hidden || signal.aborted) return;
+    let active = true;
+    function verify() {
+      if (signal.aborted) return;
       void read('/session', Session, signal).then(current => {
-        if (current.csrfToken !== session?.csrfToken || current.account?.id !== session.account?.id) expire();
-      }, error => { if (denied(error)) expire(); });
+        if (active && (current.csrfToken !== session?.csrfToken || current.account?.id !== session.account?.id)) expire();
+      }, error => { if (active && denied(error)) expire(); });
     }
+    function check() {
+      if (!document.hidden) verify();
+    }
+    // Broadcasts can arrive out of order. Check even a background tab against the current cookie jar.
+    channel.onmessage = verify;
     const timer = setInterval(check, 30000);
     window.addEventListener('focus', check);
     document.addEventListener('visibilitychange', check);
     return () => {
+      active = false;
+      channel.onmessage = null;
       clearInterval(timer);
       window.removeEventListener('focus', check);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [session, signal, expire]);
+  }, [channel, session, signal, expire]);
 
   if (error) return <Frame><div className="workspace-home"><p role="alert">{error}</p>
     <Button onClick={() => location.reload()}>Reconnect</Button></div></Frame>;
