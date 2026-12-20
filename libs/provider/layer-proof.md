@@ -209,6 +209,16 @@ the shelves retains their contrast. The tests also cover conflicting
 ends, vertical slats, and a separate two-pixel strip. At the canvas edge,
 supported four-pixel slats survive without a repair or warning.
 
+Two adjacent samples can both come from the same ornament. Against a
+145-pixel edge gap, the earlier prototype extended 14- and 28-pixel
+ornaments into the plain wall. At x=4, y=132 their guide values were
+120 and 131. Requiring 37 contiguous pixels now keeps the v4 guide
+(106 at that point) and flags the gap. This fallback can still carry
+some of the ornament's color. The checks also cover a doubled gap and
+ornament, an interrupted right-side run, and a rejected molding crossing
+supported perpendicular slats. A single stray row or a consistent
+three-pixel molding alone no longer triggers the conflict warning.
+
 ### Offline engineering comparison
 
 Visible discontinuities already appeared in the isolated background and
@@ -228,13 +238,14 @@ pixels lie outside the estimated original union. Lower is better.
 
 | Scene | 8 pixels, v4 → v5 | 12 pixels, v4 → v5 | 20 pixels, v4 → v5 |
 | --- | ---: | ---: | ---: |
-| Temple | 4.12 → 3.98 | 4.11 → 4.11 | 4.54 → 4.54 |
-| Arctic | 2.32 → 2.09 | 2.30 → 2.18 | 2.32 → 2.32 |
+| Temple | 4.12 → 4.12 | 4.11 → 4.11 | 4.54 → 4.54 |
+| Arctic | 2.32 → 2.17 | 2.30 → 2.23 | 2.32 → 2.32 |
 
-The more conservative guide keeps the v4 results in three comparisons.
+The stricter check retains the v4 results in all three Temple comparisons
+and the widest Arctic strip. The Temple seams remain a known limitation.
 Mean seam error can hide individual defects. At eight pixels on Arctic,
 peak step error rose from 42 to 44 even as mean channel error fell from
-5.51 to 4.81.
+5.51 to 4.82.
 Exterior shadows remain fixed. The guide can still misread perspective
 and smooth texture. These measurements cover only the visible strips.
 The scenery behind the subjects is unknown. No new live generation or artist

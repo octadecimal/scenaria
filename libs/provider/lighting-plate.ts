@@ -44,7 +44,31 @@ function donor(source: Uint8Array, mask: Uint8Array, start: number, step: number
     for (let i = trim; i < count - trim; i++) sum += channel[i]!;
     return sum / (count - 2 * trim);
   });
-  return { rgb, light: (rgb[0]! + 2 * rgb[1]! + rgb[2]!) / 4 };
+  return { count, rgb, light: (rgb[0]! + 2 * rgb[1]! + rgb[2]!) / 4 };
+}
+
+// Require a sustained run on a one-sided gap. Divide a quarter of the
+// gap width (16–96 pixels) into consecutive strips at least eight wide.
+function strips(lo: number, hi: number, across: number) {
+  if (lo && hi < across) return [
+    { start: lo - 1, direction: -1, limit: lo },
+    { start: hi, direction: 1, limit: across - hi },
+  ];
+  const span = Math.min(96, Math.max(16, Math.ceil((hi - lo) / 4)));
+  const count = Math.floor(span / 8);
+  const direction = lo ? -1 : 1;
+  return Array.from({ length: count }, (_, i) => {
+    const offset = Math.floor(span * i / count);
+    const start = (lo ? lo - 1 : hi) + direction * offset;
+    const end = Math.floor(span * (i + 1) / count);
+    const limit = end <= (lo || across - hi) ? end - offset : 0;
+    return { start, direction, limit };
+  });
+}
+
+// The two edges of a thin molding count as a single feature.
+function separated(lines: number[]) {
+  return lines.length >= 2 && lines.at(-1)! - lines[0]! >= 4;
 }
 
 function profile(source: Uint8Array, mask: Uint8Array, axis: Axis, distant: Uint8Array,
@@ -52,52 +76,52 @@ function profile(source: Uint8Array, mask: Uint8Array, axis: Axis, distant: Uint
   const { length, across, step, stride } = axis;
   const begin = Math.max(0, from - 1), end = Math.min(length, to + 1);
   const rgb = Array.from({ length: 3 }, () => new Float32Array(end - begin));
-  let first = -1, last = -1, matches = 0, conflicts = 0, blocked = false;
-  const remote = distant.subarray(from + 1, to).reduce((count, n) => count + n, 0);
+  const edges = new Uint8Array(end - begin);
+  const samples = strips(lo, hi, across);
+  const oneSided = lo === 0 || hi === across;
+  const matches: number[] = [], conflicts: number[] = [], remote: number[] = [];
+  let blocked = false;
   for (let line = begin + 1; line < end; line++) {
     const i = line - begin;
-    // At a canvas edge require two independent strips from the only
-    // available side. Never skip over a short donor to find another.
-    const read = (at: number, direction: number, count: number) =>
-      donor(source, mask, line * step + at * stride, step, direction * stride, count);
-    let left, right;
-    if (!lo) {
-      left = read(hi, 1, Math.min(8, across - hi));
-      right = read(hi + 8, 1, across - hi - 8);
-    } else if (hi === across) {
-      left = read(lo - 1, -1, Math.min(8, lo));
-      right = read(lo - 9, -1, lo - 8);
-    } else {
-      left = read(lo - 1, -1, lo);
-      right = read(hi, 1, across - hi);
+    const inside = line > from && line < to;
+    if (inside && distant[line]) remote.push(line);
+    const values = [];
+    for (const { start, direction, limit } of samples) {
+      const sample = donor(source, mask, line * step + start * stride, step, direction * stride, limit);
+      if (!sample || (oneSided && sample.count < limit)) break;
+      values.push(sample);
     }
-    if (!left || !right) {
-      blocked = true;
-      continue;
-    }
-    const strong = Math.max(Math.abs(left.light), Math.abs(right.light)) >= 16;
-    const disagree = left.rgb.some((v, c) => {
-      const other = right.rgb[c]!;
-      return Math.max(Math.abs(v), Math.abs(other)) >= 16 && (v * other <= 0 || Math.min(Math.abs(v), Math.abs(other)) < 8);
-    });
-    if (line > from && line < to) {
-      if (disagree) conflicts++;
-      else if (strong) {
-        matches++;
-        if (first < 0) first = line;
-        last = line;
-      }
-    }
+    const strong = values.some(v => Math.abs(v.light) >= 16);
+    const missing = values.length !== samples.length;
+    if (missing) blocked = true;
+    let disagree = missing && strong;
     for (let c = 0; c < 3; c++) {
-      const v = rgb[c]!;
-      v[i] = v[i - 1]! + (disagree ? 0 : (left.rgb[c]! + right.rgb[c]!) / 2);
+      let min = Infinity, max = -Infinity, sum = 0;
+      for (const v of values) {
+        const d = v.rgb[c]!;
+        min = Math.min(min, d);
+        max = Math.max(max, d);
+        sum += d;
+      }
+      if ((max >= 16 && min < 8) || (min <= -16 && max > -8)) disagree = true;
+      if (max >= 16 || min <= -16) edges[i] = 1;
+      if (!missing) rgb[c]![i] = sum / values.length;
+    }
+    if (disagree) {
+      for (const channel of rgb) channel[i] = 0;
+      if (inside) conflicts.push(line);
+    } else if (inside && strong) matches.push(line);
+  }
+  const supported = separated(matches) && matches.length >= 2 * conflicts.length;
+  // Keep gentle lighting changes, but never integrate a rejected edge
+  // just because the perpendicular direction has enough support.
+  for (const channel of rgb) {
+    for (let i = 1; i < channel.length; i++) {
+      channel[i] = channel[i - 1]! + (!supported && edges[i] ? 0 : channel[i]!);
     }
   }
-  // Require separated steps with at least two matches per conflict.
-  // Noisy or mismatched ends should not drive an entire rectangle.
-  const supported = last - first >= 4 && matches >= 2 * conflicts;
   return { begin, length: end - begin, rgb, supported, blocked,
-    weak: conflicts > 0 || (!supported && remote >= 2) };
+    weak: separated(conflicts) || (!supported && separated(remote)) };
 }
 
 // Extend the remaining illumination as a harmonic field with fixed

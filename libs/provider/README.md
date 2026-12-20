@@ -109,14 +109,17 @@ The workflow version pins local processing as well as the ComfyUI graph.
 
 Local fill v5 (`plate-v7`) starts from the saved v4 guide. For each
 rectangle, compare adjacent rows and columns in the nearest 8 to 20
-retained pixels on each side. At a canvas edge, compare the nearest
-eight pixels with the next 8 to 20. Trim the outer fifth of each
-channel's differences at each end. Look for brightness steps of at
-least 16 levels on one strip, rejecting strong channel changes that
-reverse or fade below eight levels on the other.
+retained pixels on each side. At a canvas edge, require a continuous
+run a quarter as long as the gap, rounded up and bounded to 16–96
+pixels. Divide it into consecutive strips at least eight pixels wide.
+Trim the outer fifth of each channel's differences at each end of the
+sorted samples. Look for brightness steps of at least 16 levels on
+one strip. Reject strong channel changes that reverse or fade below
+eight levels on any other strip.
 
 Continue lines only with matching steps at least four pixels apart and
-at least two matches per conflict on that axis. Subtract the local
+at least two matches per conflict on that axis. An unsupported axis
+can contribute gentle lighting changes only. Subtract the local
 profiles, smooth the remaining light within the rectangle at several
 scales, then restore the lines. Use this same evidence when evaluating
 sampler bands. Where an adjacent removal or narrow strip blocks the
@@ -153,8 +156,9 @@ flags unsupported bands, pixels without a direct row or column anchor,
 a lone strip of fewer than eight pixels, opposing strips differing by
 at least 24 levels when one is under eight pixels,
 or local mean drift of at least 48 levels in any channel. V5 also flags
-conflicting local steps, blocked continuations and repeated distant
-edges lacking local support. Distant edges can trigger inspection only.
+blocked continuations, repeated local conflicts and distant edges lacking
+local support. Conflicts and distant edges must span at least four pixels
+to trigger inspection. Distant edges never supply color.
 `repairedRegions` flags rectangles where more than 5% of pixels changed
 by at least 24 levels in a channel from the decoded sample. Compare
 perspective lines, lighting, texture and the revealed prop sites in Solo.

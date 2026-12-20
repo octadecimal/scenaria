@@ -109,11 +109,11 @@ test('parallel lines cannot pull a narrow donor into the interior', async () => 
 
 const wall = { width: 1152, height: 256 };
 const at = (x: number, y: number) => 4 * (y * wall.width + x);
-function shelves(boxes: Region[], period = 32) {
+function paintedWall(boxes: Region[], shade: (x: number, y: number) => number) {
   const pixels = new Uint8Array(wall.width * wall.height * 4);
   for (let y = 0; y < wall.height; y++) {
     for (let x = 0; x < wall.width; x++) {
-      const value = x < wall.width / 2 && y % period < period / 2 ? 160 : 100;
+      const value = shade(x, y);
       pixels.set([value, value, value, 255], at(x, y));
     }
   }
@@ -122,7 +122,54 @@ function shelves(boxes: Region[], period = 32) {
   return { pixels, input, output: boundaryPlate(input, echo, wall, boxes) };
 }
 
+function shelves(boxes: Region[], period = 32) {
+  return paintedWall(boxes, (x, y) => x < wall.width / 2 && y % period < period / 2 ? 160 : 100);
+}
+
 const gap = { x: 800, y: 32, width: 150, height: 192 };
+for (const [width, ornament] of [[145, 14], [145, 28], [290, 56]] as const) {
+  test(`a ${ornament}-pixel ornament cannot project across a ${width}-pixel canvas-edge removal`, () => {
+    const boxes = [{ ...gap, x: 0, width }];
+    const { input, pixels, output } = paintedWall(boxes,
+      (x, y) => x >= width && x < width + ornament && y % 32 < 16 ? 160 : 100);
+    const old = boundaryGuide(pixels, wall, boxes);
+    assert.equal(input.guide[at(4, 132)], old.guide[at(4, 132)]);
+    assert.deepEqual(input.guide, old.guide);
+    assert.deepEqual(output.uncertainRegions, [0]);
+  });
+}
+
+test('a neighboring removal interrupts the evidence for a right edge fill', () => {
+  const x = wall.width - 145;
+  // The last pixel of the required 37-pixel span is already masked.
+  const boxes = [{ ...gap, x, width: 145 }, { ...gap, x: x - 56, width: 20 }];
+  const { input, pixels, output } = paintedWall(boxes, (_, y) => y % 32 < 16 ? 160 : 100);
+  const old = boundaryGuide(pixels, wall, boxes);
+  for (let y = gap.y; y < gap.y + gap.height; y++) {
+    assert.equal(input.guide[at(x + 80, y)], old.guide[at(x + 80, y)]);
+  }
+  assert.ok(output.uncertainRegions.includes(0));
+});
+
+test('supported horizontal slats do not extend a rejected vertical molding', () => {
+  const boxes = [{ ...gap, x: 160 }];
+  const { input, output } = paintedWall(boxes, (x, y) => 80 + (y % 16 < 8 ? 40 : 0) + (x === 230 ? 60 : 0));
+  for (const data of [input.guide, output.pixels]) {
+    const value = data[at(230, 132)]!;
+    assert.ok(Math.abs(value - data[at(229, 132)]!) <= 2, String(value));
+    assert.ok(value - data[at(230, 140)]! >= 38);
+  }
+  assert.deepEqual(output.uncertainRegions, []);
+});
+
+for (const kind of ['stray row', 'thin molding']) {
+  test('a single ' + kind + ' does not trigger a conflict warning', () => {
+    const { output } = paintedWall([gap], (x, y) =>
+      (kind === 'stray row' ? x < gap.x && y === 120 : y >= 120 && y < 123) ? 160 : 100);
+    assert.deepEqual(output.uncertainRegions, []);
+  });
+}
+
 test('a shelf on the left cannot imprint a plain wall on the right', () => {
   const { pixels, input, output } = shelves([gap]);
   assert.equal(input.guide[at(875, 132)], 100);
