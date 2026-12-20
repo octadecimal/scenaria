@@ -58,15 +58,22 @@ function buildLayer(view: View, images: Images, texture: (bytes: Uint8Array, siz
   return { layer, reels, hitTest };
 }
 
-/** Supply immutable, straight RGBA buffers, keyed by registered variant or effect ID. */
+// Pixi loses the WebGL context on destroy. Keep the reservation across module reloads.
+const claimed = Symbol.for('scenerra.sceneRenderer.canvas');
+
+/** Each initialization requires a fresh canvas, even after failure or destruction. */
 export async function createSceneRenderer(canvas: HTMLCanvasElement) {
+  if (claimed in canvas) throw new Error('Scene renderer requires a fresh canvas for each initialization');
+  Object.defineProperty(canvas, claimed, { value: true });
   const renderer = new WebGLRenderer();
   await renderer.init({ canvas, backgroundAlpha: 0, antialias: false, resolution: 1 });
   const symbols = new Map<string, Uint8Array>();
   const textures = new Map<Uint8Array, Texture>();
   let stage = new Container();
+  let destroyed = false;
 
   function render(view: View, images: Images, options: RenderOptions = {}) {
+    if (destroyed) throw new Error('Scene renderer has been destroyed');
     const { compare } = options;
     const crop = Region.parse(options.crop ?? { x: 0, y: 0, ...view.size });
     if (!contains(view.size, crop) || (compare && !contains(compare.before.size, crop))) {
@@ -113,12 +120,16 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
       reels: current.reels,
       hitTest(point: Point) {
         if (point.x < 0 || point.y < 0 || point.x >= crop.width || point.y >= crop.height) return [];
-        return (previous && point.x < split ? previous : current).hitTest(point);
+        // Invert the same pixel centre used by the rasterizer, even at integer pointer coordinates.
+        const centre = { x: Math.floor(point.x) + 0.5, y: Math.floor(point.y) + 0.5 };
+        return (previous && centre.x < split ? previous : current).hitTest(centre);
       },
     };
   }
 
   function destroy() {
+    if (destroyed) return;
+    destroyed = true;
     stage.destroy({ children: true });
     for (const texture of textures.values()) texture.destroy(true);
     textures.clear();
