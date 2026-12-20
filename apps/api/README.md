@@ -214,8 +214,11 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   both IDs. The server resolves them from the immutable artwork.
 - POST `/jobs/:id/control` with `retryElement` uses the saved issue inputs.
   Omit `strategy` to repeat the operation. A plate accepts `reconstruct`
-  (local fill) or `inpaint` (new empty scene from the reference). A prop
-  accepts `extract` or `regenerate`. A frame must keep all reel cells clear.
+  (local fill) or `inpaint` (new empty scene from the reference). Props
+  and frames accept `extract` or `regenerate`. For missing rails, choose
+  `regenerate` to request new frame artwork with the registered crop and
+  clear reel opening. A blocked cell rejects the result. Suspected rail
+  loss or a smooth background patch flags the new candidate for review.
 - GET `/refinements/:jobId` returns the job, frozen operation and workflow,
   base revision, element, `blockedReason`, `canUpgrade` and warning. For an
   element retry, `retry` holds the saved source job, issue, element and any

@@ -19,14 +19,18 @@ No function runs operations, mutates artwork or consumes retries.
    that the crop ends at the complete base. Matching masks alone cannot
    distinguish grounding from truncation.
    `assessFrame` checks the crop against the approved opening and returns
-   its center in output coordinates.
+   its center in output coordinates. For a native-size extraction, pass
+   the registered `concept` to also inspect each rail outside a clear
+   opening. A `rail-gap` is an invitation to compare the frame.
 2. Call `assessPlate` on the full-size plate. Pass the registered frame
    separately as `frame: { region, opening }` and the other hidden source
    regions as `occluded`, even if the fill looks convincing. Edges across
    the opening's rim count toward the rails. Pairs wholly inside the opening
    have a separate contour count. A match produces a `residual` at the
    opening with `evidence.insideOpening` set to true. Use it only to warn
-   about possible painted symbols, since scenery can match too. Use `prioritize` on
+   about possible painted symbols, since scenery can match too. A
+   `smooth-patch` marks a low-detail rectangle surrounded by texture,
+   including inside the opening. Use `prioritize` on
    combined findings. Holes and blocked cells come first. An unavailable
    check cannot establish readiness. The worker owns required-role checks,
    locks, cancellation and retry limits.
@@ -60,6 +64,26 @@ source or output pixels of the rim (whichever spans more of the image)
 can come from interpolation. Review this evidence once for the opening.
 Opaque intrusions and alpha farther inside still block each affected
 cell. Cells without a complete sample need review.
+
+For each side of a clear opening, count positions along its span where
+the entire band has alpha below 128 and the concept differs by at least
+40 RGB levels from the pixel just outside the crop (clamped at the canvas
+edge). Flag at least half a side with eight or more such positions.
+A thin continuous stroke counts as coverage. Background texture can
+mimic a missing rail and scattered opaque fragments can hide one.
+Low-contrast rails can escape detection. A flat rail flush with the
+canvas edge has no exterior sample, so the clamped reference can be the
+rail itself. Inspect these edges even when there is no warning.
+
+For opaque plates, use square tiles of one ninety-sixth of the shorter
+dimension rounded up, at least four pixels. A tile is smooth when fewer
+than 10% of pixels step by 12 RGB levels or more from their left or upper
+neighbor. Flag connected smooth tiles filling at least 85% of a box
+five or more tiles across in each direction. Require half the box in a
+removal region and texture along at least half of each side two tiles
+out. This can miss subtle transitions and fills that blend into a sky or
+reach the image edge. An intentional panel can also trigger inspection.
+
 Seams require a new contrast step along 15% of a
 repair perimeter and residuals require half the original strong edges to
 survive. Both need at least four samples and only suggest inspection.

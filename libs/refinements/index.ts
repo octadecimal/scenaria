@@ -151,7 +151,14 @@ export function publicationInputs(tx: Snapshot, job: Job) {
     spec.maskInput = spec.prior;
     spec.prior = report.variant;
   }
-  return { ...spec, legacyPlatePivot };
+  // Regeneration creates a new full-size source for later extraction.
+  // Judge every frame against the concept saved at initialization, even
+  // when the reported variant and its source have both changed.
+  const frameConceptId = spec.role === 'frame' ? Id.parse(tx.get(`
+    SELECT r.request ->> '$.approval.conceptId' AS concept
+    FROM scene_receipts r JOIN scenes s ON s.id=r.scene
+    WHERE s.project_id=? ORDER BY r.seq LIMIT 1`, projectId)?.concept) : undefined;
+  return { ...spec, legacyPlatePivot, frameConceptId };
 }
 
 export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision?: BuiltScene): Spec | undefined {
@@ -173,13 +180,13 @@ export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision
     }
     if (strategy && selectLayerWorkflow(strategy).id !== selected.id) selected = selectLayerWorkflow(strategy);
   } else if (strategy && saved.kind !== strategy) {
-    if (strategy !== 'extract' && !(strategy === 'regenerate' && base.role === 'prop')) {
-      throw new InvalidTransition();
-    }
+    if (strategy !== 'extract' && strategy !== 'regenerate') throw new InvalidTransition();
     const { sourceId, crop } = record.variant;
     const source = { sourceId, dimensions: crop.source, region: crop.region };
-    operation = strategy === 'extract' ? { kind: strategy, ...source }
-      : { kind: strategy, ...source, prompt: record.prompt || 'Redesign this prop using the reference' };
+    const prompt = base.role === 'frame'
+      ? 'Recreate the reference frame with complete rails around the clear reel opening. Preserve its placement, size and style. No symbols.'
+      : record.prompt || 'Redesign this prop using the reference';
+    operation = strategy === 'extract' ? { kind: strategy, ...source } : { kind: strategy, ...source, prompt };
     selected = workflow(strategy, record, choice);
   }
   // A repeat uses the original mask input. Earlier split-lineage records
