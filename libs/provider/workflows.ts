@@ -73,7 +73,7 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
     throw new ProviderError('failed', 'Mismatched layer workflow');
   }
   if (parsed.data && choice !== 'latest') return parsed.data;
-  if (id === sceneryId || id === artworkId) return { id, version: 'v1' };
+  if (id === sceneryId) return { id, version: 'v1' };
   if (id === 'biref-cut' || id === 'flux-variant') return { id, version: 'v4' };
   const version = id === 'flux-plate' ? 'v6' : 'v2';
   return { id, version };
@@ -92,7 +92,7 @@ type Entry = {
   graph: (input: FluxInputs, prefix: string) => Graph;
 };
 export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v3' | 'cutout-v4' | 'cutout-v5' | 'cutout-v6'
-  | 'design-v1' | 'design-v2' | 'artwork-v1';
+  | 'design-v1' | 'design-v2' | 'artwork-v1' | 'artwork-v2';
 type LocalProcessing =
   | { processing: 'plate-v2' | 'plate-v3' | 'plate-v4' | 'plate-v5' | 'plate-v6' | 'plate-v7' | 'plate-v8' | 'scenery-v1' }
   | { processing: CutoutProcessing; lighting: 'silhouette-v1' };
@@ -116,6 +116,10 @@ const extract: Entry = {
   graph: (_, prefix) => maskGraph(prefix, false),
 };
 const segmentNodes = ['BiRefNetRMBG', 'InvertMask', 'JoinImageWithAlpha'];
+const isolatedArtwork: Entry = {
+  ...concept, nodes: [...concept.nodes, ...segmentNodes],
+  graph: (record, prefix) => segmentOutput(fluxV1(record, prefix)),
+};
 const variant: Entry = {
   model, settings: { ...settings, denoise: 0.68 }, graph: variantGraph,
   nodes: [...fluxNodes, 'LoadImage', 'VAEEncode', ...segmentNodes],
@@ -135,9 +139,8 @@ const localFill: Entry = {
 // Workflow versions pin both the remote graph and the local pixel algorithms.
 const layers = new Map<string, Entry & LocalProcessing>([
   [sceneryId + '/v1', { ...concept, processing: 'scenery-v1' }],
-  [artworkId + '/v1', { ...concept, processing: 'artwork-v1', lighting: 'silhouette-v1',
-    nodes: [...concept.nodes, ...segmentNodes],
-    graph: (record, prefix) => segmentOutput(fluxV1(record, prefix)) }],
+  [artworkId + '/v1', { ...isolatedArtwork, processing: 'artwork-v1', lighting: 'silhouette-v1' }],
+  [artworkId + '/v2', { ...isolatedArtwork, processing: 'artwork-v2', lighting: 'silhouette-v1' }],
   ['flux-plate/v1', { ...reconstruct, processing: 'plate-v2' }],
   ['flux-plate/v2', { ...reconstruct, processing: 'plate-v3' }],
   ['flux-plate/v3', { ...reconstruct, settings: { ...settings, denoise: 0.52 }, processing: 'plate-v5' }],

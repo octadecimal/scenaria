@@ -85,7 +85,7 @@ Use `selectLayerWorkflow(kind, recorded?, 'latest'?)` with an operation kind,
 or `'reconstruct'` to select localized inpainting. Omit the last argument
 unless the artist explicitly chooses an upgrade. Probe the saved version.
 A plate-first build explicitly records `flux-scenery/v1` for `inpaint` and
-`flux-artwork/v1` for `regenerate`. Pass each recorded workflow to the
+`flux-artwork/v2` for `regenerate`. Pass each recorded workflow to the
 selector. Without a recorded workflow the selector keeps the reference-guided
 defaults, including Local fill under `reconstruct`. A rerun retains its
 recorded strategy and version.
@@ -107,6 +107,7 @@ rejections fail. Never automatically resubmit an interrupted prompt.
 | regenerate | flux-variant/v4 | Isolated prop at 768 long side, guidance 4, denoise 0.74, then BiRefNet-general and support recovery |
 | inpaint (explicit) | flux-scenery/v1 | Empty latent at scene dimensions, opaque output from written scenery direction |
 | regenerate (explicit) | flux-artwork/v1 | Empty latent at 768 long side, then BiRefNet-general and resize to the approved crop |
+| regenerate (explicit) | flux-artwork/v2 | Same sampling and registration, with frame backing cleanup and a prop silhouette check |
 
 The workflow version pins local processing as well as the ComfyUI graph.
 
@@ -129,6 +130,18 @@ rounded and bounded to 2–12 output pixels. The opening clips any remaining
 protrusions. Frames with unmeasurable geometry or rails that would stretch
 more than four times their whole-frame scale return a failed artwork result
 so the worker can request a fresh seed.
+
+Artwork v2 can clear connected backing around the opening when nearby
+scanlines agree on an adjacent change from panel to rail material. Strong
+brightness changes and the available rail depth limit the search so a
+neutral bevel remains visible. When coverage changes, v2 measures the rails
+again and fits RGB and matte together using the revised opening. The cleanup
+preserves unmasked RGB and the approved opening. For props, v2 checks the
+main half-opaque connected component at render size. It requires a visible span of at least one
+quarter of the longer canvas edge and rejects competing components or a
+nearly filled canvas. A failed check is a definite artwork failure eligible
+for a fresh seed.
+
 Props receive separate shadow and glow masks. The original
 PNG, actual sampling dimensions, model, segmenter, seed and settings are
 available in layer evidence for artwork. Both workflows use existing installed
