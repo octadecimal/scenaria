@@ -236,6 +236,10 @@ test('deny foreign reads and commands, scope file references and end streams on 
     assert.equal((await request(route, undefined, other)).statusCode, 404, route);
   }
   assert.equal((await request('/jobs', command, other)).statusCode, 404);
+  for (const route of ['/chat?limit=0', '/events?after=invalid']) {
+    assert.equal((await request(route, undefined, other)).statusCode, 404);
+    assert.equal((await request(route)).statusCode, 400);
+  }
   assert.equal((await request(job + '/control', { kind: 'cancel' }, other)).statusCode, 404);
   for (const file of ['art', 'thumb']) {
     const read = await request('/files/' + file);
@@ -280,4 +284,51 @@ test('events tail a later commit and close on server shutdown', async t => {
   assert.equal((await live.next())?.event.type, 'chat');
   await f.restart();
   assert.equal(await live.next(), null);
+});
+
+test('a capability probe is private, and a paused probe cannot dispatch after restart', async t => {
+  const { request, worker, restart } = await fixture(t);
+  const job = (await request('/jobs', command)).json();
+  const route = '/jobs/' + job.id + '/control';
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<boolean>();
+  let dispatches = 0;
+  const pending = runTurn(worker, {
+    available() { started.resolve(); return finish.promise; },
+    async run(input, signal) {
+      dispatches++;
+      return fakeOperations.run(input, signal);
+    },
+  }, handler);
+  await started.promise;
+  const during = JobSnapshot.parse((await request('/jobs')).json());
+  assert.equal(during.jobs[0]?.state, 'queued');
+  assert.equal(during.cursor, 2);
+  assert.equal((await request(route, { kind: 'pause' })).json().state, 'paused');
+  finish.resolve(true);
+  await pending;
+  await restart();
+  assert.equal((await request(route, { kind: 'resume' })).json().state, 'queued');
+  await runTurn(worker, { ...fakeOperations, async probe() { return 'unknown_workflow'; } }, handler);
+  const blocked = (await request('/jobs/' + job.id)).json();
+  assert.equal(blocked.state, 'blocked');
+  assert.equal(dispatches, 0);
+  assert.equal((await request(route, { kind: 'retry', acknowledged: true, attempt: 1 })).statusCode, 409);
+});
+
+test('foreign artwork cannot be referenced from an owned project or recovered by file ID', async t => {
+  const f = await fixture(t);
+  const second = await fetch((await f.url()).split('/projects/')[0]! + '/projects', {
+    method: 'POST', headers: { ...f.other, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Other', requestId: 'other' }),
+  });
+  assert.equal(second.status, 201);
+  const projectId = (await second.json()).projectId;
+  await artwork({ ...f, projectId });
+  assert.equal((await f.request('/files/thumb')).statusCode, 404);
+  assert.equal((await f.request('/jobs', { ...command, payload: { ...payload, references: ['art'] } })).statusCode, 404);
+  const snapshot = JobSnapshot.parse((await f.request('/jobs')).json());
+  assert.equal(snapshot.cursor, 0);
+  assert.deepEqual(snapshot.chat.entries, []);
+  assert.deepEqual(snapshot.jobs, []);
 });

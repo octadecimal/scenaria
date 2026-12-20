@@ -91,9 +91,9 @@ export function jobController(
 
     @Get('chat')
     chat(@Req() req: FastifyRequest, @Param('project') project: string) {
-      const { before, limit } = parse(page, req.query);
       return db.read(tx => {
         authorize(tx, req, project);
+        const { before, limit } = parse(page, req.query);
         return chatHistory(tx, project, before, limit);
       });
     }
@@ -101,8 +101,11 @@ export function jobController(
     @Get('files/:id')
     async file(@Req() req: FastifyRequest, @Res() reply: FastifyReply,
       @Param('project') project: string, @Param('id') id: string) {
-      if (!store || !Id.safeParse(id).success) throw new NotFoundException();
       const check = (tx: Snapshot) => authorize(tx, req, project);
+      if (!store || !Id.safeParse(id).success) {
+        db.read(check);
+        throw new NotFoundException();
+      }
       try {
         const file = await store.read(project, id, check);
         db.read(check);
@@ -115,9 +118,10 @@ export function jobController(
 
     @Get('events')
     events(@Req() req: FastifyRequest, @Res() reply: FastifyReply, @Param('project') project: string) {
+      db.read(tx => authorize(tx, req, project));
       const { after } = parse(z.strictObject({ after: number.optional() }), req.query);
       let cursor = req.headers['last-event-id'] === undefined ? after ?? 0 : parse(number, req.headers['last-event-id']);
-      db.read(tx => authorize(tx, req, project));
+      if (req.method === 'HEAD') return reply.type('text/event-stream').send();
       const controller = new AbortController();
       const { signal } = controller;
       streams.add(controller);
