@@ -3,6 +3,8 @@ import sharp from 'sharp';
 import { OperationInput, OperationResult, Region, contains, type Dimensions } from '../contracts/index.ts';
 import { expandCrop, guidance, lighting, lightingClearance, punch, type PriorMask } from './masks.ts';
 import { lookupLayer, ProviderError, segmenter, selectLayerWorkflow } from './workflows.ts';
+import { recoverRails } from './rails.ts';
+import { repairFlatRegions, sceneryGuide } from './scenery.ts';
 
 type Layer = Exclude<OperationInput['operation'], { kind: 'concept' }>;
 export type LayerResolver = (operation: Layer, signal: AbortSignal) => Promise<{
@@ -100,15 +102,22 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
       width: 16 * Math.max(1, Math.round(output.width * scale / 16)),
       height: 16 * Math.max(1, Math.round(output.height * scale / 16)),
     } : output;
+    // Retain luminance and a quarter of the reference chroma so the
+    // previous palette competes less with the new prompt.
+    const reference = sharp(original, { raw: { ...output, channels: 4 } });
+    const referenceSaturation = processing === 'cutout-v4' ? 0.25 : undefined;
+    if (referenceSaturation !== undefined) reference.modulate({ saturation: referenceSaturation });
     const bytes = operation.kind === 'refine'
       ? await sharp(guidance(operation, prior!, region, entry.processing), { raw: { ...output, channels: 3 } }).png().toBuffer()
-      : await sharp(original, { raw: { ...output, channels: 4 } }).resize({ ...render, fit: 'fill' }).png().toBuffer();
+      : await reference.resize({ ...render, fit: 'fill' }).png().toBuffer();
     const graph = entry.graph({
       seed, dimensions: render, model, settings, prompt: sampling ? operation.prompt : '',
     }, prefix);
     const provenance = {
       ...base, operation, crop, opening, processing, lighting: opening ? undefined : entry.lighting,
-      ...(sampling ? { seed, settings: { ...settings }, render, segmenter } : {}),
+      ...(sampling ? { seed, settings: {
+        ...settings, ...(referenceSaturation !== undefined ? { referenceSaturation } : {}),
+      }, render, segmenter } : {}),
     };
     return {
       workflow, graph, output: '8', size: render, upload: { image, bytes },
@@ -127,20 +136,24 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
           ? await sharp(coverage, { raw: { ...render, channels: 1 } })
             .resize({ ...output, fit: 'fill' }).greyscale().raw().toBuffer()
           : coverage;
+        const restoredRailPixels = opening && processing === 'cutout-v3'
+          ? recoverRails(alpha, source, size, region, opening) : undefined;
         if (opening) punch(alpha, region, opening);
         const rgba = new Uint8Array(unmasked);
         for (let i = 0; i < alpha.length; i++) rgba[i * 4 + 3] = alpha[i]!;
         const effects = opening ? undefined : await lighting(alpha, output);
         return {
           result: OperationResult.parse({ ...base, dimensions: output, rgba }),
-          provenance: { ...provenance, lightingClearance: opening ? undefined : lightingClearance(alpha, output) },
+          provenance: { ...provenance, lightingClearance: opening ? undefined : lightingClearance(alpha, output),
+            ...(restoredRailPixels !== undefined ? { settings: { restoredRailPixels } } : {}) },
           variant: { crop, unmasked, alpha, effects },
         };
       },
     };
   }
   const masked = workflow.id === 'flux-plate';
-  const data = plateReference(source, size, operation.regions, !masked);
+  const data = processing === 'plate-v4' ? sceneryGuide(source, size, operation.regions)
+    : plateReference(source, size, operation.regions, !masked);
   const bytes = await sharp(data, { raw: { ...size, channels: 4 } }).png().toBuffer();
   // Blend generated pixels towards the cleared guide at the seam, never
   // towards the removed subject. Do not touch the outside of the union.
@@ -186,9 +199,11 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
           rgba[i + 3] = 255;
         }
       }
+      const { repairedRegions, pixels } = processing === 'plate-v4'
+        ? repairFlatRegions(rgba, size, operation.regions) : { pixels: rgba, repairedRegions: undefined };
       return {
-        result: OperationResult.parse({ ...base, dimensions: size, rgba }),
-        provenance: { ...base, operation, seed, settings: { ...settings }, processing },
+        result: OperationResult.parse({ ...base, dimensions: size, rgba: pixels }),
+        provenance: { ...base, operation, seed, settings: { ...settings, ...(repairedRegions ? { repairedRegions } : {}) }, processing },
         variant: undefined,
       };
     },

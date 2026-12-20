@@ -1,6 +1,6 @@
 import sharp from 'sharp';
 import { contains, Region, type Dimensions, type OperationInput } from '../contracts/index.ts';
-import { ProviderError } from './workflows.ts';
+import { ProviderError, type CutoutProcessing as Processing } from './workflows.ts';
 
 type Refine = Extract<OperationInput['operation'], { kind: 'refine' }>;
 export interface PriorMask {
@@ -33,8 +33,6 @@ function expandedRegion(op: Refine, region: Region): Region {
   }
   return { x, y, width: right - x, height: bottom - y };
 }
-
-type Processing = 'cutout-v1' | 'cutout-v2';
 
 // Submission visits the same clipped bounds as rendering without allocating
 // a pixel buffer or painting. Costs include the first point of each stroke.

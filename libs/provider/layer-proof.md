@@ -11,7 +11,8 @@ files. The node API did not report a package revision. See the
 
 After `npm ci`, run `node libs/provider/layer-smoke.ts --dry-run` to validate
 the recorded requests, crops, masks and processing with synthetic pixels.
-Add `--latest` to use the new pixel-center and local seam algorithms.
+Add `--latest` to exercise pixel-center guidance, local seam blending,
+frame recovery, texture guides and the revised variant conditioning.
 Neither dry run contacts ComfyUI. The new versions have offline coverage
 only. The observations below refer to the original engineering runs.
 

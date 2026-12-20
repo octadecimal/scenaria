@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import sharp from 'sharp';
 import { prepareLayer } from '../layers.ts';
 import { selectLayerWorkflow } from '../index.ts';
 
@@ -75,6 +76,10 @@ test('new plates prefer empty backgrounds while recorded reconstruction stays pi
 
 test('explicit upgrades change local processing only and preserve recorded graph wiring', async () => {
   const cases = [
+    { kind: 'inpaint', id: 'flux-empty', versions: ['plate-v2', 'plate-v4'],
+      operation: { ...common, kind: 'inpaint', prompt: 'deck', regions: [region] } },
+    { kind: 'extract', id: 'biref-cut', versions: ['cutout-v1', 'cutout-v3'],
+      operation: { ...common, kind: 'extract', region } },
     { kind: 'reconstruct', id: 'flux-plate', versions: ['plate-v2', 'plate-v3'],
       operation: { ...common, kind: 'inpaint', prompt: 'deck', regions: [region] } },
     { kind: 'refine', id: 'guided-mask', versions: ['cutout-v1', 'cutout-v2'],
@@ -96,5 +101,39 @@ test('explicit upgrades change local processing only and preserve recorded graph
       assert.equal(provenance.processing, versions[i]);
       if ('lighting' in provenance) assert.equal(provenance.lighting, 'silhouette-v1');
     }
+  }
+});
+
+test('new variants condition on the requested design with less reference color bias and preserve replay', async () => {
+  const old = { id: 'flux-variant', version: 'v1' };
+  const current = { ...old, version: 'v2' };
+  assert.deepEqual(selectLayerWorkflow('regenerate', old), old);
+  assert.deepEqual(selectLayerWorkflow('regenerate'), current);
+  assert.deepEqual(selectLayerWorkflow('regenerate', old, 'latest'), current);
+  const prompt = 'Indigo vase on a square plinth';
+  const operation = { ...common, kind: 'regenerate', region, prompt };
+  const painting = source.slice();
+  for (let i = 0; i < painting.length; i += 4) painting.set([230, 80, 45], i);
+  for (const workflow of [old, current]) {
+    const job = await prepareLayer({ requestId: 'sample', workflow, operation, seed: 29 }, 'proof',
+      async () => ({ source: painting }), new AbortController().signal);
+    const rgb = await sharp(job.upload.bytes).removeAlpha().raw().toBuffer();
+    const legacy = workflow === old;
+    const reference = await graph(old.id, operation);
+    if (!legacy) {
+      reference['3']!.inputs.guidance = 4;
+      reference['6']!.inputs.denoise = 0.74;
+    }
+    assert.deepEqual(job.graph, reference);
+    if (legacy) assert.deepEqual([...rgb.subarray(0, 3)], [230, 80, 45]);
+    else assert.ok(rgb[0]! - rgb[2]! > 0 && rgb[0]! - rgb[2]! < 60);
+    const { provenance } = await job.finish(new Uint8Array(job.size.width * job.size.height * 4).fill(255));
+    assert.equal(provenance.processing, legacy ? 'cutout-v1' : 'cutout-v4');
+    assert.deepEqual(provenance.operation, operation);
+    assert.deepEqual(provenance.settings, {
+      steps: 20, cfg: 1, sampler: 'euler', scheduler: 'simple',
+      ...(legacy ? { denoise: 0.68, guidance: 3.5 } : { denoise: 0.74, guidance: 4, referenceSaturation: 0.25 }),
+    });
+    assert.equal(provenance.seed, 29);
   }
 });
