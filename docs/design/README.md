@@ -240,6 +240,12 @@ local in every scene, including Base Game. Choose **Edit shared group**
 from any instance to change the component's defaults. Each instance
 receives the changes except where it has a local override.
 
+**D37 · Suggested links in the build plan.** When creating a scene from
+another, the art director proposes which groups to share in the existing
+build plan. Artists can adjust those choices before choosing **Build Scene**.
+For example, Free Spins might reuse the reel assembly, override the logo's
+placement and introduce a new background. No separate approval is needed.
+
 **D35 · Local overrides on linked groups.** Moving the linked reel assembly
 in Free Spins to make room for a multiplier overrides only its position
 there. Other shared properties stay in sync. Resetting the position uses
@@ -332,8 +338,8 @@ technique for each source remains a recommendation.
 
 ## Where to resume
 
-1. Decide how artists choose which groups to link when creating a new
-   scene from an existing one.
+1. Decide how artists create and preview temporary overlays such as Big Win
+   across Base Game and Free Spins.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
