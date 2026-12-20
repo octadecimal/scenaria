@@ -1,4 +1,4 @@
 {
   "extends": "./tsconfig.json",
-  "exclude": ["**/tests", "**/*.test.ts", "playwright.config.ts"]
+  "exclude": ["apps/editor", "libs/testing", "**/tests", "**/*.test.ts", "playwright.config.ts"]
 }

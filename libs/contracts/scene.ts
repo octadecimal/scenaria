@@ -106,7 +106,15 @@ export const BuiltScene = SceneIdentity.extend({
   hierarchy: Hierarchy,
   layouts: z.strictObject({ landscape: Layout }),
   grid: Grid,
-  variants: z.array(VariantRef),
+  variants: z.array(VariantRef).refine(variants => {
+    const sizes = new Map<string, Dimensions>();
+    for (const { sourceId, crop: { source } } of variants) {
+      const known = sizes.get(sourceId);
+      if (known && (known.width !== source.width || known.height !== source.height)) return false;
+      sizes.set(sourceId, source);
+    }
+    return true;
+  }, 'Variants of the same source must agree on its dimensions'),
 }).refine(({ grid, layouts }) => contains(layouts.landscape.size, grid.opening), 'Opening exceeds layout')
   .refine(({ hierarchy, layouts }) => {
     const { placements } = layouts.landscape;

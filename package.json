@@ -6,6 +6,7 @@
     "lint": "oxlint --deny-warnings apps libs tests tools playwright.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test",
+    "prebuild": "node -e \"require('node:fs').rmSync('dist/node', { recursive: true, force: true })\"",
     "build": "tsc -p tsconfig.build.json && vite build apps/editor --outDir ../../dist/harness --emptyOutDir",
     "preview": "vite preview apps/editor --outDir ../../dist/harness --host 127.0.0.1 --strictPort",
     "test:browser": "playwright test"
