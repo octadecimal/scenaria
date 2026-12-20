@@ -56,3 +56,60 @@ record and prints the temporary PNG location. Inspect the blue teapot,
 ornate frame and copper ornament. ComfyUI retains its normal output and
 history. Keep both copies outside Git and never publish the service or
 its history. The smoke run does not start or stop any service.
+
+## Layers and revisions
+
+Use a worker-scoped `createComfyProvider(origin, { resolve })`. The trusted
+async resolver receives the parsed operation and cancellation signal. Check
+project ownership, file identity and decoded dimensions in the worker, then
+return the full, opaque RGBA `source` for `sourceId`. Never accept a path,
+graph, URL or model from a job. Supply these extra fields as applicable.
+
+- For a frame, return `opening` in source coordinates. It must fit the crop.
+  The final opening stays transparent even after Keep strokes.
+- For refinement, return `prior: { sourceId, maskId, region, alpha }` with
+  matching IDs, original source rectangle and one coverage byte per pixel
+  in that rectangle. Keep the full unmasked source for later expansion.
+  Brush coordinates are source pixels. Later strokes win.
+
+Use `selectLayerWorkflow(kind, recorded?, 'latest'?)` with an operation kind,
+or `'empty'` for the alternative inpaint strategy. Omit the last argument
+unless the artist explicitly chooses an upgrade. Probe the saved version.
+Dispatch once with `runLayer(input, signal)` to get the complete result.
+`run` is for callers that need only the operation pixels. Never resubmit an
+interrupted request automatically.
+
+| Kind | Workflow | Processing |
+| --- | --- | --- |
+| extract | biref-cut/v1 | BiRefNet-general on the source crop |
+| refine | guided-mask/v1 | Add Keep and subtract Remove from prior coverage |
+| inpaint | flux-plate/v1 | Clear the union, mask latent sampling, denoise 0.48 and blend inside the seam |
+| empty | flux-empty/v1 | New full image from a cleared reference, denoise 0.78 |
+| regenerate | flux-variant/v1 | Prompt and reference crop at 512 long side, denoise 0.68, then BiRefNet-general |
+
+All FLUX graphs use the concept checkpoint and sampler settings except for
+denoise. Use ComfyUI 0.25.0 with the existing ComfyUI-RMBG
+`BiRefNetRMBG` node and pre-provisioned BiRefNet-general weights and support
+files. The adapter checks the node menu and local file inventory. Do not
+enable downloads on the worker. The trusted host retains randomly named
+input PNGs, history and output. Keep these private.
+
+Each source may have up to 1,572,864 pixels and 2,048 per side. Plates
+need multiples of 16 and at most 64 removal rectangles. Use tight regions
+including cast shadows. Large spans may smear. Compare both strategies
+and inspect previously hidden content. Brush work is bounded to 16,384
+points and 32 million candidate pixels per request.
+
+Persist `result.rgba` at `result.dimensions` as the processed asset, alongside
+`provenance`. The original provider `png` can be a matte or an intermediate
+image at sampling size. For non-plates, `variant` contains the source-to-output
+`crop`, unmasked crop RGBA, one-byte `alpha` and, for props, registered
+white RGBA `effects.shadow` and `effects.glow` with soft alpha for tinting.
+Use separate immutable files for these. For a regenerated variant retain
+its new unmasked RGB as the source of future corrections, replacing the
+corresponding region in a private copy of the full source. Keep its parent
+reference. The lighting sprites approximate the lower silhouette and outer
+halo. Artists can adjust them independently.
+
+Run `node --test libs/provider/tests/*.test.ts` offline. See the
+[engineering runs](layer-proof.md) for safe prompts and limitations.

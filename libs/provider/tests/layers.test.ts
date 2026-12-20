@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import sharp from 'sharp';
+import { createComfyProvider } from '../index.ts';
+import { endpoint } from './endpoint.ts';
+
+const dimensions = { width: 64, height: 32 };
+const source = new Uint8Array(64 * 32 * 4).fill(255);
+const model = 'flux1-dev-fp8.safetensors';
+const region = { x: 10, y: 8, width: 20, height: 20 };
+const common = { dimensions, sourceId: 'art' };
+const signal = new AbortController().signal;
+const plate = {
+  requestId: 'plate', seed: 73, workflow: { id: 'flux-plate', version: 'v1' },
+  operation: { kind: 'inpaint' as const, ...common, prompt: 'Empty lake', regions: [
+    region, { x: 28, y: 8, width: 10, height: 8 }, { x: 63, y: 31, width: 1, height: 1 },
+  ] },
+};
+const black = await sharp({ create: { ...dimensions, channels: 3, background: '#000' } }).png().toBuffer();
+
+test('reconstructs the exact union, preserving unmasked pixels and the original reference', async t => {
+  const { origin, submitted, uploads } = await endpoint(t, black, model);
+  const reference = source.slice();
+  reference[(8 * 64 + 10) * 4] = 0;
+  const provider = createComfyProvider(origin, { resolve: async () => ({ source: reference }) });
+  assert.equal(await provider.available(plate.workflow), true);
+  const { result, provenance } = await provider.runLayer(plate, signal);
+  const red = (x: number, y: number) => result.rgba[(y * 64 + x) * 4];
+  assert.deepEqual([red(9, 8), red(10, 8), red(29, 9), red(37, 8), red(38, 8), red(63, 31)],
+    [255, 0, 0, 0, 255, 0]);
+  assert.equal(reference[(8 * 64 + 10) * 4], 0);
+  assert.deepEqual(provenance.operation, plate.operation);
+  assert.equal(provenance.seed, 73);
+  assert.equal(uploads.length, 1);
+  const { prompt } = await submitted;
+  assert.equal(prompt['2']!.inputs.text, 'Empty lake');
+  assert.equal(prompt['10']!.class_type, 'SetLatentNoiseMask');
+  const upload = await sharp(await uploads[0]!.arrayBuffer()).raw().toBuffer();
+  assert.equal(upload[(8 * 64 + 10) * 4], 255);
+  assert.equal(upload[(8 * 64 + 10) * 4 + 3], 0);
+  assert.equal(upload[(8 * 64 + 9) * 4 + 3], 255);
+});
+
+test('explicit alternative conditions the whole plate on a cleared reference', async t => {
+  const { origin, submitted, uploads } = await endpoint(t, black, model);
+  const input = { ...plate, workflow: { id: 'flux-empty', version: 'v1' } };
+  const art = source.slice();
+  art[8 * 64 * 4 + 40] = 0;
+  const provider = createComfyProvider(origin, { resolve: async () => ({ source: art }) });
+  const { result } = await provider.runLayer(input, signal);
+  assert.equal(result.rgba[0], 0);
+  assert.equal((await submitted).prompt['5']!.class_type, 'VAEEncode');
+  const upload = await sharp(await uploads[0]!.arrayBuffer()).ensureAlpha().raw().toBuffer();
+  assert.ok(upload.every(v => v === 255));
+});
+
+test('rejects misdirected upload acknowledgements before submission', async t => {
+  const { origin, requests, fake } = await endpoint(t, black, model);
+  fake.badUpload = true;
+  const provider = createComfyProvider(origin, { resolve: async () => ({ source }) });
+  await assert.rejects(provider.run(plate, signal), { kind: 'interrupted' });
+  assert.equal(requests.some(r => r.pathname === '/prompt'), false);
+});
+
+const extract = {
+  requestId: 'cut', workflow: { id: 'biref-cut', version: 'v1' },
+  operation: { kind: 'extract' as const, ...common, region },
+};
+
+test('probes installed weights, rejects mismatches and only upgrades by explicit choice', async t => {
+  const { origin, fake, requests } = await endpoint(t, black, model);
+  const provider = createComfyProvider(origin, { resolve: async () => ({ source }) });
+  assert.equal(await provider.available(extract.workflow), true);
+  fake.weights = false;
+  assert.equal(await provider.available(extract.workflow), false);
+  const { selectLayerWorkflow } = await import('../index.ts');
+  const old = { ...extract.workflow, version: 'v0' };
+  assert.deepEqual(selectLayerWorkflow('extract', old), old);
+  assert.equal(await provider.available(old), false);
+  assert.deepEqual(selectLayerWorkflow('extract', old, 'latest'), extract.workflow);
+  assert.throws(() => selectLayerWorkflow('regenerate', old, 'latest'));
+  await assert.rejects(provider.run({ ...extract, workflow: plate.workflow }, signal), { kind: 'unavailable' });
+  await assert.rejects(provider.run({ ...extract, workflow: old }, signal), { kind: 'unavailable' });
+  await assert.rejects(provider.runWithProvenance({ ...plate, operation: {
+    kind: 'concept', prompt: 'x', references: [], dimensions,
+  } }, signal), { kind: 'unavailable' });
+  assert.ok(requests.every(r => !['/prompt', '/upload/image'].includes(r.pathname)));
+});
+
+const cropSize = { width: 20, height: 20 };
+const mask = new Uint8Array(400);
+for (let y = 3; y < 16; y++) mask.fill(255, y * 20 + 5, y * 20 + 15);
+mask[9 * 20 + 9] = 0;
+const matte = await sharp(mask, { raw: { ...cropSize, channels: 1 } }).png().toBuffer();
+
+test('retains unmasked RGB, holes and registered effects at the crop edges', async t => {
+  const { origin, uploads } = await endpoint(t, matte, model);
+  const art = source.slice();
+  art[(8 * 64 + 10) * 4] = 27;
+  const provider = createComfyProvider(origin, { resolve: async () => ({ source: art }) });
+  const job = await provider.runLayer(extract, signal);
+  assert.ok(job.variant);
+  const { crop, alpha, effects, unmasked } = job.variant;
+  assert.deepEqual(crop, { source: dimensions, region, output: cropSize });
+  assert.equal(uploads.length, 1);
+  assert.deepEqual([...alpha], [...mask]);
+  assert.deepEqual(Array.from(unmasked.subarray(0, 4)), [27, 255, 255, 255]);
+  assert.equal(job.result.rgba[3], 0);
+  assert.ok(effects);
+  const at = (a: Uint8Array, x: number, y: number) => a[(y * 20 + x) * 4 + 3]!;
+  assert.equal(effects.glow.length, 1600);
+  assert.equal(effects.shadow.length, 1600);
+  assert.equal(at(effects.glow, 10, 10), 0);
+  assert.ok(at(effects.glow, 4, 10) > at(effects.glow, 0, 10));
+  assert.ok(at(effects.shadow, 10, 16) > at(effects.shadow, 10, 3));
+  assert.ok(at(effects.shadow, 10, 16) < 255);
+});
+
+test('punches a source-space opening and rejects a frame cropped through it', async t => {
+  const { origin, requests } = await endpoint(t, matte, model);
+  const opening = { x: 16, y: 12, width: 6, height: 6 };
+  const provider = createComfyProvider(origin, { resolve: async () => ({ source, opening }) });
+  const { variant } = await provider.runLayer(extract, signal);
+  assert.ok(variant);
+  assert.equal(variant.effects, undefined);
+  assert.equal(variant.alpha[4 * 20 + 6], 0);
+  assert.equal(variant.alpha[4 * 20 + 5], 255);
+  opening.x = 9;
+  await assert.rejects(provider.runLayer(extract, signal), { kind: 'failed' });
+  assert.equal(requests.filter(r => r.pathname === '/prompt').length, 1);
+});
+
+test('expands only for Keep, handles continuous strokes and applies last mark at overlap', async t => {
+  const size = { width: 30, height: 20 };
+  const png = await sharp({ create: { ...size, channels: 3, background: '#000' } }).png().toBuffer();
+  const { origin, uploads, submitted } = await endpoint(t, png, model);
+  const prior = { maskId: 'old', sourceId: 'art', region, alpha: mask };
+  const provider = createComfyProvider(origin, { resolve: async () => ({ source, prior }) });
+  const input = { ...extract, workflow: { id: 'guided-mask', version: 'v1' },
+    operation: { ...common, kind: 'refine', maskId: 'old', marks: [
+      { mode: 'keep', radius: 2, points: [{ x: 1, y: 14 }, { x: 18, y: 14 }] },
+      { mode: 'remove', radius: 1, points: [{ x: 16, y: 14 }, { x: 63, y: 14 }] },
+    ] } };
+  const { variant } = await provider.runLayer(input, signal);
+  assert.ok(variant);
+  assert.deepEqual(variant.crop.region, { ...region, x: 0, width: 30 });
+  const packed = await sharp(await uploads[0]!.arrayBuffer()).removeAlpha().raw().toBuffer();
+  const rgb = (x: number, y: number) => [...packed.subarray((y * 30 + x) * 3, (y * 30 + x) * 3 + 3)];
+  assert.deepEqual(rgb(9, 6), [0, 255, 0]);
+  assert.deepEqual(rgb(16, 6), [255, 0, 255]);
+  assert.deepEqual(rgb(16, 10), [255, 0, 0]);
+  const graph = (await submitted).prompt;
+  assert.equal(graph['5']!.inputs.operation, 'add');
+  assert.equal(graph['6']!.inputs.operation, 'subtract');
+  prior.sourceId = 'other';
+  await assert.rejects(provider.runLayer(input, signal), { kind: 'failed' });
+});
+
+test('regeneration uses the reference, prompt and seed and returns registered sprites', async t => {
+  const png = await sharp({ create: { width: 512, height: 512, channels: 4, background: '#11885500' } }).png().toBuffer();
+  const { origin, submitted } = await endpoint(t, png, model);
+  const provider = createComfyProvider(origin, { resolve: async () => ({ source }) });
+  const { variant, result } = await provider.runLayer({ ...extract, workflow: { id: 'flux-variant', version: 'v1' },
+    seed: 42, operation: { ...common, region, kind: 'regenerate', prompt: 'gold rim' } }, signal);
+  const { prompt } = await submitted;
+  assert.equal(prompt['2']!.inputs.text, 'gold rim');
+  assert.equal(prompt['6']!.inputs.seed, 42);
+  assert.equal(prompt['5']!.class_type, 'VAEEncode');
+  assert.ok(variant?.effects);
+  assert.equal(variant.effects.glow.length, result.rgba.length);
+  assert.deepEqual(Array.from(variant.unmasked.subarray(0, 4)), [17, 136, 85, 255]);
+  assert.deepEqual(result.dimensions, cropSize);
+});
+
+test('never sends a crop to a segmenter without local weights', async t => {
+  const { origin, requests, fake } = await endpoint(t, matte, model);
+  fake.weights = false;
+  const provider = createComfyProvider(origin, { resolve: async () => ({ source }) });
+  await assert.rejects(provider.runLayer(extract, signal), { kind: 'unavailable' });
+  assert.ok(requests.every(r => r.pathname !== '/upload/image' && r.pathname !== '/prompt'));
+});
+
+test('invalid source, crop and mask bounds fail without uploading', async t => {
+  const { origin, requests } = await endpoint(t, matte, model);
+  const provider = createComfyProvider(origin, { resolve: async () => ({ source: source.subarray(4) }) });
+  for (const operation of [extract.operation,
+    { ...extract.operation, region: { ...region, x: 45 } },
+    { ...extract.operation, path: 'foreign' }]) {
+    await assert.rejects(provider.runLayer({ ...extract, operation }, signal), { kind: 'failed' });
+  }
+  assert.equal(requests.length, 0);
+});
