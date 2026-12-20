@@ -488,28 +488,15 @@ test('a failed identity check keeps unsaved work hidden until the same session i
 
 test('a saved build alternative compares its own registered lighting without changing selection', async ({ page }) => {
   await withProject(page, async () => {
-    const url = page.url().replace('/project/', '/projects/');
-    const { scene } = await (await page.request.get(url + '/scene')).json();
-    const variant = { ...scene.variants[0], id: 'left-2', effects: { shadow: 'other-shadow', glow: 'other-glow' } };
     const files: string[] = [];
-    await page.route('**/files/other-*', async route => {
-      const file = route.request().url();
-      files.push(file.split('/').at(-1)!);
-      const response = await page.request.get(file.replace(/other-(\w+)/, 'right-$1-1'));
-      await route.fulfill({ response });
+    page.on('response', response => {
+      if (response.ok() && response.url().includes('/files/other-')) files.push(response.url().split('/').at(-1)!);
     });
-    await page.route('**/jobs', async route => {
-      const snapshot = await (await route.fetch()).json();
-      snapshot.jobs[0].result.alternatives = [{ elementId: 'left', variant }];
-      snapshot.jobs[0].result.previews.push('left-2');
-      await route.fulfill({ json: snapshot });
-    });
-    await page.reload();
     await button(page, 'Left lantern').click();
     await expect(button(page, 'Compare alternative 1')).toBeVisible();
     await button(page, 'Compare alternative 1').click();
     await expect(page.getByRole('separator', { name: 'Compare scenes' })).toBeVisible();
-    expect(files.sort()).toEqual(['other-glow', 'other-shadow']);
+    expect(files.sort()).toEqual(['other-glow', 'other-lantern', 'other-shadow']);
     await expect(button(page, 'Apply candidate')).toHaveCount(0);
     await button(page, 'Done reviewing').click();
     await expect(page.getByLabel('Artwork variant')).toHaveValue('left-1');
