@@ -358,6 +358,12 @@ quiet. Separate the primary art director, optional specialist agents and
 image providers. ComfyUI is the first image provider. Allow explicit provider
 preferences and spending limits.
 
+**D52 · One modular TypeScript backend.** Start with one server process
+for the API, projects, Chat and background job coordination. Keep the job
+runner in its own module. It continues working after the browser disconnects
+and exposes progress and results when the artist returns (D43). ComfyUI
+runs separately on the Desktop behind an image provider adapter.
+
 ## D10 · Decomposition evidence
 
 **Study 1, Temple of the Sun.** One fixed 1152 × 672 FLUX.1 dev FP8 render
@@ -482,14 +488,12 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide whether the first Scenerra backend runs generation jobs inside
-   the API process or delegates them to a separate worker. Both designs
-   keep ComfyUI independent and support reconnecting to a job (D43).
+1. Choose the TypeScript framework for the modular backend in D52.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
-3. Settle persistence, job tracking and the backend. The client
+3. Settle persistence and job tracking. The client
    direction is strict TypeScript, React, Tailwind, shadcn/Radix, Hookstate,
-   TanStack Router and PixiJS. NestJS remains an option.
+   TanStack Router and PixiJS.
 4. When formal planning is requested, establish repository guidance, a pinned
    Upshot launcher, plan index and CI. If work lands in Scenerra's current
    repository, its protected `master` requires PRs. Require the stable CI
@@ -499,6 +503,12 @@ workspace discovery checks during migration.
    artwork.
 
 ## Later iterations
+
+**Separate generation worker (D52).** A separate process would let a
+running worker finish a job during an API restart. It would also need
+a durable way to claim jobs, report progress and receive cancellation
+requests. A database-backed queue is one option. Recovery after the
+worker itself stops is a separate concern (D43).
 
 **Themed symbol generation (D46).** Generate a small set that matches the
 scene. Start with a concept sheet, then create individual transparent
