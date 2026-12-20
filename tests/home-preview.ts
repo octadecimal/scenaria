@@ -116,6 +116,7 @@ export async function homePreview(port: number, beforeSignOut?: () => Promise<vo
       }
       return;
     }
+    if (resource === 'scene') return send({ scene: { state: 'unbuilt', projectId, sceneId: project.sceneId } });
     if (resource === 'files') {
       res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
       return res.end(variants[Number(item?.split('-')[1]) % variants.length]);
@@ -126,7 +127,8 @@ export async function homePreview(port: number, beforeSignOut?: () => Promise<vo
       if (action === 'control') {
         const command = JobControl.parse(body);
         if (command.kind === 'retry') job.attempt++;
-        job.state = ['cancel', 'dismiss'].includes(command.kind) ? 'cancelled' : 'waiting';
+        job.state = ['cancel', 'dismiss'].includes(command.kind) ? 'cancelled'
+          : command.kind === 'pause' ? 'paused' : 'waiting';
         job.warning = null;
         publish(example, job);
       }

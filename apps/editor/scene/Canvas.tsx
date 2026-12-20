@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { flushSync } from 'react-dom';
 import type { BuiltScene, Placement, Point } from '../../../libs/contracts/index.ts';
-import { createSceneRenderer, sceneView } from '../../../libs/renderer/index.ts';
+import { createSceneRenderer, sceneView, type View } from '../../../libs/renderer/index.ts';
 import { drawScene, transformPoint } from '../../../libs/scene/index.ts';
 import { Divider, FieldError } from '../../../libs/ui/index.tsx';
 import type { Change } from './revisions.ts';
@@ -84,7 +84,13 @@ function adjust(drag: Drag, start: Point, point: Point): Drag {
   return { ...drag, pose: { ...pose, position }, change: { target, edit: { type: 'MoveElement', position } } };
 }
 
-export function Canvas({ scene, artwork, selected, select, edit, localActions, solo, before, editable, comparison }: {
+export type Inspection = {
+  label: string; view: View; before?: View; crop: import('../../../libs/contracts/index.ts').Region;
+  overlay?: React.ReactNode; revealed?: boolean; initialSplit?: number;
+};
+
+export function Canvas({ scene, artwork, selected, select, edit, localActions, solo, before, editable, comparison, inspection }: {
+  inspection?: Inspection | undefined;
   scene: BuiltScene; artwork: Artwork; selected: string; select: (id: string) => void;
   localActions: number;
   edit: (change: Change) => void; solo: boolean; before: BuiltScene | undefined; editable: boolean; comparison: string;
@@ -94,7 +100,9 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   const [renderer, setRenderer] = useState<Renderer>();
   const [error, setError] = useState('');
   const hit = useRef<ReturnType<Renderer['render']> | undefined>(undefined);
-  const [split, setSplit] = useState(50);
+  const [manualSplit, setSplit] = useState<number>();
+  const split = manualSplit ?? inspection?.initialSplit ?? 50;
+  useLayoutEffect(() => { setSplit(undefined); }, [inspection?.label, selected]);
   const [drag, setDrag] = useState<Drag>();
   const [cancelled, setCancelled] = useState(false);
   const layout = scene.layouts.landscape;
@@ -141,14 +149,17 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     if (!renderer) return;
     try {
       const images = before ? new Map([...artwork(before), ...artwork(display)]) : artwork(display);
-      hit.current = renderer.render(sceneView(display, isolate), images,
-        before ? { compare: { before: sceneView(before), split: split / 100 } } : {});
+      const previous = before ? sceneView(before) : inspection?.before;
+      hit.current = renderer.render(inspection?.view ?? sceneView(display, isolate), images, {
+        ...(inspection && { crop: inspection.crop }),
+        ...(previous && { compare: { before: previous, split: split / 100 } }),
+      });
       setError('');
     } catch {
       hit.current = undefined;
       setError('Artwork unavailable. Check the loaded scene.');
     }
-  }, [renderer, display, isolate, before, split, artwork]);
+  }, [renderer, display, isolate, before, split, artwork, inspection]);
 
   function point(event: { clientX: number; clientY: number }) {
     const rect = host.current!.getBoundingClientRect();
@@ -189,9 +200,9 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     setDrag(undefined);
     if (event.button === 0 && drag.change && editable) edit(drag.change);
   }
-  const box = layout.placements[selected] && !before && !error && bounds(display, selected);
+  const box = layout.placements[selected] && !before && !inspection && !error && bounds(display, selected);
   return <div className="artboard">
-    <div className="artboard-label"><strong>{before ? comparison : isolate ? 'Solo' : 'Landscape'}</strong>
+    <div className="artboard-label"><strong>{inspection?.label ?? (before ? comparison : isolate ? 'Solo' : 'Landscape')}</strong>
       {cancelled ? <FieldError id={id + '-drag'}>Drag cancelled. Try again.</FieldError>
         : <span>{layout.size.width} × {layout.size.height}</span>}</div>
     <div className="artboard-image scene-board" style={{ '--split': split + '%' } as CSSProperties}
@@ -228,7 +239,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
           const factor = 1.05 ** direction;
           edit({ target: selected, edit: { type: 'ResizeElement', scaleX: scaleX * factor, scaleY: scaleY * factor } });
         }} /></div>}
-      {before && <Divider label="Compare scenes" controls={id} axis="x" className="ember-comparison-divider"
+      {!error && inspection?.overlay}
+      {(before || inspection?.before) && <Divider label="Compare scenes" controls={id} axis="x" className="ember-comparison-divider"
         value={split} min={0} max={100} step={5} unitsPerPixel={() => 100 / (host.current?.clientWidth || 1)}
         onChange={setSplit} />}
     </div>

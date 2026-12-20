@@ -6,7 +6,7 @@ import { denied, Project, read, request } from './http.ts';
 
 type Source = { url: string; projectPath: string; signal: AbortSignal; expire: () => void };
 
-async function artwork(url: string, projectPath: string, signal: AbortSignal) {
+export async function artwork(url: string, projectPath: string, signal: AbortSignal) {
   try {
     return await request(url, signal);
   } catch (error) {

@@ -22,6 +22,10 @@ type Page = JobSnapshot['chat'];
 export type IssueEntry = Page['entries'][number] & { message: Extract<ChatMessage, { kind: 'issue' }> };
 const History = createContext<[Page, Dispatch<SetStateAction<Page>>] | null>(null);
 
+export function useChatEntries(snapshot: JobSnapshot) {
+  return useContext(History)?.[0].entries ?? snapshot.chat.entries;
+}
+
 export function ChatHistory({ initial, children }: { initial: Page; children: ReactNode }) {
   const history = useState(initial);
   return <History value={history}>{children}</History>;
@@ -96,22 +100,29 @@ export function Chat({ snapshot, client, expire, renderIssue }: {
   </>;
 }
 
-export function JobStatus({ job, busy, control }: {
+export const GenerationReady = createContext(true);
+
+export function JobStatus({ job, busy, control, production }: {
+  production?: boolean;
   job: JobView; busy: boolean; control: (job: JobView, command: JobControl) => void;
 }) {
+  const canGenerate = useContext(GenerationReady);
   const { state, warning, attempt } = job;
   const active = ['waiting', 'queued', 'running', 'paused'].includes(state);
   return <div className="job">
-    <strong role="status">{state === 'queued' ? 'Pending' : state[0]!.toUpperCase() + state.slice(1)}</strong>
+    <strong role="status">{production && state === 'waiting' ? 'Waiting for ComfyUI'
+      : state === 'queued' ? 'Pending' : state[0]!.toUpperCase() + state.slice(1)}</strong>
     {active && <><progress value={job.progress} max={1} />
       <div className="cr-row">
         <Button disabled={busy} onClick={() => control(job, { kind: 'cancel' })}>Cancel job</Button>
+        {production && state !== 'paused' && <Button disabled={busy || job.pauseRequested}
+          onClick={() => control(job, { kind: 'pause' })}>{job.pauseRequested ? 'Pausing…' : 'Pause'}</Button>}
         {state === 'paused' && <Button disabled={busy} onClick={() => control(job, { kind: 'resume' })}>Resume</Button>}
       </div></>}
     {state === 'interrupted' && <>
       <p role="alert">{warning}</p>
       <div className="cr-row">
-        <Button disabled={!warning || busy} onClick={() => control(job, { kind: 'retry', attempt, acknowledged: true })}>
+        <Button disabled={!canGenerate || !warning || busy} onClick={() => control(job, { kind: 'retry', attempt, acknowledged: true })}>
           Retry anyway
         </Button>
         <Button disabled={busy} onClick={() => control(job, { kind: 'dismiss', attempt })}>Dismiss</Button>

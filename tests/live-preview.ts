@@ -1,0 +1,133 @@
+// Only synthetic data. Vite proxies to an isolated Nest listener, including real SSE.
+import { randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { hash } from '@node-rs/argon2';
+import { preview } from 'vite';
+import { createApi } from '../apps/api/http.ts';
+import { runTurn, type Handler } from '../apps/worker/runner.ts';
+import { refinementHandler, refinementResolver } from '../apps/worker/refinements.ts';
+import { selectLayerWorkflow } from '../libs/provider/index.ts';
+import { liveProvider } from './live-provider.ts';
+import { lanternImages } from '../apps/editor/scene/fixture.ts';
+import { artworkStore, getArtwork } from '../libs/artwork/index.ts';
+import { appendChat, publishResult, reportIssue, submitJob } from '../libs/jobs/index.ts';
+import { openDatabase } from '../libs/persistence/src/index.ts';
+import { createProject, insertAccount } from '../libs/projects/index.ts';
+import { claimNext, settle } from '../libs/queue/index.ts';
+import { editScene, initialize, openScene } from '../libs/revisions/index.ts';
+import { seedArtwork } from './revision-fixture.ts';
+
+const dir = mkdtempSync(join(tmpdir(), 'live-preview-'));
+const db = openDatabase(join(dir, 'demo.sqlite'));
+const origin = 'https://fixture.example';
+const app = await createApi({ db, origin, key: randomBytes(32), artworkRoot: join(dir, 'art') });
+const digest = await hash('test');
+const ownerId = db.write(tx => insertAccount(tx, 'artist', digest));
+db.write(tx => insertAccount(tx, 'other', digest));
+const { projectId, sceneId } = db.write(tx => createProject(tx, ownerId, {
+  requestId: 'demo', name: 'Lantern garden',
+}).project);
+const scope = { ownerId, projectId };
+const { plan, command, alternate } = await seedArtwork(db, dir, projectId, sceneId, 'left-2', lanternImages(), record => {
+  const { crop, sourceId } = record.variant;
+  record.workflow = selectLayerWorkflow('extract');
+  record.settings.operation = { kind: 'extract', sourceId, dimensions: crop.source, region: crop.region };
+});
+// Publish a saved build alternative with its own private cutout and effect
+// files. Keep the initial selection separate from the automatic edit below.
+const root = join(dir, 'art');
+const store = artworkStore(db, root);
+const original = db.read(tx => getArtwork(tx, projectId, alternate.id));
+const variant = { ...alternate, id: 'other-lantern', effects: { shadow: 'other-shadow', glow: 'other-glow' } };
+const copies = [
+  [variant.id, alternate.id], [variant.effects.shadow, 'left-shadow-1'], [variant.effects.glow, 'left-glow-1'],
+] as const;
+const files = await Promise.all(copies.map(async ([id, source]) => ({ id, bytes: (await store.read(projectId, source)).bytes })));
+await store.publish(projectId, { ...original, variant, references: ['left-1'] }, files);
+db.write(tx => {
+  const job = submitJob(tx, projectId, 'build', { kind: 'build', approval: plan, references: [] });
+  const now = Date.now();
+  settle(tx, claimNext(tx, now)!, { kind: 'advance', progress: 1, checkpoint: null }, {
+    canPublish: () => true,
+    publish(tx) {
+      const { scene } = initialize(tx, scope, plan, command, 'Build');
+      publishResult(tx, projectId, job.id, { kind: 'build', revisionId: scene.revisionId, previews: ['painting', variant.id],
+        alternatives: [{ elementId: 'left', variant }] });
+      reportIssue(tx, projectId, job.id, { elementId: 'left', text: 'Check the left edge.' });
+      appendChat(tx, projectId, job.id, { kind: 'summary', text: 'Both lanterns are ready. Inspect the left edge.' });
+    },
+  }, now);
+});
+const provider = liveProvider(db, refinementResolver(db, root));
+const refinements = refinementHandler(db, root);
+const handler: Handler = {
+  ...refinements,
+  input(job) {
+    if (job.projectId === projectId) return refinements.input(job);
+    // This fixture supplies synthetic refinement rasters only.
+    return { async local() { return { kind: 'blocked', reason: 'missing_dependency' }; } };
+  },
+};
+let work: Promise<unknown> | undefined;
+function finish() {
+  work ??= runTurn(db, provider, handler).finally(() => { work = undefined; });
+}
+// In tests, the parent releases one operation at a time to exercise edits
+// while a result is in flight. Standalone previews advance automatically.
+const worker = process.send ? undefined : setInterval(finish, 900);
+process.on('message', message => {
+  if (message === 'finish') return finish();
+  if (message !== 'automatic') return;
+  db.write(tx => {
+    const { scene } = openScene(tx, scope);
+    if (scene.state !== 'built') throw new Error();
+    editScene(tx, scope, { commandId: randomUUID(), expectedRevision: scene.revisionId,
+      target: 'left', edit: { type: 'SelectVariant', variantId: alternate.id, variant: alternate } },
+    { actor: 'director', promptId: 'Blue' });
+  });
+});
+await app.listen(0, '127.0.0.1');
+const prefix = 'live' + randomBytes(6).toString('hex');
+const server = await preview({
+  configFile: false, build: { outDir: 'dist/harness' },
+  preview: { host: '127.0.0.1', port: Number(process.argv[2] ?? 0), strictPort: true, cors: false,
+    proxy: { '^/(projects|session|concepts)(/|$)': {
+      target: await app.getUrl(),
+      configure(proxy) {
+        proxy.on('proxyReq', (out, req) => {
+          out.setHeader('origin', origin);
+          const cookies = (req.headers.cookie ?? '').split('; ').filter(c => c.startsWith(prefix));
+          out.setHeader('cookie', cookies.map(c => c.replace(prefix, '__Host-scenerra')).join('; '));
+        });
+        proxy.on('proxyRes', incoming => {
+          const cookies = incoming.headers['set-cookie'];
+          if (cookies) incoming.headers['set-cookie'] = cookies.map(c => c.replace('__Host-scenerra', prefix));
+        });
+      },
+    } },
+  },
+});
+const url = server.resolvedUrls!.local[0]!;
+const stopFile = join(dir, 'stop');
+console.log({ url, stopFile, pid: process.pid });
+let closing = false;
+async function close() {
+  if (closing) return;
+  closing = true;
+  clearInterval(timer);
+  clearInterval(worker);
+  await work;
+  await app.close();
+  await server.close();
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+}
+const timer = setInterval(() => { if (existsSync(stopFile)) void close(); }, 500);
+process.once('SIGINT', close);
+process.once('SIGTERM', close);
+if (process.send) {
+  process.once('disconnect', close);
+  process.send(url);
+}

@@ -1,4 +1,4 @@
-import { Activity, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Activity, createContext, lazy, Suspense, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { Id } from '../../../libs/contracts/index.ts';
 import { Button, FieldError } from '../../../libs/ui/index.tsx';
@@ -8,6 +8,7 @@ import '../workspace.css';
 import './home.css';
 
 const Review = lazy(() => import('./Review.tsx'));
+export const OpenScene = createContext<RefObject<{ readonly dirty: boolean } | null> | null>(null);
 const route = Id.safeParse(/^\/project\/([^/]+)\/?$/.exec(location.pathname)?.[1]);
 const loading = <p className="panel-copy" role="status">Connecting to Scenerra…</p>;
 
@@ -119,6 +120,7 @@ function Home({ status, session, signal, expire }: {
 }
 
 export function Editor() {
+  const scene = useRef<{ readonly dirty: boolean } | null>(null);
   const [session, setSession] = useState<Session>();
   const [privacy, setPrivacy] = useState<{ resume?: () => void }>();
   const [error, setError] = useState('');
@@ -233,6 +235,7 @@ export function Editor() {
 
   async function signOut() {
     if (!session || signal.aborted) return;
+    if (scene.current?.dirty && !window.confirm('Sign out and discard unsaved scene changes?')) return;
     channel.postMessage('signing-out');
     scope.abort();
     setSession(undefined);
@@ -251,11 +254,11 @@ export function Editor() {
       <p role="status">Sign-out is unconfirmed. Your session is still active.</p>
       <Button onClick={privacy.resume}>Continue session</Button>
     </div> : loading}</Frame>}
-    <Activity mode={privacy ? 'hidden' : 'visible'}>
+    <OpenScene.Provider value={scene}><Activity mode={privacy ? 'hidden' : 'visible'}>
       {route.success
         ? <Suspense fallback={<Frame>{loading}</Frame>}><Review id={route.data} session={session}
             signal={signal} expire={expire} status={status} /></Suspense>
         : <Home session={session} signal={signal} expire={expire} status={status} />}
-    </Activity>
+    </Activity></OpenScene.Provider>
   </>;
 }

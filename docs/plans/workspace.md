@@ -591,37 +591,26 @@ Rules:
 
 ### Slice 20: Live production and refinement
 
-- **Status:** in progress
+- **Status:** merged in #56
 - **Depends on:** Slice 3, Slice 15, Slice 16
-- **Merge:** after testing
+- **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The [live editor](../../apps/editor/live/README.md) keeps the approved
+concept and asset previews available until the first editable revision.
+Artists can inspect flagged areas, refine a cutout and compare replacements
+without leaving the canvas.
 
-**Outcome** Build Scene, visual review and subsequent edits share one
-continuous editor session (D21–22, D31, D43, D49, D56, D64, D67).
+Rules:
 
-**Changes for members** The approved concept gives way to an editable
-scene during production. You can inspect a flagged area, retry it or
-compare a replacement without leaving the canvas.
-
-Own workflow navigation between 15's approval and 16's scene controller.
-Bind 3's controls to production and variant requests. Supply 16 with 13's
-artwork and event client and 15's session identity. Keep the concept
-and available asset previews visible until the first usable revision.
-Show “Waiting for ComfyUI”, pause, resume, cancel, progress and the Chat
-summary. Allow Edit plan after a blocked first build. For interrupted work,
-show the uncertainty warning and allow dismissal or explicit retry. Route a
-flag to the applicable Refine or Retry and an individual summary entry
-to a focused comparison. Preserve selection and the latest local placement
-when a preview arrives. Require explicit acceptance of workflow upgrades.
-
-**Verify** Replay delayed and out-of-order events through the editor using
-synthetic responses. Test close and return, cancellation while waiting,
-blocked assembly, lock during retry, correction and comparison at two zoom
-levels. Restore the original and confirm only the selected prop changes.
-With real private file routes and SSE, reopen a saved fixture, inspect a
-plate, observe an automatic update, then switch accounts while unsaved.
-Verify no pending edit or cached artwork crosses accounts.
+- Reopen from saved state and events. Never submit new work on reconnect.
+  Use the server’s Edit plan permission before initialization. Afterward,
+  retry individual elements and require consent for workflow upgrades.
+- Keep the controller and private artwork with the signed-in project.
+  Warn before discarding unsaved edits and clear private state on access loss.
+- Wait for a saved scene before generating. Inspect build alternatives
+  without selecting them. Compare candidates again after a revision change.
+- Apply through the candidate endpoint. Reuse the request ID on an uncertain
+  retry and record the confirmed inverse once for manual undo.
 
 ### Slice 21: Hosted service and restore rehearsal
 
