@@ -207,31 +207,20 @@ Rules:
 
 ### Slice 2: Concept review
 
-- **Status:** in progress
+- **Status:** merged in #17
 - **Depends on:** Slice 1
 - **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+Added concept comparison, editable build plans and explicit confirmation
+to the Ember workspace. The synthetic `/concept-review` preview records the
+approved request locally and uses the shared grid and provisional symbols.
 
-Mockup: [Study 2 · concept review revision 2](mockups/workspace/2.html)
+Rules:
 
-**Outcome** The concept screen can turn one direction into a confirmed,
-editable production request (D1, D3, D9, D33, D46).
-
-Use 1's panel slots and divider. Start with Chat open, one image and Build
-Scene primary. Explore variations on demand. Keep the split across changes.
-Start the Inspector plan expanded. Heading buttons toggle without persistent
-icons and keep the count and Edit available. Edit names, grid, grouping and
-order. Overlay labeled opening and subject rectangles on the painting. Drag
-and resize them or nudge with the keyboard in source pixels. Keep the overlay
-aligned through zoom. Validate required roles and keep grouped props individually
-addressable. Allow other counts. Toolbar and Chat buttons confirm the same
-selected ID, plan revision and dimensions. Provide a slot for exact preview.
-
-**Verify** Feed synthetic concepts, compare, collapse, edit and regroup.
-Correct a misplaced prop and opening visually. Confirm both paths yield
-identical payloads, free text cannot approve, invalid openings block approval
-and cancel sends nothing. Check focus and layout at both widths.
+- Keep a draft per concept and preserve the comparison split across switches.
+- Store corrections in source pixels. Preserve individual prop IDs in groups.
+- Only Build Scene in the toolbar or Chat opens confirmation. Reject invalid
+  plans and invalidate confirmation when the reviewed inputs change.
 
 ### Slice 3: Production review
 
