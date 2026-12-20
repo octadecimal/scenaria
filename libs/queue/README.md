@@ -2,7 +2,8 @@
 
 Import the repository from [index.ts](index.ts) and the worker loop from
 [runner.ts](../../apps/worker/runner.ts). Exercise them with
-`node --test tests/queue.test.ts` on Node 24.10 or newer. The tests use
+`node --test tests/queue.test.ts tests/queue-contention.test.ts` on Node
+24.10 or newer. The tests use
 temporary SQLite files, independent processes and synthetic images.
 
 ## Submitting and controlling jobs
@@ -63,8 +64,13 @@ the current turn. A hard worker crash does not trigger automatic replay.
   The worker checks claim ownership in that same write transaction and
   commits the checkpoint and journal entry with those writes. Unexpected
   handler errors interrupt the job and propagate to the host.
-- If SQLite reports busy before entering a transaction callback, the
-  worker retries after 10, 20 and 40 ms in addition to SQLite's own wait.
-  The read-only cancellation poll can also retry a busy query in a fresh
-  snapshot and continue on the next poll until the operation deadline.
-  Contention never replays a write callback or a provider call.
+- When SQLite reports busy before a reservation callback, the worker
+  retries after 10, 20 and 40 ms, then returns to idle polling. A standalone
+  `runTurn` without a shutdown signal reports exhausted reservation attempts
+  to its caller. Read-only cancellation polls can retry a busy query in a
+  fresh snapshot until the operation deadline.
+- While waiting to save a known outcome, keep it in memory and retry lock
+  acquisition with delays capped at 250 ms in addition to SQLite's own
+  wait. Graceful shutdown waits for this step to commit or lose its claim.
+  The worker never replays a write callback, provider call or preparation.
+  A failed publication still interrupts the attempt.

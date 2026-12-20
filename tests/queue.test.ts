@@ -656,3 +656,31 @@ test('expired reservations cannot start or settle over a new claim and running j
   assert.equal(read(id).claim, next.claim);
   assert.deepEqual(events().map(e => e.type === 'job' && e.state), ['queued', 'running']);
 });
+
+test('worker polls past reserve contention and drains a pending result on shutdown', async t => {
+  const { db, submit, read, published } = fixture(t);
+  const first = submit();
+  const second = submit('later');
+  const stop = new AbortController();
+  let failures = 4;
+  await runWorker({
+    ...db,
+    write(work) {
+      if (failures > 0) {
+        failures--;
+        throw busy();
+      }
+      return db.write(work);
+    },
+  }, fakeOperations, {
+    ...handler,
+    async prepare(...args) {
+      failures = 4;
+      stop.abort();
+      return handler.prepare(...args);
+    },
+  }, AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]), { pollMs: 1 });
+  assert.equal(read(first.id).state, 'completed');
+  assert.equal(read(second.id).state, 'queued');
+  assert.deepEqual(published(), ['build']);
+});
