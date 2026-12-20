@@ -268,11 +268,39 @@ test('a lost Apply reply replays exactly once and the retained candidate can be 
     await button(page, 'Undo').click();
     await expect(variant).toHaveValue('left-1');
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();
-    await button(page, 'Compare candidate 1').click();
-    await button(page, 'Apply candidate').click();
-    await expect(variant).toHaveValue(chosen);
+    const pivot = page.getByLabel('Pivot X');
+    async function movePivot(x: number) {
+      await pivot.fill(String(x));
+      await pivot.press('Enter');
+      await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    }
+    async function compareAndApply(manual?: number) {
+      const loaded = page.waitForResponse('**/candidates/' + chosen);
+      await button(page, 'Compare candidate 1').click();
+      const { artwork, pivot: reviewed } = await (await loaded).json();
+      const { output, region } = artwork.variant.crop;
+      // The original starts at source x=6. The new anchor is 13 pixels inside it.
+      const expected = manual ?? (6 + 13 - region.x) * output.width / region.width;
+      expect(reviewed.x).toBeCloseTo(expected);
+      await page.getByRole('slider', { name: 'Zoom' }).fill('1');
+      await page.getByRole('separator', { name: 'Compare scenes' }).press('Home');
+      const canvas = page.locator('canvas');
+      const pixels = () => canvas.screenshot({ style: '.scene-box,.ember-comparison-divider{visibility:hidden!important}' });
+      const before = await pixels();
+      await button(page, 'Apply candidate').click();
+      await expect(variant).toHaveValue(chosen);
+      expect(Number(await pivot.inputValue())).toBeCloseTo(expected);
+      await expect.poll(async () => (await pixels()).equals(before)).toBe(true);
+    }
+    await movePivot(13);
+    await compareAndApply();
     expect(requests).toHaveLength(3);
     expect(requests[2]).not.toBe(requests[0]);
+    await movePivot(11);
+    await variant.selectOption('left-1');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await movePivot(17);
+    await compareAndApply(11);
   });
 });
 

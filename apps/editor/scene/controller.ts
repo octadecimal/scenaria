@@ -172,6 +172,7 @@ export class SceneController {
       this.base = this.scene = scene;
       this.stacks.undo.push(inverse);
       this.stacks.redo = [];
+      this.localActions++;
       this.error = '';
     } catch (error) {
       if (!(error instanceof Rejected)) throw error;

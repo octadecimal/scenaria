@@ -53,6 +53,7 @@ test('lost Apply receipt is reconciled before automatic changes and manual undo'
   moveOther();
   await t.waitFor(() => assert.equal(controller.scene.revisionId, 'moved'));
   assert.equal(calls, 2);
+  assert.equal(controller.localActions, 1);
   assert.ok(controller.canUndo);
   controller.step('undo');
   await t.waitFor(() => assert.equal(controller.scene.revisionId, 'undone'));
@@ -69,6 +70,7 @@ test('stale, rejected and cross-account selections never supply an undo', async 
   controller.applyCandidate('v1', async () => { throw new Rejected('Lock kept'); });
   await t.waitFor(() => assert.equal(controller.error, 'Lock kept'));
   assert.equal(controller.canUndo, false);
+  assert.equal(controller.localActions, 0);
   const pending = Promise.withResolvers<ReturnType<typeof publish>>();
   controller.applyCandidate('v1', () => pending.promise);
   assert.ok(controller.dirty);
