@@ -5,6 +5,14 @@ first milestone, mockups, and feasibility findings. Start planning work at the
 [planning index](docs/plans.md), then read the relevant plans and their
 dependencies.
 
+## Backward compatibility
+
+Avoid backward compatibility by default while Scenerra is in early development.
+Update callers and tests together when changing a contract. Do not add or retain
+legacy code paths, shims, or migrations solely to support earlier test builds.
+If you’re unsure whether compatibility is needed, ask the owner before proceeding.
+Deleting user data requires separate authorization.
+
 ## Changing generation defaults
 
 Use successful feasibility studies as baselines for the behavior they
