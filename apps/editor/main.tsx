@@ -5,6 +5,10 @@ if (location.pathname === '/concept-review' || location.pathname === '/concept-r
   const { Preview } = await import('./concept/Preview.tsx');
   document.title = 'Scenerra · Concept review';
   root.render(<Preview />);
+} else if (location.pathname === '/production-review' || location.pathname === '/production-review/') {
+  const { ProductionReview } = await import('./production/ProductionReview.tsx');
+  document.title = 'Scenerra · Production review';
+  root.render(<ProductionReview />);
 } else if (location.pathname === '/contracts' || location.pathname === '/contracts/') {
   const { Harness } = await import('./Harness.tsx');
   await import('./harness.css');
