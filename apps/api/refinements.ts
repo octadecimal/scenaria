@@ -3,7 +3,7 @@ import {
 } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { ApplyCandidate, Id, SubmitRefinement } from '../../libs/contracts/index.ts';
+import { ApplyCandidate, Id, RetryElement, SubmitRefinement } from '../../libs/contracts/index.ts';
 import { MissingReference, readJob } from '../../libs/jobs/index.ts';
 import type { openDatabase, Snapshot } from '../../libs/persistence/src/index.ts';
 import { ownedProject } from '../../libs/projects/index.ts';
@@ -48,7 +48,9 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
         const spec = frozen(tx, project, id);
         const { workflow, operation, revisionId, elementId } = spec;
         const job = readJob(tx, project, id);
-        const blockedReason = getJob(tx, project, id)?.blockedReason ?? null;
+        const saved = getJob(tx, project, id);
+        const blockedReason = saved?.blockedReason ?? null;
+        const retry = RetryElement.safeParse(saved?.payload);
         const canUpgrade = operation.kind !== 'concept'
           && selectLayerWorkflow(operation.kind, workflow, 'latest').version !== workflow.version;
         const warnings = {
@@ -62,7 +64,8 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
         const upgrade = canUpgrade && (blockedReason === 'unknown_workflow' || blockedReason === 'missing_dependency');
         const warning = blockedReason
           ? warnings[blockedReason] + (upgrade ? ' Choose latest explicitly to upgrade.' : '') : job.warning;
-        return { job, warning, blockedReason, canUpgrade, workflow, operation, revisionId, elementId };
+        return { job, warning, blockedReason, canUpgrade, workflow, operation, revisionId, elementId,
+          retry: retry.success ? retry.data : null };
       }));
     }
 

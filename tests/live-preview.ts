@@ -79,6 +79,21 @@ function finish() {
 const worker = process.send ? undefined : setInterval(finish, 900);
 process.on('message', message => {
   if (message === 'finish') return finish();
+  if (message === 'block-old') {
+    // Simulate reopening a project after a workflow version was retired.
+    db.write(tx => {
+      const now = Date.now();
+      const claim = claimNext(tx, now)!;
+      tx.run("UPDATE refinements SET spec=json_set(spec,'$.workflow.version','retired') WHERE project=? AND job=?",
+        projectId, claim.id);
+      settle(tx, claim, { kind: 'blocked', reason: 'unknown_workflow' }, {
+        canPublish: () => false, publish: () => undefined,
+      }, now);
+      for (let i = 0; i < 51; i++) appendChat(tx, projectId, claim.id, { kind: 'summary', text: 'Later message ' + i });
+    });
+    process.send?.('blocked');
+    return;
+  }
   if (message !== 'automatic') return;
   db.write(tx => {
     const { scene } = openScene(tx, scope);
