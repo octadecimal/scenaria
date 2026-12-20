@@ -1,5 +1,6 @@
 import type { BuiltScene } from '../../../libs/contracts/index.ts';
 import { changesBetween, independent } from '../../../libs/revisions/changes.ts';
+import { SnapshotName } from '../../../libs/revisions/snapshot.ts';
 import { applyEdit, LockError, SceneConflict } from '../../../libs/scene/index.ts';
 import { AccessUnavailable, Rejected, type Change, type Review, type Revisions, type Write } from './revisions.ts';
 
@@ -35,6 +36,9 @@ type Save = { request: Write; prediction?: BuiltScene };
 // acknowledged scene back to our prediction (it may contain new variants),
 // then validate every remaining edit before advancing any of them.
 function replay(saved: BuiltScene, prediction: BuiltScene, queue: Pending[]) {
+  // A one-time override belongs to the reviewed base. Even independent
+  // changes require the artist to review and confirm that adjustment again.
+  if (queue.some(item => item.override)) return;
   const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const locks = new Map(saved.hierarchy.elements.map(e => [e.id, e.lock]));
   if (prediction.hierarchy.elements.some(e => locks.get(e.id) !== e.lock)) return;
@@ -72,6 +76,8 @@ export class SceneController {
   private mounted = false;
   offline = false;
   error = '';
+  snapshotName = '';
+  snapshotError = '';
   conflict: BuiltScene | undefined;
 
   constructor(scene: BuiltScene, session: Session, confirm: Confirm) {
@@ -141,10 +147,23 @@ export class SceneController {
     if (change) this.edit(change, direction);
   }
 
+  draftName(name: string) {
+    this.snapshotName = name;
+    this.emit();
+  }
+
   name(name: string) {
-    if (!this.ready || !name.trim()) return;
+    if (!this.ready) return;
+    this.snapshotName = name;
+    const parsed = SnapshotName.safeParse(name);
+    if (!parsed.success) {
+      this.snapshotError = 'Snapshot names need 1–160 characters without control characters.';
+      this.emit();
+      return;
+    }
+    this.snapshotError = '';
     this.active = { request: { path: '/history', body: {
-      commandId: crypto.randomUUID(), expectedRevision: this.base.revisionId, name: name.trim(),
+      commandId: crypto.randomUUID(), expectedRevision: this.base.revisionId, name: parsed.data,
     } } };
     this.emit();
     void this.drain();
@@ -200,30 +219,42 @@ export class SceneController {
   private async write() {
     let save: Save;
     let saved: BuiltScene | undefined;
+    let rebased = false;
     try {
       save = this.active ??= this.nextSave();
-      saved = await this.session.api.save(save.request);
+      const request = save.request;
+      saved = await this.session.api.save(request.path === '/commands'
+        ? { ...request, onRebase: () => { rebased = true; } } : request);
     } catch (error) {
       if (!(error instanceof Rejected)) throw error;
       if (!this.owner || !this.mounted) return;
-      this.error = error.message;
       const snapshot = this.active?.request.path === '/history';
       this.active = undefined;
-      // A rejected snapshot never consumed a queued edit. Resume the writer
-      // (including pending refreshes) unless the saved base needs review.
-      if (this.queue.length && (!snapshot || error.saved)) this.conflict = error.saved ?? this.base;
+      if (snapshot) {
+        this.snapshotError = 'Snapshot was not saved. ' + error.message;
+        // Keep the queued edits on their original base. The server must
+        // decide whether each edit can safely cross the intervening changes.
+        if (!this.queue.length && error.saved) this.scene = this.base = error.saved;
+        return;
+      }
+      this.error = error.message;
+      if (this.queue.length) this.conflict = error.saved ?? this.base;
       else if (error.saved) this.scene = this.base = error.saved;
       return;
     }
     if (!this.owner || !this.mounted) return;
     this.active = undefined;
     this.error = '';
+    if (save.request.path === '/history' && this.snapshotName.trim() === save.request.body.name) {
+      this.snapshotName = '';
+    }
     if (save.request.path === '/commands') this.queue.shift();
     if (save.request.path === '/restore') this.stacks = { undo: [], redo: [] };
     if (saved) {
       this.base = saved;
       if (!this.queue.length) this.scene = saved;
-      else if (save.prediction && JSON.stringify({ ...saved, revisionId: save.prediction.revisionId }) !== JSON.stringify(save.prediction)) {
+      else if (save.prediction && (rebased ||
+        JSON.stringify({ ...saved, revisionId: save.prediction.revisionId }) !== JSON.stringify(save.prediction))) {
         const next = replay(saved, save.prediction, this.queue);
         if (next) this.scene = next;
         else this.conflict = saved;

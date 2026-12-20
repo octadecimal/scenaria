@@ -66,6 +66,10 @@ and mutation headers above. Scope pending edits to the signed-in account.
 | GET `/history/:revisionId` | Compare `current` and `target` documents and review the ordered `changes`. |
 | POST `/restore` | Send a fresh `commandId`, the reviewed current ID as `expectedRevision` and the target `revisionId`. Replace local state with the returned `scene` and clear undo and redo. |
 
+An edit receipt includes `rebased: true` if the server applied it on a newer
+revision. Review any remaining buffered lock overrides again, even when
+intervening edits left the scene looking identical.
+
 Retry the same input with the same command ID after a lost response. A 409
 with `code: conflict` includes the saved scene. Stop replay and review it.
 If a stale manual edit hits a lock, review the saved scene before issuing

@@ -158,18 +158,23 @@ test('a lost restore receipt survives an access failure and clears manual undo o
 for (const status of [201, 400, 409]) {
   test('edits queue behind an interrupted snapshot and survive its ' + status + ' response', async t => {
     const snapshots: object[] = [];
+    const edits: object[] = [];
     let saved = scene(true);
     const { controller, close } = connected(async (path, body) => {
       if (path === '/history') {
         snapshots.push(body!);
         if (snapshots.length === 1) return new Response(null, { status: 403 });
         if (status === 409) {
-          saved = { ...saved, revisionId: 'v2' };
+          const competing = { ...move, edit: { ...move.edit, position: { x: 42, y: 164 } } };
+          saved = applyEdit(saved, { ...competing, expectedRevision: 'v1', commandId: 'other' },
+            { actor: 'artist', revisionId: 'v2' }).scene;
           return Response.json({ code: 'conflict', saved }, { status });
         }
         return Response.json({ ...body, commandId: 'name', revisionId: 'v1', kind: 'named', at: 1, changes: [] }, { status });
       }
       if (path === '/commands') {
+        edits.push(body!);
+        if (status === 409) return Response.json({ code: 'conflict', saved }, { status });
         saved = applyEdit(saved, { ...move, expectedRevision: 'v1', commandId: 'move' },
           { actor: 'artist', revisionId: 'v3' }).scene;
       }
@@ -185,6 +190,7 @@ for (const status of [201, 400, 409]) {
     controller.retry();
     if (status === 409) {
       await t.waitFor(() => assert.ok(controller.conflict));
+      assert.equal(controller.conflict!.layouts.landscape.placements.left!.position.x, 42);
       assert.deepEqual(controller.pending, [move]);
       assert.equal(controller.scene.layouts.landscape.placements.left!.position.x, 78);
     } else {
@@ -192,6 +198,9 @@ for (const status of [201, 400, 409]) {
       assert.equal(saved.layouts.landscape.placements.left!.position.x, 78);
     }
     assert.deepEqual(snapshots, [snapshots[0], snapshots[0]]);
+    assert.partialDeepStrictEqual(edits, [{ command: { ...move, expectedRevision: 'v1' } }]);
+    assert.equal(edits.length, 1);
+    if (status !== 201) assert.match(controller.snapshotError, /Snapshot/);
   });
 }
 
@@ -245,4 +254,26 @@ test('a changed ancestor lock stops replay before the next buffered edit', async
   await t.waitFor(() => assert.ok(controller.conflict));
   assert.equal(count, 1);
   assert.deepEqual(controller.pending, [hide]);
+});
+
+test('invalid snapshot names are rejected locally and can be corrected', async t => {
+  const writes: object[] = [];
+  const { controller, close } = connected(async (path, body) => {
+    if (path === '/history') {
+      writes.push(body!);
+      return Response.json({ ...body, commandId: 'name', revisionId: 'v1', kind: 'named', at: 1, changes: [] });
+    }
+    return Response.json({ scene: scene(true) });
+  });
+  t.after(close);
+  await t.waitFor(() => assert.ok(controller.ready));
+  for (const name of ['Dusk\tone', 'a'.repeat(161), '  ']) {
+    controller.name(name);
+    assert.equal(writes.length, 0);
+    assert.match(controller.snapshotError, /Snapshot/);
+  }
+  controller.name('Dusk one');
+  await t.waitFor(() => assert.ok(controller.ready));
+  assert.equal(controller.snapshotError, '');
+  assert.equal(writes.length, 1);
 });

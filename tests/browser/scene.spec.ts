@@ -235,10 +235,7 @@ test('reconnect replays two independent edits across a director update without l
   await context.setOffline(true);
   await set(page, 'X', '62');
   await set(page, 'Scale X', '1.4');
-  const response = await fetch(new URL('/fixture/automatic', page.url()), {
-    method: 'POST', headers: { 'x-scene-demo': '1' }, body: '{}',
-  });
-  expect(response.status).toBe(200);
+  await updateLighting(page);
   await context.setOffline(false);
   await expect(page.getByRole('status')).toHaveText('Saved');
   await expect(button(page, 'Update right glow')).toBeEnabled();
@@ -302,6 +299,9 @@ test('a changed parent transform cancels a drag visibly', async ({ page, context
   await other.close();
   await expect(page.getByLabel('X', { exact: true })).toHaveValue('26');
   await expect(button(page, 'Undo')).toBeDisabled();
+  await set(page, 'X', '42');
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
 test('a slight pointer wobble selects without editing', async ({ page }) => {
@@ -349,4 +349,98 @@ test('a pending snapshot name survives an autosave receipt', async ({ page }) =>
   await expect(page.getByLabel('Snapshot name')).toHaveValue('Twilight');
   await button(page, 'Save snapshot').click();
   await expect(page.getByText('Twilight')).toBeVisible();
+});
+
+async function updateLighting(page: Page) {
+  const response = await fetch(new URL('/fixture/automatic', page.url()), {
+    method: 'POST', headers: { 'x-scene-demo': '1' }, body: '{}',
+  });
+  expect(response.status).toBe(200);
+}
+
+for (const scenario of ['first', 'behind a frame edit', 'after two cancelling updates']) {
+  test('override needs renewed consent on a changed base · ' + scenario, async ({ page, context }) => {
+    await button(page, 'Left lantern').click();
+    await page.getByLabel('Protection').selectOption('layout');
+    await expect(page.getByRole('status')).toHaveText('Saved');
+    await context.setOffline(true);
+    if (scenario !== 'first') {
+      await button(page, 'Gilded frame').click();
+      await set(page, 'X', '148');
+      await button(page, 'Left lantern').click();
+    }
+    let approvals = 0;
+    page.on('dialog', async dialog => { approvals++; await dialog.accept(); });
+    await set(page, 'X', '58');
+    expect(approvals).toBe(1);
+    await updateLighting(page);
+    if (scenario === 'after two cancelling updates') await updateLighting(page);
+    await context.setOffline(false);
+    await expect(page.getByRole('status')).toHaveText('Conflict');
+    const saved = await page.request.get(new URL('/fixture', page.url()).href, { headers: { 'x-scene-demo': '1' } });
+    const { placements } = (await saved.json()).scene.layouts.landscape;
+    expect(placements.left.position.x).toBe(26);
+    if (scenario !== 'first') expect(placements.frame.position.x).toBe(148);
+    await page.getByRole('checkbox', { name: /Move to 58/ }).check();
+    await button(page, 'Reapply selected').click();
+    await expect(page.getByRole('status')).toHaveText('Saved');
+    expect(approvals).toBe(2);
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    await expect(page.getByLabel('X', { exact: true })).toHaveValue('58');
+    await expect(page.getByLabel('Protection')).toHaveValue('layout');
+  });
+}
+
+test('a stale snapshot retains its draft until saved against the reviewed scene', async ({ page }) => {
+  await button(page, 'History').click();
+  const name = page.getByLabel('Snapshot name');
+  await name.fill('Twilight');
+  await updateLighting(page);
+  await button(page, 'Save snapshot').click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(name).toHaveValue('Twilight');
+  await button(page, 'Save snapshot').click();
+  await expect(page.getByText('Twilight')).toBeVisible();
+  await expect(name).toHaveValue('');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('a stale snapshot leaves an unrelated queued move and its undo intact', async ({ page }) => {
+  const gate = Promise.withResolvers<void>();
+  await page.route('**/fixture/history', async route => {
+    if (route.request().method() === 'POST') await gate.promise;
+    await route.continue();
+  });
+  await button(page, 'History').click();
+  await page.getByLabel('Snapshot name').fill('Dusk');
+  await button(page, 'Save snapshot').click();
+  await button(page, 'Left lantern').click();
+  await set(page, 'X', '55');
+  await updateLighting(page);
+  gate.resolve();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await expect(page.getByRole('alert')).toContainText('Snapshot');
+  await button(page, 'Undo').click();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await expect(page.getByLabel('X', { exact: true })).toHaveValue('26');
+  await button(page, 'Glow').last().click();
+  await expect(page.getByLabel('Opacity')).toHaveValue('0.35');
+  await button(page, 'History').click();
+  await expect(page.getByLabel('Snapshot name')).toHaveValue('Dusk');
+});
+
+test('a placement refresh during a stationary click does not report a cancelled drag', async ({ page, context }) => {
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await button(other, 'Left lantern').click();
+  await button(page, 'Left lantern').click();
+  await dragLantern(page, 0, async () => {
+    await set(other, 'X', '35');
+    await expect(other.getByRole('status')).toHaveText('Saved');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(page.getByLabel('X', { exact: true })).toHaveValue('35');
+  });
+  await other.close();
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });

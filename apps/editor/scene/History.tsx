@@ -51,7 +51,7 @@ export function History({ controller, api, review, compare }: {
   controller: SceneController; api: Revisions; review: Review | undefined; compare: (value?: Review) => void;
 }) {
   const [entries, list] = useState<Entry[]>([]);
-  const [name, setName] = useState('');
+  const name = controller.snapshotName;
   const [target, select] = useState<{ base: string; id: string }>();
   const [error, fail] = useState('');
   const ready = controller.ready;
@@ -96,8 +96,8 @@ export function History({ controller, api, review, compare }: {
         onClick={() => controller.restore(review)}>Restore scene</Button>
       <Button onClick={() => { select(undefined); compare(); }}>Back to history</Button>
     </> : <>
-      <label>Snapshot name<input value={name} maxLength={160} onChange={e => setName(e.target.value)} /></label>
-      <Button disabled={!ready || !name.trim()} onClick={() => { controller.name(name); setName(''); }}>Save snapshot</Button>
+      <label>Snapshot name<input value={name} maxLength={160} onChange={e => controller.draftName(e.target.value)} /></label>
+      <Button disabled={!ready || !name.trim()} onClick={() => controller.name(name)}>Save snapshot</Button>
       <p>Manual edits appear after 30 seconds idle.</p>
       {entries.map(point => <Button key={point.commandId} disabled={!ready}
         onClick={() => select({ base: revision, id: point.revisionId })}>

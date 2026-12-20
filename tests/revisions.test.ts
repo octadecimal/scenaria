@@ -290,3 +290,16 @@ test('restore cannot overwrite a changed head, bypass a lock or partly restore i
   assert.throws(() => revert(unlocked.scene.revisionId), RevisionConflict);
   assert.deepEqual(read(), { scene: unlocked.scene, cursor: 5 });
 });
+
+test('the receipt identifies a rebase even after intervening edits cancel out and the response is lost', async t => {
+  const { start, save } = await fixture(t);
+  const base = start().scene.revisionId;
+  const hidden = save('hide', base, hide, 'right').scene;
+  save('show', hidden.revisionId, { type: 'SetVisibility', visible: true }, 'right');
+  const applied = save('move', base, move);
+  assert.equal(applied.rebased, true);
+  save('later', applied.scene.revisionId, hide, 'right');
+  assert.deepEqual(save('move', base, move), applied);
+  assert.deepEqual(save('hide', base, hide, 'right').scene, hidden);
+  assert.ok(!save('hide', base, hide, 'right').rebased);
+});

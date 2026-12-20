@@ -12,7 +12,7 @@ const review = z.object({ current: BuiltScene, target: BuiltScene, changes: chan
 export type Entry = z.infer<typeof entry>;
 export type Review = z.infer<typeof review>;
 export type Write =
-  | { path: '/commands'; body: { command: EditCommand; confirmation?: string } }
+  | { path: '/commands'; body: { command: EditCommand; confirmation?: string }; onRebase?: () => void }
   | { path: '/history'; body: { commandId: string; expectedRevision: string; name: string } }
   | { path: '/restore'; body: { commandId: string; expectedRevision: string; revisionId: string } };
 
@@ -47,13 +47,15 @@ export function revisions(request: (path: string, body?: object) => Promise<Resp
     async open() { return z.object({ scene: BuiltScene }).parse(await send('')).scene; },
     async list() { return entry.array().parse(await send('/history')); },
     async compare(id: string) { return review.parse(await send('/history/' + Id.parse(id))); },
-    async save({ path, body }: Write) {
-      const reply = await send(path, body);
-      if (path === '/history') {
+    async save(write: Write) {
+      const reply = await send(write.path, write.body);
+      if (write.path === '/history') {
         entry.parse(reply);
         return;
       }
-      return z.object({ scene: BuiltScene }).parse(reply).scene;
+      const receipt = z.object({ scene: BuiltScene, rebased: z.boolean().optional() }).parse(reply);
+      if (write.path === '/commands' && receipt.rebased) write.onRebase?.();
+      return receipt.scene;
     },
   };
 }

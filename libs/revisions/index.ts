@@ -7,10 +7,11 @@ import { appendEvent, latestSequence, type Snapshot, type Transaction } from '..
 import { ownedProject, type Project } from '../projects/index.ts';
 import { applyEdit, Edit, EditCommand, initializeScene, InitializeScene, LockError, SceneConflict } from '../scene/index.ts';
 import { changesBetween, independent } from './changes.ts';
+import { SnapshotName } from './snapshot.ts';
 
 export const manualIdleMs = 30_000;
 export const SnapshotCommand = z.strictObject({
-  commandId: Id, expectedRevision: Id, name: z.string().trim().min(1).max(160).regex(/^[^\p{Cc}]+$/u),
+  commandId: Id, expectedRevision: Id, name: SnapshotName,
 });
 export const RestoreCommand = z.strictObject({ commandId: Id, expectedRevision: Id, revisionId: Id });
 
@@ -23,7 +24,7 @@ const point = z.strictObject({
 type Point = z.infer<typeof point>;
 type Scope = { ownerId: string; projectId: string };
 type Authority = { actor: 'artist'; confirmation?: string | undefined } | { actor: 'director'; promptId: string };
-type Result = { scene: BuiltScene; inverse?: ReturnType<typeof applyEdit>['inverse'] };
+type Result = { scene: BuiltScene; inverse?: ReturnType<typeof applyEdit>['inverse']; rebased?: true };
 
 export class RevisionMissing extends Error {}
 export class RevisionConflict extends Error {
@@ -194,14 +195,23 @@ export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
   const confirmation = authority.actor === 'artist' ? authority.confirmation : undefined;
   const request = { ...attribution, command, ...(confirmation === undefined ? {} : { confirmation }) };
   const prior = replay(tx, project, scope, commandId, request);
-  if (prior) return prior.result;
+  if (prior) {
+    // The original parent, not today's head, determines whether the server
+    // rebased this command. A lost receipt must report the same decision.
+    const parent = tx.get(`SELECT id FROM scene_revisions WHERE scene=? AND seq <
+      (SELECT seq FROM scene_revisions WHERE id=?) ORDER BY seq DESC LIMIT 1`,
+    project.sceneId, prior.result.scene.revisionId);
+    if (parent?.id !== command.expectedRevision) prior.result.rebased = true;
+    return prior.result;
+  }
   const saved = load(tx, project);
-  if (saved.revisionId !== command.expectedRevision && (confirmation !== undefined || !canRebase(tx, saved, command))) {
+  const rebased = saved.revisionId !== command.expectedRevision;
+  if (rebased && (confirmation !== undefined || !canRebase(tx, saved, command))) {
     throw new RevisionConflict(saved);
   }
   const { scene, inverse } = checked(saved, () => applyEdit(saved, { ...command, expectedRevision: saved.revisionId },
     { actor, revisionId: randomUUID(), confirmation }), command.expectedRevision);
-  return commit(tx, project, scope, request, actor === 'artist' ? { scene, inverse } : { scene },
+  return commit(tx, project, scope, request, { scene, ...(actor === 'artist' && { inverse }), ...(rebased && { rebased }) },
     { ...attribution, commandId, changes: [{ target, edit }] });
 }
 
