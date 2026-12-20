@@ -528,7 +528,52 @@ function designPng() {
   </svg>`)).png().toBuffer();
 }
 
-
+test('a resampled prompted prop lands on its visible base and retains an artist override', async t => {
+  const { first, get, post, target, turn } = await fixture(t);
+  const job = await post('/refinements', { requestId: 'design', payload: {
+    kind: 'refine', ...target, change: { kind: 'prompt', prompt: 'Add a wide pedestal' },
+  } });
+  assert.equal(job.statusCode, 201, job.body);
+  // The opaque base ends at 397/512 of the crop. A faint off-center
+  // speck below it survives the provider's resize to 40 by 80 pixels.
+  await turn(await sharp(Buffer.from(`<svg width="256" height="512" xmlns="http://www.w3.org/2000/svg">
+    <path fill="#bb5522" d="M83 40h90v292h19v65H64v-65h19z"/>
+    <rect x="218" y="461" width="13" height="13" opacity=".02"/>
+  </svg>`)).png().toBuffer());
+  const candidateId = (await get('/jobs/' + job.json().id)).json().result.variantId;
+  const review = (await get('/candidates/' + candidateId)).json();
+  const alpha = await sharp((await get('/files/' + candidateId)).rawPayload).extractChannel('alpha').raw().toBuffer();
+  assert.equal(Math.floor(alpha.findLastIndex(a => a >= 128) / 40), 61);
+  assert.ok(alpha.subarray(70 * 40).some(a => a > 0 && a < 128));
+  const base = { x: 20, y: 62 };
+  assert.deepEqual(review.pivot, base);
+  const apply = (revisionId: string) => post('/candidates/apply', {
+    ...target, candidateId, requestId: randomUUID(), revisionId,
+  });
+  const selected = await apply(first.revisionId);
+  assert.equal(selected.statusCode, 201, selected.body);
+  const { scene, inverse } = selected.json();
+  const anchor = first.layouts.landscape.placements.left!.position;
+  const check = (scene: BuiltScene, pivot: typeof base) => {
+    assert.deepEqual(scene.layouts, first.layouts);
+    const { shadow, glow } = review.artwork.variant.effects;
+    const sprites = drawScene(scene).sprites.filter(s => s.elementId.startsWith('left-'));
+    assert.deepEqual(sprites.map(s => s.imageId), [shadow, glow, candidateId]);
+    for (const sprite of sprites) assert.deepEqual(transformPoint(sprite.transform, pivot), anchor);
+  };
+  check(scene, base);
+  const pivot = { x: 11, y: 56 };
+  const adjusted = await post('/scene/commands', { command: { commandId: 'adjust', target: 'left',
+    expectedRevision: scene.revisionId, edit: { type: 'SetPivot', variantId: candidateId, pivot } } });
+  assert.equal(adjusted.statusCode, 201, adjusted.body);
+  const undo = await post('/scene/commands', { command: { ...inverse, commandId: 'undo',
+    expectedRevision: adjusted.json().scene.revisionId } });
+  assert.equal(undo.statusCode, 201, undo.body);
+  assert.deepEqual((await get('/candidates/' + candidateId)).json().pivot, pivot);
+  const again = await apply(undo.json().scene.revisionId);
+  assert.equal(again.statusCode, 201, again.body);
+  check((await get('/scene')).json().scene, pivot);
+});
 
 const white = (width: number, height: number) =>
   sharp({ create: { width, height, channels: 3, background: '#fff' } }).png().toBuffer();

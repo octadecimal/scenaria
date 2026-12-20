@@ -107,6 +107,26 @@ test('contact edge and opening center use cropped output pixels', () => {
   assert.deepEqual(framePivot({ ...crop, output: { width: 432, height: 68 } }, doc.grid.opening), { x: 216, y: 34 });
 });
 
+test('prop contact uses the silhouette even with haze below and beside the feet', () => {
+  const size = { width: 8, height: 6 };
+  const rgba = new Uint8Array(8 * 6 * 4);
+  const mark = (x: number, y: number, alpha: number) => { rgba[(8 * y + x) * 4 + 3] = alpha; };
+  mark(1, 3, 128);
+  mark(4, 3, 255);
+  mark(7, 3, 127);
+  mark(6, 5, 1);
+  assert.deepEqual(propPivot(size, rgba), { x: 3, y: 4 });
+});
+
+test('a translucent prop without a solid row keeps its last nonzero edge', () => {
+  const size = { width: 3, height: 3 };
+  const rgba = new Uint8Array(3 * 3 * 4);
+  assert.throws(() => propPivot(size, rgba), /transparent cutout/);
+  rgba[3] = 127;
+  rgba[4 * 5 + 3] = 1;
+  assert.deepEqual(propPivot(size, rgba), { x: 2.5, y: 2 });
+});
+
 test('a resampled frame maps the measured opening back to scene units around its output pivot', () => {
   const doc = scene();
   const frame = doc.variants.find(v => v.assetId === 'frame')!;

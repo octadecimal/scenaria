@@ -229,6 +229,11 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   `currentRevision` and `current` variant ID. Read the cutout and effects via the private
   file routes. Compare using the current placements. A tight crop warrants
   edge inspection. A design change may leave colors or materials unchanged.
+  New prop pivots use the lowest row with alpha at least 128, matching
+  the shadow baseline. If the entire cutout falls below that threshold,
+  the last nonzero row provides the pivot. A detached opaque mark can
+  still count as the base. Inspect the silhouette for missing parts such
+  as a pedestal and adjust the pivot or request another design as needed.
 - POST `/candidates/apply` takes `ApplyCandidate`. Set `revisionId` to the
   `currentRevision` just compared and `variantId` to `current`. Include the
   target element ID, candidate ID and a fresh request ID. Replay with
