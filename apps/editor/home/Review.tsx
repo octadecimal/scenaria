@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ConfirmPlan } from '../../../libs/contracts/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
 import { ConceptReview, type Direction } from '../concept/ConceptReview.tsx';
@@ -9,8 +9,23 @@ import { Chat, ChatHistory, controlJob, JobStatus } from './Jobs.tsx';
 import { Approval, conceptRequest, denied, Draft, read, type Session } from './http.ts';
 import { useProject } from './useProject.ts';
 
-type Edit = { base: number; plan: Plan; submitted?: Plan };
+type Edit = { base: number; plan: Plan; submitted?: ReadonlySet<string> };
+type Confirmation = { plan: Plan; requestId: string; acknowledged: boolean };
 type Props = { id: string; session: Session; signal: AbortSignal; expire: () => void; status: ReactNode };
+
+// Keep distinct validated saves only for the current base. A timed-out write
+// can still arrive after a successful read of the unchanged revision.
+function wasSubmitted(edit: Edit, plan: Plan) {
+  return edit.submitted?.has(JSON.stringify(plan)) ?? false;
+}
+
+// Edit plan only rotates the approval ID and increments the revision. A local
+// correction can follow that transition if we confirmed its exact base here.
+function reopenedOwnPlan(plan: Plan, edit: Edit, confirmed: Plan) {
+  if (confirmed.approvalId === plan.approvalId || edit.plan.approvalId !== confirmed.approvalId) return false;
+  if (edit.base !== confirmed.planRevision && !wasSubmitted(edit, confirmed)) return false;
+  return stillCurrent(plan, { ...confirmed, approvalId: plan.approvalId, planRevision: confirmed.planRevision + 1 });
+}
 
 export default function Review(props: Props) {
   const { id, session, signal, expire, status } = props;
@@ -31,30 +46,41 @@ function ProjectReview({ session, signal, expire, status, state, offline, client
   const [error, setError] = useState('');
   const pending = useRef(false);
   const variation = useRef<{ key: string; requestId: string }>(undefined);
-  const confirmation = useRef<{ key: string; requestId: string }>(undefined);
+  const [confirmations, setConfirmations] = useState(new Map<string, Confirmation>());
 
   // A committed save can arrive through the journal even if its HTTP reply was lost.
-  useEffect(() => {
+  useLayoutEffect(() => {
     setEdits(previous => {
       const next = new Map(previous);
       let changed = false;
       for (const { plan } of state.concepts.directions) {
         const edit = previous.get(plan.conceptId);
         if (!edit) continue;
-        if (stillCurrent(plan, validated(edit.plan))) {
+        const attempt = confirmations.get(plan.conceptId);
+        const reopened = attempt && reopenedOwnPlan(plan, edit, attempt.plan);
+        // We may have missed several reopens. Only a positive acknowledgement
+        // makes it safe to retire the exact correction across a content change.
+        const superseded = attempt?.acknowledged && plan.approvalId !== attempt.plan.approvalId
+          && plan.planRevision > attempt.plan.planRevision;
+        const local = validated(edit.plan);
+        if (stillCurrent(plan, local) || ((reopened || superseded) && stillCurrent(attempt.plan, local))) {
           next.delete(plan.conceptId);
-        } else if (edit.submitted && stillCurrent(plan, edit.submitted)) {
-          // The artist kept editing while offline. Only an exact match to our
-          // submitted plan allows the newer correction to move to this revision.
+        } else if (reopened || wasSubmitted(edit, plan)) {
+          // The artist kept editing while offline. Preserve the newer correction.
           next.set(plan.conceptId, {
-            base: plan.planRevision, plan: { ...edit.plan, planRevision: plan.planRevision + 1 },
+            base: plan.planRevision,
+            plan: { ...edit.plan, approvalId: plan.approvalId, planRevision: plan.planRevision + 1 },
           });
+        } else if (edit.submitted && plan.planRevision > edit.base) {
+          // A different draft won this revision. Retain the local correction
+          // for conflict resolution, but no old save can now advance that base.
+          next.set(plan.conceptId, { base: edit.base, plan: edit.plan });
         } else continue;
         changed = true;
       }
       return changed ? next : previous;
     });
-  }, [state]);
+  }, [state, confirmations]);
 
   async function run(operation: () => Promise<void>) {
     if (pending.current || signal.aborted) return false;
@@ -104,7 +130,7 @@ function ProjectReview({ session, signal, expire, status, state, offline, client
   function conflict(plan: Plan) {
     const edit = edits.get(plan.conceptId);
     return !!edit && edit.base !== plan.planRevision && !stillCurrent(plan, validated(edit.plan))
-      && !stillCurrent(plan, edit.submitted ?? null);
+      && !wasSubmitted(edit, plan);
   }
   const info = <div className="project-info">
     <strong>{project.name}</strong>
@@ -112,12 +138,9 @@ function ProjectReview({ session, signal, expire, status, state, offline, client
     {error && <p role="alert">{error}</p>}
     {current && <p role="status">{current.job ? 'Scene approved' : 'Build unavailable · Approval saved. No job started.'}</p>}
     {current?.canEdit && <Button disabled={busy} onClick={() => run(async () => {
-      const draft = await read(base + '/edit', Draft, signal, csrf, { approvalId: current.frozen.approval.approvalId });
-      setEdits(previous => {
-        const next = new Map(previous);
-        next.delete(draft.plan.conceptId);
-        return next;
-      });
+      // Another tab may have approved this direction while we were editing it.
+      // Let the refreshed revision expose any conflict with the local correction.
+      await read(base + '/edit', Draft, signal, csrf, { approvalId: current.frozen.approval.approvalId });
     })}>Edit plan</Button>}
     {!current && directions.some(draft => draft.uncertain.length) &&
       <p>Check the proposed opening and subject positions before building.</p>}
@@ -138,7 +161,7 @@ function ProjectReview({ session, signal, expire, status, state, offline, client
     const title = 'Concept ' + (index + 1);
     const { conceptId } = plan;
     return {
-      title, conflict: !current && conflict(plan),
+      title, serverApprovalId: plan.approvalId, conflict: !current && conflict(plan),
       image: <Painting key={conceptId} source={source(conceptId)} name={title} />,
       plan: current?.frozen.approval.conceptId === conceptId
         ? current.frozen.approval : edits.get(conceptId)?.plan ?? plan,
@@ -165,23 +188,29 @@ function ProjectReview({ session, signal, expire, status, state, offline, client
       let saved = current?.frozen.approval ?? draft.plan;
       if (!current && edits.has(conceptId)) {
         const edit = edits.get(conceptId)!;
-        setEdits(new Map(edits).set(conceptId, { ...edit, submitted: plan }));
+        if (offline && edit.submitted && !wasSubmitted(edit, plan)) {
+          throw new Error('Waiting for the previous save to be verified');
+        }
+        const submitted = new Set(edit.submitted).add(JSON.stringify(plan));
+        setEdits(new Map(edits).set(conceptId, { ...edit, submitted }));
         const updated = await read(base + '/draft', Draft, signal, csrf, {
           ...draft, plan: { ...plan, planRevision: saved.planRevision },
         });
         saved = updated.plan;
         if (!stillCurrent({ ...plan, planRevision: saved.planRevision }, saved)) throw new Error('Changed plan');
-        setEdits(previous => {
-          const next = new Map(previous);
-          next.delete(conceptId);
-          return next;
-        });
+        // Keep showing the correction until a snapshot acknowledges it, even
+        // when confirmation or the following refresh fails.
       }
-      const key = JSON.stringify(saved);
-      if (confirmation.current?.key !== key) confirmation.current = { key, requestId: crypto.randomUUID() };
-      await read(base + '/confirm', Approval, signal, csrf, ConfirmPlan.parse({
-        requestId: confirmation.current.requestId, conceptId, planRevision: saved.planRevision, source,
+      let attempt = confirmations.get(conceptId);
+      if (!attempt || !stillCurrent(saved, attempt.plan)) {
+        attempt = { plan: saved, requestId: crypto.randomUUID(), acknowledged: false };
+        setConfirmations(new Map(confirmations).set(conceptId, attempt));
+      }
+      const result = await read(base + '/confirm', Approval, signal, csrf, ConfirmPlan.parse({
+        requestId: attempt.requestId, conceptId, planRevision: saved.planRevision, source,
       }));
+      if (!stillCurrent(saved, result.frozen.approval)) throw new Error('Changed approval');
+      setConfirmations(new Map(confirmations).set(conceptId, { ...attempt, acknowledged: true }));
     });
     if (!done) throw new Error('Approval failed');
   }
@@ -195,7 +224,12 @@ function ProjectReview({ session, signal, expire, status, state, offline, client
       setEdits(previous => {
         const edit = previous.get(plan.conceptId);
         const base = edit?.base ?? saved.plan.planRevision;
-        return new Map(previous).set(plan.conceptId, { ...edit, base, plan: { ...plan, planRevision: base + 1 } });
+        // A focused grid field can still be staging symbols from before a
+        // reopen. Both identity fields must come from the tracked edit base.
+        const approvalId = edit?.plan.approvalId ?? saved.plan.approvalId;
+        return new Map(previous).set(plan.conceptId, {
+          ...edit, base, plan: { ...plan, approvalId, planRevision: base + 1 },
+        });
       });
     }}
     exactPreview={plan => <ExactPainting key={plan.conceptId} plan={plan} source={source(plan.conceptId)} />}

@@ -20,7 +20,7 @@ function Example() {
   return <ChatHistory initial={chat}>
     <button onClick={() => changeView(view + 1)}>Switch view</button>
     <Chat key={view} snapshot={snapshot} client={client} expire={() => select('expired')}
-      renderIssue={({ message, sequence, jobId, attempt }) => message.issueId === 'other' ? null :
+      renderIssue={({ message, sequence, jobId, attempt }) => message.issueId === 'other' ? (view ? null : false) :
         <button onClick={() => select([jobId, attempt, sequence, message.issueId, message.elementId].join('/'))}>
           {message.text}
         </button>} />

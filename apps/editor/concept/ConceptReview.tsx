@@ -7,7 +7,9 @@ import { Regions } from './Regions.tsx';
 import '../workspace.css';
 import './concept.css';
 
-export type Direction = { title: string; image: ReactNode; plan: Plan; conflict?: boolean };
+export type Direction = {
+  title: string; image: ReactNode; plan: Plan; conflict?: boolean; serverApprovalId?: string;
+};
 type Props = {
   directions: [Direction, ...Direction[]];
   project: ReactNode;
@@ -64,11 +66,13 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
   const [error, setError] = useState(false);
   const [confirmation, confirm] = useState<Plan | null>(null);
   const [pending, setPending] = useState(false);
-  const [submitted, setSent] = useState(false);
-  const sent = frozen || submitted;
+  // A reopened direction has a new approval ID even if we missed the intervening
+  // frozen snapshot. Only the submitted approval should stay locked.
+  const [submitted, setSent] = useState<string>();
+  const sent = frozen || submitted === (current.serverApprovalId ?? plan.approvalId);
   const complete = sent && !canReconfirm;
   const locked = useRef(false);
-  const gridBase = useRef<Plan | null>(null);
+  const gridInput = useRef<{ initial: string[]; staged: string[] } | null>(null);
   const valid = validated(plan);
   const stale = confirmation && (complete || busy || current.conflict || !stillCurrent(confirmation, valid));
   useEffect(() => {
@@ -85,15 +89,20 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
 
   function stageGrid(columns: number, rows: number) {
     if (locked.current || confirmation) return;
-    // Each keystroke starts from the committed symbols, never from the preceding digit.
-    const draft = structuredClone(gridBase.current ??= plan);
+    // Only consecutive keystrokes on our own staged grid share a symbol seed.
+    // A server snapshot replaces the array when the edit retires, even if
+    // this field never blurred. Always take the other fields from the live plan.
+    const previous = gridInput.current?.staged === plan.grid.symbols ? gridInput.current : null;
+    const draft = structuredClone(plan);
+    if (previous) draft.grid.symbols = [...previous.initial];
+    else draft.planRevision++;
     setGrid(draft, columns, rows);
-    draft.planRevision++;
+    gridInput.current = { initial: previous?.initial ?? plan.grid.symbols, staged: draft.grid.symbols };
     onChange(draft);
   }
 
   function commitGrid() {
-    gridBase.current = null;
+    gridInput.current = null;
   }
 
   async function approve() {
@@ -104,12 +113,11 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
     confirm(null);
     try {
       await onApprove(confirmation);
-      if (canReconfirm) locked.current = false;
-      else setSent(true);
+      if (!canReconfirm) setSent(confirmation.approvalId);
     } catch {
-      locked.current = false;
       setError(true);
     } finally {
+      locked.current = false;
       setPending(false);
     }
   }

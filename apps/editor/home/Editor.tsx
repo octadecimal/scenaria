@@ -120,7 +120,7 @@ function Home({ status, session, signal, expire }: {
 
 export function Editor() {
   const [session, setSession] = useState<Session>();
-  const [checking, setChecking] = useState(false);
+  const [privacy, setPrivacy] = useState<{ resume?: () => void }>();
   const [error, setError] = useState('');
   const [scope] = useState(() => new AbortController());
   const { signal } = scope;
@@ -156,10 +156,12 @@ export function Editor() {
     if (!session) return;
     let verification: AbortController | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    function verify(privateHidden: boolean) {
+    let signOut: 'pending' | 'rechecking' | undefined;
+    function verify(privateHidden: boolean, resume = false) {
       if (signal.aborted) return;
       verification?.abort();
       clearTimeout(retry);
+      retry = undefined;
       verification = new AbortController();
       const active = AbortSignal.any([signal, verification.signal]);
       const deadline = AbortSignal.any([active, AbortSignal.timeout(5000)]);
@@ -167,7 +169,22 @@ export function Editor() {
         if (active.aborted) return;
         if (current.csrfToken !== session?.csrfToken || current.account?.id !== session.account?.id) return expire();
         verification = undefined;
-        setChecking(false);
+        // A valid read can overtake a delayed DELETE. Never reveal private
+        // content on a timer. Recheck before allowing an explicit return.
+        if (signOut && !resume) {
+          if (signOut === 'pending') {
+            signOut = 'rechecking';
+            retry = setTimeout(() => verify(true), 1000);
+          } else {
+            setPrivacy({ resume: () => {
+              setPrivacy({});
+              verify(true, true);
+            } });
+          }
+          return;
+        }
+        signOut = undefined;
+        setPrivacy(undefined);
       }, error => {
         if (active.aborted) return;
         if (denied(error)) return expire();
@@ -176,12 +193,21 @@ export function Editor() {
       });
     }
     function check() {
-      if (!document.hidden && !verification) verify(false);
+      if (!document.hidden && !verification && !retry) verify(false);
     }
     // A delayed broadcast can belong to a previous login. Keep drafts hidden
     // until we verify this exact session, including in a background tab.
-    channel.onmessage = () => {
-      if (session.account) flushSync(() => setChecking(true));
+    channel.onmessage = event => {
+      if (session.account) flushSync(() => setPrivacy({}));
+      if (session.account && event.data === 'signing-out') {
+        // The sender may close before the server revokes the session.
+        signOut = 'pending';
+        verification?.abort();
+        verification = undefined;
+        clearTimeout(retry);
+        retry = setTimeout(() => verify(true), 5000);
+        return;
+      }
       verify(!!session.account);
     };
     const timer = setInterval(check, 30000);
@@ -207,10 +233,11 @@ export function Editor() {
 
   async function signOut() {
     if (!session || signal.aborted) return;
+    channel.postMessage('signing-out');
     scope.abort();
     setSession(undefined);
     try {
-      await request('/session', new AbortController().signal, session.csrfToken);
+      await request('/session', AbortSignal.timeout(5000), session.csrfToken);
       channel.postMessage('changed');
       location.replace('/');
     } catch {
@@ -220,8 +247,11 @@ export function Editor() {
   const status = <span className="user-menu">{session.account.username}
     <Button tone="quiet" onClick={signOut}>Sign out</Button></span>;
   return <>
-    {checking && <Frame>{loading}</Frame>}
-    <Activity mode={checking ? 'hidden' : 'visible'}>
+    {privacy && <Frame>{privacy.resume ? <div className="workspace-home">
+      <p role="status">Sign-out is unconfirmed. Your session is still active.</p>
+      <Button onClick={privacy.resume}>Continue session</Button>
+    </div> : loading}</Frame>}
+    <Activity mode={privacy ? 'hidden' : 'visible'}>
       {route.success
         ? <Suspense fallback={<Frame>{loading}</Frame>}><Review id={route.data} session={session}
             signal={signal} expire={expire} status={status} /></Suspense>

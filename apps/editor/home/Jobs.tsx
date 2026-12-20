@@ -88,7 +88,9 @@ export function Chat({ snapshot, client, expire, renderIssue }: {
       const issue = entry.message.kind === 'issue' && renderIssue
         ? renderIssue({ ...entry, message: entry.message }) : null;
       return <Fragment key={entry.sequence}>
-        {issue ?? <p className={entry.message.kind === 'prompt' ? 'chat-prompt' : ''}>{messageText(entry.message)}</p>}
+        {issue == null || typeof issue === 'boolean'
+          ? <p className={entry.message.kind === 'prompt' ? 'chat-prompt' : ''}>{messageText(entry.message)}</p>
+          : issue}
       </Fragment>;
     })}
   </>;
@@ -125,6 +127,7 @@ export async function controlJob(client: Client, job: JobView, command: JobContr
     if (denied(error)) throw error;
     // A prior response may have been lost. Reconcile even a conflict without replaying the control.
     const current = await client.job(job.id);
+    if (command.kind === 'pause' && (current.pauseRequested || current.state === 'paused')) return;
     if (command.kind === 'retry' && current.attempt > job.attempt) return;
     if (command.kind === 'resume' && current.state !== 'paused') return;
     if (['dismiss', 'cancel'].includes(command.kind) && current.state === 'cancelled') return;
