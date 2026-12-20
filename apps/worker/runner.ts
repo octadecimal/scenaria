@@ -29,13 +29,20 @@ function isBusy(error: unknown) {
     && typeof error.errcode === 'number' && (error.errcode & 0xff) === 5;
 }
 
+type RetryPolicy =
+  | { kind: 'poll'; signal: AbortSignal }
+  | { kind: 'reserve'; signal: AbortSignal }
+  | { kind: 'settle'; stillOwned: () => boolean };
+
 // A cancellation poll is a pure SELECT and may restart in a fresh snapshot.
 // A write callback or a failed commit must never be replayed.
 async function transaction<Tx, T>(
   open: <R>(work: (tx: Tx) => R) => R, work: (tx: Tx) => T,
-  poll?: { readOnly: true; signal: AbortSignal },
-): Promise<T> {
+  policy?: RetryPolicy,
+): Promise<T | undefined> {
+  let wait = 10;
   for (let attempt = 0; ; attempt++) {
+    if (policy?.kind === 'reserve' && policy.signal.aborted) return;
     let entered = false;
     try {
       return open(tx => {
@@ -43,8 +50,15 @@ async function transaction<Tx, T>(
         return work(tx);
       });
     } catch (error) {
-      if ((entered && !poll?.readOnly) || attempt >= 3 || !isBusy(error)) throw error;
-      await delay(10 * 2 ** attempt, undefined, { signal: poll?.signal });
+      if (!isBusy(error) || (entered && policy?.kind !== 'poll')) throw error;
+      if (policy?.kind === 'settle') {
+        if (!policy.stillOwned()) return;
+      } else if (attempt >= 3) {
+        if (policy?.kind === 'reserve') return;
+        throw error;
+      }
+      await delay(wait, undefined, policy?.kind === 'poll' ? { signal: policy.signal } : {});
+      wait = Math.min(wait * 2, 250);
     }
   }
 }
@@ -62,7 +76,7 @@ async function bounded<T>(
   async function checkClaim() {
     try {
       const active = await transaction(db.read, tx => currentClaim(tx, job),
-        { readOnly: true, signal: polling.signal });
+        { kind: 'poll', signal: polling.signal });
       if (!active) controller.abort();
     } catch (error) {
       // A busy snapshot says nothing about ownership. The operation deadline
@@ -133,10 +147,11 @@ async function perform(
 }
 
 export async function runTurn(
-  db: Database, provider: Provider | undefined, handler: Handler, options: Options = {},
+  db: Database, provider: Provider | undefined, handler: Handler, options: Options & { signal?: AbortSignal } = {},
 ) {
   const now = options.now ?? Date.now;
-  const job = await transaction(db.write, tx => reserveNext(tx, now(), options.probeTimeoutMs));
+  const job = await transaction(db.write, tx => reserveNext(tx, now(), options.probeTimeoutMs),
+    options.signal && { kind: 'reserve', signal: options.signal });
   if (!job) return false;
   let started = false;
   const start = async () => {
@@ -144,9 +159,22 @@ export async function runTurn(
     started = !!running;
     return running;
   };
+  // Keep the outcome in memory while waiting for a writer. A fresh snapshot
+  // lets cancellation end the wait, but only settle can authorize publication.
+  const commit = (outcome: Outcome) => transaction(db.write, tx => settle(tx, job, outcome, handler, now()), {
+    kind: 'settle',
+    stillOwned() {
+      try {
+        return !!db.read(tx => currentClaim(tx, job, now()));
+      } catch (error) {
+        if (!isBusy(error)) throw error;
+        return true;
+      }
+    },
+  });
   try {
     const outcome = await perform(db, job, provider, handler, options, start);
-    await transaction(db.write, tx => settle(tx, job, outcome, handler, now()));
+    await commit(outcome);
   } catch (error) {
     if (!started && isBusy(error)) {
       // No provider or local step started. If cleanup is also busy, the
@@ -160,7 +188,7 @@ export async function runTurn(
     }
     // Unexpected handler or publication failures roll back all writes. Never
     // silently rerun a step whose provider may already have done the work.
-    await transaction(db.write, tx => settle(tx, job, { kind: 'interrupted' }, handler, now()));
+    await commit({ kind: 'interrupted' });
     throw error;
   }
   return true;
@@ -173,7 +201,7 @@ export async function runWorker(
 ) {
   db.migrate(appMigrations);
   while (!signal.aborted) {
-    if (!await runTurn(db, provider, handler, options)) {
+    if (!await runTurn(db, provider, handler, { ...options, signal })) {
       await delay(options.pollMs ?? 250, undefined, { signal }).catch(error => {
         if (!signal.aborted) throw error;
       });
