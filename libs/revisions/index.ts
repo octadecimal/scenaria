@@ -16,7 +16,7 @@ export const RestoreCommand = z.strictObject({ commandId: Id, expectedRevision: 
 
 const point = z.strictObject({
   commandId: Id, revisionId: Id, at: z.int(), actor: z.enum(['artist', 'director']),
-  changes: z.array(z.strictObject({ target: Id, edit: Edit })),
+  changes: z.array(z.strictObject({ target: Id, edit: Edit, expected: Edit.optional() })),
   kind: z.enum(['manual', 'prompt', 'named', 'restore']),
   promptId: Id.optional(), name: z.string().optional(), restoredFrom: Id.optional(),
 });

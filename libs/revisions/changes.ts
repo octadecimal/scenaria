@@ -2,7 +2,7 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import type { BuiltScene } from '../contracts/index.ts';
 import { SceneConflict, type Edit, type EditCommand } from '../scene/index.ts';
 
-export type Change = Pick<EditCommand, 'target' | 'edit'>;
+export type Change = Pick<EditCommand, 'target' | 'edit' | 'expected'>;
 
 // Only commands with disjoint effects may cross an intervening edit.
 // Check each intervening command, even when later edits cancelled it out.
@@ -74,21 +74,16 @@ export function changesBetween(current: BuiltScene, target: BuiltScene): Change[
     } else if (a.opacity !== b.opacity) incompatible();
     if ('variantId' in old && 'variantId' in next) {
       if (old.assetId !== next.assetId) incompatible();
-      // SetPivot validates the selected variant. Visit changed registrations
-      // first, then finish on the selection from the reviewed snapshot.
-      let selected = old.variantId;
-      function select(variantId: string) {
-        if (selected !== variantId) add({ type: 'SelectVariant', variantId });
-        selected = variantId;
-      }
+      // Guard inactive registrations so restoring a pivot never selects art.
       for (const variantId of new Set([...Object.keys(old.pivots ?? {}), ...Object.keys(next.pivots ?? {})])) {
-        const pivot = next.pivots?.[variantId] ?? null;
-        if (!equal(old.pivots?.[variantId] ?? null, pivot)) {
-          select(variantId);
-          add({ type: 'SetPivot', variantId, pivot });
+        const previous = old.pivots && Object.hasOwn(old.pivots, variantId) ? old.pivots[variantId]! : null;
+        const pivot = next.pivots && Object.hasOwn(next.pivots, variantId) ? next.pivots[variantId]! : null;
+        if (!equal(previous, pivot)) {
+          changes.push({ target: id, edit: { type: 'SetPivot', variantId, pivot },
+            expected: { type: 'SetPivot', variantId, pivot: previous } });
         }
       }
-      select(next.variantId);
+      if (old.variantId !== next.variantId) add({ type: 'SelectVariant', variantId: next.variantId });
     }
     // Never unlock an element in order to apply a previously blocked edit.
     if (old.lock !== next.lock) locks.push({ target: id, edit: { type: 'SetLock', lock: next.lock ?? null } });

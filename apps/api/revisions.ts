@@ -39,11 +39,13 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
 
     @Post('commands')
     edit(@Req() req: FastifyRequest, @Param('projectId') project: string) {
-      return respond(() => db.write(tx => {
-        const owner = scope(tx, req, project);
+      // Reject invalid sessions before parsing or taking the writer lock.
+      // scope rechecks the session in the protected transaction.
+      db.read(tx => requireAccount(tx, req));
+      return respond(() => {
         const { command, confirmation } = manual.parse(req.body);
-        return editScene(tx, owner, command, { actor: 'artist', confirmation });
-      }));
+        return db.write(tx => editScene(tx, scope(tx, req, project), command, { actor: 'artist', confirmation }));
+      });
     }
 
     @Get('history')
@@ -53,7 +55,9 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
 
     @Post('history')
     name(@Req() req: FastifyRequest, @Param('projectId') project: string) {
-      return respond(() => db.write(tx => snapshot(tx, scope(tx, req, project), SnapshotCommand.parse(req.body))));
+      db.read(tx => requireAccount(tx, req));
+      const input = respond(() => SnapshotCommand.parse(req.body));
+      return respond(() => db.write(tx => snapshot(tx, scope(tx, req, project), input)));
     }
 
     @Get('history/:revisionId')
@@ -63,7 +67,9 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
 
     @Post('restore')
     restore(@Req() req: FastifyRequest, @Param('projectId') project: string) {
-      return respond(() => db.write(tx => restore(tx, scope(tx, req, project), RestoreCommand.parse(req.body))));
+      db.read(tx => requireAccount(tx, req));
+      const input = respond(() => RestoreCommand.parse(req.body));
+      return respond(() => db.write(tx => restore(tx, scope(tx, req, project), input)));
     }
   }
   return RevisionController;

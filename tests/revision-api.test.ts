@@ -97,4 +97,9 @@ test('the session owner alone can read the scene, edit and access history', asyn
   assert.equal(list.json()[0].kind, 'restore');
   assert.equal((await app.inject({ method: 'DELETE', url: '/session', headers: artist })).statusCode, 204);
   assert.equal((await app.inject({ url: compare, headers: artist })).statusCode, 401);
+  const writes = t.mock.method(db, 'write');
+  for (const path of ['/commands', '/restore', '/history']) {
+    assert.equal((await post(path, {})).statusCode, 401);
+  }
+  assert.equal(writes.mock.callCount(), 0);
 });

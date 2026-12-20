@@ -168,6 +168,23 @@ test('restoring registered pivots, sprite order and effects uses only one new re
   assert.deepEqual(read(), { scene: restored, cursor: 6 });
 });
 
+test('restore an inactive pivot without selecting locked artwork', async t => {
+  const { db, scope, start, save, alternate } = await fixture(t);
+  const original = start().scene;
+  const selected = save('choose', original.revisionId, {
+    type: 'SelectVariant', variantId: alternate.id, variant: alternate,
+  }).scene;
+  const locked = save('lock', selected.revisionId, { type: 'SetLock', lock: 'artwork' }).scene;
+  const changed = db.write(tx => editScene(tx, scope, {
+    commandId: 'guarded', expectedRevision: locked.revisionId, target: 'left',
+    edit: { type: 'SetPivot', variantId: 'left-1', pivot: { x: 4, y: 12 } },
+    expected: { type: 'SetPivot', variantId: 'left-1', pivot: null },
+  })).scene;
+  const restored = db.write(tx => restore(tx, scope, { commandId: 'reset', revisionId: locked.revisionId,
+    expectedRevision: changed.revisionId })).scene;
+  assert.deepEqual(restored, { ...locked, revisionId: restored.revisionId });
+});
+
 test('group manual saves after idle, keep prompt and named points, restore in both directions', async t => {
   const { db, scope, start, save, read, alternate } = await fixture(t);
   t.mock.timers.enable({ apis: ['Date'], now: 10000 });
