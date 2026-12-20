@@ -8,6 +8,7 @@ import {
 import { appendChat, MissingReference, readJob, submitJob } from '../jobs/index.ts';
 import type { Snapshot, Transaction } from '../persistence/src/index.ts';
 import { withinBrushBudget } from '../provider/masks.ts';
+import { matchesDesign } from '../provider/design.ts';
 import { lookupLayer, selectLayerWorkflow, selectRepairWorkflow } from '../provider/workflows.ts';
 import { getJob, InvalidTransition, type Job } from '../queue/index.ts';
 import { editScene, openRevision, openScene, RevisionConflict } from '../revisions/index.ts';
@@ -21,6 +22,7 @@ const Spec = z.strictObject({
   revisionId: Id, elementId: Id, role: z.enum(['prop', 'frame', 'background']),
   parent: VariantRef, prior: VariantRef.optional(), maskInput: VariantRef.optional(), manual: Point.optional(), grid: Grid,
   workflow: Workflow, operation: OperationInput.shape.operation, color: ColorEdit.optional(),
+  designInput: VariantRef.optional(),
 });
 export type Spec = z.infer<typeof Spec>;
 
@@ -152,7 +154,35 @@ export function validateUpgrade(tx: Snapshot, project: string, job: string, requ
     || replacement) throw new InvalidTransition();
 }
 
-function freeze(tx: Transaction, project: string, job: string, request: Request | Retry, spec: Spec) {
+// A repeat uses the selected prop that conditioned the original generation.
+// Its output mask belongs to a different full source. Frames and historical
+// repairs without a matching reference retain the unmasked graph.
+export function bindDesign(tx: Snapshot, project: string, spec: Spec): Spec {
+  const { operation, workflow, parent, prior } = spec;
+  if (lookupLayer(workflow)?.processing !== 'design-v1') return spec;
+  if (operation.kind !== 'regenerate') throw new MissingReference();
+  let input = prior ?? parent;
+  let repeating = false;
+  if (spec.role === 'prop' && prior && prior.sourceId !== operation.sourceId) {
+    const record = getArtwork(tx, project, prior.id);
+    repeating = lookupLayer(record.workflow)?.processing === 'design-v1';
+    const id = repeating ? record.settings.designVariantId : record.settings.inputVariantId;
+    if (id) input = getArtwork(tx, project, Id.parse(id)).variant;
+    if (repeating && (!id || !input.maskId || !matchesDesign(record.settings, operation.prompt, input.maskId))) {
+      throw new MissingReference();
+    }
+  }
+  if (spec.role !== 'prop' || !input.maskId || input.sourceId !== operation.sourceId
+    || input.assetId !== parent.assetId || !equal(input.crop.region, operation.region)
+    || !equal(input.crop.source, operation.dimensions)) {
+    if (repeating) throw new MissingReference();
+    return { ...spec, workflow: { id: workflow.id, version: 'v2' } };
+  }
+  return { ...spec, designInput: input };
+}
+
+function freeze(tx: Transaction, project: string, job: string, request: Request | Retry, inputs: Spec) {
+  const spec = bindDesign(tx, project, inputs);
   validateUpgrade(tx, project, job, request, spec);
   OperationInput.parse({ requestId: job, workflow: spec.workflow, operation: spec.operation });
   z.literal(true).parse(brushFits(spec));

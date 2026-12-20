@@ -4,9 +4,10 @@ import { JobPayload, OperationInput, RetryElement, SubmitRefinement } from '../.
 import { readJob } from '../../libs/jobs/index.ts';
 import type { Snapshot } from '../../libs/persistence/src/index.ts';
 import { lookupLayer } from '../../libs/provider/workflows.ts';
+import { matchesDesign } from '../../libs/provider/design.ts';
 import { colorWorkflow } from '../../libs/refinements/color.ts';
 import { getJob, type Job } from '../../libs/queue/index.ts';
-import { frozen, refinementInputs, retryInputs, validateUpgrade } from '../../libs/refinements/index.ts';
+import { bindDesign, frozen, refinementInputs, retryInputs, validateUpgrade } from '../../libs/refinements/index.ts';
 import { openRevision } from '../../libs/revisions/index.ts';
 import { RecoveryError } from './links.ts';
 
@@ -70,11 +71,12 @@ export function validateRefinements(tx: Snapshot) {
         expected.prior = expected.maskInput;
         delete expected.maskInput;
       }
-      if (!equal(spec, JSON.parse(JSON.stringify(expected)))) invalid();
+      if (!equal(spec, JSON.parse(JSON.stringify(bindDesign(tx, projectId, expected))))) invalid();
       const { operation, workflow, parent, elementId } = spec;
       OperationInput.parse({ requestId: job.id, operation, workflow });
       if (operation.kind === 'concept' || !hasFile(tx, projectId, operation.sourceId)
         || (spec.color && !hasFile(tx, projectId, spec.color.toneSourceId))
+        || (spec.designInput && (!spec.designInput.maskId || !hasFile(tx, projectId, spec.designInput.maskId)))
         || (operation.kind === 'refine' && !hasFile(tx, projectId, operation.maskId))) invalid();
       const result = readJob(tx, projectId, job.id).result;
       if (job.state !== 'completed') {
@@ -84,6 +86,12 @@ export function validateRefinements(tx: Snapshot) {
       if (result?.kind !== 'candidate' || result.variantId !== row.candidate || result.elementId !== elementId
         || !row.original || !equal(job.checkpoint, { candidate: result.variantId })) invalid();
       const art = getArtwork(tx, projectId, result.variantId);
+      if (spec.designInput) {
+        const { id, maskId } = spec.designInput;
+        if (!maskId || operation.kind !== 'regenerate' || art.prompt !== operation.prompt
+          || art.settings.designVariantId !== id || !matchesDesign(art.settings, operation.prompt, maskId)
+          || !art.references.includes(id) || !art.references.includes(maskId)) invalid();
+      }
       if (spec.color) {
         const original = getArtwork(tx, projectId, spec.color.variantId);
         const input = original.variant;

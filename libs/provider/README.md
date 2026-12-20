@@ -71,6 +71,9 @@ graph, URL or model from a job. Supply these extra fields as applicable.
   matching IDs, original source rectangle and one coverage byte per pixel
   in that rectangle. Keep the full unmasked source for later expansion.
   Brush coordinates are continuous source pixels. Later strokes win.
+- For prop redesign with `flux-variant/v3`, supply the same `prior` structure
+  from the frozen design input. Its region must equal the requested crop.
+  Missing, empty or mismatched coverage fails before upload.
 
 Throw `ProviderError('failed', ...)` for a deterministic resolver rejection
 such as an invalid source ID. Unexpected resolver failures, including
@@ -100,7 +103,7 @@ rejections fail. Never automatically resubmit an interrupted prompt.
 | refine | guided-mask/v2 | Sample Keep and Remove strokes at pixel centers over prior coverage |
 | reconstruct | flux-plate/v4 | Masked sampling on a guide derived from visible edges, denoise 0.48 |
 | inpaint | flux-empty/v2 | Full reference-guided generation, denoise 0.78, can change exterior scenery |
-| regenerate | flux-variant/v2 | Prompt and reduced-saturation crop at 512 long side, guidance 4, denoise 0.74, then BiRefNet-general |
+| regenerate | flux-variant/v3 | Isolated prop at 768 long side, guidance 4, denoise 0.74, then BiRefNet-general |
 
 The workflow version pins local processing as well as the ComfyUI graph.
 
@@ -209,14 +212,23 @@ For the other three operations, v1 remains available for replay.
   Check for repeated detail and changed perspective.
 - Automatic Build Scene repairs and retries that switch to Regenerate
   default to v1 (`cutout-v1`) to keep full reference color, guidance 3.5
-  and denoise 0.68. Saved jobs keep their workflow version. Explicit
-  upgrades and new artist redesigns use v2 (`cutout-v4`),
-  which records `referenceSaturation` of 0.25
-  alongside the sampler settings. The prompt is verbatim. Less reference
-  color and stronger conditioning can also change the silhouette.
-  Check the base, contact point, colors and materials before applying.
+  and denoise 0.68. Saved jobs keep their workflow version. Frames and
+  historical repairs without registered coverage can upgrade to v2
+  (`cutout-v4`), which reduces reference saturation to 0.25. Both v1 and
+  v2 sample the full crop at 512 long side with the verbatim prompt.
+- Prop redesign v3 (`design-v1`) composites the selected coverage onto
+  neutral gray before resizing. Coverage-weighted luminance below 128
+  selects gray 192, otherwise 64. The subject keeps its original position
+  and scale in the crop. Saturation and sampler settings match v2. The
+  single graph samples approximately 2.25 times as many pixels at the
+  same aspect ratio. This can increase runtime and memory use.
+  The artist prompt comes first, followed by instructions about visible
+  details, orientation and base contact. Settings record the full
+  `positivePrompt`, `referenceMaskId`, `backdrop` and `referenceSaturation`.
+  The returned artwork gets its own segmentation and contact point.
+  Check details, angle, contact, colors and materials before applying.
 
-The two v3 workflows have synthetic coverage only. No live quality or
+The v3 workflows have synthetic coverage only. No live quality or
 artist acceptance has been established for them.
 
 All FLUX graphs use the concept checkpoint. Use ComfyUI 0.25.0 with the existing ComfyUI-RMBG

@@ -8,6 +8,7 @@ import { MissingReference, publishResult, reportIssue } from '../../libs/jobs/in
 import type { openDatabase, Transaction } from '../../libs/persistence/src/index.ts';
 import { expandCrop, lightingClearance } from '../../libs/provider/masks.ts';
 import { InvalidLayerArtwork } from '../../libs/provider/layers.ts';
+import { matchesDesign } from '../../libs/provider/design.ts';
 import { ProviderError } from '../../libs/provider/workflows.ts';
 import { type Advance, type Decision, type Job } from '../../libs/queue/index.ts';
 import { colorWorkflow, recolor } from '../../libs/refinements/color.ts';
@@ -29,9 +30,11 @@ async function readSource(store: Store, project: string, spec: Spec, id?: string
 }
 
 async function readPrior(store: Store, project: string, spec: Spec) {
-  const { sourceId, maskId, crop } = spec.maskInput ?? spec.prior ?? spec.parent;
+  const { sourceId, maskId, crop } = spec.designInput ?? spec.maskInput ?? spec.prior ?? spec.parent;
   const { operation } = spec;
-  if (operation.kind !== 'refine' || operation.maskId !== maskId || operation.sourceId !== sourceId) {
+  if (!maskId || operation.kind === 'concept' || operation.sourceId !== sourceId || (spec.designInput
+    ? operation.kind !== 'regenerate' || !equal(operation.region, crop.region)
+    : operation.kind !== 'refine' || operation.maskId !== maskId)) {
     throw new DamagedFile('Wrong prior mask');
   }
   const { bytes, width, height } = await store.read(project, maskId);
@@ -44,6 +47,7 @@ async function readPrior(store: Store, project: string, spec: Spec) {
   } else throw new DamagedFile('Wrong mask size');
   const { hasAlpha } = await image.metadata();
   const alpha = await image.extractChannel(hasAlpha ? 'alpha' : 0).raw().toBuffer();
+  if (spec.designInput && !alpha.some(Boolean)) throw new DamagedFile('Empty design mask');
   return { sourceId, maskId, region, alpha };
 }
 
@@ -56,7 +60,7 @@ export function refinementResolver(db: Database, artworkRoot: string): JobLayerR
       const source = await readSource(store, job.projectId, spec);
       signal.throwIfAborted();
       return { source, ...(spec.role === 'frame' && { opening: spec.grid.opening }),
-        ...(operation.kind === 'refine' && { prior: await readPrior(store, job.projectId, spec) }) };
+        ...((operation.kind === 'refine' || spec.designInput) && { prior: await readPrior(store, job.projectId, spec) }) };
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof DamagedFile || error instanceof UnknownFile) {
@@ -85,6 +89,9 @@ async function stage(store: Store, project: string, spec: Publication, record: A
   if (!layer || operation.kind === 'concept' || !equal(layer.operation, operation)
     || !equal(workflow, spec.workflow)) return;
   const { variant: cut, original, ...evidence } = layer;
+  const design = spec.designInput;
+  if (design && (operation.kind !== 'regenerate' || !design.maskId
+    || !matchesDesign(evidence, operation.prompt, design.maskId))) return;
   const warnings: { region: Region; text: string }[] = [];
   if (role === 'frame') {
     if (!cut || !spec.frameConceptId || !equal(layer.opening, spec.grid.opening)) return;
@@ -143,12 +150,12 @@ async function stage(store: Store, project: string, spec: Publication, record: A
   const input = spec.prior ?? parent;
   // A 1900 API still reads inputVariantId to replay the original brush
   // strokes. Keep the corrected artwork that raised the issue separate.
-  const settings = JSON.parse(JSON.stringify({ ...evidence, originalId,
+  const settings = JSON.parse(JSON.stringify({ ...evidence, originalId, designVariantId: design?.id,
     inputVariantId: (spec.maskInput ?? input).id, reportedVariantId: spec.maskInput && input.id }));
   const insert = await store.stagePublication(project, {
     variant, workflow, provider, model, settings, prompt: 'prompt' in operation ? operation.prompt : record.prompt,
     references: [...new Set([input.id, operation.sourceId, ...input.maskId ? [input.maskId] : [],
-      ...operation.kind === 'refine' ? [operation.maskId] : []])],
+      ...operation.kind === 'refine' ? [operation.maskId] : [], ...design ? [design.id, design.maskId!] : []])],
     derivatives: [originalId],
   }, files);
   return { insert, variant, originalId, warnings, tight: layer.lightingClearance === 'tight' };
