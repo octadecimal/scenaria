@@ -24,6 +24,9 @@ test('a confirmed concept builds independent editable layers and reopens with th
     await button(page, 'Confirm build').click();
     const prop = button(page, 'Left subject');
     await expect(prop).toBeVisible({ timeout: 20000 });
+    await button(page, 'Compare concept').click();
+    await expect(page.getByText('Concept / Scene')).toBeVisible();
+    await button(page, 'Done reviewing').click();
     await prop.click();
     const [changed] = await Promise.all([
       page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/scene/commands')),
@@ -1260,16 +1263,18 @@ test('a failed identity check keeps unsaved work hidden until the same session i
 });
 
 test('an interrupted preview unlocks after the owner continues the verified session', async ({ page }) => {
-  await withProject(page, async () => {
+  await withProject(page, async server => {
+    await button(page, 'Left lantern').click();
+    await button(page, 'Retry element').click();
+    server.send('finish');
+    const preview = button(page, 'Compare candidate 1');
     const held = Promise.withResolvers<void>();
-    await page.route('**/files/other-lantern', async route => {
+    await page.route('**/candidates/*', async route => {
       await held.promise;
       await route.continue();
     });
-    await button(page, 'Left lantern').click();
-    const preview = button(page, 'Compare alternative 1');
     try {
-      const started = page.waitForRequest('**/files/other-lantern');
+      const started = page.waitForRequest('**/candidates/*');
       await preview.click();
       await started;
       await expect(preview).toBeDisabled();
@@ -1288,21 +1293,24 @@ test('an interrupted preview unlocks after the owner continues the verified sess
   });
 });
 
-test('a saved build alternative compares its own registered lighting without changing selection', async ({ page }) => {
-  await withProject(page, async () => {
+test('a retry candidate compares its own registered lighting without changing selection', async ({ page }) => {
+  await withProject(page, async server => {
+    await button(page, 'Left lantern').click();
+    await button(page, 'Retry element').click();
+    server.send('finish');
     const files: string[] = [];
     page.on('response', response => {
-      if (response.ok() && response.url().includes('/files/other-')) files.push(response.url().split('/').at(-1)!);
+      if (response.ok() && response.url().includes('/files/')) files.push(response.url().split('/').at(-1)!);
     });
-    await button(page, 'Left lantern').click();
-    await expect(button(page, 'Compare alternative 1')).toBeVisible();
-    await button(page, 'Compare alternative 1').click();
+    const details = page.waitForResponse(r => r.ok() && r.request().method() === 'GET' && r.url().includes('/candidates/'));
+    await button(page, 'Compare candidate 1').click();
+    const { artwork: { variant } } = await (await details).json();
     await expect(page.getByRole('separator', { name: 'Compare scenes' })).toBeVisible();
-    expect(files.sort()).toEqual(['other-glow', 'other-lantern', 'other-shadow']);
-    await expect(button(page, 'Apply candidate')).toHaveCount(0);
+    expect(files).toEqual(expect.arrayContaining([variant.id, variant.effects.glow, variant.effects.shadow]));
+    await expect(button(page, 'Apply candidate')).toBeEnabled();
     await button(page, 'Done reviewing').click();
     await expect(page.getByLabel('Artwork variant')).toHaveValue('left-1');
     await button(page, 'Right lantern').click();
-    await expect(button(page, 'Compare alternative 1')).toHaveCount(0);
+    await expect(button(page, 'Compare candidate 1')).toHaveCount(0);
   });
 });

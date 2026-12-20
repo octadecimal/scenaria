@@ -628,8 +628,9 @@ Rules:
   retry individual elements and require consent for workflow upgrades.
 - Keep the controller and private artwork with the signed-in project.
   Warn before discarding unsaved edits and clear private state on access loss.
-- Wait for a saved scene before generating. Inspect build alternatives
-  without selecting them. Compare candidates again after a revision change.
+- Wait for a saved scene before generating. Use Compare concept for the
+  assembly and Compare candidate for a retry or refinement. Compare the
+  candidate again after a revision change.
 - Apply through the candidate endpoint. Reuse the request ID on an uncertain
   retry and record the confirmed inverse once for manual undo.
 
