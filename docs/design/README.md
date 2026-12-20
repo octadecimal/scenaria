@@ -111,6 +111,13 @@ keep the reel assembly centered in the safe area while a decorative brazier
 follows the visible right edge. Moving a group this way preserves the
 arrangement of its children.
 
+**D14 · Visual constraints.** Drag the viewport edge to preview different
+aspect ratios without resizing the artwork. Set movement limits on the
+canvas and fine-tune them in the Inspector. Chat can set the same visible,
+editable rules. For example, a brazier can follow the screen edge until it
+reaches a chosen distance from the reel frame. Save and export the rules
+so the runtime follows the same constraints as the preview.
+
 **D5 · Reuse artwork deliberately.** Share linked assets within a project,
 with independent instance transforms and the option to detach. Promote chosen
 assets into a shared library. Across projects, keep the chosen version until
@@ -155,10 +162,12 @@ least one RGB channel. The reel inset matched exactly. The main visible drift
 was in the paving, column bases and firelight. These figures describe one
 image and do not measure recovery of hidden content.
 
-**Study 2, known background.** The owner authorized a controlled test using a
-known clean background, overlapping objects and separate lighting and shadow
-layers. Compare recovery from the flattened input with the held-back layers.
-At this checkpoint, results are pending.
+**Study 2, known background (preliminary).** This test flattens overlapping
+objects, glow and shadows onto a saved clean background. Both fill attempts
+changed more than 64% of the pixels hidden by opaque objects by over 16
+levels in at least one RGB channel. One fill narrowed the frame and added
+steps behind the bowls. Reusing the saved background restored the hidden
+areas exactly. Fine flame edges and glow still need separate evaluation.
 
 ## Where to resume
 
