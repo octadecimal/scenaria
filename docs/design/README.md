@@ -373,6 +373,12 @@ setup simple. The database and queue implementation remain open.
 API. Run the generation worker as a lightweight TypeScript process.
 Keep shared job and scene logic independent of the HTTP framework.
 
+**D55 · Desktop hosting during development.** Run the editor server,
+NestJS API, generation worker, database, artwork storage and ComfyUI on
+the Desktop. Access the editor from Strix over Tailscale. Keep the option
+to move the editor, API and project storage to an always-on host while
+the Desktop continues to run the worker and ComfyUI.
+
 ## D10 · Decomposition evidence
 
 **Study 1, Temple of the Sun.** One fixed 1152 × 672 FLUX.1 dev FP8 render
@@ -497,8 +503,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide where the API, worker and project data live in the first deployment.
-   Use that decision to guide persistence and job coordination.
+1. Clarify who will need access outside the development tailnet. Use that
+   answer to guide project ownership, persistence and job coordination.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle how the editor receives progress and reconnects to the worker's
@@ -513,6 +519,13 @@ workspace discovery checks during migration.
    artwork.
 
 ## Later iterations
+
+**Access outside Tailscale (D55).** A future deployment must let authorized
+users open Scenerra without joining the development tailnet. Decide how
+users sign in, which projects and artwork they can access and how the
+worker connects to the hosted application. Keep ComfyUI private. Revisit
+what happens to queued jobs when the Desktop is offline. External access
+and moving the API off the Desktop can happen together or independently.
 
 **D54 · Optional Rust services.** Keep NestJS and the TypeScript worker
 for the first batch. Later, the backend could call a specialized Rust
