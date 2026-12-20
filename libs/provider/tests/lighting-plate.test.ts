@@ -49,6 +49,7 @@ test('a side crop reaching the canvas edge keeps the baseboard and the floor und
   }
   const old = await echo('v4');
   const current = await echo('v5');
+  assert.ok(Buffer.from(current).equals(await echo('v6')));
   const proof = process.env.SCENERRA_PLATE_PROOF;
   if (proof) {
     for (const [name, data] of Object.entries({ truth, source, old, current })) {

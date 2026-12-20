@@ -101,11 +101,23 @@ rejections fail. Never automatically resubmit an interrupted prompt.
 | --- | --- | --- |
 | extract | biref-cut/v4 | BiRefNet-general on the source crop, with recovery for interrupted ornament and molded frames |
 | refine | guided-mask/v2 | Sample Keep and Remove strokes at pixel centers over prior coverage |
-| reconstruct | flux-plate/v5 | Masked sampling with a guide for parallel edges under varying light, denoise 0.48 |
+| reconstruct | flux-plate/v6 | Masked sampling with supported lines and smooth lighting across open gaps, denoise 0.48 |
 | inpaint | flux-empty/v2 | Full reference-guided generation, denoise 0.78, can change exterior scenery |
 | regenerate | flux-variant/v4 | Isolated prop at 768 long side, guidance 4, denoise 0.74, then BiRefNet-general and support recovery |
 
 The workflow version pins local processing as well as the ComfyUI graph.
+
+Local fill v6 (`plate-v8`) changes how v5 handles a fallback rectangle
+that spans a fully masked row or column or reaches a corner of the canvas.
+A single remaining donor can otherwise stretch a cut edge across the
+whole gap. If any retained strip is under eight pixels wide, keep the
+earlier seam treatment for that rectangle. Otherwise, solve the light
+field across the union of affected gaps, keeping exterior pixels fixed.
+Anchor adjacent rows or columns where a brightness step of at least
+16 levels has the same sign in every donor strip at the ends of the
+actual masked run. Use the same strip lengths as v5. Mark the remaining
+diffused areas uncertain and exclude their unsupported projections from
+the sampler check. The sample blend, graph and saved versions are unchanged.
 
 Local fill v5 (`plate-v7`) starts from the saved v4 guide. For each
 rectangle, compare adjacent rows and columns in the nearest 8 to 20
@@ -162,7 +174,7 @@ to trigger inspection. Distant edges never supply color.
 `repairedRegions` flags rectangles where more than 5% of pixels changed
 by at least 24 levels in a channel from the decoded sample. Compare
 perspective lines, lighting, texture and the revealed prop sites in Solo.
-See the [comparisons and limits](layer-proof.md#local-fill-v5).
+See the [comparisons and limits](layer-proof.md#local-fill-v6).
 
 Saved Local fill v3 (`plate-v5`, denoise 0.52) clears every subject before extending
 visible texture along rows and columns. Where the side strips lack detail,

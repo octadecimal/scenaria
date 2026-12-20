@@ -72,7 +72,7 @@ export function plateWarnings(layer: NonNullable<OperationResult['layer']>, find
   }));
   // A texture repair can erase the seam that would otherwise prompt
   // inspection. Use only indices into the verified operation's regions.
-  const local = ['plate-v5', 'plate-v6', 'plate-v7'].includes(layer.processing);
+  const local = ['plate-v5', 'plate-v6', 'plate-v7', 'plate-v8'].includes(layer.processing);
   if ((layer.processing === 'plate-v4' || local) && layer.operation.kind === 'inpaint') {
     const repaired = layer.settings?.repairedRegions;
     const uncertain = local ? layer.settings?.uncertainRegions : undefined;

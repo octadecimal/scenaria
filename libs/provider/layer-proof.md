@@ -14,7 +14,7 @@ the recorded requests, crops, masks and processing with synthetic pixels.
 Add `--latest` to exercise pixel-center guidance, masked sampling, frame
 recovery, texture guides and the revised variant conditioning. Neither
 dry run contacts ComfyUI. With `--latest`, broad and tight rectangles
-use Local fill (`flux-plate/v5`, the new build default). The empty
+use Local fill (`flux-plate/v6`, the new build default). The empty
 comparison uses Regenerate entire background (`flux-empty/v2`), which
 can change scenery outside the rectangles. The observations below refer
 to the original engineering runs.
@@ -182,6 +182,29 @@ independent background remains an explicit retry option.
 - Desert (75,291,136,138), (0,414,168,29), (339,114,290,32),
   (338,141,32,253), (594,140,34,257), (337,386,294,42),
   (804,188,100,255), (691,433,193,22).
+
+## Local fill v6
+
+Run `node --test libs/provider/tests/streaks.test.ts` with
+`SCENERRA_PLATE_PROOF` pointing to an existing scratch directory for
+synthetic inputs, guides, samples, plates and CPU background renders.
+The frame and two corner masks overlap across the full width of a
+1152 × 672 landscape. The same clean synthetic sample drives both fills.
+Compare RGB values 60 pixels apart vertically in the two side strips.
+A pair counts as repeated when the mean absolute channel difference is
+at most three levels.
+
+The synthetic source repeats 1.10% and 1.57% of pairs. The v5 guide
+repeats 100% on both sides before sampling, then the plate repeats
+73.72% and 69.98%. With v6 both guide and plate stay below 0.04% per
+side. Peak blue-channel differences across the horizontal and vertical
+streaks fall from 178 and 116 to 1 and 0. The isolated CPU render matches
+the plate byte for byte. A separate control keeps 80 levels of rail
+contrast and a sustained vertical molding while rejecting a short stub.
+
+These checks isolate stretching. A smooth guide can still mute texture,
+change colors or soften a cut object where no opposite edge is visible.
+Inspect the marked areas. This test uses no live generation or artist data.
 
 ## Local fill v5
 

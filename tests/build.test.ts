@@ -233,7 +233,7 @@ test('masked builds report texture fallback even when it removes every trace of 
     if (width === source.width) rgba.fill(Buffer.from([128, 128, 128, 255]));
   });
   await w.until(() => w.read().state === 'completed');
-  assert.deepEqual(w.calls[0]!.workflow, { id: 'flux-plate', version: 'v5' });
+  assert.deepEqual(w.calls[0]!.workflow, { id: 'flux-plate', version: 'v6' });
   const operation = w.calls[0]!.operation;
   assert.ok(operation.kind === 'inpaint');
   const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
@@ -284,6 +284,7 @@ test('uncertain and repaired local fills prompt separate inspections on build an
   assert.deepEqual(reports(id, /texture and color/).map(w => w.region), [op.regions[1]]);
   assert.deepEqual(reports(id, /repaired background texture/).map(w => w.region), [op.regions[2]]);
   assert.equal(w.calls.length, 5);
+  assert.deepEqual(w.calls[4]!.workflow, { id: 'flux-plate', version: 'v6' });
 });
 
 test('partial rail restoration prompts inspection on the build and its retry without automatic regeneration', async t => {

@@ -168,7 +168,8 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
       },
     };
   }
-  const boundary = processing === 'plate-v7' ? lightingGuide(source, size, operation.regions)
+  const boundary = processing === 'plate-v8' || processing === 'plate-v7'
+    ? lightingGuide(source, size, operation.regions, processing === 'plate-v8')
     : processing === 'plate-v6' ? boundaryGuide(source, size, operation.regions) : undefined;
   const legacyMask = workflow.id === 'flux-plate' && processing !== 'plate-v5' && !boundary;
   const registered = processing === 'plate-v5' ? registeredGuide(source, size, operation.regions) : undefined;

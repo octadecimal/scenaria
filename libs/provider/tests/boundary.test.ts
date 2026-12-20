@@ -94,6 +94,7 @@ for (const h of [114, 136]) {
     const boxes = [removals[0]!, { x: 0, y: 104, width: 96, height: h }];
     const source = paint(x => gray(x === 96 || x === 97 ? 180 : 100));
     const job = await prepare(source, 'v4', boxes);
+    assert.ok(job.upload.bytes.equals((await prepare(source, 'v6', boxes)).upload.bytes));
     const guide = await sharp(job.upload.bytes).raw().toBuffer();
     const { result, provenance } = await job.finish(Uint8Array.from(guide, (v, i) => i % 4 === 3 ? 255 : v));
     for (const data of [guide, result.rgba]) {
@@ -124,6 +125,7 @@ test('a seam-only donor cannot become an interior fallback when both axes lack s
   const boxes = [{ x: 0, y: 0, width: 96, height }, { x: 98, y: 0, width: width - 98, height }];
   const source = paint(x => gray(x === 96 || x === 97 ? 180 : 100));
   const job = await prepare(source, 'v4', boxes);
+  assert.ok(job.upload.bytes.equals((await prepare(source, 'v6', boxes)).upload.bytes));
   const guide = await sharp(job.upload.bytes).raw().toBuffer();
   for (const x of [0, 76, 117, width - 1]) assert.deepEqual(at(guide, x, 100), gray(128));
   const { provenance } = await job.finish(paint(() => gray(128)));
@@ -308,7 +310,8 @@ for (const name of ['courtyard', 'greenhouse', 'estuary']) {
     // returned the exact scene. It is never used to form either guide.
     for (const mode of ['echo', 'adverse', 'oracle'] as const) {
       const results = [];
-      for (const version of ['v3', 'v4', 'v5']) {
+      let lighting: Uint8Array | undefined;
+      for (const version of ['v3', 'v4', 'v5', 'v6']) {
         const job = await prepare(source, version);
         const sample = mode === 'echo' ? await sharp(job.upload.bytes).raw().toBuffer()
           : mode === 'oracle' ? truth.slice() : adverse.slice();
@@ -316,8 +319,11 @@ for (const name of ['courtyard', 'greenhouse', 'estuary']) {
         const { result } = await job.finish(sample);
         const metrics = score(truth, result.rgba);
         results.push(metrics);
-        if (version !== 'v5') images.push(result.rgba);
-        else if (name === 'estuary') assert.deepEqual(result.rgba, images.at(-1));
+        if (version === 'v6') assert.ok(lighting && Buffer.from(lighting).equals(result.rgba));
+        else if (version === 'v5') {
+          lighting = result.rgba;
+          if (name === 'estuary') assert.deepEqual(result.rgba, images.at(-1));
+        } else images.push(result.rgba);
         if (process.env.SCENERRA_PLATE_PROOF) console.log(name, mode, version, metrics);
       }
       const [old, current, latest] = results;

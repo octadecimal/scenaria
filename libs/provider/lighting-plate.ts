@@ -127,10 +127,8 @@ function profile(source: Uint8Array, mask: Uint8Array, axis: Axis, distant: Uint
 // Extend the remaining illumination as a harmonic field with fixed
 // exterior values. Start coarse so opposite edges influence even a large
 // opening, then resolve the actual mask and its corners at full size.
-function extend(field: Float32Array, mask: Uint8Array, width: number, height: number, levels: number) {
-  // Keep at least twenty samples along each axis at the coarsest scale
-  // so the solve does not flatten small scenes into a single light patch.
-  if (levels && width >= 40 && height >= 40) {
+function extend(field: Float32Array, mask: Uint8Array, width: number, height: number, levels: number, minSize = 40) {
+  if (levels && width >= minSize && height >= minSize) {
     const w = Math.ceil(width / 2), h = Math.ceil(height / 2);
     const low = new Float32Array(w * h), holes = new Uint8Array(w * h);
     for (let y = 0; y < height; y++) {
@@ -146,7 +144,7 @@ function extend(field: Float32Array, mask: Uint8Array, width: number, height: nu
       low[i]! /= n;
       holes[i] = Number(holes[i] === n);
     }
-    extend(low, holes, w, h, levels - 1);
+    extend(low, holes, w, h, levels - 1, minSize);
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const i = y * width + x;
@@ -165,14 +163,49 @@ function extend(field: Float32Array, mask: Uint8Array, width: number, height: nu
   }
 }
 
-export function lightingGuide(source: Uint8Array, size: Dimensions, regions: Region[]) {
-  const input = boundaryGuide(source, size, regions);
+// Find real edges across a gap in the union, even when the ends belong
+// to different rectangles. Test the two neighboring lines together.
+function anchorEdges(source: Uint8Array, input: ReturnType<typeof boundaryGuide>, mask: Uint8Array,
+  axis: Axis, projection: Uint8Array) {
+  const { length, across, step, stride } = axis;
+  const { depth, guide } = input;
+  for (let line = 1; line < length; line++) {
+    const index = (p: number) => line * step + p * stride;
+    for (let p = 0; p < across;) {
+      if (!depth[index(p)] || !depth[index(p) - step]) { p++; continue; }
+      const lo = p;
+      while (p < across && depth[index(p)] && depth[index(p) - step]) p++;
+      if (!lo && p === across) continue;
+      let sign = 0;
+      const supported = strips(lo, p, across).every(({ start, direction, limit }) => {
+        const edge = donor(source, depth, index(start), step, direction * stride, limit);
+        if (!edge || edge.count < Math.min(20, limit) || Math.abs(edge.light) < 16) return false;
+        sign ||= Math.sign(edge.light);
+        return sign === Math.sign(edge.light);
+      });
+      if (!supported) continue;
+      for (let j = lo; j < p; j++) {
+        for (const i of [index(j), index(j) - step]) {
+          if (!mask[i]) continue;
+          mask[i] = 0;
+          guide.set(projection.subarray(4 * i, 4 * i + 3), 4 * i);
+          projection[4 * i + 3] = 255;
+        }
+      }
+    }
+  }
+}
+
+export function lightingGuide(source: Uint8Array, size: Dimensions, regions: Region[], diffuse = false) {
+  const openEnds = diffuse ? new Int8Array(size.width * size.height) : undefined;
+  const input = boundaryGuide(source, size, regions, openEnds);
   const { depth, guide, weak } = input;
   const { width, height } = size;
   const horizontal = { length: height, across: width, step: width, stride: 1 };
   const vertical = { length: width, across: height, step: 1, stride: width };
   const distantRows = distantEdges(source, depth, horizontal);
   const distantColumns = distantEdges(source, depth, vertical);
+  const free = diffuse ? new Uint8Array(depth.length) : undefined;
   const seen = new Set<string>();
   for (const { x, y, width: w, height: h } of regions) {
     const key = [x, y, w, h].join(',');
@@ -180,12 +213,27 @@ export function lightingGuide(source: Uint8Array, size: Dimensions, regions: Reg
     seen.add(key);
     const rows = profile(source, depth, horizontal, distantRows, y, y + h, x, x + w);
     const columns = profile(source, depth, vertical, distantColumns, x, x + w, y, y + h);
-    // A touching/overlapping removal or sliver blocks the immediate donor.
-    // Leave this rectangle on v4 without disabling unrelated gaps.
     const supported = rows.supported || columns.supported;
     const blocked = rows.blocked || columns.blocked;
     if (rows.weak || columns.weak || (blocked && supported)) weak[y * width + x] = 1;
-    if (blocked || !supported) continue;
+    if (blocked || !supported) {
+      if (!free || !openEnds) continue;
+      // Two missing ends mean a completely masked row/column or a
+      // corner with no opposing donors. Include the entire rectangle to
+      // avoid a new seam where projections change. Keep slivers on v4.
+      let open = false, narrow = false;
+      for (let j = y; j < y + h; j++) {
+        const start = j * width + x;
+        for (let i = start; i < start + w; i++) {
+          if (openEnds[i]! >= 2) open = true;
+          if (openEnds[i]! < 0) narrow = true;
+        }
+      }
+      if (open && !narrow) {
+        for (let j = y; j < y + h; j++) free.fill(1, j * width + x, j * width + x + w);
+      }
+      continue;
+    }
     const pitch = columns.length;
     const field = new Float32Array(pitch * rows.length);
     const mask = new Uint8Array(field.length);
@@ -222,6 +270,26 @@ export function lightingGuide(source: Uint8Array, size: Dimensions, regions: Reg
           projection[4 * p + c] = value;
           projection[4 * p + 3] = 255;
         }
+      }
+    }
+  }
+  if (free?.includes(1) && depth.includes(0)) {
+    anchorEdges(source, input, free, horizontal, input.rows);
+    anchorEdges(source, input, free, vertical, input.columns);
+    for (let i = 0; i < free.length; i++) {
+      if (free[i] !== 1) continue;
+      input.rows[i * 4 + 3] = input.columns[i * 4 + 3] = 0;
+      weak[i] = 1;
+    }
+    const field = new Float32Array(depth.length);
+    for (let c = 0; c < 3; c++) {
+      for (let i = 0; i < field.length; i++) field[i] = guide[i * 4 + c]!;
+      // Cover the full gap even when it spans the entire canvas. The
+      // shallower v5 residual solve leaves a tint from the initial guess.
+      extend(field, free, width, height, Infinity, 8);
+      for (let i = 0; i < field.length; i++) {
+        if (free[i] !== 1) continue;
+        guide[i * 4 + c] = Math.round(field[i]!);
       }
     }
   }

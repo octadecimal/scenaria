@@ -68,9 +68,11 @@ test('v1 reference graphs pin the mask connection, sampler and output alpha', as
 
 test('full generation remains independent while recorded reconstruction stays pinned', () => {
   assert.deepEqual(selectLayerWorkflow('inpaint'), { id: 'flux-empty', version: 'v2' });
-  const recorded = { id: 'flux-plate', version: 'v0' };
-  assert.deepEqual(selectLayerWorkflow('inpaint', recorded), recorded);
-  assert.deepEqual(selectLayerWorkflow('inpaint', recorded, 'latest'), { id: 'flux-plate', version: 'v5' });
+  for (const version of ['v0', 'v5']) {
+    const recorded = { id: 'flux-plate', version };
+    assert.deepEqual(selectLayerWorkflow('inpaint', recorded), recorded);
+    assert.deepEqual(selectLayerWorkflow('inpaint', recorded, 'latest'), { id: 'flux-plate', version: 'v6' });
+  }
   assert.equal(selectLayerWorkflow('reconstruct').id, 'flux-plate');
 });
 
