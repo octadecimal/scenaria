@@ -10,7 +10,7 @@ import { ownedProject } from '../../libs/projects/index.ts';
 import { getJob, InvalidTransition } from '../../libs/queue/index.ts';
 import { selectLayerWorkflow } from '../../libs/provider/workflows.ts';
 import { colorWorkflow } from '../../libs/refinements/color.ts';
-import { applyCandidate, brushFits, candidate, frozen, requestRefinement, upgradedBy } from '../../libs/refinements/index.ts';
+import { applyCandidate, bindDesign, brushFits, candidate, frozen, requestRefinement, upgradedBy } from '../../libs/refinements/index.ts';
 import { RevisionConflict, RevisionMissing } from '../../libs/revisions/index.ts';
 import { LockError } from '../../libs/scene/index.ts';
 
@@ -54,7 +54,9 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
         const retry = RetryElement.safeParse(saved?.payload);
         const replacement = job.state === 'blocked' ? upgradedBy(tx, project, id) : null;
         const canUpgrade = !replacement && operation.kind !== 'concept'
-          && (spec.color ? colorWorkflow : selectLayerWorkflow(operation.kind, workflow, 'latest')).version !== workflow.version;
+          && (spec.color ? colorWorkflow : bindDesign(tx, project, {
+            ...spec, workflow: selectLayerWorkflow(operation.kind, workflow, 'latest'),
+          }).workflow).version !== workflow.version;
         const warnings = {
           unknown_workflow: 'The saved workflow is unavailable.',
           missing_dependency: 'A required workflow dependency is missing.',

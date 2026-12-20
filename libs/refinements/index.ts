@@ -1,6 +1,6 @@
 import { isDeepStrictEqual as equal } from 'node:util';
 import { z } from 'zod';
-import { getArtwork, type Artwork } from '../artwork/index.ts';
+import { findArtwork, getArtwork, type Artwork } from '../artwork/index.ts';
 import {
   Grid, Id, OperationInput, Point, SubmitRefinement, VariantRef, Workflow,
   RetryElement, type ApplyCandidate, type BuiltScene,
@@ -8,6 +8,7 @@ import {
 import { appendChat, MissingReference, readJob, submitJob } from '../jobs/index.ts';
 import type { Snapshot, Transaction } from '../persistence/src/index.ts';
 import { withinBrushBudget } from '../provider/masks.ts';
+import { matchesDesign } from '../provider/design.ts';
 import { lookupLayer, selectLayerWorkflow, selectRepairWorkflow } from '../provider/workflows.ts';
 import { getJob, InvalidTransition, type Job } from '../queue/index.ts';
 import { editScene, openRevision, openScene, RevisionConflict } from '../revisions/index.ts';
@@ -21,6 +22,7 @@ const Spec = z.strictObject({
   revisionId: Id, elementId: Id, role: z.enum(['prop', 'frame', 'background']),
   parent: VariantRef, prior: VariantRef.optional(), maskInput: VariantRef.optional(), manual: Point.optional(), grid: Grid,
   workflow: Workflow, operation: OperationInput.shape.operation, color: ColorEdit.optional(),
+  designInput: VariantRef.optional(),
 });
 export type Spec = z.infer<typeof Spec>;
 
@@ -37,23 +39,48 @@ function registration(scene: BuiltScene, elementId: string) {
   return { elementId, revisionId: scene.revisionId, grid: scene.grid, role: kind, parent, manual };
 }
 
-// A 1900 retry could record the live selection as inputVariantId while
-// extracting the artwork from the issue report. Only those receipts may
-// name either input, and only the report supplies registered pixels.
-function extractionInput(tx: Snapshot, project: string, record: Artwork, operation: Spec['operation']) {
+function linkedArtwork(tx: Snapshot, project: string, id: string) {
+  const record = findArtwork(tx, project, id);
+  if (!record || record.variant.id !== id) throw new MissingReference();
+  return record;
+}
+
+// A 1900 retry could name the live selection in both inputVariantId and
+// references. Its saved issue identifies the actual extraction or design.
+function publishedInput(tx: Snapshot, project: string, record: Artwork, operation: Spec['operation']) {
   const row = tx.get(`SELECT r.job, r.request, w.refinement_version AS version, r.spec ->> '$.prior.id' AS prior
     FROM refinements r JOIN worker_jobs w ON w.project=r.project AND w.id=r.job
     WHERE r.project=? AND r.candidate=?`, project, record.variant.id);
   const job = row && getJob(tx, project, String(row.job));
-  if (!row || !job || !equal(job.payload, JSON.parse(String(row.request)))) throw new MissingReference();
+  if (!row || !job || job.state !== 'completed') throw new MissingReference();
+  const result = readJob(tx, project, job.id).result;
+  if (result?.kind !== 'candidate' || result.variantId !== record.variant.id) throw new MissingReference();
+  const request = JSON.parse(String(row.request));
+  const retry = RetryElement.safeParse(request);
+  if (retry.success) {
+    const { issueId, jobId, elementId } = retry.data;
+    if (!equal(job.payload, retry.data) || elementId !== result.elementId
+      || (row.prior === null && row.version !== 1900)
+      || !tx.get(`SELECT 1 FROM project_chat WHERE project=? AND issue=?
+        AND entry ->> '$.jobId'=? AND entry ->> '$.message.elementId'=?`, project, issueId, jobId, elementId)) {
+      throw new MissingReference();
+    }
+  } else {
+    const direct = SubmitRefinement.safeParse(request);
+    if (operation.kind !== 'regenerate' || !direct.success || direct.data.requestId !== job.requestId
+      || !equal(job.payload, direct.data.payload) || direct.data.payload.elementId !== result.elementId
+      || direct.data.payload.variantId !== record.settings.inputVariantId) throw new MissingReference();
+  }
   const spec = publicationInputs(tx, job);
   const input = record.settings.inputVariantId;
-  const legacy = row.version === 1900 && row.prior === null && input === spec.parent.id;
-  if (!spec.prior || !equal(spec.operation, operation) || (!legacy && input !== spec.prior.id)
+  const legacy = retry.success && row.version === 1900 && row.prior === null && input === spec.parent.id;
+  const source = spec.prior ?? spec.parent;
+  if (retry.success !== !!spec.prior || result.elementId !== spec.elementId || !equal(spec.workflow, record.workflow)
+    || !equal(spec.operation, operation) || (!legacy && input !== source.id)
     || record.settings.maskVariantId !== undefined || record.settings.reportedVariantId !== undefined) {
     throw new MissingReference();
   }
-  return spec.prior.id;
+  return source.id;
 }
 
 // Follow only operations that preserve full-source coordinates. A generated
@@ -77,7 +104,7 @@ export function toneSource(tx: Snapshot, project: string, input: Artwork) {
       if (expected && expected !== variant.sourceId) throw new MissingReference();
       return variant.sourceId;
     }
-    const parentId = operation.kind === 'extract' ? extractionInput(tx, project, record, operation) : Id.parse(previous);
+    const parentId = operation.kind === 'extract' ? publishedInput(tx, project, record, operation) : Id.parse(previous);
     const parent = getArtwork(tx, project, parentId);
     if (parent.variant.assetId !== variant.assetId || !equal(parent.variant.crop.source, variant.crop.source)
       || operation.kind === 'concept' || operation.sourceId !== parent.variant.sourceId) throw new MissingReference();
@@ -152,7 +179,41 @@ export function validateUpgrade(tx: Snapshot, project: string, job: string, requ
     || replacement) throw new InvalidTransition();
 }
 
-function freeze(tx: Transaction, project: string, job: string, request: Request | Retry, spec: Spec) {
+// A repeat uses the selected prop that conditioned the original generation.
+// Its output mask belongs to a different full source. Frames and historical
+// repairs without a matching reference retain the unmasked graph.
+export function bindDesign(tx: Snapshot, project: string, spec: Spec): Spec {
+  const { operation, workflow, parent, prior } = spec;
+  if (lookupLayer(workflow)?.processing !== 'design-v1') return spec;
+  if (operation.kind !== 'regenerate') throw new MissingReference();
+  const unmasked = { ...spec, workflow: { id: workflow.id, version: 'v2' } };
+  if (spec.role !== 'prop') return unmasked;
+  const registered = (variant: VariantRef) => variant.sourceId === operation.sourceId
+    && equal(variant.crop.region, operation.region) && equal(variant.crop.source, operation.dimensions);
+  let input = prior ?? parent;
+  const seen = new Set<string>();
+  for (;;) {
+    if (seen.has(input.id) || input.assetId !== parent.assetId) throw new MissingReference();
+    seen.add(input.id);
+    if (input.maskId && registered(input)) return { ...spec, designInput: input };
+    // Older repeats recorded the previous output, not the original mask.
+    // Walk only the same generation. Build repairs may lack an input link.
+    if (!prior || input.sourceId === operation.sourceId) return unmasked;
+    const record = linkedArtwork(tx, project, input.id);
+    if (record.workflow.id !== workflow.id || !equal(record.settings.operation, operation)) return unmasked;
+    const masked = lookupLayer(record.workflow)?.processing === 'design-v1';
+    if (!masked && record.settings.inputVariantId === undefined) return unmasked;
+    const id = Id.safeParse(masked ? record.settings.designVariantId : record.settings.inputVariantId);
+    if (!id.success || !record.references.includes(id.data)) throw new MissingReference();
+    const variantId = masked ? id.data : publishedInput(tx, project, record, operation);
+    input = linkedArtwork(tx, project, variantId).variant;
+    if (masked && (!input.maskId || !registered(input)
+      || !matchesDesign(record.settings, operation.prompt, input.maskId))) throw new MissingReference();
+  }
+}
+
+function freeze(tx: Transaction, project: string, job: string, request: Request | Retry, inputs: Spec) {
+  const spec = bindDesign(tx, project, inputs);
   validateUpgrade(tx, project, job, request, spec);
   OperationInput.parse({ requestId: job, workflow: spec.workflow, operation: spec.operation });
   z.literal(true).parse(brushFits(spec));
@@ -210,7 +271,11 @@ export function refinementInputs(tx: Snapshot, scene: BuiltScene, request: Reque
     if (hex) return { ...base, operation, workflow: selected,
       color: { variantId: id, hex, toneSourceId: toneSource(tx, scene.projectId, record) } };
   }
-  return { ...base, operation, workflow: workflow(operation.kind, record, request.workflow) };
+  // A new prompt describes a new design, even on an older generated prop.
+  // Existing request IDs replay above and issue retries use retryInputs.
+  const selected = operation.kind === 'regenerate' && maskId
+    ? selectLayerWorkflow(operation.kind) : workflow(operation.kind, record, request.workflow);
+  return { ...base, operation, workflow: selected };
 }
 
 // Called in the same transaction as the authenticated issue retry. An old
@@ -230,7 +295,7 @@ function reportedArtwork(tx: Snapshot, scope: Scope, request: Retry) {
   if (result.kind === 'candidate' && result.elementId !== request.elementId) throw new MissingReference();
   const id = result.kind === 'build'
     ? target(openRevision(tx, scope, result.revisionId), request.elementId).variantId : result.variantId;
-  return getArtwork(tx, projectId, id);
+  return linkedArtwork(tx, projectId, id);
 }
 
 // A pending 1900 retry had no report variant in its spec. Recover it from

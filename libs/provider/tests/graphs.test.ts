@@ -104,12 +104,12 @@ test('v1 and v2 keep their original graph wiring and local processing', async ()
   }
 });
 
-test('new variants condition on the requested design with less reference color bias and preserve replay', async () => {
+test('v1 and v2 variant replays keep their original input colors, prompts and samplers', async () => {
   const old = { id: 'flux-variant', version: 'v1' };
   const current = { ...old, version: 'v2' };
   assert.deepEqual(selectLayerWorkflow('regenerate', old), old);
-  assert.deepEqual(selectLayerWorkflow('regenerate'), current);
-  assert.deepEqual(selectLayerWorkflow('regenerate', old, 'latest'), current);
+  assert.deepEqual(selectLayerWorkflow('regenerate', current), current);
+  assert.deepEqual(selectLayerWorkflow('regenerate', old, 'latest'), { ...old, version: 'v3' });
   const prompt = 'Indigo vase on a square plinth';
   const operation = { ...common, kind: 'regenerate', region, prompt };
   const painting = source.slice();
