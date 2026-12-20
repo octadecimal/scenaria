@@ -3,7 +3,7 @@ import { sceneryGuide } from './scenery.ts';
 
 // Local means from summed rows and columns. A sliding window avoids tile
 // boundaries in both the guide and the final blend.
-type Support = { distance: Uint8Array; fraction: Float32Array };
+type Support = { distance: Uint8Array | Uint16Array; fraction: Float32Array };
 function average({ width, height }: Dimensions, sample: (i: number) => number, support?: Support) {
   const pitch = width + 1;
   const integral = new Uint32Array(pitch * (height + 1));
@@ -76,6 +76,30 @@ function bands(pixels: Uint8Array, size: Dimensions, support: Support, wide = fa
     return 40 + contrast(i, Math.min(x, width - x - 1), 1)
       - contrast(i, Math.min(y, height - y - 1), width);
   }, support).map(n => n - 40);
+}
+
+// Check each v4 projection separately. Averaging competing directions
+// first could hide a row of real mullions behind a horizontal course.
+export function directionalSupport(rows: Uint8Array, columns: Uint8Array, sample: Uint8Array,
+  size: Dimensions, distance: Uint16Array) {
+  const support = { distance, fraction: average(size, i => distance[i] ? 1 : 0) };
+  const weak = texture(sample, size, support).weak;
+  const axis = new Int8Array(distance.length), rejected = new Uint8Array(distance.length);
+  for (const wide of [false, true]) {
+    const observed = bands(sample, size, support, wide);
+    let across: Float32Array | undefined, down: Float32Array | undefined;
+    for (let i = 0; i < distance.length; i++) {
+      const contrast = observed[i]!;
+      if (!distance[i] || weak[i]! >= 1.5 || Math.abs(contrast) < (wide ? 16 : 8)) continue;
+      const vertical = contrast > 0;
+      const reference = vertical ? (across ??= bands(columns, size, support, wide))
+        : (down ??= bands(rows, size, support, wide));
+      const evidence = (vertical ? columns : rows)[i * 4 + 3];
+      if (evidence && Math.sign(contrast) * reference[i]! >= Math.abs(contrast) * 0.7) axis[i] = Math.sign(contrast);
+      else rejected[i] = 1;
+    }
+  }
+  return { axis, rejected };
 }
 
 // Compare local mean colors instead of scoring a shifted texture as a

@@ -68,7 +68,7 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
   if (parsed.data && parsed.data.id !== id) {
     throw new ProviderError('failed', 'Mismatched layer workflow');
   }
-  const version = id === 'flux-plate' || id === 'biref-cut' ? 'v3' : 'v2';
+  const version = id === 'flux-plate' ? 'v4' : id === 'biref-cut' ? 'v3' : 'v2';
   return parsed.data && choice !== 'latest' ? parsed.data : { id, version };
 }
 
@@ -86,7 +86,7 @@ type Entry = {
 };
 export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v3' | 'cutout-v4' | 'cutout-v5';
 type LocalProcessing =
-  | { processing: 'plate-v2' | 'plate-v3' | 'plate-v4' | 'plate-v5' }
+  | { processing: 'plate-v2' | 'plate-v3' | 'plate-v4' | 'plate-v5' | 'plate-v6' }
   | { processing: CutoutProcessing; lighting: 'silhouette-v1' };
 
 const reconstruct: Entry = {
@@ -117,6 +117,15 @@ const layers = new Map<string, Entry & LocalProcessing>([
   ['flux-plate/v1', { ...reconstruct, processing: 'plate-v2' }],
   ['flux-plate/v2', { ...reconstruct, processing: 'plate-v3' }],
   ['flux-plate/v3', { ...reconstruct, settings: { ...settings, denoise: 0.52 }, processing: 'plate-v5' }],
+  ['flux-plate/v4', {
+    ...reconstruct, processing: 'plate-v6',
+    graph: (record, prefix) => {
+      const scenery = record.prompt.replace(/^Empty scenery only, no props, frame, reels or symbols\. /, '');
+      const prompt = 'Continuous empty background scenery. Extend the surrounding surfaces, lighting, horizon and fine texture. '
+        + scenery;
+      return referenceGraph({ ...record, prompt }, prefix, true);
+    },
+  }],
   ['flux-empty/v1', { ...empty, processing: 'plate-v2' }],
   ['flux-empty/v2', { ...empty, processing: 'plate-v4' }],
   ['biref-cut/v1', { ...extract, processing: 'cutout-v1', lighting: 'silhouette-v1' }],

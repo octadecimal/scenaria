@@ -1,0 +1,192 @@
+import type { Dimensions, Region } from '../contracts/index.ts';
+import { directionalSupport } from './registered-plate.ts';
+
+const clamp = (n: number, limit: number) => Math.min(limit, Math.max(-limit, n));
+const byte = (n: number) => Math.round(Math.min(255, Math.max(0, n)));
+const unanchored = 65535; // Greater than either supported image dimension.
+
+// An endpoint sees only a contiguous strip of retained pixels. Estimate
+// its color along the direction of travel, preserving crosswise features
+// such as courses of stone. Never reflect the strip back into the gap.
+function endpoint(source: Uint8Array, offset: number, step: number, length: number) {
+  // Stop at an object boundary instead of stretching its color across
+  // an otherwise continuous wall.
+  let count = 1;
+  while (count < Math.min(12, length)) {
+    const j = 4 * (offset + step * count);
+    if (Math.max(...[0, 1, 2].map(c => Math.abs(source[j + c]! - source[4 * offset + c]!))) > 48) break;
+    count++;
+  }
+  const mean = [0, 0, 0], edge = [0, 0, 0];
+  for (let c = 0; c < 3; c++) {
+    let sum = 0;
+    for (let d = 0; d < count; d++) sum += source[4 * (offset + step * d) + c]!;
+    mean[c] = sum / count;
+    const color = source[4 * offset + c]!;
+    const slope = (color - mean[c]!) * 2 / Math.max(count - 1, 1);
+    edge[c] = color + clamp(slope, 4);
+  }
+  // Continue short repeating texture only if eight observed pixels
+  // agree with a nearby segment. Bound its amplitude so an
+  // object or strong edge cannot be tiled into the interior.
+  const read = (d: number, c: number) => source[4 * (offset + step * d) + c]!;
+  let period = 0, best = 3;
+  for (let lag = 2; lag <= Math.min(12, length - 8); lag++) {
+    let error = 0;
+    for (let k = 0; k < 8; k++) {
+      for (let c = 0; c < 3; c++) error += Math.abs(read(k, c) - read(k + lag, c));
+    }
+    if (error / 24 < best) {
+      best = error / 24;
+      period = lag;
+    }
+  }
+  function continuation(d: number, c: number) {
+    if (!period || d > 16) return edge[c]!;
+    return mean[c]! + clamp(read(period - 1 - (d - 1) % period, c) - mean[c]!, 8);
+  }
+  return { mean, continuation };
+}
+
+// Estimate each run independently from its two ends. Opposing strips
+// with matching colors can carry structure across a long gap. A nearby
+// edge still controls the join even when the far end disagrees.
+export function boundaryGuide(source: Uint8Array, { width, height }: Dimensions, regions: Region[]) {
+  const guide = new Uint8Array(source);
+  const area = width * height;
+  const depth = new Uint16Array(area);
+  for (const r of regions) {
+    for (let y = r.y; y < r.y + r.height; y++) depth.fill(unanchored, y * width + r.x, y * width + r.x + r.width);
+  }
+  const weight = new Float32Array(area);
+  const rows = new Uint8Array(source.length), columns = new Uint8Array(source.length);
+  function extend(lines: number, length: number, stride: number, step: number, fallback = false) {
+    const input = fallback ? guide : source;
+    const projection = step === 1 ? rows : columns;
+    for (let line = 0; line < lines; line++) {
+      const index = (x: number) => line * stride + x * step;
+      const missing = (x: number) => depth[index(x)] && (!fallback || !weight[index(x)]);
+      for (let x = 0; x < length;) {
+        if (!missing(x)) { x++; continue; }
+        const lo = x;
+        while (x < length && missing(x)) x++;
+        const hi = x;
+        if (!lo && hi === length) continue;
+        let before = 0, after = 0;
+        while (before < 20 && lo > before && !missing(lo - before - 1)) before++;
+        while (after < 20 && hi + after < length && !missing(hi + after)) after++;
+        const left = before ? endpoint(input, index(lo - 1), -step, before) : undefined;
+        const right = after ? endpoint(input, index(hi), step, after) : undefined;
+        const a = left ?? right!, b = right ?? left!;
+        const difference = Math.max(...a.mean.map((v, c) => Math.abs(v - b.mean[c]!)));
+        const confidence = left && right ? 1 / (1 + (difference / 28) ** 2) : 0.12;
+        for (let p = lo; p < hi; p++) {
+          const i = index(p);
+          const start = p - lo + 1, end = hi - p;
+          const d = Math.min(left ? start : Infinity, right ? end : Infinity);
+          if (!fallback) depth[i] = Math.min(depth[i]!, d);
+          const t = start / (start + end);
+          const near = 1 / (1 + ((d - 1) / 7) ** 2);
+          const w = confidence + 10 * near / d;
+          if (!fallback && confidence >= 0.5) projection[i * 4 + 3] = 255;
+          for (let c = 0; c < 3; c++) {
+            const j = i * 4 + c;
+            const low = a.mean[c]! * (1 - t) + b.mean[c]! * t;
+            projection[j] = byte(low);
+            const edge = a.continuation(start, c) * (1 - t) + b.continuation(end, c) * t;
+            const value = low + near * (edge - low);
+            guide[j] = byte((weight[i]! * guide[j]! + w * value) / (weight[i]! + w));
+          }
+          weight[i] = weight[i]! + w;
+        }
+      }
+    }
+  }
+  extend(height, width, width, 1);
+  extend(width, height, 1, width);
+  // A full-width row intersecting a full-height column has no direct
+  // neighbor on either axis. Interpolate the already cleared endpoints.
+  if (depth.includes(unanchored)) extend(height, width, width, 1, true);
+  for (let i = 0; i < area; i++) {
+    if (!depth[i]) continue;
+    if (!weight[i]) guide.fill(128, i * 4, i * 4 + 3);
+    guide[i * 4 + 3] = 0;
+  }
+  return { guide, depth, rows, columns };
+}
+
+// Mask-normalized low pass of the sampler's change. Subtracting this
+// field keeps the original lighting and structure, while allowing new
+// local texture. Exterior decoder drift cannot bleed into the result.
+function meanShift({ width, height }: Dimensions, depth: Uint16Array, read: (i: number) => number) {
+  const pitch = width + 1;
+  const sum = new Int32Array(pitch * (height + 1));
+  for (let y = 0; y < height; y++) {
+    let row = 0;
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      if (depth[i]) row += read(i);
+      const p = y * pitch + x + 1;
+      sum[p + pitch] = sum[p]! + row;
+    }
+  }
+  return (x: number, y: number) => {
+    const left = Math.max(0, x - 5), right = Math.min(width, x + 6);
+    const top = Math.max(0, y - 5) * pitch, bottom = Math.min(height, y + 6) * pitch;
+    return sum[bottom + right]! - sum[bottom + left]! - sum[top + right]! + sum[top + left]!;
+  };
+}
+
+export function boundaryPlate(input: ReturnType<typeof boundaryGuide>, sample: Uint8Array,
+  size: Dimensions, regions: Region[]) {
+  const { depth, rows, columns } = input;
+  const repairedRegions: number[] = [], uncertainRegions: number[] = [];
+  if (!depth.includes(0)) return { pixels: sample, repairedRegions, uncertainRegions: regions.map((_, i) => i) };
+  const { axis, rejected: suspect } = directionalSupport(rows, columns, sample, size, depth);
+  const guide = new Uint8Array(input.guide);
+  for (let i = 0; i < axis.length; i++) {
+    if (!axis[i] || suspect[i]) continue;
+    const projection = axis[i]! > 0 ? columns : rows;
+    for (let j = 4 * i; j < 4 * i + 3; j++) guide[j] = projection[j]!;
+  }
+  const pixels = new Uint8Array(input.guide);
+  const repaired = new Uint8Array(depth.length);
+  const count = meanShift(size, depth, () => 1);
+  const shift = [0, 1, 2].map(c => meanShift(size, depth, i => sample[4 * i + c]! - guide[4 * i + c]!));
+  for (let i = 0; i < depth.length; i++) {
+    const distance = depth[i]!;
+    if (!distance) continue;
+    const x = i % size.width, y = Math.floor(i / size.width);
+    const n = count(x, y);
+    let drift = 0;
+    for (let c = 0; c < 3; c++) drift = Math.max(drift, Math.abs(shift[c]!(x, y) / n));
+    // Keep small lighting variations when both sources agree. A new
+    // palette or solid object is poor evidence even for surface texture.
+    const trust = suspect[i] ? 0 : 1 / (1 + (drift / 28) ** 4);
+    const lighting = 1 / (1 + (drift / 18) ** 4);
+    const seam = Math.min(1, (distance - 1) / 12);
+    for (let c = 0; c < 3; c++) {
+      const j = i * 4 + c;
+      const mean = shift[c]!(x, y) / n;
+      const residual = sample[j]! - guide[j]! - mean;
+      const correction = guide[j]! - pixels[j]! + trust * (clamp(residual, 24) + mean * lighting);
+      pixels[j] = byte(pixels[j]! + seam * correction);
+      if (Math.abs(pixels[j]! - sample[j]!) >= 24) repaired[i] = 1;
+    }
+    pixels[4 * i + 3] = sample[4 * i + 3]!;
+    if (drift >= 48 || distance === unanchored) suspect[i] = 1;
+  }
+  for (const [index, region] of regions.entries()) {
+    let changed = 0, uncertain = false;
+    for (let y = region.y; y < region.y + region.height; y++) {
+      for (let x = region.x; x < region.x + region.width; x++) {
+        const i = y * size.width + x;
+        changed += repaired[i]!;
+        if (suspect[i]) uncertain = true;
+      }
+    }
+    if (uncertain) uncertainRegions.push(index);
+    if (changed > region.width * region.height * 0.05) repairedRegions.push(index);
+  }
+  return { pixels, repairedRegions, uncertainRegions };
+}

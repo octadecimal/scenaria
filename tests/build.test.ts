@@ -233,7 +233,7 @@ test('masked builds report texture fallback even when it removes every trace of 
     if (width === source.width) rgba.fill(Buffer.from([128, 128, 128, 255]));
   });
   await w.until(() => w.read().state === 'completed');
-  assert.deepEqual(w.calls[0]!.workflow, { id: 'flux-plate', version: 'v3' });
+  assert.deepEqual(w.calls[0]!.workflow, { id: 'flux-plate', version: 'v4' });
   const operation = w.calls[0]!.operation;
   assert.ok(operation.kind === 'inpaint');
   const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
@@ -250,7 +250,7 @@ test('masked builds report texture fallback even when it removes every trace of 
   assert.equal(w.calls.length, 4);
 });
 
-test('uncertain local fill prompts inspection on build and retry without any substituted pixels', async t => {
+test('uncertain local fill prompts inspection of the same region on build and retry', async t => {
   const f = await fixture(t);
   const w = worker(f, undefined, (rgba, width) => {
     if (width !== source.width) return;

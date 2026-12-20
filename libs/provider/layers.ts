@@ -4,6 +4,7 @@ import { OperationInput, OperationResult, Region, contains, type Dimensions } fr
 import { expandCrop, guidance, lighting, lightingClearance, punch, type PriorMask } from './masks.ts';
 import { lookupLayer, ProviderError, segmenter, selectLayerWorkflow } from './workflows.ts';
 import { recoverRails } from './rails.ts';
+import { boundaryGuide, boundaryPlate } from './boundary-plate.ts';
 import { registeredGuide, registeredPlate } from './registered-plate.ts';
 import { repairFlatRegions, sceneryGuide } from './scenery.ts';
 
@@ -152,9 +153,10 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
       },
     };
   }
-  const legacyMask = workflow.id === 'flux-plate' && processing !== 'plate-v5';
+  const boundary = processing === 'plate-v6' ? boundaryGuide(source, size, operation.regions) : undefined;
+  const legacyMask = workflow.id === 'flux-plate' && processing !== 'plate-v5' && !boundary;
   const registered = processing === 'plate-v5' ? registeredGuide(source, size, operation.regions) : undefined;
-  const data = registered?.guide ?? (processing === 'plate-v4' ? sceneryGuide(source, size, operation.regions)
+  const data = boundary?.guide ?? registered?.guide ?? (processing === 'plate-v4' ? sceneryGuide(source, size, operation.regions)
     : plateReference(source, size, operation.regions, !legacyMask));
   const bytes = await sharp(data, { raw: { ...size, channels: 4 } }).png().toBuffer();
   // Blend generated pixels towards the cleared guide at the seam, never
@@ -201,7 +203,8 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
           rgba[i + 3] = 255;
         }
       }
-      const plate = registered ? registeredPlate(registered, rgba, size, operation.regions)
+      const plate = boundary ? boundaryPlate(boundary, rgba, size, operation.regions)
+        : registered ? registeredPlate(registered, rgba, size, operation.regions)
         : processing === 'plate-v4' ? repairFlatRegions(rgba, size, operation.regions)
           : { pixels: rgba };
       const { pixels, ...inspection } = plate;

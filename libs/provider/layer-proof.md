@@ -14,7 +14,7 @@ the recorded requests, crops, masks and processing with synthetic pixels.
 Add `--latest` to exercise pixel-center guidance, masked sampling, frame
 recovery, texture guides and the revised variant conditioning. Neither
 dry run contacts ComfyUI. With `--latest`, broad and tight rectangles
-use Local fill (`flux-plate/v3`, the new build default). The empty
+use Local fill (`flux-plate/v4`, the new build default). The empty
 comparison uses Regenerate entire background (`flux-empty/v2`), which
 can change scenery outside the rectangles. The observations below refer
 to the original engineering runs.
@@ -182,3 +182,48 @@ independent background remains an explicit retry option.
 - Desert (75,291,136,138), (0,414,168,29), (339,114,290,32),
   (338,141,32,253), (594,140,34,257), (337,386,294,42),
   (804,188,100,255), (691,433,193,22).
+
+## Local fill v4
+
+Run `node --test libs/provider/tests/boundary.test.ts` offline. Set
+`SCENERRA_PLATE_PROOF` to an existing scratch directory to print the
+metrics and write comparison PNGs. Each sheet starts with the intact
+reference and the occluded source, then the v4 guide and adverse sample.
+The remaining three rows show v3 on the left and v4 on the right.
+
+The tests withhold a large central rectangle and two prop rectangles
+from each 384 × 240 painting. One ochre vessel remains outside the
+rectangles. The courtyard and greenhouse were used during development.
+The estuary adds a separate check with sloping banks. The echo returns
+each upload's RGB unchanged to expose artifacts in the guide itself.
+The adverse sample gives both versions identical prop color shifts,
+a pale textured panel and a copy of the vessel. Neither case supplies
+the hidden artwork. These are synthetic decoder outputs. No live
+inference or artist review was performed for v4.
+
+Each pair below gives v3 → v4. Seam error is the mean absolute error
+in the RGB gradient normal to each edge over the first twelve pixels,
+including the join. Color error is mean absolute channel error across
+the removal union. Copies count pixels inside that union with the
+vessel's distinctive red excess. This measures color leakage in these
+fixtures only. It cannot detect a duplicated object of arbitrary color.
+Every exterior pixel matched exactly.
+
+| Painting and sample | All seams | Prop seams | Color error | Vessel pixels |
+| --- | ---: | ---: | ---: | ---: |
+| Courtyard echo | 4.17 → 3.47 | 4.45 → 3.25 | 13.89 → 5.08 | 2116 → 0 |
+| Courtyard adverse | 6.41 → 3.49 | 5.26 → 3.29 | 39.90 → 5.16 | 549 → 0 |
+| Greenhouse echo | 4.58 → 3.30 | 4.41 → 3.10 | 15.71 → 8.67 | 2544 → 0 |
+| Greenhouse adverse | 7.21 → 3.31 | 5.84 → 3.11 | 49.24 → 8.70 | 565 → 0 |
+| Estuary echo | 4.87 → 2.47 | 5.82 → 2.96 | 19.55 → 13.81 | 2122 → 0 |
+| Estuary adverse | 7.36 → 2.55 | 7.47 → 2.99 | 50.67 → 13.87 | 549 → 0 |
+
+The last row of each sheet tests a perfect decoder by supplying the
+intact painting **after** guide creation. Color error changed from
+1.08 to 1.05 in the courtyard, 1.96 to 3.68 in the greenhouse and
+5.07 to 10.26 in the estuary. The guide can override a correct sample.
+The courtyard's seam error also rose from 2.38 to 2.51 in this control.
+Visual inspection showed softer paving, fading vertical glazing bars
+and flattened hills. In the estuary, a faint panel and a stepped bank
+remain visible. Check these details in Background Solo with both props
+hidden. Compare independent regeneration if the local structure fails.
