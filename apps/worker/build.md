@@ -31,11 +31,8 @@ source, including after a saved correction or recolor. Automatic retries
 keep the same method and vary the seed by retry count. An interrupted
 dispatch reuses its seed when resumed.
 
-Saved independent v1 checkpoints retain their workflow and prompt wording.
-Repeating a saved operation retains its prompt, including when the artist
-explicitly selects the latest workflow version. The latest version applies
-its output checks to that saved wording, including stricter silhouette size
-checks for props. Saved legacy checkpoints retain their methods and versions.
+Repeating a saved operation retains its prompt. Artwork generation checks
+that each prop has one prominent silhouette.
 A legacy job queued before its first turn uses Local fill (`flux-plate/v6`, processing
 `plate-v8`), extraction and reference-guided correction. A retry by saved
 method keeps its workflow family. The explicit Local fill and Regenerate

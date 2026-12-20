@@ -70,11 +70,10 @@ function validGeometry(plan: ApprovedBreakdown, independent: boolean) {
 
 const genericProp = /^(?:(left|right) )?(?:subject|prop)$/i;
 
-function direction(subject: Subject, plan: ApprovedBreakdown, artDirection: string) {
+function sceneryOrFrameDirection(subject: Subject, plan: ApprovedBreakdown, artDirection: string) {
   const { name, kind } = subject;
   const label = name.trim();
-  const named = kind === 'background' ? !/^(background|scenery)$/i.test(label)
-    : kind === 'frame' ? !/^(reel )?frame$/i.test(label) : !genericProp.test(label);
+  const named = kind === 'background' ? !/^(background|scenery)$/i.test(label) : !/^(reel )?frame$/i.test(label);
   const { x, y, width, height } = plan.grid.opening;
   const { region } = subject;
   const left = x - region.x, top = y - region.y;
@@ -83,20 +82,13 @@ function direction(subject: Subject, plan: ApprovedBreakdown, artDirection: stri
     ? 'Paint an empty, unobstructed scenic environment edge to edge, with continuous ground and open foreground. '
       + 'Use only the setting, palette, lighting and style from the concept direction. '
       + 'Omit foreground subjects, frames, reels, slot symbols, signage and text.'
-    : kind === 'frame'
-      ? 'Paint one isolated, straight-on rectangular reel frame with four complete rails and all outer edges in view. '
-        + `Its single empty central opening has a ${width}:${height} width-to-height ratio. `
-        + `In a ${region.width} by ${region.height} crop, place the opening ${left} pixels from the left and ${top} from the top. `
-        + `Fit the rail thicknesses to the approved margins of ${top} top, ${right} right, ${bottom} bottom and ${left} left pixels. `
-        + 'Align all four inner rails to the opening edges. '
-        + 'Use a plain solid backdrop. Keep the opening clear of reels, symbols and text.'
-      : 'Paint one isolated foreground object on a plain solid backdrop, with a clean silhouette. '
-        + 'Show the entire object and its base or feet with clear margin on every side. '
-        + 'Use the concept palette, materials and style. Omit other objects, scenery, ground shadows and text.';
-  const side = /^(left|right) /i.exec(label)?.[1]?.toLowerCase();
-  const subjectDirection = named ? `\nApproved ${kind === 'prop' ? 'subject' : kind}: ${label}.`
-    : kind === 'prop' && side ? `\nUse the foreground subject described for the ${side} side. If unspecified, choose one suited to the setting.`
-      : kind === 'prop' ? '\nChoose one foreground object that suits the setting.' : '';
+    : 'Paint one isolated, straight-on rectangular reel frame with four complete rails and all outer edges in view. '
+      + `Its single empty central opening has a ${width}:${height} width-to-height ratio. `
+      + `In a ${region.width} by ${region.height} crop, place the opening ${left} pixels from the left and ${top} from the top. `
+      + `Fit the rail thicknesses to the approved margins of ${top} top, ${right} right, ${bottom} bottom and ${left} left pixels. `
+      + 'Align all four inner rails to the opening edges. '
+      + 'Use a plain solid backdrop. Keep the opening clear of reels, symbols and text.';
+  const subjectDirection = named ? `\nApproved ${kind}: ${label}.` : '';
   return `${instruction}${subjectDirection}\nConcept direction: ${artDirection}`;
 }
 
@@ -123,11 +115,9 @@ function request(job: Job, plan: ApprovedBreakdown, state: State) {
   const source = { sourceId: plan.conceptId, dimensions: plan.source };
   const { region, name, kind } = subject;
   if ('artDirection' in state) {
-    const artwork = state.workflows.regenerate;
-    const studioProp = kind === 'prop' && artwork.id === 'flux-artwork' && artwork.version === 'v2';
-    const prompt = (studioProp
+    const prompt = (kind === 'prop'
       ? studioPropDirection(name, state.artDirection, subject === layers.find(layer => layer.kind === 'prop'))
-      : direction(subject, plan, state.artDirection)).slice(0, 8192).toWellFormed();
+      : sceneryOrFrameDirection(subject, plan, state.artDirection)).slice(0, 8192).toWellFormed();
     const operation: OperationInput['operation'] = kind === 'background'
       ? { kind: 'inpaint', ...source, regions: layers.slice(1).map(e => e.region), prompt }
       : { kind: 'regenerate', ...source, region, prompt };
