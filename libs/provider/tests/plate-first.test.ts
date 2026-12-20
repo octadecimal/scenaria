@@ -320,40 +320,46 @@ test('artwork v2 preserves a slender connected prop in a small registered crop',
   assert.deepEqual(next.graph, old.graph);
 });
 
-test('artwork v2 clears connected pale backing inside the rail and preserves light ornament and Keep RGB', async t => {
-  const dimensions = { width: 192, height: 128 };
-  const region = { x: 30, y: 20, width: 144, height: 96 };
-  const opening = { x: 52, y: 43, width: 100, height: 52 };
-  const render = { width: 768, height: 512 };
-  const rgba = pixels(render, 80, 0);
-  const liner = [218, 211, 205];
-  const ornament = [246, 210, 150];
-  for (let y = 40; y < 474; y++) {
-    for (let x = 50; x < 718; x++) {
-      const panel = x >= 145 && x < 625 && y >= 113 && y < 391;
-      const shade = y < 130 || x >= 608;
-      const engraving = x >= 335 && x < 400 && y >= 100 && y < 129;
-      const rgb = engraving ? ornament : panel ? shade ? liner : [249, 246, 240] : [159, 86, 36];
-      rgba.set([...rgb, 255], (y * render.width + x) * 4);
+for (const { name, liner, panelColor, bevel } of [
+  { name: 'clears connected pale backing', liner: [218, 211, 205], panelColor: [249, 246, 240], bevel: false },
+  { name: 'preserves a dark neutral bevel', liner: [160, 158, 154], panelColor: [249, 246, 240], bevel: true },
+  { name: 'preserves a pale neutral bevel', liner: [239, 235, 231], panelColor: [167, 165, 161], bevel: true },
+]) {
+  test('artwork v2 ' + name + ' while preserving ornament and Keep RGB', async t => {
+    const dimensions = { width: 192, height: 128 };
+    const region = { x: 30, y: 20, width: 144, height: 96 };
+    const opening = { x: 52, y: 43, width: 100, height: 52 };
+    const render = { width: 768, height: 512 };
+    const rgba = pixels(render, 80, 0);
+    const ornament = [246, 210, 150];
+    for (let y = 40; y < 474; y++) {
+      for (let x = 50; x < 718; x++) {
+        const panel = x >= 145 && x < 625 && y >= 113 && y < 391;
+        const shade = y < 130 || x >= 608;
+        const engraving = x >= 335 && x < 400 && y >= 100 && y < 129;
+        const rgb = engraving ? ornament : panel ? shade ? liner : panelColor : [159, 86, 36];
+        rgba.set([...rgb, 255], (y * render.width + x) * 4);
+      }
     }
-  }
-  const png = await encode(rgba, render);
-  const first = OperationInput.parse({ ...artwork, operation: { ...artwork.operation, dimensions, region } });
-  const second = { ...first, workflow: artworkFit.workflow };
-  const old = await generate(t, first, png, pixels(dimensions, 1), render, opening);
-  const next = await generate(t, second, png, pixels(dimensions, 1), render, opening);
-  const before = old.layer.variant!, after = next.layer.variant!;
-  assert.deepEqual(after.unmasked, before.unmasked);
-  assert.deepEqual(after.crop, before.crop);
-  const visibleTone = ({ unmasked, alpha }: typeof before, tone: number[]) => alpha.reduce((n, a, i) =>
-    n + Number(a >= 128 && tone.every((c, k) => Math.abs(unmasked[i * 4 + k]! - c) <= 5)), 0);
-  const beforeLiner = visibleTone(before, liner);
-  assert.ok(beforeLiner >= 100);
-  assert.ok(visibleTone(after, liner) < beforeLiner / 10);
-  assert.ok(visibleTone(before, ornament) >= 20);
-  assert.equal(visibleTone(after, ornament), visibleTone(before, ornament));
-  for (let y = opening.y - region.y; y < opening.y - region.y + opening.height; y++) {
-    const start = y * region.width + opening.x - region.x;
-    assert.ok(after.alpha.subarray(start, start + opening.width).every(a => a === 0));
-  }
-});
+    const png = await encode(rgba, render);
+    const first = OperationInput.parse({ ...artwork, operation: { ...artwork.operation, dimensions, region } });
+    const second = { ...first, workflow: artworkFit.workflow };
+    const old = await generate(t, first, png, pixels(dimensions, 1), render, opening);
+    const next = await generate(t, second, png, pixels(dimensions, 1), render, opening);
+    const before = old.layer.variant!, after = next.layer.variant!;
+    assert.deepEqual(after.unmasked, before.unmasked);
+    assert.deepEqual(after.crop, before.crop);
+    const visibleTone = ({ unmasked, alpha }: typeof before, tone: number[]) => alpha.reduce((n, a, i) =>
+      n + Number(a >= 128 && tone.every((c, k) => Math.abs(unmasked[i * 4 + k]! - c) <= 5)), 0);
+    const beforeLiner = visibleTone(before, liner);
+    assert.ok(beforeLiner >= 100);
+    if (bevel) assert.equal(visibleTone(after, liner), beforeLiner);
+    else assert.ok(visibleTone(after, liner) < beforeLiner / 10);
+    assert.ok(visibleTone(before, ornament) >= 20);
+    assert.equal(visibleTone(after, ornament), visibleTone(before, ornament));
+    for (let y = opening.y - region.y; y < opening.y - region.y + opening.height; y++) {
+      const start = y * region.width + opening.x - region.x;
+      assert.ok(after.alpha.subarray(start, start + opening.width).every(a => a === 0));
+    }
+  });
+}

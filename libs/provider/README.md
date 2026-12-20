@@ -132,7 +132,9 @@ more than four times their whole-frame scale return a failed artwork result
 so the worker can request a fresh seed.
 
 Artwork v2 can clear connected backing around the opening when nearby
-scanlines agree on an adjacent change from panel to rail material. The
+scanlines agree on an adjacent change from panel to rail material. Strong
+brightness changes and the available rail depth limit the search so a
+neutral bevel remains visible. The
 cleanup adjusts coverage before resampling and preserves unmasked RGB and
 the approved opening. For props, v2 checks the main half-opaque connected
 component at render size. It requires a visible span of at least one

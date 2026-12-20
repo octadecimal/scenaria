@@ -184,9 +184,22 @@ function clearPanelFringe(rgba: Uint8Array, coverage: Uint8Array, axis: Axis, ac
 
     const first = line * stride + near * step;
     if (coverage[first - delta]) continue;
-    const limit = Math.min(depthLimit, Math.abs(end - near) - 2);
+    const railDepth = Math.abs(end - near);
+    const limit = Math.min(depthLimit, Math.floor(railDepth / 3), railDepth - 2);
+    const brightness = (i: number) => rgba[i * 4]! + rgba[i * 4 + 1]! + rgba[i * 4 + 2]!;
+    let previous = brightness(first - delta);
     let depth = 0;
-    while (depth < limit && distance(first + delta * depth) < chromaLimit) depth++;
+    while (depth < limit && distance(first + delta * depth) < chromaLimit) {
+      const light = brightness(first + delta * depth);
+      // A neutral molding can share the backing's chroma. A strong step
+      // or sustained brightness change within the band makes it ambiguous.
+      if (Math.abs(light - previous) >= 120 || Math.abs(light - sum) >= 0.42 * sum) {
+        depth = limit;
+        break;
+      }
+      previous = light;
+      depth++;
+    }
     if (depth < 2 || depth >= limit) continue;
     const rail = first + delta * depth;
     if (coverage[rail]! < 128 || coverage[rail + delta]! < 128 || coverage[rail + 2 * delta]! < 128
