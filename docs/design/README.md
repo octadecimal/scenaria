@@ -122,6 +122,12 @@ edit even if the art director has since updated another element. For example,
 undoing a reel frame move leaves a new brazier refinement intact. Artists
 can revert automatic changes separately through Chat or History.
 
+**D61 · Session-only undo and redo.** Reopening a project starts with
+empty manual undo and redo stacks. The artist can still access saved
+scene revisions, prompt history, restore points and artwork variants.
+For example, after reopening, Ctrl+Z cannot undo yesterday's prop move,
+but the artist can still switch back to an earlier version of the prop.
+
 **D24 · Selective revert.** Show one expandable entry per prompt in Chat
 and History. Artists can revert the whole prompt or inspect and revert
 individual changes. For example, “Keep everything except the cracks” restores
@@ -549,8 +555,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide whether manual undo and redo history should survive reopening
-   a project. Preserve prompt restore points and artwork variants (D3, D23).
+1. Decide when autosaved manual edits should create a restore point in
+   History (D3, D60, D61).
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle how the editor receives progress and reconnects to the worker's
@@ -565,6 +571,10 @@ workspace discovery checks during migration.
    artwork.
 
 ## Later iterations
+
+**Persistent undo and redo (D61).** Let artists choose how many recent
+manual edits to retain across sessions. Preserve the distinction between
+manual undo and reverting art director changes (D23).
 
 **Access outside Tailscale (D55).** Authorized users must eventually be
 able to open Scenerra without joining the tailnet. Use Emotiona's
