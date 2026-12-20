@@ -7,7 +7,7 @@ const text = z.string().max(8192).regex(/\S/);
 const requestId = Id.max(128);
 const attempt = z.int().positive();
 const sequence = z.int().positive();
-const references = z.array(Id).max(32);
+const references = z.array(Id.max(128)).max(32);
 const target = { revisionId: Id, elementId: Id, variantId: Id };
 
 export const ConceptRequest = z.strictObject({

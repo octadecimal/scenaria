@@ -116,7 +116,9 @@ state on logout, project switch, denial or account change.
   `{"kind":"retry","attempt":1,"acknowledged":true}` or dismiss with
   `{"kind":"dismiss","attempt":1}`. Use the displayed attempt. For a completed
   job's flagged element use `{"kind":"retryElement","requestId":"fix","issueId":"flag","elementId":"left"}`.
-  This creates one new job referencing the saved issue and original inputs.
+  The source needs a saved result. Blocked, failed or cancelled work with
+  a usable pass also qualifies. Reuse the same ID to retrieve the retry.
+  Only send a new ID after a failed, blocked or cancelled retry.
 - GET `/events?after=CURSOR` streams ordered project events. Last-Event-ID
   takes precedence. Ignore sequences already seen. On a gap, reset event
   or stream error fetch a fresh snapshot, then subscribe after its cursor.

@@ -10,7 +10,8 @@ import { runTurn, type Handler } from '../apps/worker/runner.ts';
 import { artworkStore } from '../libs/artwork/index.ts';
 import { ProjectEvent, JobSnapshot, JobPayload, ConfirmPlan, SelectCandidate } from '../libs/contracts/index.ts';
 import { appendChat, publishResult } from '../libs/jobs/index.ts';
-import { approval, fakeOperations } from '../libs/testing/index.ts';
+import { approval } from '../libs/testing/index.ts';
+import { fakeOperations } from '../libs/testing/operations.ts';
 import { retryWarning } from '../libs/queue/index.ts';
 import { openDatabase } from '../libs/persistence/src/index.ts';
 import { insertAccount } from '../libs/projects/index.ts';
@@ -19,7 +20,7 @@ import 'tsx/esm';
 const { createApi } = await import('../apps/api/http.ts');
 const origin = 'https://studio.example';
 const prompt = '  A garden\n at sunset.  ';
-const payload = { kind: 'concept', prompt, dimensions: { width: 64, height: 64 }, references: [] };
+const payload = { kind: 'concept', prompt, dimensions: approval.source, references: [] };
 const command = { requestId: 'first', payload };
 
 async function fixture(t: TestContext) {
@@ -82,6 +83,7 @@ test('submit once, retain verbatim Chat, pause and resume after an API restart',
   const control = job + '/control';
   assert.equal((await request(control, { kind: 'pause' })).json().state, 'paused');
   await restart();
+  assert.equal((await request(control, { kind: 'pause' })).json().state, 'paused');
   const state = (await request('/jobs')).json();
   assert.equal(state.jobs.length, 1);
   assert.equal(state.jobs[0].state, 'paused');
@@ -218,6 +220,7 @@ test('interrupted attempts require a matching acknowledgement, dismissal survive
   const retry = { kind: 'retry', attempt: 1, acknowledged: true };
   assert.equal((await control({ ...retry, acknowledged: false })).statusCode, 400);
   assert.equal((await control(retry)).json().attempt, 2);
+  await restart();
   assert.equal((await control(retry)).statusCode, 409);
   await interrupt();
   assert.equal((await control({ kind: 'dismiss', attempt: 1 })).statusCode, 409);
@@ -301,7 +304,9 @@ test('a capability probe is private, and a paused probe cannot dispatch after re
     },
   }, handler);
   await started.promise;
-  const during = JobSnapshot.parse((await request('/jobs')).json());
+  const response = await request('/jobs');
+  assert.doesNotMatch(response.body, /reservedUntil|claim|retryContext|checkpoint/);
+  const during = JobSnapshot.parse(response.json());
   assert.equal(during.jobs[0]?.state, 'queued');
   assert.equal(during.cursor, 2);
   assert.equal((await request(route, { kind: 'pause' })).json().state, 'paused');
@@ -331,4 +336,124 @@ test('foreign artwork cannot be referenced from an owned project or recovered by
   assert.equal(snapshot.cursor, 0);
   assert.deepEqual(snapshot.chat.entries, []);
   assert.deepEqual(snapshot.jobs, []);
+});
+
+const retry = { kind: 'retryElement', requestId: 'r1', elementId: 'left', issueId: 'flag' };
+
+async function endJob(f: Fixture, id: string, state: 'blocked' | 'failed' | 'cancelled') {
+  if (state === 'cancelled') {
+    await f.request('/jobs/' + id + '/control', { kind: 'cancel' });
+  } else {
+    for (let i = 0; i < (state === 'failed' ? 3 : 1); i++) {
+      await runTurn(f.worker, fakeOperations, {
+        ...handler, async prepare() { return { kind: state === 'failed' ? 'reject' : 'blocked' }; },
+      });
+    }
+  }
+  assert.equal((await f.request('/jobs/' + id)).json().state, state);
+}
+
+for (const state of ['blocked', 'failed', 'cancelled'] as const) {
+  test('replace a ' + state + ' retry without losing the original request receipt', async t => {
+    const f = await fixture(t);
+    await artwork(f);
+    const source = (await f.request('/jobs', command)).json();
+    await runTurn(f.worker, fakeOperations, handler);
+    const route = '/jobs/' + source.id + '/control';
+    const first = (await f.request(route, retry)).json();
+    await endJob(f, first.id, state);
+    const replacement = await f.request(route, { ...retry, requestId: 'r2' });
+    assert.equal(replacement.statusCode, 200);
+    assert.notEqual(replacement.json().id, first.id);
+    assert.equal((await f.request(route, retry)).json().id, first.id);
+    assert.equal((await f.request(route, { ...retry, requestId: 'r3' })).statusCode, 409);
+    await runTurn(f.worker, fakeOperations, { ...handler, publish() {} });
+    assert.equal((await f.request(route, { ...retry, requestId: 'r4' })).statusCode, 409);
+  });
+
+  test('retry a flagged element after a usable pass ends ' + state, async t => {
+    const f = await fixture(t);
+    await artwork(f);
+    const source = (await f.request('/jobs', command)).json();
+    await runTurn(f.worker, fakeOperations, {
+      ...handler, async prepare() { return { kind: 'advance', progress: 0.5, checkpoint: null }; },
+    });
+    const route = '/jobs/' + source.id + '/control';
+    assert.equal((await f.request(route, retry)).statusCode, 409);
+    await endJob(f, source.id, state);
+    assert.equal((await f.request(route, retry)).statusCode, 200);
+  });
+}
+
+test('a flag without a usable result cannot be retried', async t => {
+  const f = await fixture(t);
+  const source = (await f.request('/jobs', command)).json();
+  await runTurn(f.worker, fakeOperations, {
+    ...handler,
+    publish(tx, job) {
+      appendChat(tx, job.projectId, job.id,
+        { kind: 'issue', issueId: 'flag', elementId: 'left', text: 'No pass yet' });
+    },
+  });
+  assert.equal((await f.request('/jobs/' + source.id + '/control', retry)).statusCode, 409);
+});
+
+test('uncertain source or replacement dispatches must be resolved before a new element request', async t => {
+  const f = await fixture(t);
+  await artwork(f);
+  const source = (await f.request('/jobs', command)).json();
+  const route = '/jobs/' + source.id + '/control';
+  const interrupt = () => runTurn(f.worker, { ...fakeOperations, async run() { throw new Error('lost'); } }, handler);
+  await runTurn(f.worker, fakeOperations, {
+    ...handler, async prepare() { return { kind: 'advance', progress: 0.5, checkpoint: null }; },
+  });
+  await interrupt();
+  assert.equal((await f.request(route, retry)).statusCode, 409);
+  assert.equal((await f.request(route, { kind: 'dismiss', attempt: 1 })).statusCode, 200);
+  assert.equal((await f.request(route, retry)).statusCode, 200);
+  await interrupt();
+  await f.restart();
+  assert.equal((await f.request(route, retry)).json().state, 'interrupted');
+  assert.equal((await f.request(route, { ...retry, requestId: 'r2' })).statusCode, 409);
+});
+
+test('pause and resume during dispatch, repeat pause and cancel without extra journal events', async t => {
+  const f = await fixture(t);
+  const job = (await f.request('/jobs', command)).json();
+  const control = (kind: string) => f.request('/jobs/' + job.id + '/control', { kind });
+  const state = async () => (await f.request('/jobs')).json();
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const pending = runTurn(f.worker, { ...fakeOperations, async run(input, signal) {
+    started.resolve();
+    await finish.promise;
+    return fakeOperations.run(input, signal);
+  } }, handler);
+  await started.promise;
+  try {
+    assert.equal((await control('pause')).json().pauseRequested, true);
+    const paused = await state();
+    assert.equal((await control('pause')).statusCode, 200);
+    assert.deepEqual(await state(), paused);
+    assert.equal((await control('resume')).json().pauseRequested, false);
+    assert.equal((await control('cancel')).json().state, 'cancelled');
+    const cancelled = await state();
+    assert.equal((await control('cancel')).statusCode, 200);
+    assert.deepEqual(await state(), cancelled);
+  } finally {
+    finish.resolve();
+    await pending;
+  }
+  assert.equal((await state()).jobs[0].state, 'cancelled');
+});
+
+test('maximum multibyte and escaped prompts survive the bounded submission route', async t => {
+  const { request } = await fixture(t);
+  for (const [requestId, prompt] of [['garden', '庭'.repeat(8192)], ['escaped', 'x' + '\u0001'.repeat(8191)]]) {
+    const response = await request('/jobs', { requestId, payload: { ...payload, prompt } });
+    assert.equal(response.statusCode, 201);
+    assert.equal((await request('/chat')).json().entries.at(-1).message.prompt, prompt);
+  }
+  assert.equal((await request('/jobs', { ...command, payload: { ...payload, prompt: 'x'.repeat(200000) } })).statusCode, 413);
+  assert.equal((await request('/jobs/x/control', { kind: 'x'.repeat(18000) })).statusCode, 413);
 });

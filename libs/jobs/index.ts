@@ -135,15 +135,23 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
         AND entry ->> '$.jobId' = ? AND entry ->> '$.message.elementId' = ?`,
       project, payload.issueId, payload.jobId, payload.elementId);
       if (!flag) throw new MissingReference();
-      if (source.state !== 'completed' || tx.get(
-        'SELECT 1 FROM issue_retries WHERE project = ? AND issue = ?', project, payload.issueId,
-      )) throw new InvalidTransition();
+      const stopped = ['failed', 'blocked', 'cancelled'];
+      if ((source.state !== 'completed' && !stopped.includes(source.state)) || !view(tx, source).result) {
+        throw new InvalidTransition();
+      }
+      const previous = tx.get('SELECT job FROM issue_retries WHERE project = ? AND issue = ?',
+        project, payload.issueId);
+      if (previous && !stopped.includes(requireJob(tx, project, String(previous.job)).state)) {
+        throw new InvalidTransition();
+      }
       break;
     }
   }
   const job = enqueue(tx, project, requestId, payload);
   if (payload.kind === 'retryElement') {
-    tx.run('INSERT INTO issue_retries(project, issue, job) VALUES (?, ?, ?)', project, payload.issueId, job.id);
+    // Only the pointer changes. Old request IDs still resolve to their original jobs.
+    tx.run(`INSERT INTO issue_retries(project, issue, job) VALUES (?, ?, ?)
+      ON CONFLICT(project, issue) DO UPDATE SET job = excluded.job`, project, payload.issueId, job.id);
   }
   appendChat(tx, project, job.id, requestMessage(payload, requestId));
   return view(tx, job);
@@ -156,6 +164,8 @@ export function changeJob(tx: Transaction, project: string, id: string, action: 
     return submitJob(tx, project, requestId, { ...retry, jobId: id });
   }
   if (action.kind === 'dismiss' && action.attempt !== job.attempt) throw new InvalidTransition();
+  if (action.kind === 'pause' && (job.pauseRequested || job.state === 'paused')) return view(tx, job);
+  if (action.kind === 'cancel' && job.state === 'cancelled') return view(tx, job);
   const updated = controlJob(tx, project, id, action);
   appendChat(tx, project, id, { kind: 'action', action });
   return view(tx, updated);

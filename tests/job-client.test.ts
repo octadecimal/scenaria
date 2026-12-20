@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { followProject } from '../libs/job-client/index.ts';
+import { followProject, JobHttpError } from '../libs/job-client/index.ts';
 
 test('ignore duplicates, refetch on gaps and discard a closed subscription', async () => {
   const cursors: number[] = [];
@@ -42,3 +42,20 @@ test('ignore duplicates, refetch on gaps and discard a closed subscription', asy
   assert.deepEqual(cursors, [4, 8]);
   assert.deepEqual(seen, [5, 9]);
 });
+
+for (const status of [401, 404]) {
+  test('report access loss on ' + status + ' without opening a stream', async () => {
+    const denied = Promise.withResolvers<void>();
+    const controller = new AbortController();
+    followProject('demo', {
+      snapshot: () => assert.fail('unexpected snapshot'),
+      event: () => assert.fail('unexpected event'),
+      denied: () => denied.resolve(),
+    }, controller.signal, {
+      async read() { throw new JobHttpError(status); },
+      open() { return assert.fail('unexpected stream'); },
+    });
+    await denied.promise;
+    controller.abort();
+  });
+}

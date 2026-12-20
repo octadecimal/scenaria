@@ -91,6 +91,13 @@ export async function createApi({ db, origin, key, artworkRoot }: ApiOptions) {
     { sessionName: 'session', key, cookieName: '__Host-scenerra', expiry: lifetime, cookie },
     { sessionName: 'guest', key: guestKey, cookieName: '__Host-scenerra-guest', expiry: lifetime, cookie },
   ]);
+  // Cover 8192 escaped UTF-16 units and 32 bounded reference IDs.
+  // Keep the smaller default limit for sessions and other commands.
+  server.addHook('onRoute', route => {
+    if (route.method === 'POST' && route.url === '/projects/:project/jobs') {
+      route.bodyLimit = 96 * 1024;
+    }
+  });
   await server.register(rateLimit, { global: false });
   const byIp = server.createRateLimit({ max: 30, timeWindow: '1 minute' });
   const byName = server.createRateLimit({
