@@ -6,6 +6,10 @@ import { join } from 'node:path';
 import { hash } from '@node-rs/argon2';
 import { preview } from 'vite';
 import { createApi } from '../apps/api/http.ts';
+import { runTurn } from '../apps/worker/runner.ts';
+import { refinementHandler, refinementResolver } from '../apps/worker/refinements.ts';
+import { selectLayerWorkflow } from '../libs/provider/index.ts';
+import { liveProvider } from './live-provider.ts';
 import { lanternImages } from '../apps/editor/scene/fixture.ts';
 import { appendChat, publishResult, reportIssue, submitJob } from '../libs/jobs/index.ts';
 import { openDatabase } from '../libs/persistence/src/index.ts';
@@ -25,7 +29,11 @@ const { projectId, sceneId } = db.write(tx => createProject(tx, ownerId, {
   requestId: 'demo', name: 'Lantern garden',
 }).project);
 const scope = { ownerId, projectId };
-const { plan, command, alternate } = await seedArtwork(db, dir, projectId, sceneId, 'left-2', lanternImages());
+const { plan, command, alternate } = await seedArtwork(db, dir, projectId, sceneId, 'left-2', lanternImages(), record => {
+  const { crop, sourceId } = record.variant;
+  record.workflow = selectLayerWorkflow('extract');
+  record.settings.operation = { kind: 'extract', sourceId, dimensions: crop.source, region: crop.region };
+});
 db.write(tx => {
   const job = submitJob(tx, projectId, 'build', { kind: 'build', approval: plan, references: [] });
   const now = Date.now();
@@ -39,7 +47,18 @@ db.write(tx => {
     },
   }, now);
 });
+const root = join(dir, 'art');
+const provider = liveProvider(db, refinementResolver(db, root));
+const handler = refinementHandler(db, root);
+let work: Promise<unknown> | undefined;
+function finish() {
+  work ??= runTurn(db, provider, handler).finally(() => { work = undefined; });
+}
+// In tests, the parent releases one operation at a time to exercise edits
+// while a result is in flight. Standalone previews advance automatically.
+const worker = process.send ? undefined : setInterval(finish, 900);
 process.on('message', message => {
+  if (message === 'finish') return finish();
   if (message !== 'automatic') return;
   db.write(tx => {
     const { scene } = openScene(tx, scope);
@@ -78,6 +97,8 @@ async function close() {
   if (closing) return;
   closing = true;
   clearInterval(timer);
+  clearInterval(worker);
+  await work;
   await app.close();
   await server.close();
   db.close();
