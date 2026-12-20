@@ -24,11 +24,14 @@ Its output does not model ComfyUI reconstruction quality.
 The outage test stops and restarts the Nest API while an independent worker
 connection finishes a build. The same tab reconnects and catches up from the
 saved job snapshot. The check does not establish that missed SSE events were
-replayed. It makes the synthetic provider unavailable while a saved project can
-still be reopened, edited and saved. When the browser goes offline, an edit
-stays pending until reconnect. The test checks that it saves and that the
-missed candidate appears without reloading. It also drops a save reply after
-SQLite commits it and verifies that retrying does not create a second revision.
+replayed. With the synthetic provider unavailable, the same project can be
+reopened, edited and saved. A whole-prop cobalt recolor finishes locally,
+retains the mask, effects and placement, and leaves the scenery unchanged.
+An explicit design request waits for image generation. When the browser
+goes offline, an edit stays pending until reconnect. The test checks that
+the edit saves and the missed candidate appears without reloading. It also
+drops a save reply after SQLite commits it and verifies that retrying does
+not create a second revision.
 
 The packaged entry point test starts the built API and worker as separate
 processes. A local HTTP double returns correlated workflow history and
@@ -67,8 +70,10 @@ the generated evidence in its private directory.
    change such as a new pedestal shape and compare the generated candidate.
    Confirm the requested design, stable anchor and unchanged surroundings
    outside both footprints. Switch to the original and back from Artwork
-   variant. When whole-prop recolor is available, exercise it separately
-   and check that the color changes while the silhouette and contact hold.
+   variant. In a separate comparison, request a whole-prop color change such
+   as “Make this cobalt blue” and check that the color changes while the
+   silhouette and contact hold. Keep both candidates available to inspect
+   after reopening.
 4. Return to Home, close the scene and reopen it. Check the same hierarchy,
    draw order, grid, pose, masks, visibility, variants, prompt log, flags and
    completion summary. Edit again. Repeat with a fresh theme supplied by the

@@ -342,7 +342,37 @@ test('provider outage, API restart during work, and browser disconnection preser
       await button(page, 'Left ornament').click();
       await edit(page, 'X', '240');
       await saved(page);
-      expect(getScene(stack, id).layouts.landscape.placements.left!.position.x).toBe(240);
+      const beforeColor = getScene(stack, id);
+      expect(beforeColor.layouts.landscape.placements.left!.position.x).toBe(240);
+      const variant = page.getByLabel('Artwork variant');
+      const originalId = await variant.inputValue();
+      const original = beforeColor.variants.find(v => v.id === originalId)!;
+
+      // A whole-prop color instruction finishes while the image provider is
+      // offline. The explicit redesign below must still wait for that provider.
+      const colorPrompt = 'Make this cobalt blue';
+      await page.getByLabel('Refinement prompt').fill(colorPrompt);
+      await button(page, 'Generate variant').click();
+      await button(page, 'Compare candidate 1').click();
+      await expect(page.getByRole('separator', { name: 'Compare scenes' })).toBeVisible();
+      await button(page, 'Apply candidate').click();
+      await expect(variant).not.toHaveValue(originalId);
+      await saved(page);
+      const recoloredId = await variant.inputValue();
+      const afterColor = getScene(stack, id);
+      const artwork = stack.db.read(tx => getArtwork(tx, id, recoloredId));
+      expect(artwork).toMatchObject({
+        workflow: { id: 'guided-color', version: 'v1' }, provider: 'local', prompt: colorPrompt,
+        variant: { maskId: original.maskId, effects: original.effects, pivot: original.pivot, crop: original.crop },
+      });
+      expect(afterColor.layouts.landscape.placements.left).toEqual(beforeColor.layouts.landscape.placements.left);
+      const [beforeScenery, afterScenery] = await Promise.all([
+        withoutLeft(stack, beforeColor), withoutLeft(stack, afterColor),
+      ]);
+      expect(maxError(beforeScenery, afterScenery)).toBe(0);
+      expect(sample(await comparePixels(page, stack, afterColor), 240, 410)).toEqual([0, 71, 171, 255]);
+      expect(provider.calls.filter(op => op.operation === 'regenerate')).toHaveLength(0);
+
       await page.getByLabel('Refinement prompt').fill(ornamentRedesignPrompt);
       await button(page, 'Generate variant').click();
       await expect.poll(() => state().at(-1)?.state).toBe('waiting');
@@ -355,9 +385,9 @@ test('provider outage, API restart during work, and browser disconnection preser
       expect(getScene(stack, id).layouts.landscape.placements.left!.position.x).toBe(240);
       provider.setOnline(true);
       await expect.poll(() => state().at(-1)?.state, { timeout: 35_000 }).toBe('completed');
-      await expect(button(page, 'Compare candidate 1')).toHaveCount(0);
+      await expect(button(page, 'Compare candidate 2')).toHaveCount(0);
       await context.setOffline(false);
-      await expect(button(page, 'Compare candidate 1')).toBeVisible({ timeout: 20_000 });
+      await expect(button(page, 'Compare candidate 2')).toBeVisible({ timeout: 20_000 });
       await saved(page);
       expect(navigations).toBe(beforeOffline);
       expect(getScene(stack, id).layouts.landscape.placements.left!.position.x).toBe(248);
