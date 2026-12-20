@@ -15,7 +15,7 @@ import { artworkStore, getArtwork } from '../libs/artwork/index.ts';
 import { appendChat, publishResult, reportIssue, submitJob } from '../libs/jobs/index.ts';
 import { openDatabase } from '../libs/persistence/src/index.ts';
 import { createProject, insertAccount } from '../libs/projects/index.ts';
-import { claimNext, settle } from '../libs/queue/index.ts';
+import { claimNext, jobByRequest, settle } from '../libs/queue/index.ts';
 import { editScene, initialize, openScene } from '../libs/revisions/index.ts';
 import { seedArtwork } from './revision-fixture.ts';
 
@@ -93,6 +93,11 @@ function finish() {
 const worker = process.send ? undefined : setInterval(finish, 900);
 process.on('message', message => {
   if (message === 'finish') return finish();
+  if (message === 'summary') {
+    db.write(tx => appendChat(tx, projectId, jobByRequest(tx, projectId, 'build')!.id,
+      { kind: 'summary', text: 'Review notes updated.' }));
+    return;
+  }
   if (message === 'fail-job') {
     db.write(tx => {
       const now = Date.now();
@@ -126,6 +131,7 @@ process.on('message', message => {
       target: 'left', edit: { type: 'SelectVariant', variantId: alternate.id, variant: alternate } },
     { actor: 'director', promptId: 'Blue' });
   });
+  process.send?.('automatic');
 });
 await app.listen(0, '127.0.0.1');
 const prefix = 'live' + randomBytes(6).toString('hex');

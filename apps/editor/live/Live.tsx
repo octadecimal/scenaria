@@ -11,7 +11,7 @@ import { openProject, type Access } from './session.ts';
 import './live.css';
 
 type Props = Access & {
-  offline: boolean; refresh: () => Promise<void>;
+  offline: boolean; refresh: () => Promise<void>; sceneUpdates: number;
   snapshot: JobSnapshot; current: Concepts['current']; status: ReactNode; info: ReactNode; chat: ReactNode;
 };
 
@@ -31,6 +31,9 @@ export function Live(props: Props) {
   const [attempt, retry] = useState(0);
   const [preview, inspect] = useState('');
   const opening = useRef<Promise<Awaited<ReturnType<typeof document.initial>>>>(undefined);
+  // Build progress can reveal the first editable scene. Once open, only
+  // revisions and reconnects should pause generation for a scene read.
+  const update = controller ? props.sceneUpdates : snapshot;
   useEffect(() => {
     if (controller) {
       if (navigator.onLine) document.invalidate();
@@ -52,7 +55,7 @@ export function Live(props: Props) {
       else fail(true);
     });
     return () => { active = false; };
-  }, [document, controller, snapshot, signal, expire, attempt]);
+  }, [document, controller, update, signal, expire, attempt]);
 
   if (controller) return <LiveScene {...props} controller={controller} document={document}
     conceptId={current?.frozen.approval.conceptId} />;

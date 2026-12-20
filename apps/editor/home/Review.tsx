@@ -39,7 +39,7 @@ export default function Review(props: Props) {
 
 type Loaded = ReturnType<typeof useProject>;
 
-function ProjectReview({ session, signal, expire, status, state, offline, client, refresh, path }:
+function ProjectReview({ session, signal, expire, status, state, sceneUpdates, offline, client, refresh, path }:
   Props & Loaded & { state: NonNullable<Loaded['state']> }) {
   const csrf = session.csrfToken;
   const [edits, setEdits] = useState(new Map<string, Edit>());
@@ -161,7 +161,8 @@ function ProjectReview({ session, signal, expire, status, state, offline, client
 
   if (current?.job || snapshot.jobs.some(job => job.result?.kind === 'build') ||
     (!directions.length && !snapshot.jobs.length)) {
-    return <Live account={session} {...{ project, snapshot, current, client, signal, expire, status, info, chat, refresh, offline }} />;
+    return <Live account={session} {...{ project, snapshot, sceneUpdates, current, client, signal, expire,
+      status, info, chat, refresh, offline }} />;
   }
 
   const choices = directions.map(({ plan }, index): Direction => {
