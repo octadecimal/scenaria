@@ -114,7 +114,10 @@ minimum. Always mask every prop. Reject a remaining area smaller than
 16 × 16 or less than half visible. A strong contour spanning six rows
 can indicate a painted symbol. If the only obstruction is a small
 contour touching an edge, trim one eighth of the inset's shorter side
-from that edge and check the smaller area once more. Allow two broad
+from that edge and check the smaller area once more. If both left and
+right edges have small intrusions, bound their vertical spans separately
+by the same margin. Trim both sides once and repeat every check on the
+remaining center. Allow two broad
 horizontal transitions, such as a horizon and a shoreline, if separated
 by more than 16 rows and more than one eighth of the inset height.
 Closely spaced or repeated bands suggest rails. When these checks fail,

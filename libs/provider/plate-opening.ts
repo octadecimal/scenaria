@@ -50,6 +50,8 @@ function inspect(source: Uint8Array, size: Dimensions, covered: Uint8Array, box:
   let available = 0;
   const margin = Math.floor(Math.min(width, height) / 8);
   let left = width, right = -1, top = height, bottom = -1;
+  let leftStart = height, rightStart = height;
+  let sidesOnly = true;
   for (let row = y; row < y + height; row++) {
     let across = 0, tested = 0, sharp = 0;
     current.fill(0);
@@ -66,7 +68,16 @@ function inspect(source: Uint8Array, size: Dimensions, covered: Uint8Array, box:
           right = Math.max(right, col);
           top = Math.min(top, row - y - 5);
           bottom = row - y;
-          if (right - left >= margin || bottom - top >= margin) return;
+          // The four-pixel comparison may cross the proposed cut. Limit
+          // each side's vertical span independently, then retest inside it.
+          if (col - 4 < margin) {
+            leftStart = Math.min(leftStart, row - y - 5);
+            if (bottom - leftStart >= margin) sidesOnly = false;
+          } else if (col >= width - margin) {
+            rightStart = Math.min(rightStart, row - y - 5);
+            if (bottom - rightStart >= margin) sidesOnly = false;
+          } else sidesOnly = false;
+          if (!sidesOnly && (right - left >= margin || bottom - top >= margin)) return;
         }
       }
       if (row >= y + 4 && !covered[i - 4 * size.width]) {
@@ -83,10 +94,13 @@ function inspect(source: Uint8Array, size: Dimensions, covered: Uint8Array, box:
   if (available < width * height / 2) return;
   if (right < 0) return box;
 
-  // Only an isolated contour touching an edge may narrow the inset.
-  // Remove the entire affected strip and recheck all evidence once.
+  // Remove the affected strips and recheck all evidence once.
   const inner = { ...box };
-  if (left <= 0 && right < margin) {
+  if (sidesOnly && leftStart < height && rightStart < height) {
+    inner.x += margin;
+    inner.width -= 2 * margin;
+  } else if (right - left >= margin || bottom - top >= margin) return;
+  else if (left <= 0 && right < margin) {
     inner.x += margin;
     inner.width -= margin;
   } else if (right >= width - 4 && left >= width - margin) {

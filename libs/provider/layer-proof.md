@@ -214,6 +214,12 @@ the tip and retains both transitions. A central obstruction or third
 strong band still triggers a full fill. With the proof directory set,
 compare `coast.png` with `retained.png` for the solid-white sample.
 
+In `both-edges.png`, a coastline also reaches the left of the inset.
+Trimming 36 pixels on each side retains a 482 × 288 center starting
+at (335, 192). The guide and the result with a white sample both match
+the source there byte for byte. A narrow rail spanning half of just
+that smaller center still triggers a full fill.
+
 These checks isolate stretching. A smooth guide can still mute texture,
 change colors or soften a cut object where no opposite edge is visible.
 Inspect the marked areas. This test uses no live generation or artist data.

@@ -203,6 +203,51 @@ test('an isolated leaf tip is masked without discarding the clear shoreline or h
   assert.equal(clearInterior(source, dimensions, regions, opening), undefined);
 });
 
+test('opposite edge details leave one clean core without admitting rails or painted symbols', async () => {
+  const { source } = landscape();
+  const paint = (x: number, y: number, endX: number, endY: number) => {
+    for (let row = y; row < endY; row++) {
+      for (let col = x; col < endX; col++) source.set([220, 95, 40, 255], at(col, row));
+    }
+  };
+  // The leaf grazes x=851..852 and the coast gives four-pixel contrast
+  // as far as x=336 at rows 410..411, then another tip near x=316.
+  paint(851, 178, 882, 201);
+  paint(280, 405, 333, 412);
+  paint(280, 433, 316, 439);
+  const core = { x: 335, y: 192, width: 482, height: 288 };
+  assert.deepEqual(clearInterior(source, dimensions, regions, opening), core);
+  shoreline(source);
+  const job = await prepareLayer({ requestId: 'both-edges', seed: 37, workflow: selectLayerWorkflow('reconstruct'),
+    operation: { kind: 'inpaint', sourceId: 'source', dimensions, regions, prompt: 'Open landscape' } },
+  'test', async () => ({ source, opening }), new AbortController().signal);
+  const guide = await sharp(job.upload.bytes).raw().toBuffer();
+  const { result } = await job.finish(new Uint8Array(source.length).fill(255));
+  for (const [x, y] of [[851, 197], [332, 410], [315, 438]] as const) assert.equal(guide[at(x, y) + 3], 0);
+  for (let y = core.y; y < core.y + core.height; y++) {
+    const start = at(core.x, y), end = at(core.x + core.width, y);
+    for (const data of [guide, result.rgba]) {
+      assert.ok(Buffer.from(data.subarray(start, end)).equals(source.subarray(start, end)));
+    }
+  }
+  const proof = process.env.SCENERRA_PLATE_PROOF;
+  if (proof) {
+    await sharp(source, { raw: { ...dimensions, channels: 4 } }).png().toFile(join(proof, 'both-edges.png'));
+  }
+  const clean = source.slice();
+  for (const [x, y, endX, endY] of [
+    [520, 246, 561, 295], // central symbol
+    [450, 240, 700, 244], // a rail spanning half the core only after trimming
+    [280, 190, 880, 280], // third broad step
+    [280, 405, 337, 412], // the coast extends into the core
+    [851, 192, 882, 229], // too tall for the edge exception
+  ] as const) {
+    source.set(clean);
+    paint(x, y, endX, endY);
+    assert.equal(clearInterior(source, dimensions, regions, opening), undefined);
+  }
+});
+
 test('a twelve-pixel donor keeps horizontal trim across a full-height gap', () => {
   const size = { width: 320, height: 192 };
   const boxes = [
