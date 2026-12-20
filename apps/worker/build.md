@@ -37,10 +37,15 @@ rejection. Painted symbols can show through transparent parts of runtime
 symbols, but scenery visible through the frame can also match.
 
 An empty opening can coexist with missing rails. Compare the registered
-frame with the concept on all four sides and report suspected loss on
-the frame itself. Separately flag a smooth rectangular patch surrounded
-by textured scenery on the background. Both warnings offer Retry element
-on the saved artwork and leave the initial build editable.
+frame with the concept on all four sides and report each suspect band
+on the frame itself. Regenerate frame requests new rails around the saved
+opening. Check retry candidates against the concept from the scene's
+initialization receipt, even after regeneration replaces the source.
+Separately flag a smooth rectangular patch surrounded by textured
+scenery on the background. For plate-v4, check every removal rectangle
+identified by the zero-based indices in `layer.settings.repairedRegions`
+even if a texture repair hid the original seam. Builds and retry candidates
+remain available for comparison. Only the artist applies a candidate.
 
 Review renders the first saved revision with the shared CPU compositor.
 The job result continues to identify that revision even as edits advance
@@ -86,8 +91,9 @@ No live image service or browser participates in the build.
 
 The damaged-frame fixture also saves `frame.png`, `plate.png`,
 `fragment.png` and `warnings.json`. It retains three upper fragments and
-puts a smooth fill across the opening. Both warnings resolve to the
-original workflows and variants for manual retry, with no automatic retry.
+puts a smooth fill across the opening. Saved-method retries resolve to
+the original workflow and variant. The test also regenerates the frame,
+extracts the candidate again and verifies that fresh warnings survive.
 
 The two rectangular props are solid between x = 16–35 and 284–303 at
 y = 94–153. Visual inspection showed the two surrounding halos, the gold

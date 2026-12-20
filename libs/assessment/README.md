@@ -71,6 +71,9 @@ the entire band has alpha below 128 and the concept differs by at least
 edge). Flag at least half a side with eight or more such positions.
 A thin continuous stroke counts as coverage. Background texture can
 mimic a missing rail and scattered opaque fragments can hide one.
+Low-contrast rails can escape detection. A flat rail flush with the
+canvas edge has no exterior sample, so the clamped reference can be the
+rail itself. Inspect these edges even when there is no warning.
 
 For opaque plates, use square tiles of one ninety-sixth of the shorter
 dimension rounded up, at least four pixels. A tile is smooth when fewer
