@@ -14,7 +14,7 @@ import { artworkStore } from '../libs/artwork/index.ts';
 import { insertAccount } from '../libs/projects/index.ts';
 import { journeyProvider } from './journey-provider.ts';
 
-async function freePort() {
+export async function freePort() {
   const socket = createServer();
   try {
     await new Promise<void>((done, fail) => {
@@ -52,8 +52,7 @@ export async function journeyPreview(port = 0, comfyOrigin?: string) {
   };
   const stopApi = async () => {
     if (api) {
-      // Disconnect only this app's SSE streams. The worker's connection stays open.
-      api.getHttpServer().closeAllConnections();
+      // The API's shutdown hook ends its own SSE streams. The worker stays open.
       await api.close();
       api = undefined;
     }

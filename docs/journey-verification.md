@@ -3,18 +3,36 @@
 ## Synthetic checks
 
 With dependencies and Chromium installed, run `npm run build` and
-`npm run test:browser -- tests/browser/journeys.spec.ts`. The tests create
+`npm run test:browser -- tests/browser/journeys.spec.ts tests/browser/journey-entrypoints.spec.ts`.
+The browser tests create
 two projects from public fixture prompts. The fixtures generate different
 colors through the real concept, build, and refinement handlers. They use
 temporary SQLite, isolated artwork, real HTTP and SSE, and no image service.
 
 The browser compares the live Pixi canvas at native resolution with the
 worker's CPU composite. The fixtures use integer texel scaling to keep
-nearest-neighbor comparisons reproducible across renderers. The tests also
-check each of the 15 cells, the clean plate, the moved and hidden props, linked
-effects, correction masks, and variants. A separate test restarts only the
-API during generation, makes the provider unavailable, and drops a save
-response after the API commits it.
+nearest-neighbor comparisons reproducible across renderers. The full-frame
+check covers registered pivots and effects at the chosen integer scales.
+Fractional-scale and rotated views can still hit sampling ties. The tests
+measure each of the 15 cells, the unobstructed plate, the moved and hidden
+props, linked effects, both opposing mask changes and both old and new
+variant footprints. The synthetic plate verifies complete coverage and
+registration with known background pixels. Its output does not model
+ComfyUI reconstruction quality.
+
+The outage test stops and restarts the Nest API while an independent worker
+connection finishes a build, then checks that the same tab catches up through
+SSE. It makes the synthetic provider unavailable while a saved project can
+still be reopened, edited and saved. When the browser goes offline, an edit
+stays pending until reconnect. The test checks that it saves and that the
+missed candidate appears without reloading. It also drops a save reply after
+SQLite commits it and verifies that retrying does not create a second revision.
+
+The packaged entry point test starts the built API and worker as separate
+processes. A local HTTP double returns correlated workflow history and
+synthetic PNGs to the real ComfyUI adapter. The worker handles a concept,
+an approved build and a prompted candidate. The test restarts the API
+process and uses the existing session to read the original job and scene.
 
 To try these fixtures from Home, run
 `node --import tsx tests/journey-preview.ts synthetic` after building.
@@ -59,13 +77,23 @@ isolation from first prompt through reopen, using only the Scenerra UI.
 
 | Journey | Evidence | Result |
 | --- | --- | --- |
-| Synthetic themes | Playwright full-stack browser and pixel comparisons | Both use deterministic images for the checks above. |
-| Temple of the Sun rehearsal | Desktop ComfyUI through Scenerra | Concept, grid correction and build observed. The frame lost most of its rails, leaving the grid on an exposed background block. Artistic acceptance remains open. |
+| Synthetic themes and recovery | Playwright browser journeys, pixel comparisons and packaged loopback test | Pass locally. This verifies wiring, persistence and registration with deterministic images. Artistic acceptance requires the two live journeys. |
+| Temple of the Sun rehearsal | Desktop ComfyUI through Scenerra | Completed the UI steps through reopen and another edit. Assembly and prompted fidelity failed the artistic check. |
 | Fresh owner theme | Owner supplies prompt at test time | Pending. |
 
-The Temple concept used the configured `flux-concept/v1`. The build
-uses the pinned `flux-empty/v1` and `biref-cut/v1` defaults. The frame
-failure is visible even though all 15 cells can be drawn. The background
-has no transparent gap, but a large smooth rectangle and a light spill
-remain where the frame and opening were. The worker flagged background
-differences and tight lighting crops on both props.
+### Temple of the Sun rehearsal · 20 December 2026
+
+| Step | Result | Observed in Scenerra |
+| --- | --- | --- |
+| Concept and approval | Pass | Generated one painting, toggled Exact grid, fitted the 5 × 3 opening, adjusted the frame and both prop crops, named the two guardians and approved revision 2. |
+| Assembly and layout | Fail | All 15 cells drew. Most carved rails were missing and the background left a smooth rectangle and light spill where the doorway had been. Background Solo showed that both prop sites were filled. Moving and widening one guardian carried its glow with it. Hiding the other exposed continuous floor and wall without a duplicate statue. The shadow was too subtle to assess separately. Both props showed tight lighting warnings. The missing rails had no frame flag. |
+| Guided and prompted variants | Guided pass, prompted fidelity fail | Marked Keep and Remove, reviewed the candidate in Isolated and In scene, and applied it. The next prompt produced a visible replacement with a gold collar, but it was muted blue-green, omitted the pedestal and shifted the apparent contact point. The inspector kept the same X, Y and scale, and the surrounding scenery looked unchanged by eye. Switched to the original and back to the prompted candidate. |
+| Reopen and edit | Pass for observable scene state | Closed the tab and reopened from Home. The hierarchy, reel grid, hidden guardian, selected candidate, both other versions, refinement controls, flags, completion summary and prompt log returned. Moved the left guardian again and saw Saved. The UI did not expose a byte-level comparison of the recovered masks or isolation; the synthetic checks cover those. |
+
+The rehearsal followed the pinned `flux-concept/v1`, `flux-empty/v1`,
+`biref-cut/v1`, `guided-mask/v2` and `flux-variant/v1` workflow path.
+Submitted one concept, one build, one correction and one prompted variant.
+There were zero manual retries. Per-layer automatic retry counts and
+fallback provenance were not exposed in the UI. Repeat with a fresh prompt
+after the frame and plate findings are addressed. Both live themes still
+need acceptable artwork.

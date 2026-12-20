@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { renderBuild } from '../../apps/worker/build.ts';
 import { getArtwork } from '../../libs/artwork/index.ts';
-import { BuiltScene } from '../../libs/contracts/index.ts';
+import { BuiltScene, type VariantRef } from '../../libs/contracts/index.ts';
 import { snapshot } from '../../libs/jobs/index.ts';
 import { projectJobs } from '../../libs/queue/index.ts';
 import { openScene } from '../../libs/revisions/index.ts';
@@ -98,6 +98,25 @@ async function comparePixels(page: Page, stack: Stack, scene: BuiltScene) {
   return browser;
 }
 
+async function maskAt(stack: Stack, project: string, variant: VariantRef, x: number, y: number) {
+  const mask = await stack.store.read(project, variant.maskId!);
+  const { region, output } = variant.crop;
+  const col = Math.floor((x - region.x) * output.width / region.width);
+  const row = Math.floor((y - region.y) * output.height / region.height);
+  expect(col).toBeGreaterThanOrEqual(0);
+  expect(col).toBeLessThan(mask.width);
+  expect(row).toBeGreaterThanOrEqual(0);
+  expect(row).toBeLessThan(mask.height);
+  const pixels = await sharp(mask.bytes).greyscale().raw().toBuffer();
+  return pixels[row * mask.width + col];
+}
+
+async function withoutLeft(stack: Stack, scene: BuiltScene) {
+  const hidden = structuredClone(scene);
+  hidden.layouts.landscape.placements.left!.visible = false;
+  return (await renderBuild(stack.store, hidden)).rgba;
+}
+
 test('two independent concepts become editable scenes with isolated, preserved refinements', async ({ page, context }) => {
   test.setTimeout(150_000);
   const stack = await journeyPreview();
@@ -164,10 +183,18 @@ test('two independent concepts become editable scenes with isolated, preserved r
       await button(page, 'Refine cutout').click();
       const marks = page.getByRole('img', { name: 'Mark source' });
       await marks.waitFor();
-      const box = (await marks.boundingBox())!;
-      for (const [tool, x, y] of [['Keep', 105, 420], ['Remove', 120, 445]] as const) {
+      const strokes = [{ tool: 'Keep', x: 62, y: 420, before: 0, after: 255 },
+        { tool: 'Remove', x: 120, y: 445, before: 255, after: 0 }] as const;
+      // SVG supplies the current source-to-screen transform, including crop,
+      // displacement and zoom. Use real pointer clicks in the original source.
+      for (const { tool, x, y } of strokes) {
         await button(page, tool).click();
-        await marks.click({ position: { x: x * box.width / 1152, y: y * box.height / 672 } });
+        const screen = await marks.locator('g').evaluate((group, point) => {
+          const matrix = (group as unknown as SVGGElement).getScreenCTM()!;
+          const screen = new DOMPoint(point.x, point.y).matrixTransform(matrix);
+          return { x: screen.x, y: screen.y };
+        }, { x: x + .5, y: y + .5 });
+        await page.mouse.click(screen.x, screen.y);
       }
       await button(page, 'Refine marked area').click();
       await button(page, 'Compare candidate 1').click();
@@ -181,9 +208,12 @@ test('two independent concepts become editable scenes with isolated, preserved r
       const corrected = await variant.inputValue();
       const beforeVariant = getScene(stack, id);
       const beforePixels = await comparePixels(page, stack, beforeVariant);
-      const markMask = await stack.store.read(id, beforeVariant.variants.find(v => v.id === corrected)!.maskId!);
-      const originalMask = await stack.store.read(id, beforeVariant.variants.find(v => v.id === original)!.maskId!);
-      expect(markMask.bytes.equals(originalMask.bytes)).toBe(false);
+      const initialProp = beforeVariant.variants.find(v => v.id === original)!;
+      const correctedProp = beforeVariant.variants.find(v => v.id === corrected)!;
+      for (const { x, y, before, after } of strokes) {
+        expect(await maskAt(stack, id, initialProp, x, y)).toBe(before);
+        expect(await maskAt(stack, id, correctedProp, x, y)).toBe(after);
+      }
 
       const refinement = 'Make the selected ornament cobalt blue';
       await page.getByLabel('Refinement prompt').fill(refinement);
@@ -198,19 +228,20 @@ test('two independent concepts become editable scenes with isolated, preserved r
       expect(replacement).not.toBe(original);
       expect(afterVariant.layouts.landscape.placements.left).toEqual(beforeVariant.layouts.landscape.placements.left);
       const afterPixels = await comparePixels(page, stack, afterVariant);
-      const without = structuredClone(afterVariant);
-      without.layouts.landscape.placements.left!.visible = false;
-      const unedited = (await renderBuild(stack.store, without)).rgba;
-      const previous = (await renderBuild(stack.store, beforeVariant)).rgba;
-      const next = (await renderBuild(stack.store, afterVariant)).rgba;
+      const [oldBase, newBase, { rgba: previous }, { rgba: next }] = await Promise.all([
+        withoutLeft(stack, beforeVariant), withoutLeft(stack, afterVariant),
+        renderBuild(stack.store, beforeVariant), renderBuild(stack.store, afterVariant),
+      ]);
+      expect(newBase).toEqual(oldBase);
       let differences = 0, cobalt = 0, changesOutsideGroup = 0;
       for (let i = 0; i < next.length; i += 4) {
         const a = beforePixels.subarray(i, i + 4), b = afterPixels.subarray(i, i + 4);
         if (a.equals(b)) continue;
         differences++;
         if (b[0] === 43 && b[1] === 145 && b[2] === 247) cobalt++;
-        const basePixel = unedited.subarray(i, i + 4);
-        if (basePixel.every((value, c) => value === previous[i + c] && value === next[i + c])) changesOutsideGroup++;
+        const oldCovered = oldBase.subarray(i, i + 4).some((value, c) => value !== previous[i + c]);
+        const newCovered = newBase.subarray(i, i + 4).some((value, c) => value !== next[i + c]);
+        if (!oldCovered && !newCovered) changesOutsideGroup++;
       }
       expect(differences).toBeGreaterThan(1000);
       expect(cobalt).toBeGreaterThan(1000);
@@ -244,9 +275,10 @@ test('two independent concepts become editable scenes with isolated, preserved r
       await expect(button(reopened, 'Show')).toBeVisible();
       await button(reopened, 'Show').click();
       await saved(reopened);
-      expect(getScene(stack, project.id).layouts.landscape.placements.right!.visible).toBe(true);
+      project.scene = getScene(stack, project.id);
+      expect(project.scene.layouts.landscape.placements.right!.visible).toBe(true);
       for (const other of projects.filter(p => p.id !== project.id)) {
-        expect(getScene(stack, other.id).variants).toEqual(other.scene.variants);
+        expect(getScene(stack, other.id)).toEqual(other.scene);
       }
       await reopened.getByRole('link', { name: 'Scenerra Home' }).click();
     }
@@ -264,24 +296,27 @@ test('provider outage, API restart during work, and browser disconnection preser
     const stack = await journeyPreview();
     const provider = stack.fixture!;
     const writes: string[] = [];
+    let navigations = 0;
+    page.on('framenavigated', frame => { if (frame === page.mainFrame()) navigations++; });
     page.on('request', req => {
       if (req.method() === 'POST') writes.push(new URL(req.url()).pathname);
     });
+    const release = provider.holdNextPlate();
     try {
       await signIn(page, stack);
-      const release = provider.holdNextPlate();
       const id = await approve(page, themes[0].prompt);
       const state = () => stack.db.read(tx => projectJobs(tx, id));
       const buildPath = '/projects/' + id + '/concepts/confirm';
       await expect.poll(() => provider.calls.filter(op => op.operation === 'inpaint')).toHaveLength(1);
       const build = state().find(job => job.state === 'running');
       expect(build).toBeDefined();
+      const beforeRestart = navigations;
       await stack.stopApi();
       release();
-      await expect.poll(() => state().find(job => job.id === build!.id)?.state).toBe('completed');
+      await expect.poll(() => state().find(job => job.id === build!.id)?.state, { timeout: 35_000 }).toBe('completed');
       await stack.startApi();
-      await page.reload();
       await built(page);
+      expect(navigations).toBe(beforeRestart);
       expect(state().map(job => job.attempt)).toEqual([1, 1]);
       expect(writes.filter(path => path === buildPath)).toHaveLength(1);
       expect(provider.calls.filter(op => op.operation === 'inpaint')).toHaveLength(1);
@@ -299,8 +334,19 @@ test('provider outage, API restart during work, and browser disconnection preser
       await expect.poll(() => state().at(-1)?.state).toBe('waiting');
       expect(provider.calls.filter(op => op.operation === 'regenerate')).toHaveLength(0);
       const waiting = state().at(-1)!;
+      const beforeOffline = navigations;
+      await context.setOffline(true);
+      await edit(page, 'X', '248');
+      await expect(page.getByText('Offline · unsaved')).toBeVisible();
+      expect(getScene(stack, id).layouts.landscape.placements.left!.position.x).toBe(240);
       provider.setOnline(true);
-      await button(page, 'Compare candidate 1').waitFor();
+      await expect.poll(() => state().at(-1)?.state, { timeout: 35_000 }).toBe('completed');
+      await expect(button(page, 'Compare candidate 1')).toHaveCount(0);
+      await context.setOffline(false);
+      await expect(button(page, 'Compare candidate 1')).toBeVisible({ timeout: 20_000 });
+      await saved(page);
+      expect(navigations).toBe(beforeOffline);
+      expect(getScene(stack, id).layouts.landscape.placements.left!.position.x).toBe(248);
       expect(state().at(-1)).toMatchObject({ id: waiting.id, state: 'completed', attempt: 1 });
       expect(provider.calls.filter(op => op.operation === 'regenerate')).toHaveLength(1);
 
@@ -326,6 +372,7 @@ test('provider outage, API restart during work, and browser disconnection preser
       await button(page, 'Left ornament').click();
       await expect(page.getByLabel('X', { exact: true })).toHaveValue('252');
     } finally {
+      release();
       await context.close();
       await stack.close();
     }

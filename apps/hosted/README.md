@@ -33,10 +33,9 @@ Follow the release and Litestream practices referenced in
 [the design brief](../../docs/design/README.md). Keep a versioned, root-owned
 build under `/opt/scenerra/current` separate from persistent storage and
 credentials. Rehearse the same artifact in development before any separately
-approved promotion. The current editor build is a harness. Slice 22 supplies
-the integrated editor and worker entry point, and 21a verifies packaged
-paths, sign-in and startup. The worker template reserves
-`dist/node/apps/worker/server.js` for that entry point.
+approved promotion. The editor at `/` uses the packaged API and creative
+worker. The worker template runs `dist/node/apps/worker/server.js`.
+Slice 21a covers the packaged restore rehearsal separately.
 
 Serve the static editor through a private IPv4 HTTPS proxy on the VPS.
 Forward same-origin API and SSE routes without buffering to 127.0.0.1:3000.

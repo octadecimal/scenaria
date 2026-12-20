@@ -662,6 +662,9 @@ Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/p
 **Outcome** Full-stack browser tests and two real artist runs prove the
 complete creative journey (D8–9, D47–48).
 
+See the [verification report](../journey-verification.md) for measured results
+and the open live acceptance steps.
+
 Own end-to-end fixtures, the integrated acceptance checklist and test report.
 Connect 14's real approval to 18's build and 19's refinement through 20.
 Run browser automation with a deterministic provider in CI. Compare worker

@@ -27,8 +27,33 @@ function raster({ width, height }: Dimensions, pixel: (x: number, y: number) => 
   return rgba;
 }
 
-function png(rgba: Uint8Array, size: Dimensions) {
+export function png(rgba: Uint8Array, size: Dimensions) {
   return sharp(rgba, { raw: { ...size, channels: 4 } }).png().toBuffer();
+}
+
+export function paintConcept(size: Dimensions, theme: typeof themes[number]) {
+  return raster(size, (x, y) => {
+    if (y > .51 && y < .86 && ((x > .055 && x < .14) || (x > .86 && x < .945))) return theme.prop;
+    if (x > .155 && x < .845 && y > .115 && y < .885 &&
+        (x < .214 || x > .786 || y < .202 || y > .798)) return gold;
+    return theme.plate;
+  });
+}
+
+type Sample = 'concept' | 'plate' | 'frame' | 'prop' | 'marks' | 'variant';
+export async function paintSample(kind: Sample, size: Dimensions, theme: typeof themes[number], upload?: Buffer) {
+  if (kind === 'concept') return paintConcept(size, theme);
+  if (kind === 'plate') return raster(size, () => theme.plate);
+  if (kind === 'variant') return raster(size, (x, y) => (x > .27 && x < .69 && y > .17 && y < .76)
+    ? cobalt : [0, 0, 0, 0]);
+  const pixels = await sharp(upload!).ensureAlpha().raw().toBuffer();
+  const ink = kind === 'frame' ? gold : theme.prop;
+  return raster(size, (x, y) => {
+    const i = (Math.round(y * size.height) * size.width + Math.round(x * size.width)) * 4;
+    const coverage = kind === 'marks' ? pixels[i + 2] ? 0 : Math.max(pixels[i]!, pixels[i + 1]!)
+      : ink.every((value, c) => pixels[i + c] === value) ? 255 : 0;
+    return [coverage, coverage, coverage];
+  });
 }
 
 export function journeyProvider(db: ReturnType<typeof openDatabase>, resolve: JobLayerResolver) {
@@ -48,46 +73,21 @@ export function journeyProvider(db: ReturnType<typeof openDatabase>, resolve: Jo
       const theme = themes.find(t => t.prompt === first?.prompt) ?? themes[0];
       if (operation.kind === 'concept') {
         const { dimensions, prompt, instructions, references } = operation;
-        const rgba = raster(dimensions, (x, y) => {
-          if (y > .51 && y < .86 && ((x > .055 && x < .14) || (x > .86 && x < .945))) return theme.prop;
-          if (x > .155 && x < .845 && y > .115 && y < .885 &&
-              (x < .214 || x > .786 || y < .202 || y > .798)) return gold;
-          return theme.plate;
-        });
+        const rgba = paintConcept(dimensions, theme);
         const identity = { requestId, workflow, dimensions, provider: 'synthetic', model: 'creative-fixture-v1' };
         return OperationResult.parse({ ...identity, rgba, png: await png(rgba, dimensions),
           provenance: { ...identity, seed: 123, prompt, instructions, references, settings: {} } });
       }
 
       if (operation.kind === 'inpaint' && holdBuild) {
-        // Abort releases a held sample if the test fails before it resumes the worker.
-        await new Promise<void>((done, fail) => {
-          const abort = () => fail(signal.reason);
-          signal.addEventListener('abort', abort, { once: true });
-          void holdBuild!.then(() => { signal.removeEventListener('abort', abort); done(); });
-          if (signal.aborted) abort();
-        });
+        await holdBuild;
       }
       const layer = await prepareLayer({ ...input, seed: 123 }, 'fixture', (op, abort) => resolve(job, op, abort), signal);
       const { size } = layer;
-      let decoded: Uint8Array;
-      if (operation.kind === 'inpaint') {
-        decoded = raster(size, () => theme.plate);
-      } else if (operation.kind === 'regenerate') {
-        decoded = raster(size, (x, y) => (x > .27 && x < .69 && y > .17 && y < .76)
-          ? cobalt : [0, 0, 0, 0]);
-      } else {
-        const upload = await sharp(layer.upload.bytes).ensureAlpha().raw().toBuffer();
-        const ink = operation.kind === 'extract' && operation.region.width > operation.dimensions.width / 2
-          ? gold : theme.prop;
-        decoded = raster(size, (x, y) => {
-          const i = (Math.round(y * size.height) * size.width + Math.round(x * size.width)) * 4;
-          const coverage = operation.kind === 'refine'
-            ? upload[i + 2] ? 0 : Math.max(upload[i]!, upload[i + 1]!)
-            : ink.every((value, c) => upload[i + c] === value) ? 255 : 0;
-          return [coverage, coverage, coverage];
-        });
-      }
+      const kind = operation.kind === 'inpaint' ? 'plate' : operation.kind === 'regenerate' ? 'variant'
+        : operation.kind === 'refine' ? 'marks'
+        : operation.region.width > operation.dimensions.width / 2 ? 'frame' : 'prop';
+      const decoded = await paintSample(kind, size, theme, layer.upload.bytes);
       const original = await png(decoded, size);
       const { result, provenance, variant } = await layer.finish(decoded);
       const { processing, seed, settings } = provenance;
