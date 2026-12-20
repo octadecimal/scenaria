@@ -554,6 +554,9 @@ Rules:
 The [build worker](../../apps/worker/build.md) publishes layer previews
 and initializes the editable scene as soon as the approved composition
 fits. Headless comparison flags differences while artists continue editing.
+The [Harbor and Desert checks](../../apps/worker/build.md#generated-image-assessment)
+missed faint frame outlines and lost rail material. Human comparison of
+flags and misses remains open. Automatic correction is off by default.
 
 Rules:
 

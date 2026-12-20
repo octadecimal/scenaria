@@ -95,14 +95,27 @@ function approvalView(tx: Snapshot, project: string): ConceptApproval | null {
   return { frozen: row.frozen, job, canEdit };
 }
 
+function matchingApproval(tx: Snapshot, job: Job, current: Job): FrozenApproval | undefined {
+  const row = active(tx, job.projectId);
+  if (row?.jobId === job.id && row.frozen.approval.projectId === job.projectId
+    && isDeepStrictEqual(row.frozen, current.payload)
+    && isDeepStrictEqual(row.frozen, job.payload)) return row.frozen;
+}
+
 // Use inside settle, in the same transaction as initialization or later publication.
 export function currentApproval(tx: Snapshot, job: Job): FrozenApproval | undefined {
   if (!job.claim || job.state !== 'running') return;
   const running = currentClaim(tx, { ...job, claim: job.claim });
-  if (running?.state !== 'running') return;
-  const row = active(tx, job.projectId);
-  if (row?.jobId === job.id && isDeepStrictEqual(row.frozen, running.payload)
-    && isDeepStrictEqual(row.frozen, job.payload)) return row.frozen;
+  if (running?.state === 'running') return matchingApproval(tx, job, running);
+}
+
+// A blocked preflight may explain the stop in Chat. It cannot publish artwork.
+export function reservedApproval(tx: Snapshot, job: Job, now: number): FrozenApproval | undefined {
+  if (!job.claim || (job.state !== 'queued' && job.state !== 'waiting')) return;
+  const reserved = currentClaim(tx, { ...job, claim: job.claim }, now);
+  if (reserved?.state === job.state && reserved.reservedUntil === job.reservedUntil && now < reserved.reservedUntil) {
+    return matchingApproval(tx, job, reserved);
+  }
 }
 
 export function concepts(tx: Snapshot, project: string): ConceptState {
