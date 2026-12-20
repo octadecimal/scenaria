@@ -1,7 +1,6 @@
 import { hash } from '@node-rs/argon2';
-import { openDatabase } from '../../libs/persistence/src/index.ts';
 import { insertAccount, Username } from '../../libs/projects/index.ts';
-import { appMigrations } from '../../libs/migrations/index.ts';
+import { migrateApiDatabase, openApiDatabase } from './database.ts';
 
 class UsageError extends Error {}
 
@@ -21,9 +20,9 @@ async function provision() {
     throw new UsageError('Supply 15 to 1024 characters on one line');
   }
   const passwordHash = await hash(password);
-  const db = openDatabase(path);
+  const db = await openApiDatabase(path);
   try {
-    db.migrate(appMigrations);
+    await migrateApiDatabase(db);
     const id = db.write(tx => insertAccount(tx, username.data, passwordHash));
     console.log('Created account', id);
   } finally {

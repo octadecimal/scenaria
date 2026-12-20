@@ -57,7 +57,7 @@ function migrate(db: DatabaseSync, migrations: readonly Migration[]) {
 const busyTimeout = 2000;
 const connectionSettings = new Set(["foreign_keys", "journal_mode", "busy_timeout", "query_only"]);
 
-function isBusy(error: unknown) {
+export function isBusy(error: unknown) {
   if (!(error instanceof Error) || !("errcode" in error) || typeof error.errcode !== "number") {
     return false;
   }

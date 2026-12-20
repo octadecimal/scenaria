@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
-import { spawnSync } from 'node:child_process';
+import { fork, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { openDatabase } from '../libs/persistence/src/index.ts';
 import { SceneIdentity } from '../libs/contracts/index.ts';
 import { createProject, credentials, listProjects } from '../libs/projects/index.ts';
@@ -32,6 +33,66 @@ function temporaryDatabase(t: TestContext) {
 function provision(path: string, name: string, input = password) {
   return spawnSync(process.execPath, ['apps/api/provision.ts', path, name], {
     input: input + '\n', encoding: 'utf8',
+  });
+}
+
+async function withStartupWriter(path: string, run: () => Promise<void> | void) {
+  const writer = fork(new URL('./queue-startup-writer.ts', import.meta.url), [path], { execArgv: [] });
+  const exit = once(writer, 'exit');
+  try {
+    await once(writer, 'message', { signal: AbortSignal.timeout(10000) });
+    await run();
+  } finally {
+    assert.deepEqual(await exit, [0, null]);
+  }
+}
+
+test('API startup retries migration on a current database held by a four-second writer', async t => {
+  const { db, path } = temporaryDatabase(t);
+  db.migrate(appMigrations);
+  const migrations = t.mock.method(db, 'migrate');
+  await withStartupWriter(path, async () => {
+    const app = await createApi({ db, origin, key: randomBytes(32) });
+    try {
+      assert.ok(migrations.mock.callCount() >= 2);
+      assert.equal((await app.inject('/session')).statusCode, 200);
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+test('API startup bounds extended BUSY retries and propagates other failures immediately', async t => {
+  const { db } = temporaryDatabase(t);
+  for (const [errcode, expected] of [[261, 4], [6, 1]] as const) {
+    const failure = Object.assign(new Error('SQLite startup error'), { errcode });
+    let attempts = 0;
+    const broken = { ...db, migrate() {
+      assert.ok(++attempts <= expected);
+      throw failure;
+    } };
+    await assert.rejects(createApi({ db: broken, origin, key: randomBytes(32) }), error => error === failure);
+    assert.equal(attempts, expected);
+  }
+});
+
+for (const stage of ['first WAL conversion', 'migration']) {
+  test('CLI startup waits for a competing writer during ' + stage, async t => {
+    const { path } = temporaryDatabase(t);
+    // Start with the default journal for the first conversion. The fixture
+    // has already enabled WAL on the other file.
+    const target = stage === 'migration' ? path : path + '.new';
+    await withStartupWriter(target, () => {
+      const result = provision(target, 'Ada');
+      assert.equal(result.status, 0, result.stderr);
+    });
+    const check = new DatabaseSync(target, { readOnly: true });
+    try {
+      assert.equal(check.prepare('PRAGMA journal_mode').get()?.journal_mode, 'wal');
+      assert.deepEqual(check.prepare('SELECT username FROM accounts').all().map(r => r.username), ['ada']);
+    } finally {
+      check.close();
+    }
   });
 }
 
