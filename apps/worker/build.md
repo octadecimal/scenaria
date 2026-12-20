@@ -53,7 +53,8 @@ Separately flag a smooth rectangular patch surrounded by textured
 scenery on the background. For `plate-v4` and `plate-v5`, check every removal rectangle
 identified by the zero-based indices in `layer.settings.repairedRegions`
 even if a partial repair hid the original seam. For `plate-v5` also inspect
-`uncertainRegions` when the guide lacks reliable evidence for a repair.
+`uncertainRegions` for weak guides, strong color differences from the
+selected donor, or broad bands with no matching directional texture.
 Neither warning triggers another generation. Builds and retry candidates
 remain available for comparison. Only the artist applies a candidate.
 

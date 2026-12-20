@@ -250,20 +250,36 @@ test('masked builds report texture fallback even when it removes every trace of 
   assert.equal(w.calls.length, 4);
 });
 
-test('uncertain local fill flags a weak guide even without any substituted pixels', async t => {
+test('uncertain local fill prompts inspection on build and retry without any substituted pixels', async t => {
   const f = await fixture(t);
-  const w = worker(f);
-  damage(w, result => {
-    const layer = result.layer!;
-    if (layer.operation.kind === 'inpaint') layer.settings = { ...layer.settings, uncertainRegions: [1] };
+  const w = worker(f, undefined, (rgba, width) => {
+    if (width !== source.width) return;
+    // Only the left lantern's removal rectangle has a grainy gray fill.
+    for (let y = 84; y < 164; y++) {
+      for (let x = 6; x < 46; x++) {
+        const i = (y * width + x) * 4;
+        rgba.fill((x + y) % 2 ? 125 : 131, i, i + 3);
+      }
+    }
   });
   await w.until(() => w.read().state === 'completed');
   const op = w.calls[0]!.operation;
   assert.ok(op.kind === 'inpaint');
-  const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
-  const warning = issues.find(i => i.elementId === 'plate' && /too little reliable scenery/.test(i.text));
-  assert.deepEqual(warning?.region, op.regions[1]);
-  assert.equal(w.calls.length, 4);
+  function reports(id: string) {
+    return f.state().chat.entries.filter(e => e.jobId === id).map(e => e.message)
+      .filter(m => m.kind === 'issue').filter(m => m.elementId === 'plate' && /texture and color/.test(m.text));
+  }
+  const warnings = reports(f.id);
+  assert.deepEqual(warnings.map(w => w.region), [op.regions[1]]);
+  const id = f.db.write(tx => {
+    const retry = { kind: 'retryElement', elementId: 'plate', issueId: warnings[0]!.issueId } as const;
+    const job = changeJob(tx, f.scope.projectId, f.id, { ...retry, requestId: 'uncertain' });
+    freezeRetry(tx, f.scope, job.id, { ...retry, jobId: f.id });
+    return job.id;
+  });
+  await w.turn(refinementHandler(f.db, f.root));
+  assert.deepEqual(reports(id).map(w => w.region), [op.regions[1]]);
+  assert.equal(w.calls.length, 5);
 });
 
 test('partial rail restoration prompts inspection on the build and its retry without automatic regeneration', async t => {

@@ -54,7 +54,7 @@ const blend = (a: number, b: number, t: number) => Math.round(a + t * (b - a));
 
 // Look for repeated peaks and troughs, so a single horizon or a smooth
 // gradient doesn't count as banding. The sign records the changing axis.
-function bands(pixels: Uint8Array, size: Dimensions, support: Support) {
+function bands(pixels: Uint8Array, size: Dimensions, support: Support, wide = false) {
   const { width, height } = size;
   function peak(i: number, step: number) {
     if (!support.distance[i - step] || !support.distance[i + step]) return 0;
@@ -66,6 +66,7 @@ function bands(pixels: Uint8Array, size: Dimensions, support: Support) {
     return Math.min(40, strength);
   }
   function contrast(i: number, margin: number, step: number) {
+    if (wide) return margin >= 24 ? peak(i, 24 * step) : 0;
     return Math.max(margin >= 2 ? peak(i, 2 * step) : 0, margin >= 6 ? peak(i, 6 * step) : 0,
       margin >= 12 ? peak(i, 12 * step) : 0);
   }
@@ -139,8 +140,22 @@ export function registeredPlate(input: ReturnType<typeof registeredGuide>, gener
   const reference = texture(guide, size, support), detail = texture(generated, size, support);
   const verticalDetail = texture(vertical, size, support).weak;
   const change = colorChange(guide, generated, size, support);
+  let verticalChange: Float32Array | undefined;
   const sampleBands = bands(generated, size, support);
   const guideBands = bands(guide, size, support), alternateBands = bands(vertical, size, support);
+  // A broad stripe can be a real architectural feature. Compare the
+  // wider peaks with both extensions for inspection only, never repair.
+  const wide = bands(generated, size, support, true);
+  let wideGuide: Float32Array | undefined, wideVertical: Float32Array | undefined;
+  function unsupportedBand(i: number) {
+    const magnitude = Math.abs(wide[i]!);
+    if (magnitude < 16 || detail.weak[i]! >= 1.5) return false;
+    const axis = Math.sign(wide[i]!);
+    wideGuide ??= bands(guide, size, support, true);
+    if (reference.weak[i]! < 1.5 && axis * wideGuide[i]! >= magnitude * 0.7) return false;
+    wideVertical ??= bands(vertical, size, support, true);
+    return verticalDetail[i]! >= 1.5 || axis * wideVertical[i]! < magnitude * 0.7;
+  }
   const findings = new Uint8Array(distance.length);
   for (let i = 0; i < distance.length; i++) {
     if (!distance[i]) continue;
@@ -154,15 +169,17 @@ export function registeredPlate(input: ReturnType<typeof registeredGuide>, gener
     const streak = clamp((magnitude - 8) / 5) * clamp(1.5 - detail.weak[i]!);
     // A two-dimensional grid can share the band's direction without
     // justifying a striped result. Require comparable one-axis contrast.
-    const threshold = Math.max(12, magnitude * 0.7);
+    // A broad pattern can register weakly on both shorter probes.
+    const threshold = magnitude * 0.7;
     const supported = streak > 0 && strength < 1.5 && axis * guideBands[i]! >= threshold;
     const alternate = !supported && streak > 0 && verticalDetail[i]! < 1.5 && axis * alternateBands[i]! >= threshold;
     const suspect = supported || alternate ? 0 : Math.max(panel, flat, streak);
     const unreliable = strength < 1.5 && Math.abs(guideBands[i]!) >= 12;
     const repair = unreliable ? 0 : suspect;
-    if ((unreliable && suspect > 0) || (!repair && !supported && !alternate && strength < 2 && change[i]! >= 48)) {
-      findings[i] = 2;
-    }
+    // A supported direction says nothing about the color of the fill.
+    if (alternate) verticalChange ??= colorChange(vertical, generated, size, support);
+    const drift = alternate ? verticalChange![i]! : change[i]!;
+    if (!repair && (suspect > 0 || drift >= 48 || unsupportedBand(i))) findings[i] = 2;
     const t = (distance[i]! - 1) / 8;
     const seam = t * t * (3 - 2 * t);
     const donor = alternate ? vertical : guide;

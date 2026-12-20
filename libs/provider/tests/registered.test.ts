@@ -126,6 +126,28 @@ test('partial repairs at half weight or less still request inspection', async ()
   }
 });
 
+for (const thickness of [20, 24]) {
+  for (const axis of ['x', 'y']) {
+    test(`flag ${thickness}px bands across ${axis} on muted scenery but preserve matching architecture`, async () => {
+      const bars = paint((x, y) => [32, Math.floor((axis === 'x' ? x : y) / thickness) % 2 ? 65 : 101, 111]);
+      const job = await plate('flux-plate', muted, [crop]);
+      const { provenance } = await job.finish(bars.slice());
+      assert.ok(provenance.settings && 'uncertainRegions' in provenance.settings);
+      assert.deepEqual(provenance.settings.uncertainRegions, [0]);
+      const matching = await plate('flux-plate', bars, [crop]);
+      const { result, provenance: matched } = await matching.finish(bars.slice());
+      assert.ok(matched.settings && 'uncertainRegions' in matched.settings);
+      assert.deepEqual(matched.settings.uncertainRegions, []);
+      // Reflection at the seam can put a band out of phase. Check that
+      // the matching structure survives throughout the interior.
+      for (let y = 24; y < 104; y++) {
+        const start = (width * y + 44) * 4;
+        assert.deepEqual(result.rgba.slice(start, start + 400), bars.slice(start, start + 400));
+      }
+    });
+  }
+}
+
 test('supported vertical detail survives even when the other guide has horizontal bands', async () => {
   const bars = (d: number) => [32, d % 4 < 2 ? 130 : 51, 111];
   const source = paint((x, y) => bars(y < crop.y || y >= crop.y + crop.height ? x : y));
@@ -134,6 +156,25 @@ test('supported vertical detail survives even when the other guide has horizonta
   for (let x = 50; x < 145; x++) assert.equal(result.rgba[(width * 60 + x) * 4 + 1], bars(x)[1]);
   assert.ok(provenance.settings && 'repairedRegions' in provenance.settings);
   assert.deepEqual(provenance.settings.repairedRegions, []);
+});
+
+test('supported stripes still need a color match with the selected donor', async () => {
+  const bars = (d: number, red: number) => [red, d % 4 < 2 ? 130 : 51, 111];
+  for (const vertical of [false, true]) {
+    const source = paint((x, y) => vertical && (y < crop.y || y >= crop.y + crop.height)
+      ? bars(x, 32) : bars(y, vertical ? 200 : 32));
+    const job = await plate('flux-plate', source, [crop]);
+    for (const red of [32, 200]) {
+      const { result, provenance } = await job.finish(paint((x, y) => bars(vertical ? x : y, red)));
+      assert.ok(provenance.settings && 'uncertainRegions' in provenance.settings && 'repairedRegions' in provenance.settings);
+      assert.deepEqual(provenance.settings.repairedRegions, []);
+      assert.deepEqual(provenance.settings.uncertainRegions, red === 32 ? [] : [0]);
+      for (let x = 50; x < 145; x++) {
+        const i = (width * 60 + x) * 4;
+        assert.deepEqual(result.rgba.subarray(i, i + 3), Uint8Array.from(bars(vertical ? x : 60, red)));
+      }
+    }
+  }
 });
 
 test('an unreliable striped guide cannot replace a different streak or panel without a warning', async () => {
@@ -191,10 +232,18 @@ test('a neutral panel needs evidence of a mismatch, and detailed monochrome cont
   const { provenance } = await gray.finish(neutral.slice());
   assert.ok(provenance.settings && 'repairedRegions' in provenance.settings);
   assert.deepEqual(provenance.settings.repairedRegions, []);
-  const detailed = paint((x, y) => Array(3).fill((x + y) % 4 < 2 ? 95 : 170));
   const color = await plate('flux-plate');
   const center = (width * 70 + 97) * 4;
-  assert.equal((await color.finish(detailed)).result.rgba[center], detailed[center]);
+  for (const detailed of [
+    paint((x, y) => Array(3).fill((x + y) % 2 ? 125 : 131)),
+    paint((x, y) => Array(3).fill((x + y) % 4 < 2 ? 95 : 170)),
+  ]) {
+    const finished = await color.finish(detailed.slice());
+    assert.equal(finished.result.rgba[center], detailed[center]);
+    const settings = finished.provenance.settings;
+    assert.ok(settings && 'uncertainRegions' in settings);
+    assert.deepEqual(settings.uncertainRegions, [0, 1, 2]);
+  }
 });
 
 test('v3 leaves an unsupported inset alone even if segmentation touches it at two depths', async () => {

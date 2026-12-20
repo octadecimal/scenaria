@@ -115,8 +115,14 @@ Compare local mean colors and chroma, two-axis texture and repeated
 peaks at multiple scales. A donor with similar directional features
 can support the sample. An already striped guide is unreliable for
 replacing another pattern. Inspect `repairedRegions` for partial or
-full texture substitutions and `uncertainRegions` for weak evidence.
-Both list zero-based removal indices. Check for repetition, shifted
+full texture substitutions and `uncertainRegions` for weak evidence or
+a possible mismatch. Both list zero-based removal indices. Even detailed
+fills and supported stripes get an inspection warning if the local mean
+color or chroma loss differs by at least 48 levels from the selected
+donor without a repair. An additional 24-pixel probe flags unsupported
+broad stripes for inspection without using it to replace artwork.
+It needs visible contrast on both sides inside the mask and can miss
+wider, irregular or low-contrast bands. Check for repetition, shifted
 horizons and softened edges. With no visible context the sampler gets
 a neutral guide and its output is used as-is with an inspection warning.
 
