@@ -230,10 +230,16 @@ an update is reviewed and accepted. Show thumbnails in the project tree and
 offer a searchable library. Keep prior generations inside variant history.
 
 **D34 · Link selected groups across scenes.** Artists can choose which
-groups share layout changes across related scenes. For example, moving a
-linked reel assembly in Base Game also updates its placement in Free Spins.
+groups share layout changes across related scenes. For example, changing
+the shared reel position in Base Game also updates Free Spins unless that
+scene has its own position override.
 Unlinked groups keep their own layouts. Leave room for a future option
 where a scene inherits the full base layout except for explicit overrides.
+
+**D35 · Local overrides on linked groups.** Moving the linked reel assembly
+in Free Spins to make room for a multiplier overrides only its position
+there. Other shared properties stay in sync. Resetting the position uses
+the current shared value and resumes following future position changes.
 
 **D19 · Edit the selection by default.** When an artist edits the artwork
 of one linked instance, create a variant of the shared asset and use it
@@ -322,8 +328,7 @@ technique for each source remains a recommendation.
 
 ## Where to resume
 
-1. Decide what happens when an artist adjusts a linked group in Free Spins
-   to accommodate a scene-specific element.
+1. Decide where artists edit the shared values of a linked group.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
