@@ -298,36 +298,23 @@ Rules:
 
 ### Slice 5: Scene commands and manual undo
 
-- **Status:** in progress
+- **Status:** merged in #12
 - **Depends on:** Slice 4
-- **Merge:** after testing
+- **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The [scene library](../../libs/scene/index.ts) validates initialization and
+edits for both actors. It returns guarded inverses for manual undo and
+evaluates registered sprites and reel cells for rendering and comparison.
 
-**Outcome** One pure scene library validates and applies edits to 4's
-documents for both actors (D11, D17, D19–20, D23, D29–30, D66).
+Rules:
 
-Allow one attributed `InitializeScene` command against an unbuilt identity
-and current approval. Validate the whole ordered tree, grid, effects and
-variant bindings. Reject attempts to replace an existing tree this way.
-Implement move, resize, visibility, order, effect adjustments, pivot,
-variant selection and locks. Use one sibling order, frontmost first in the
-panel and reversed for rendering. Check ancestor locks. Propose a one-command
-confirmation for manual override. Preserve world placement across differently
-cropped variants. Derive inverse commands only for affected fields and
-surface conflicts if later changes overlap.
-
-Own pure drawing inputs for both renderers, including provisional symbol
-assets, deterministic cell bounds, sprite transforms and tint. Composite
-ordered sprites with source-over alpha. Register each mask to its variant.
-Estimate a prop pivot from its contact edge and a frame pivot from its
-opening. Save per-instance adjustments by variant. On switch, map the new
-pivot to the current world anchor, retaining scale and rotation.
-
-**Verify** Exercise nested transforms, invalid reparenting, instance-local
-replacement, lock combinations and undoing a frame move after an automatic
-prop update. Check adjusted pivots and grid bounds without a browser.
-Reject repeated initialization and override replay. Redo preserves new art.
+- Supply the trusted actor and fresh revision separately from the command.
+  Confirm a locked manual edit only for the reviewed command and base.
+- Keep artist inverses in the session. Apply each against the current
+  revision and surface conflicts when the affected fields changed.
+- Use the shared scene library for edits and drawing. Sprite transforms
+  already include inherited placement, the safe area and pivot registration.
+  Apply each transform once.
 
 ### Slice 6: Private projects and sign-in
 

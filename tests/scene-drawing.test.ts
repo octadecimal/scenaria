@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { scene, syntheticImages } from '../libs/testing/index.ts';
+import {
+  applyEdit, composite, drawScene, framePivot, gridCells, gridSprites, propPivot, symbolImage, transformPoint,
+  type Sprite,
+} from '../libs/scene/index.ts';
+
+test('nested anchors inherit rotation, nonuniform scale, visibility and opacity in painter order', () => {
+  const doc = scene(true);
+  const layout = doc.layouts.landscape;
+  layout.safeArea = { x: 10, y: 5, width: 300, height: 170 };
+  Object.assign(layout.placements.pair!, {
+    position: { x: 120, y: 10 }, rotation: Math.PI / 2, scaleX: 2, scaleY: 0.5, opacity: 0.5,
+  });
+  Object.assign(layout.placements.left!, { position: { x: 12, y: 30 }, opacity: 0.8 });
+  layout.placements['left-glow']!.position = { x: 2, y: 4 };
+  const { sprites, nodes } = drawScene(doc);
+  assert.deepEqual(sprites.filter(s => s.kind !== 'reels').map(s => s.elementId), [
+    'plate', 'frame', 'right-shadow', 'right-glow', 'right-art', 'left-shadow', 'left-glow', 'left-art',
+  ]);
+  assert.equal(sprites[1]!.kind, 'reels');
+  const glow = sprites.find(s => s.elementId === 'left-glow')!;
+  assert.equal(glow.imageId, 'left-glow-1');
+  assert.equal(glow.tint, '#ffb445');
+  assert.ok(Math.abs(glow.opacity - 0.3) < 1e-10);
+  assert.deepEqual(transformPoint(nodes.get('left')!.world, { x: 0, y: 0 }), { x: 115, y: 39 });
+  assert.deepEqual(transformPoint(glow.transform, { x: 20, y: 80 }), { x: 113, y: 43 });
+  const hidden = applyEdit(doc, {
+    commandId: 'hide', expectedRevision: 'v1', target: 'pair', edit: { type: 'SetVisibility', visible: false },
+  }, { actor: 'artist', revisionId: 'v2' }).scene;
+  assert.deepEqual(drawScene(hidden).sprites.filter(s => s.kind !== 'reels').map(s => s.elementId), ['plate', 'frame']);
+});
+
+test('a shared asset uses instance-specific pivots and switches every mask at the same world anchor', () => {
+  const doc = scene(true);
+  const right = doc.hierarchy.elements.find(e => e.id === 'right')!;
+  Object.assign(right, { assetId: 'left', variantId: 'left-1' });
+  doc.variants = doc.variants.filter(v => v.assetId !== 'right');
+  const p = doc.layouts.landscape.placements;
+  Object.assign(p.pair!, { rotation: Math.PI / 2, position: { x: 180, y: 0 } });
+  Object.assign(p.left!, { rotation: Math.PI / 2, scaleX: 2, scaleY: 3 });
+  const pivot = { x: 4, y: 61 };
+  const adjusted = applyEdit(doc, { commandId: 'pivot', expectedRevision: 'v1', target: 'left',
+    edit: { type: 'SetPivot', variantId: 'left-1', pivot },
+  }, { actor: 'artist', revisionId: 'v2' });
+  const original = doc.variants[0]!;
+  const variant = {
+    ...original, id: 'other', crop: { ...original.crop, output: { width: 60, height: 100 } },
+    pivot: { x: 30, y: 96 }, effects: { glow: 'new-glow', shadow: 'new-shadow' },
+  };
+  const switched = applyEdit(adjusted.scene, { commandId: 'replace', expectedRevision: 'v2', target: 'left',
+    edit: { type: 'SelectVariant', variantId: variant.id, variant },
+  }, { actor: 'artist', revisionId: 'v3' });
+  assert.deepEqual(switched.scene.layouts, doc.layouts);
+  const back = applyEdit(switched.scene, { ...switched.inverse, commandId: 'back', expectedRevision: 'v3' },
+    { actor: 'artist', revisionId: 'v4' });
+  for (const [document, anchor] of [[adjusted.scene, pivot], [switched.scene, variant.pivot], [back.scene, pivot]] as const) {
+    const sprites = drawScene(document).sprites;
+    for (const s of sprites.filter(s => s.elementId.startsWith('left-'))) {
+      const point = transformPoint(s.transform, anchor);
+      assert.ok(Math.hypot(point.x - 16, point.y - 26) < 1e-10);
+    }
+    const peer = sprites.find(s => s.elementId === 'right-art')!;
+    assert.equal(peer.imageId, 'left-1');
+    assert.ok(Math.abs(peer.transform.tx - 96) < 1e-10);
+  }
+  assert.deepEqual(drawScene(switched.scene).sprites.slice(-3).map(s => s.imageId), ['new-shadow', 'new-glow', 'other']);
+  assert.equal(back.scene.variants.length, 4);
+});
+
+test('grid cells share edges and symbols, with a single transform relative to the safe-area rest pose', () => {
+  const doc = scene(true);
+  const { placements } = doc.layouts.landscape;
+  doc.layouts.landscape.safeArea = { x: 10, y: 5, width: 300, height: 170 };
+  doc.hierarchy.roots.splice(doc.hierarchy.roots.indexOf('reels'), 1);
+  doc.hierarchy.elements.find(e => e.kind === 'group')!.children.push('reels');
+  doc.grid.opening.width = 201;
+  const cells = gridCells(doc.grid);
+  assert.deepEqual(cells.map(c => c.symbol), doc.grid.symbols);
+  assert.equal(cells[0]!.x, 60);
+  assert.equal(cells[1]!.x, cells[0]!.x + cells[0]!.width);
+  assert.equal(cells[14]!.x + cells[14]!.width, 261);
+  assert.equal(cells[14]!.y + cells[14]!.height, 150);
+  const first = () => drawScene(doc).sprites.find(s => s.kind === 'reels')!;
+  assert.deepEqual(drawScene(doc).sprites.filter(s => s.kind === 'reels'), gridSprites(doc.grid, 'reels'));
+  assert.deepEqual(transformPoint(first().transform, { x: 0, y: 0 }), { x: 60, y: 30 });
+  placements.pair!.position.x = 8;
+  assert.deepEqual(transformPoint(first().transform, { x: 0, y: 0 }), { x: 68, y: 30 });
+  placements.pair!.scaleX = 2;
+  placements.reels!.position.x = 3;
+  assert.deepEqual(transformPoint(first().transform, { x: 0, y: 0 }), { x: 124, y: 30 });
+  for (const id of new Set(doc.grid.symbols)) {
+    const { width, height, rgba } = symbolImage(id);
+    assert.equal(rgba.length, width * height * 4);
+    assert.ok(rgba.some((v, i) => i % 4 === 3 && v > 0));
+  }
+});
+
+test('contact edge and opening center use cropped output pixels', () => {
+  const rgba = new Uint8Array(5 * 5 * 4);
+  assert.throws(() => propPivot({ width: 5, height: 5 }, rgba));
+  for (const offset of [4, 10, 11, 12]) rgba[offset * 4 + 3] = 255;
+  assert.deepEqual(propPivot({ width: 5, height: 5 }, rgba), { x: 1.5, y: 3 });
+  const doc = scene();
+  const crop = doc.variants.find(v => v.assetId === 'frame')!.crop;
+  assert.deepEqual(framePivot({ ...crop, output: { width: 432, height: 68 } }, doc.grid.opening), { x: 216, y: 34 });
+});
+
+test('source-over uses straight alpha, sprite opacity, tint and inverse sampling at pixel centers', () => {
+  const size = { width: 2, height: 1 };
+  const base: Sprite = {
+    kind: 'frame', elementId: 'frame', imageId: 'under', size, opacity: 1, tint: '#ffffff',
+    transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+  };
+  const top: Sprite = { ...base, imageId: 'over', kind: 'glow', opacity: 0.5,
+    tint: '#ff0000', transform: { ...base.transform, tx: 1 } };
+  const images = new Map([
+    ['under', Uint8Array.of(0, 0, 255, 128, 0, 0, 255, 128)],
+    ['over', Uint8Array.of(255, 255, 255, 255, 0, 0, 0, 0)],
+  ]);
+  assert.deepEqual([...composite(size, [base, top], images)], [0, 0, 255, 128, 170, 0, 85, 192]);
+  images.set('over', new Uint8Array(4));
+  assert.throws(() => composite(size, [top], images));
+  const doc = scene();
+  const garden = composite(doc.layouts.landscape.size, drawScene(doc).sprites, syntheticImages());
+  const edge = (22 * 320 + 52) * 4;
+  assert.deepEqual(garden.slice(edge, edge + 4), Uint8Array.of(255, 211, 122, 255));
+});
