@@ -9,7 +9,7 @@ import type { openDatabase, Snapshot } from '../../libs/persistence/src/index.ts
 import { ownedProject } from '../../libs/projects/index.ts';
 import { getJob, InvalidTransition } from '../../libs/queue/index.ts';
 import { selectLayerWorkflow } from '../../libs/provider/workflows.ts';
-import { applyCandidate, candidate, frozen, requestRefinement } from '../../libs/refinements/index.ts';
+import { applyCandidate, brushFits, candidate, frozen, requestRefinement } from '../../libs/refinements/index.ts';
 import { RevisionConflict, RevisionMissing } from '../../libs/revisions/index.ts';
 import { LockError } from '../../libs/scene/index.ts';
 
@@ -45,7 +45,8 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
     details(@Req() req: FastifyRequest, @Param('project') project: string, @Param('id') id: string) {
       return respond(() => db.read(tx => {
         scope(tx, req, project);
-        const { workflow, operation, revisionId, elementId } = frozen(tx, project, id);
+        const spec = frozen(tx, project, id);
+        const { workflow, operation, revisionId, elementId } = spec;
         const job = readJob(tx, project, id);
         const blockedReason = getJob(tx, project, id)?.blockedReason ?? null;
         const canUpgrade = operation.kind !== 'concept'
@@ -54,7 +55,9 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
           unknown_workflow: 'The saved workflow is unavailable.',
           missing_dependency: 'A required workflow dependency is missing.',
           rejected_output: 'The result failed the artwork or opening checks.',
-          invalid_artwork: 'The saved artwork is missing or damaged.',
+          invalid_artwork: blockedReason === 'invalid_artwork' && !brushFits(spec)
+            ? 'The brush covers too much area. Try fewer strokes or a smaller radius.'
+            : 'The saved artwork is missing or damaged.',
         };
         const upgrade = canUpgrade && (blockedReason === 'unknown_workflow' || blockedReason === 'missing_dependency');
         const warning = blockedReason

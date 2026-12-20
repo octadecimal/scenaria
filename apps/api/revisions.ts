@@ -10,7 +10,10 @@ import {
 } from '../../libs/revisions/index.ts';
 import { EditCommand, LockError } from '../../libs/scene/index.ts';
 
-const manual = z.strictObject({ command: EditCommand, confirmation: z.string().optional() });
+// Only the candidate endpoint may supply a computed registration. Manual
+// pivot changes must still pass SetPivot's active-variant and lock checks.
+const manual = z.strictObject({ command: EditCommand, confirmation: z.string().optional() })
+  .refine(({ command }) => command.edit.type !== 'SelectVariant' || command.edit.initialPivot === undefined);
 
 function respond<T>(operation: () => T) {
   try {

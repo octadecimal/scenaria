@@ -165,3 +165,43 @@ revoke stale sessions before any
 live cutover, and verify both current and earlier artwork offline. Keep the
 worker disabled until separate operational authorization and a decision
 on interrupted work. Never replay an uncertain dispatch automatically.
+
+### Refinement history
+
+Upgrade schema 1900 to 1902 **worker first**. Before an authorized upgrade,
+take and verify a recovery point. Let the old worker finish its turn and
+stop it gracefully. Start the new worker and confirm its migrations have
+completed before updating the API independently. The API already running
+on 1900 can keep writing its original retry format during this interval.
+Migration 1902 identifies those writes so the new worker and recovery
+reader can resolve both the reported artwork and the original mask.
+On correction retries the worker keeps the mask source in `inputVariantId`
+for that API and saves the report target in `reportedVariantId`. Recovery
+also accepts earlier records with the mask source in `maskVariantId` and
+the report target in `inputVariantId`. For a plate submitted and applied
+through the older API, the worker preserves the pivot at submission.
+The updated API follows later adjustments, including a reset or Undo
+on the original plate, unless the artist set or reset the candidate pivot.
+
+Scene receipts cannot distinguish Undo from Redo or a manual command
+that exactly matches the preceding adjustment's guarded inverse. Such
+a match cancels the adjustment. For example, nudge a candidate from its
+default pivot, reset it, then Undo and Redo the reset. Redo can look like
+undoing the nudge, so a later Apply may remap the pivot. An ordinary reset
+or an unguarded edit back to the same coordinates counts as an explicit choice.
+
+API-first upgrades are unsupported. A 1900 worker cannot parse the new
+mask retry inputs. After migration, older binaries also reject the newer
+migration history at startup. Prefer a forward fix. If rollback is required,
+stop both services independently and restore a verified pre-upgrade point
+with the matching older release into a fresh directory. Preserve the newer
+data separately and reconcile changes since that point before cutover.
+
+Backup and restore check each frozen request against its job, saved revision,
+artwork and candidate result. Migration 1901 marks existing specs on their
+jobs and marks new ones when inserted. A missing marked spec fails recovery.
+For older snapshots, an explicit layer retry strategy or workflow, or a
+candidate checkpoint with refinement provenance, also identifies a lost spec.
+Before migration 1901, a plain pending job with a missing spec can look
+identical to a legitimate job from before migration 1900. Recovery retains
+these unmarked jobs without inventing inputs. Inspect them before resuming.

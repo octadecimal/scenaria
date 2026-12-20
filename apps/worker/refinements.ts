@@ -7,9 +7,10 @@ import type { CropTransform, Dimensions, OperationResult, VariantRef } from '../
 import { publishResult, reportIssue } from '../../libs/jobs/index.ts';
 import type { openDatabase, Transaction } from '../../libs/persistence/src/index.ts';
 import { expandCrop } from '../../libs/provider/masks.ts';
+import { InvalidLayerArtwork } from '../../libs/provider/layers.ts';
 import { ProviderError } from '../../libs/provider/workflows.ts';
 import { type Advance, type Job } from '../../libs/queue/index.ts';
-import { frozen, type Spec } from '../../libs/refinements/index.ts';
+import { brushFits, frozen, publicationInputs, type Spec } from '../../libs/refinements/index.ts';
 import { framePivot, propPivot } from '../../libs/scene/index.ts';
 import type { Handler } from './runner.ts';
 import type { JobLayerResolver } from './layer-provider.ts';
@@ -26,7 +27,7 @@ async function readSource(store: Store, project: string, spec: Spec) {
 }
 
 async function readPrior(store: Store, project: string, spec: Spec) {
-  const { sourceId, maskId, crop } = spec.prior ?? spec.parent;
+  const { sourceId, maskId, crop } = spec.maskInput ?? spec.prior ?? spec.parent;
   const { operation } = spec;
   if (operation.kind !== 'refine' || operation.maskId !== maskId || operation.sourceId !== sourceId) {
     throw new DamagedFile('Wrong prior mask');
@@ -57,16 +58,18 @@ export function refinementResolver(db: Database, artworkRoot: string): JobLayerR
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof DamagedFile || error instanceof UnknownFile) {
-        throw new ProviderError('failed', 'Invalid saved artwork or mask');
+        throw new InvalidLayerArtwork();
       }
       throw error;
     }
   };
 }
 
-function pivotFor(spec: Spec, crop: CropTransform, result: OperationResult) {
+type Publication = ReturnType<typeof publicationInputs>;
+
+function pivotFor(spec: Publication, crop: CropTransform, result: OperationResult) {
   if (spec.role === 'frame') return framePivot(crop, spec.grid.opening);
-  if (spec.role === 'background') return spec.manual ?? spec.parent.pivot;
+  if (spec.role === 'background') return spec.legacyPlatePivot ?? spec.parent.pivot;
   return propPivot(result.dimensions, result.rgba);
 }
 
@@ -74,7 +77,7 @@ function png(pixels: Uint8Array, size: Dimensions, channels: 1 | 4 = 4) {
   return sharp(pixels, { raw: { ...size, channels } }).png().toBuffer();
 }
 
-async function stage(store: Store, project: string, spec: Spec, record: Artwork, result: OperationResult) {
+async function stage(store: Store, project: string, spec: Publication, record: Artwork, result: OperationResult) {
   const { operation, parent, role } = spec;
   const { dimensions, rgba, layer, provider, model, workflow } = result;
   if (!layer || operation.kind === 'concept' || !equal(layer.operation, operation)
@@ -125,10 +128,14 @@ async function stage(store: Store, project: string, spec: Spec, record: Artwork,
     }
   }
   const input = spec.prior ?? parent;
-  const settings = JSON.parse(JSON.stringify({ ...evidence, originalId, inputVariantId: input.id }));
+  // A 1900 API still reads inputVariantId to replay the original brush
+  // strokes. Keep the corrected artwork that raised the issue separate.
+  const settings = JSON.parse(JSON.stringify({ ...evidence, originalId,
+    inputVariantId: (spec.maskInput ?? input).id, reportedVariantId: spec.maskInput && input.id }));
   const insert = await store.stagePublication(project, {
     variant, workflow, provider, model, settings, prompt: 'prompt' in operation ? operation.prompt : record.prompt,
-    references: [...new Set([parent.id, input.id, operation.sourceId, ...input.maskId ? [input.maskId] : []])],
+    references: [...new Set([input.id, operation.sourceId, ...input.maskId ? [input.maskId] : [],
+      ...operation.kind === 'refine' ? [operation.maskId] : []])],
     derivatives: [originalId],
   }, files);
   return { insert, variant, originalId, tight: layer.lightingClearance === 'tight' };
@@ -139,13 +146,15 @@ export function refinementHandler(db: Database, artworkRoot: string): Handler {
   const prepared = new WeakMap<Advance, { claim: Job['claim']; insert(tx: Transaction): void }>();
   return {
     input(job) {
-      const { operation, workflow } = db.read(tx => frozen(tx, job.projectId, job.id));
-      return { operation, workflow };
+      const spec = db.read(tx => frozen(tx, job.projectId, job.id));
+      // The old API could accept a valid stroke count with excessive area.
+      if (!brushFits(spec)) return { async local() { return { kind: 'blocked', reason: 'invalid_artwork' }; } };
+      return { operation: spec.operation, workflow: spec.workflow };
     },
     async prepare(job, result) {
       const { projectId } = job;
-      const spec = db.read(tx => frozen(tx, projectId, job.id));
-      const record = db.read(tx => getArtwork(tx, projectId, spec.parent.id));
+      const spec = db.read(tx => publicationInputs(tx, job));
+      const record = db.read(tx => getArtwork(tx, projectId, (spec.prior ?? spec.parent).id));
       let staged;
       try {
         staged = await stage(store, projectId, spec, record, result);

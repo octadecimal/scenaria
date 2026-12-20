@@ -3,20 +3,22 @@ import { z } from 'zod';
 import { getArtwork, type Artwork } from '../artwork/index.ts';
 import {
   Grid, Id, OperationInput, Point, SubmitRefinement, VariantRef, Workflow,
-  type ApplyCandidate, type BuiltScene, type RetryElement,
+  RetryElement, type ApplyCandidate, type BuiltScene,
 } from '../contracts/index.ts';
 import { appendChat, MissingReference, readJob, submitJob } from '../jobs/index.ts';
 import type { Snapshot, Transaction } from '../persistence/src/index.ts';
-import { selectLayerWorkflow } from '../provider/workflows.ts';
-import { InvalidTransition } from '../queue/index.ts';
+import { withinBrushBudget } from '../provider/masks.ts';
+import { lookupLayer, selectLayerWorkflow } from '../provider/workflows.ts';
+import { InvalidTransition, type Job } from '../queue/index.ts';
 import { editScene, openRevision, openScene, RevisionConflict } from '../revisions/index.ts';
+import { EditCommand } from '../scene/index.ts';
 
 type Scope = { ownerId: string; projectId: string };
 type Request = z.infer<typeof SubmitRefinement>;
 type Retry = z.infer<typeof RetryElement>;
 const Spec = z.strictObject({
   revisionId: Id, elementId: Id, role: z.enum(['prop', 'frame', 'background']),
-  parent: VariantRef, prior: VariantRef.optional(), manual: Point.optional(), grid: Grid,
+  parent: VariantRef, prior: VariantRef.optional(), maskInput: VariantRef.optional(), manual: Point.optional(), grid: Grid,
   workflow: Workflow, operation: OperationInput.shape.operation,
 });
 export type Spec = z.infer<typeof Spec>;
@@ -36,18 +38,31 @@ function registration(scene: BuiltScene, elementId: string) {
 
 // The source coordinate of a hand-placed pivot survives crop and resolution
 // changes. A regenerated source instead starts with its inferred anchor.
-export function mappedPivot(parent: VariantRef, manual: Point | undefined, variant: VariantRef) {
-  if (!manual || parent.sourceId !== variant.sourceId) return;
+function mappedPivot({ parent, manual, role }: ReturnType<typeof registration>, variant: VariantRef) {
+  // Built plates are their own sources. Replacement plates use the concept,
+  // but both are registered to the same full frame. A 1900 plate may have
+  // the submission pivot baked in. After reset, map the live default too.
+  if (role !== 'background' && parent.sourceId !== variant.sourceId) return;
+  const pivot = manual ?? (role === 'background' && !equal(parent.pivot, variant.pivot) ? parent.pivot : undefined);
+  if (!pivot) return;
   const { region, output } = parent.crop;
   const { crop } = variant;
-  const x = region.x + manual.x * region.width / output.width;
-  const y = region.y + manual.y * region.height / output.height;
+  const x = region.x + pivot.x * region.width / output.width;
+  const y = region.y + pivot.y * region.height / output.height;
   return { x: (x - crop.region.x) * crop.output.width / crop.region.width,
     y: (y - crop.region.y) * crop.output.height / crop.region.height };
 }
 
+export function brushFits(spec: Spec) {
+  const entry = lookupLayer(spec.workflow);
+  if (spec.operation.kind !== 'refine' || !entry || !('lighting' in entry)) return true;
+  const input = spec.maskInput ?? spec.prior ?? spec.parent;
+  return withinBrushBudget(spec.operation, input.crop.region, entry.processing);
+}
+
 function freeze(tx: Transaction, project: string, job: string, request: Request | Retry, spec: Spec) {
   OperationInput.parse({ requestId: job, workflow: spec.workflow, operation: spec.operation });
+  z.literal(true).parse(brushFits(spec));
   tx.run('INSERT INTO refinements(project, job, request, spec) VALUES (?, ?, ?, ?)',
     project, job, JSON.stringify(request), JSON.stringify(Spec.parse(spec)));
 }
@@ -72,22 +87,26 @@ export function requestRefinement(tx: Transaction, scope: Scope, request: Reques
     if (!equal(JSON.parse(String(prior.request)), request)) throw new InvalidTransition();
     return job;
   }
-  const { change, elementId } = payload;
   const { scene } = openScene(tx, scope);
   if (scene.state !== 'built') throw new MissingReference();
+  freeze(tx, projectId, job.id, request, refinementInputs(tx, scene, request));
+  return job;
+}
+
+export function refinementInputs(tx: Snapshot, scene: BuiltScene, request: Request): Spec {
+  const { payload } = request;
+  const { change, elementId } = payload;
   if (scene.revisionId !== payload.revisionId) throw new RevisionConflict(scene);
   const base = registration(scene, elementId);
   const { id, sourceId, maskId, crop } = base.parent;
   if (base.role !== 'prop' || id !== payload.variantId || (change.kind === 'mask'
     && (sourceId !== request.sourceId || !maskId || maskId !== request.maskId))) throw new MissingReference();
-  const record = getArtwork(tx, projectId, id);
+  const record = getArtwork(tx, scene.projectId, id);
   const source = { sourceId, dimensions: crop.source };
   const operation = change.kind === 'mask'
     ? { kind: 'refine' as const, ...source, maskId: maskId!, marks: change.marks }
     : { kind: 'regenerate' as const, ...source, region: crop.region, prompt: change.prompt };
-  freeze(tx, projectId, job.id, request, { ...base, operation,
-    workflow: workflow(operation.kind, record, request.workflow) });
-  return job;
+  return { ...base, operation, workflow: workflow(operation.kind, record, request.workflow) };
 }
 
 // Called in the same transaction as the authenticated issue retry. An old
@@ -95,16 +114,47 @@ export function requestRefinement(tx: Transaction, scope: Scope, request: Reques
 export function freezeRetry(tx: Transaction, scope: Scope, job: string, request: Retry) {
   const { projectId } = scope;
   if (tx.get('SELECT 1 FROM refinements WHERE project=? AND job=?', projectId, job)) return;
+  const spec = retryInputs(tx, scope, request);
+  if (spec) freeze(tx, projectId, job, request, spec);
+}
+
+function reportedArtwork(tx: Snapshot, scope: Scope, request: Retry) {
+  const { projectId } = scope;
   const result = readJob(tx, projectId, request.jobId).result;
   if (result?.kind !== 'build' && result?.kind !== 'candidate') return;
-  const { scene } = openScene(tx, scope);
+  if (result.kind === 'candidate' && result.elementId !== request.elementId) throw new MissingReference();
+  const id = result.kind === 'build'
+    ? target(openRevision(tx, scope, result.revisionId), request.elementId).variantId : result.variantId;
+  return getArtwork(tx, projectId, id);
+}
+
+// A pending 1900 retry had no report variant in its spec. Recover it from
+// the immutable report without changing the saved operation or workflow.
+export function publicationInputs(tx: Snapshot, job: Job) {
+  const { projectId } = job;
+  const spec = frozen(tx, projectId, job.id);
+  // A 1900 API cannot map between a built plate and the concept source.
+  // Capture its submission-time fallback before supplying the missing report.
+  const legacyPlatePivot = spec.role === 'background' && !spec.prior ? spec.manual : undefined;
+  const retry = RetryElement.safeParse(job.payload);
+  if (retry.success && (!spec.prior || (spec.operation.kind === 'refine' && !spec.maskInput))) {
+    const owner = tx.get('SELECT owner_id FROM projects WHERE id=?', projectId);
+    const report = reportedArtwork(tx, { projectId, ownerId: String(owner?.owner_id) }, retry.data);
+    if (!report) throw new MissingReference();
+    spec.maskInput = spec.prior;
+    spec.prior = report.variant;
+  }
+  return { ...spec, legacyPlatePivot };
+}
+
+export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision?: BuiltScene): Spec | undefined {
+  const { projectId } = scope;
+  const record = reportedArtwork(tx, scope, request);
+  if (!record) return;
+  const scene = revision ?? openScene(tx, scope).scene;
   if (scene.state !== 'built') throw new MissingReference();
   const base = registration(scene, request.elementId);
-  const sourceId = result.kind === 'build'
-    ? target(openRevision(tx, scope, result.revisionId), request.elementId).variantId : result.variantId;
-  const record = getArtwork(tx, projectId, sourceId);
-  if (record.variant.assetId !== base.parent.assetId
-    || (result.kind === 'candidate' && result.elementId !== request.elementId)) throw new MissingReference();
+  if (record.variant.assetId !== base.parent.assetId) throw new MissingReference();
   const saved = OperationInput.shape.operation.parse(record.settings.operation);
   const { strategy, workflow: choice } = request;
   if (saved.kind === 'concept') throw new MissingReference();
@@ -125,13 +175,59 @@ export function freezeRetry(tx: Transaction, scope: Scope, job: string, request:
       : { kind: strategy, ...source, prompt: record.prompt || 'Redesign this prop using the reference' };
     selected = workflow(strategy, record, choice);
   }
-  // A repeat of a correction must paint over its input mask, not its output.
-  const prior = operation.kind === 'refine'
-    ? getArtwork(tx, projectId, Id.parse(record.settings.inputVariantId)).variant : undefined;
-  freeze(tx, projectId, job, request, { ...base, prior, workflow: selected, operation });
+  // A repeat uses the original mask input. Earlier split-lineage records
+  // named it maskVariantId. Both the 1900 writer and current writer read
+  // inputVariantId when that field is absent.
+  const maskInput = operation.kind === 'refine'
+    ? getArtwork(tx, projectId, Id.parse(record.settings.maskVariantId ?? record.settings.inputVariantId)).variant
+    : undefined;
+  return { ...base, prior: record.variant, maskInput, workflow: selected, operation };
 }
 
-export function candidate(tx: Snapshot, scope: Scope, id: string) {
+// Restore retains registered variants but restores earlier pivot choices.
+// Follow the restored history when distinguishing an artist adjustment
+// from an automatic mapping, even if the two coordinates happen to match.
+function artistPivot(tx: Snapshot, scene: BuiltScene, elementId: string, variantId: string) {
+  let through = Number.MAX_SAFE_INTEGER;
+  const changes = [];
+  for (const row of tx.all(`SELECT v.seq, origin.seq AS restored, r.inverse,
+      CASE WHEN r.request ->> '$.command.edit.type'='SetPivot' THEN r.request -> '$.command' END AS pivot
+    FROM scene_receipts r JOIN scene_revisions v ON v.id=r.revision
+    LEFT JOIN scene_revisions origin ON origin.id=r.point ->> '$.restoredFrom' AND origin.scene=r.scene
+    WHERE r.scene=? AND (r.point ->> '$.kind'='restore' OR
+      (r.request ->> '$.command.target'=? AND r.request ->> '$.command.edit.variantId'=? AND
+       (r.request ->> '$.command.edit.type'='SetPivot' OR json_type(r.request,'$.command.edit.initialPivot') IS NOT NULL)))
+    ORDER BY v.seq DESC`, scene.sceneId, elementId, variantId)) {
+    if (Number(row.seq) > through) continue;
+    if (row.restored !== null) {
+      through = Number(row.restored);
+      continue;
+    }
+    if (!row.pivot) break; // The most recent automatic registration.
+    changes.push(row);
+  }
+  // Receipts don't label Undo. Only an exact guarded inverse cancels the
+  // preceding effective adjustment. An unguarded reset is an artist choice.
+  const inverses: unknown[] = [];
+  for (const row of changes.reverse()) {
+    const { target, edit, expected } = EditCommand.parse(JSON.parse(String(row.pivot)));
+    if (expected && equal(inverses.at(-1), { target, edit, expected })) inverses.pop();
+    else inverses.push(row.inverse && JSON.parse(String(row.inverse)));
+  }
+  return inverses.length > 0;
+}
+
+function registrationEdit(tx: Snapshot, scene: BuiltScene, elementId: string, variant: VariantRef) {
+  const live = registration(scene, elementId);
+  const mapped = mappedPivot(live, variant);
+  if (!scene.variants.some(v => v.id === variant.id)) return { variant, initialPivot: mapped };
+  const pivots = target(scene, elementId).pivots;
+  const existing = pivots && Object.hasOwn(pivots, variant.id) ? pivots[variant.id] : undefined;
+  if (equal(existing, mapped) || artistPivot(tx, scene, elementId, variant.id)) return {};
+  return { initialPivot: mapped ?? null };
+}
+
+function comparison(tx: Snapshot, scope: Scope, id: string) {
   const { projectId } = scope;
   const row = tx.get('SELECT job FROM refinements WHERE project=? AND candidate=?', projectId, id);
   if (!row) throw new MissingReference();
@@ -139,32 +235,49 @@ export function candidate(tx: Snapshot, scope: Scope, id: string) {
   const { elementId, revisionId, parent } = frozen(tx, projectId, jobId);
   const { scene } = openScene(tx, scope);
   if (scene.state !== 'built') throw new MissingReference();
-  const live = registration(scene, elementId);
-  const current = live.parent.id;
+  const { variantId: current, pivots } = target(scene, elementId);
   const artwork = getArtwork(tx, projectId, id);
-  const pivot = mappedPivot(live.parent, live.manual, artwork.variant) ?? artwork.variant.pivot;
-  return { jobId, elementId, revisionId, variantId: parent.id, current, currentRevision: scene.revisionId,
+  const edit = registrationEdit(tx, scene, elementId, artwork.variant);
+  const pivot = edit.initialPivot === undefined && pivots && Object.hasOwn(pivots, id)
+    ? pivots[id]! : edit.initialPivot ?? artwork.variant.pivot;
+  const item = { jobId, elementId, revisionId, variantId: parent.id, current, currentRevision: scene.revisionId,
     superseded: current !== parent.id && current !== id, pivot, artwork };
+  return { item, edit, scene };
+}
+
+export function candidate(tx: Snapshot, scope: Scope, id: string) {
+  return comparison(tx, scope, id).item;
 }
 
 export function applyCandidate(tx: Transaction, scope: Scope, input: z.infer<typeof ApplyCandidate>) {
   const { confirmation, ...selection } = input;
   const { requestId, elementId, candidateId, revisionId, variantId } = selection;
-  const item = candidate(tx, scope, candidateId);
+  const { item, edit, scene } = comparison(tx, scope, candidateId);
   if (item.elementId !== elementId) throw new MissingReference();
-  const repeated = tx.get(`SELECT 1 FROM scene_receipts r JOIN scenes s ON r.scene=s.id
+  const repeated = tx.get(`SELECT r.request FROM scene_receipts r JOIN scenes s ON r.scene=s.id
     WHERE s.project_id=? AND r.command=?`, scope.projectId, requestId);
-  if (!repeated && (item.currentRevision !== revisionId || item.current !== variantId || item.variantId !== variantId)) {
-    throw new RevisionConflict(openRevision(tx, scope, item.currentRevision));
+  if (repeated) {
+    // Older versions may have calculated a different registration. Check
+    // the public request, then let editScene verify the exact stored receipt,
+    // including actor, confirmation and ownership, before returning it.
+    const saved = EditCommand.safeParse(JSON.parse(String(repeated.request)).command).data;
+    if (!saved || saved.commandId !== requestId || saved.target !== elementId || saved.expectedRevision !== revisionId
+      || saved.edit.type !== 'SelectVariant' || saved.edit.variantId !== candidateId
+      || !equal(saved.expected, { type: 'SelectVariant', variantId })
+      || !tx.get(`SELECT 1 FROM project_chat WHERE project=? AND entry ->> '$.jobId'=?
+        AND entry ->> '$.message.action.kind'='select' AND entry ->> '$.message.action.requestId'=?`,
+      scope.projectId, item.jobId, requestId)) throw new RevisionConflict(scene);
+    return editScene(tx, scope, saved, { actor: 'artist', confirmation });
   }
-  const reviewed = registration(openRevision(tx, scope, revisionId), elementId);
-  const initialPivot = mappedPivot(reviewed.parent, reviewed.manual, item.artwork.variant);
+  if (item.currentRevision !== revisionId || item.current !== variantId || item.variantId !== variantId) {
+    throw new RevisionConflict(scene);
+  }
   const result = editScene(tx, scope, {
     commandId: requestId, expectedRevision: revisionId, target: elementId,
     expected: { type: 'SelectVariant', variantId },
-    edit: { type: 'SelectVariant', variantId: candidateId, variant: item.artwork.variant, initialPivot },
+    edit: { type: 'SelectVariant', variantId: candidateId, ...edit },
   }, { actor: 'artist', confirmation });
-  if (!repeated) appendChat(tx, scope.projectId, item.jobId, {
+  appendChat(tx, scope.projectId, item.jobId, {
     kind: 'action', action: { kind: 'select', ...selection },
   });
   return result;

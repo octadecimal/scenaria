@@ -21,4 +21,29 @@ export const appMigrations = [
       ) STRICT;
     `,
   },
+  {
+    id: 1901,
+    sql: `
+      ALTER TABLE worker_jobs ADD COLUMN refinement_version INTEGER NOT NULL DEFAULT 0
+        CHECK (refinement_version IN (0, 1900, 1901));
+      UPDATE worker_jobs SET refinement_version=1900 WHERE id IN (SELECT job FROM refinements);
+      CREATE TRIGGER mark_refinement AFTER INSERT ON refinements BEGIN
+        UPDATE worker_jobs SET refinement_version=1901 WHERE id=NEW.job;
+      END;
+    `,
+  },
+  {
+    id: 1902,
+    sql: `
+      DROP TRIGGER mark_refinement;
+      CREATE TRIGGER mark_refinement AFTER INSERT ON refinements BEGIN
+        UPDATE worker_jobs SET refinement_version=CASE
+          WHEN job ->> '$.payload.kind'='retryElement' AND
+            (NEW.spec ->> '$.prior.id' IS NULL OR
+              (NEW.spec ->> '$.operation.kind'='refine' AND NEW.spec ->> '$.maskInput.id' IS NULL))
+          THEN 1900 ELSE 1901 END
+        WHERE id=NEW.job;
+      END;
+    `,
+  },
 ] as const;

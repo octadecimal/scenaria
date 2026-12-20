@@ -16,8 +16,12 @@ export function expandCrop(op: Refine, prior?: PriorMask): Region {
     || !(prior.alpha instanceof Uint8Array) || prior.alpha.length !== prior.region.width * prior.region.height) {
     throw new ProviderError('failed', 'Missing or mismatched source mask');
   }
-  let { x, y } = prior.region;
-  let right = x + prior.region.width, bottom = y + prior.region.height;
+  return expandedRegion(op, prior.region);
+}
+
+function expandedRegion(op: Refine, region: Region): Region {
+  let { x, y } = region;
+  let right = x + region.width, bottom = y + region.height;
   for (const { mode, points, radius } of op.marks) {
     if (mode !== 'keep') continue;
     for (const p of points) {
@@ -30,15 +34,15 @@ export function expandCrop(op: Refine, prior?: PriorMask): Region {
   return { x, y, width: right - x, height: bottom - y };
 }
 
-// RGB carries prior, Keep and Remove respectively. Painting in order makes
-// overlapping strokes deterministic. All coordinates are source pixels.
-export function guidance(op: Refine, prior: PriorMask, crop: Region, processing: 'cutout-v1' | 'cutout-v2') {
-  const data = new Uint8Array(crop.width * crop.height * 3);
-  const offset = (x: number, y: number) => ((y - crop.y) * crop.width + x - crop.x) * 3;
-  const r = prior.region;
-  for (let i = 0; i < prior.alpha.length; i++) {
-    data[offset(r.x + i % r.width, r.y + Math.floor(i / r.width))] = prior.alpha[i]!;
-  }
+type Processing = 'cutout-v1' | 'cutout-v2';
+
+// Submission visits the same clipped bounds as rendering without allocating
+// a pixel buffer or painting. Costs include the first point of each stroke.
+export function withinBrushBudget(op: Refine, region: Region, processing: Processing) {
+  return brush(op, expandedRegion(op, region), processing);
+}
+
+function brush(op: Refine, crop: Region, processing: Processing, data?: Uint8Array) {
   // Shift the path, not the source rectangle. Retain legacy corner sampling.
   const offsetToCenter = processing === 'cutout-v2' ? 0.5 : 0;
   let budget = 32_000_000;
@@ -52,13 +56,14 @@ export function guidance(op: Refine, prior: PriorMask, crop: Region, processing:
       const right = Math.min(crop.x + crop.width - 1, Math.floor(Math.max(a.x, b.x) + radius));
       const bottom = Math.min(crop.y + crop.height - 1, Math.floor(Math.max(a.y, b.y) + radius));
       budget -= 1 + Math.max(0, right - left + 1) * Math.max(0, bottom - top + 1);
-      if (budget < 0) throw new ProviderError('failed', 'Brush coverage too large');
+      if (budget < 0) return false;
+      if (!data) { a = b; continue; }
       for (let y = top; y <= bottom; y++) {
         for (let x = left; x <= right; x++) {
           const dot = (x - a.x) * dx + (y - a.y) * dy;
           const t = Math.min(1, Math.max(0, dot / (dx * dx + dy * dy || 1)));
           if ((x - a.x - t * dx) ** 2 + (y - a.y - t * dy) ** 2 > radius ** 2) continue;
-          const index = offset(x, y);
+          const index = ((y - crop.y) * crop.width + x - crop.x) * 3;
           data[index + 1] = mode === 'keep' ? 255 : 0;
           data[index + 2] = mode === 'remove' ? 255 : 0;
         }
@@ -66,6 +71,19 @@ export function guidance(op: Refine, prior: PriorMask, crop: Region, processing:
       a = b;
     }
   }
+  return true;
+}
+
+// RGB carries prior, Keep and Remove respectively. Painting in order makes
+// overlapping strokes deterministic. All coordinates are source pixels.
+export function guidance(op: Refine, prior: PriorMask, crop: Region, processing: Processing) {
+  const data = new Uint8Array(crop.width * crop.height * 3);
+  const r = prior.region;
+  for (let i = 0; i < prior.alpha.length; i++) {
+    const x = r.x + i % r.width, y = r.y + Math.floor(i / r.width);
+    data[((y - crop.y) * crop.width + x - crop.x) * 3] = prior.alpha[i]!;
+  }
+  if (!brush(op, crop, processing, data)) throw new ProviderError('failed', 'Brush coverage too large');
   return data;
 }
 

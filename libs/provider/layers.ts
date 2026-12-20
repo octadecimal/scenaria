@@ -15,6 +15,10 @@ function reject(message: string): never {
   throw new ProviderError('failed', message);
 }
 
+export class InvalidLayerArtwork extends ProviderError {
+  constructor() { super('failed', 'Missing or damaged layer artwork'); }
+}
+
 // Build a single removal mask. ComfyUI LoadImage treats transparent as selected.
 function plateReference(source: Uint8Array, { width, height }: Dimensions, regions: Region[], clear: boolean) {
   const data = new Uint8Array(source);
@@ -67,6 +71,7 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
     resolved = await resolve(structuredClone(operation), signal);
   } catch (error) {
     signal.throwIfAborted();
+    if (error instanceof InvalidLayerArtwork) throw error;
     if (error instanceof ProviderError && error.kind === 'failed') reject('Invalid layer source');
     throw new ProviderError('unavailable', 'Layer source unavailable');
   }

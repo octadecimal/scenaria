@@ -13,6 +13,7 @@ import { openDatabase } from '../../libs/persistence/src/index.ts';
 import { controlJob, getJob, settle } from '../../libs/queue/index.ts';
 import { openRevision, validateHistory } from '../../libs/revisions/index.ts';
 import { RecoveryError, validateConcepts, validateJournal, validateResult } from './links.ts';
+import { validateRefinements } from './refinements.ts';
 export { RecoveryError } from './links.ts';
 
 export interface PrivateStore {
@@ -106,6 +107,7 @@ function inventory(db: ReturnType<typeof openDatabase>) {
     }
     validateConcepts(tx, projects);
     validateJournal(tx, projects, revisions);
+    validateRefinements(tx);
     return files;
   });
 }
