@@ -95,6 +95,7 @@ isolation from first prompt through reopen, using only the Scenerra UI.
 | Temple and Conservatory follow-up | Two fresh engineering projects with Local fill and separate direct color and design requests | Both completed the UI steps. The frames and direct color passed the observed checks. Local fill and generated design fidelity still failed. |
 | Temple and Conservatory boundary-fill follow-up | Two fresh engineering projects with Local fill v4 and registered design v3 | Both reopened with saved edits and color variants. Frame completeness, Local fill and requested design details failed the visual checks. |
 | Temple and Conservatory support-recovery follow-up | Two fresh engineering projects with frame extraction v4, Local fill v5 and registered design v4 | Both builds retained four visible rails. Direct color and saved edits survived reopen. Local fill and requested redesign details still need work. |
+| Independent background and redesign continuation | One independent background retry, one guided Keep and Remove correction, and one further prompted design per existing engineering project | Retained the Conservatory background and its separate finder. The Temple alternatives still fell short of the intended artwork. |
 | Fresh owner theme | Owner supplies prompt at test time | Pending. |
 
 ### Temple of the Sun baseline · 20 December 2026
@@ -275,3 +276,36 @@ The synthetic checks cover exact masks, rendered pixels and registration.
 The complete rails and retained Temple pedestal improve on the previous
 observations. Background continuity and precise redesign fidelity still
 block artistic acceptance.
+
+### Independent background and redesign continuation · 20 December 2026
+
+Engineering reopened the same two private projects from the `74f1487`
+rehearsal. Each received one **Regenerate entire background** retry
+(`flux-empty/v2`), one correction with both Keep and Remove
+(`guided-mask/v2`), and one additional prompted redesign
+(`flux-variant/v4`). The owner preview used a separate project store.
+
+| Step | Temple of the Sun | Midnight Arctic Conservatory |
+| --- | --- | --- |
+| Independent background | In Solo the new plate removed the streaked removal areas and showed no old statue silhouettes. It replaced the masonry and stone paving with a plain wall and wooden boards. Pots, foliage and hanging lamps added new detail at the exposed prop sites, with broad diagonal shadows across the room. In the composite the scene read as a different courtyard. Kept the existing plate. | In Solo the new plate replaced the doubled panes with continuous glazing and a coherent night view. The exposed prop sites had no visible duplicate urn, tripod remnants or panel seams. The view changed to mountains and trees, with a reflective floor and warm light at the window base. The composite kept the cool conservatory feeling, with clear space around the telescope and visible rails. Applied the independent plate and retained the earlier plate as an alternative. |
+| Guided correction | Used Remove on part of the fringe and Keep along the right plinth edge. The correction trimmed some foliage and retained more of the base, with visible scalloping and some attached foliage. Reviewed Isolated and In scene and applied the correction. | Used a small Remove stroke beside an outer foot and Keep on the two foot edges. In the comparison the tripod outline and visible contact were substantially unchanged. Applied the correction after reviewing Isolated and In scene. |
+| Redesign and Mark source | The shorter prompt produced a pedestal with three visible treads. The full pedestal and treads were present in both the cutout and the saved source overlay. Its left edge was straight and close to the crop boundary. The requested count remained unmet. Kept the guided correction selected and retained the redesign for comparison. | The shorter prompt produced a separate finder above the main tube, with both ends visible and open space between the two tubes. The saved source overlay and isolated cutout both showed the finder and its gap. The main tube kept a similar tilt and floor contact looked stable in the composite. Kept this redesign selected. |
+| Saved reopen | The guided sphinx, prior color and design variants, original plate and hidden falcon remained independent of the Conservatory edits. The saved pose, hierarchy and issue flags returned. | The independent plate, two designs, prior color, saved pose and hidden urn returned together. The open frame and prop remained independently selectable. |
+
+Both post-redesign Mark source views were inspected before any marks.
+On reopening from Home, the Glow and Shadow layers remained under each
+prop, and the glow was visible in Solo. Separate shadow visibility stayed
+unconfirmed. The flags, redesign prompts and completion summaries
+returned with the saved projects. The old plate and color variants
+remained available for comparison.
+
+| Observation from submission | Temple | Conservatory |
+| --- | --- | --- |
+| Independent background candidate | ≤170 s | ≤185 s |
+| Keep and Remove candidate | ≤35 s | ≤35 s |
+| Additional redesign candidate | ≤100 s | ≤115 s |
+
+These bounds include queueing and time spent comparing the other project.
+The Conservatory results passed the visible finder and background checks
+for this rehearsal. The Temple stairs, background and cutout edge still
+need work. Owner-supplied artistic acceptance remains pending.
