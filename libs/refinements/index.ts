@@ -12,6 +12,7 @@ import { lookupLayer, selectLayerWorkflow, selectRepairWorkflow } from '../provi
 import { InvalidTransition, type Job } from '../queue/index.ts';
 import { editScene, openRevision, openScene, RevisionConflict } from '../revisions/index.ts';
 import { EditCommand } from '../scene/index.ts';
+import { ColorEdit, colorTarget, colorWorkflow } from './color.ts';
 
 type Scope = { ownerId: string; projectId: string };
 type Request = z.infer<typeof SubmitRefinement>;
@@ -19,7 +20,7 @@ type Retry = z.infer<typeof RetryElement>;
 const Spec = z.strictObject({
   revisionId: Id, elementId: Id, role: z.enum(['prop', 'frame', 'background']),
   parent: VariantRef, prior: VariantRef.optional(), maskInput: VariantRef.optional(), manual: Point.optional(), grid: Grid,
-  workflow: Workflow, operation: OperationInput.shape.operation,
+  workflow: Workflow, operation: OperationInput.shape.operation, color: ColorEdit.optional(),
 });
 export type Spec = z.infer<typeof Spec>;
 
@@ -133,7 +134,7 @@ export function requestRefinement(tx: Transaction, scope: Scope, request: Reques
   return job;
 }
 
-export function refinementInputs(tx: Snapshot, scene: BuiltScene, request: Request): Spec {
+export function refinementInputs(tx: Snapshot, scene: BuiltScene, request: Request, recorded?: Workflow): Spec {
   const { payload } = request;
   const { change, elementId } = payload;
   if (scene.revisionId !== payload.revisionId) throw new RevisionConflict(scene);
@@ -146,6 +147,16 @@ export function refinementInputs(tx: Snapshot, scene: BuiltScene, request: Reque
   const operation = change.kind === 'mask'
     ? { kind: 'refine' as const, ...source, maskId: maskId!, marks: change.marks }
     : { kind: 'regenerate' as const, ...source, region: crop.region, prompt: change.prompt };
+  // Restore and explicit upgrades both stay in the original workflow family.
+  const family = recorded?.id ?? (request.upgradeOf && tx.get(
+    "SELECT spec ->> '$.workflow.id' AS family FROM refinements WHERE project=? AND job=?",
+    scene.projectId, request.upgradeOf)?.family);
+  if (operation.kind === 'regenerate' && (!family || family === colorWorkflow.id) && maskId && base.parent.effects
+    && crop.region.width === crop.output.width && crop.region.height === crop.output.height) {
+    const hex = colorTarget(operation.prompt, target(scene, elementId).name);
+    const selected = record.workflow.id === colorWorkflow.id && !request.workflow ? record.workflow : colorWorkflow;
+    if (hex) return { ...base, operation, workflow: selected, color: { variantId: id, hex } };
+  }
   return { ...base, operation, workflow: workflow(operation.kind, record, request.workflow) };
 }
 
@@ -207,13 +218,19 @@ export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision
   const { strategy, workflow: choice } = request;
   if (saved.kind === 'concept') throw new MissingReference();
   let operation = saved;
-  let selected = selectLayerWorkflow(saved.kind, record.workflow, choice);
+  const local = record.workflow.id === colorWorkflow.id;
+  if (local && !strategy) {
+    if (saved.kind !== 'regenerate' || base.role !== 'prop') throw new InvalidTransition();
+    return { ...base, prior: record.variant, operation, workflow: choice ? colorWorkflow : record.workflow,
+      color: ColorEdit.parse(record.settings.color) };
+  }
+  let selected = selectLayerWorkflow(saved.kind, local ? undefined : record.workflow, choice);
   if (base.role === 'background') {
     if (saved.kind !== 'inpaint' || (strategy && strategy !== 'inpaint' && strategy !== 'reconstruct')) {
       throw new InvalidTransition();
     }
     if (strategy && selectLayerWorkflow(strategy).id !== selected.id) selected = selectLayerWorkflow(strategy);
-  } else if (strategy && saved.kind !== strategy) {
+  } else if (strategy && (local || saved.kind !== strategy)) {
     if (strategy !== 'extract' && strategy !== 'regenerate') throw new InvalidTransition();
     const { sourceId, crop } = record.variant;
     const source = { sourceId, dimensions: crop.source, region: crop.region };
@@ -265,10 +282,11 @@ function artistPivot(tx: Snapshot, scene: BuiltScene, elementId: string, variant
   return inverses.length > 0;
 }
 
-function registrationEdit(tx: Snapshot, scene: BuiltScene, elementId: string, variant: VariantRef,
-  operation: Spec['operation']) {
+function registrationEdit(tx: Snapshot, scene: BuiltScene, spec: Spec, variant: VariantRef) {
+  const { elementId, operation, color } = spec;
   const live = registration(scene, elementId);
-  const mapped = mappedPivot(live, variant, operation);
+  const mapped = color && variant.maskId === live.parent.maskId && equal(variant.crop, live.parent.crop)
+    ? live.manual : mappedPivot(live, variant, operation);
   if (!scene.variants.some(v => v.id === variant.id)) return { variant, initialPivot: mapped };
   const pivots = target(scene, elementId).pivots;
   const existing = pivots && Object.hasOwn(pivots, variant.id) ? pivots[variant.id] : undefined;
@@ -281,12 +299,13 @@ function comparison(tx: Snapshot, scope: Scope, id: string) {
   const row = tx.get('SELECT job FROM refinements WHERE project=? AND candidate=?', projectId, id);
   if (!row) throw new MissingReference();
   const jobId = String(row.job);
-  const { elementId, revisionId, parent, operation } = frozen(tx, projectId, jobId);
+  const spec = frozen(tx, projectId, jobId);
+  const { elementId, revisionId, parent } = spec;
   const { scene } = openScene(tx, scope);
   if (scene.state !== 'built') throw new MissingReference();
   const { variantId: current, pivots } = target(scene, elementId);
   const artwork = getArtwork(tx, projectId, id);
-  const edit = registrationEdit(tx, scene, elementId, artwork.variant, operation);
+  const edit = registrationEdit(tx, scene, spec, artwork.variant);
   const pivot = edit.initialPivot === undefined && pivots && Object.hasOwn(pivots, id)
     ? pivots[id]! : edit.initialPivot ?? artwork.variant.pivot;
   const item = { jobId, elementId, revisionId, variantId: parent.id, current, currentRevision: scene.revisionId,

@@ -191,6 +191,206 @@ function memoryStore(): PrivateStore {
   };
 }
 
+test('whole-prop color runs offline, preserves registration and lighting, and survives locked Apply and restore', async t => {
+  const { post, get, db, artworkRoot, scope, first, target, dir } = await fixture(t);
+  const prompt = '  Recolor the entire left lantern cobalt blue.  ';
+  const request = { requestId: 'color', payload: { kind: 'refine', ...target, change: { kind: 'prompt', prompt } } };
+  const job = (await post('/refinements', request)).json();
+  const workflow = { id: 'guided-color', version: 'v1' };
+  const details = (await get('/refinements/' + job.id)).json();
+  assert.deepEqual(details.workflow, workflow);
+  assert.equal(details.canUpgrade, false);
+  assert.equal((await post('/refinements', request)).json().id, job.id);
+  await backupPoint(dir, memoryStore());
+  await runTurn(db, undefined, refinementHandler(db, artworkRoot));
+  const result = (await get('/jobs/' + job.id)).json();
+  assert.equal(result.state, 'completed');
+  const candidateId = result.result.variantId;
+  const original = first.variants.find(v => v.id === target.variantId)!;
+  const pixels = async (id: string) => sharp((await get('/files/' + id)).rawPayload).ensureAlpha().raw().toBuffer();
+  const { artwork } = (await get('/candidates/' + candidateId)).json();
+  assert.deepEqual(artwork.workflow, workflow);
+  assert.equal(artwork.provider, 'local');
+  assert.equal(artwork.model, 'none');
+  assert.equal(artwork.prompt, prompt);
+  assert.equal(artwork.settings.seed, undefined);
+  assert.equal(artwork.settings.color.hex, '#0047ab');
+  assert.notEqual(artwork.variant.sourceId, original.sourceId);
+  assert.deepEqual(artwork.variant, { ...original, id: candidateId, sourceId: artwork.variant.sourceId });
+  const before = await pixels(original.id);
+  const colored = await pixels(candidateId);
+  const source = await pixels(original.sourceId);
+  const next = await pixels(artwork.variant.sourceId);
+  const expected = Buffer.from(source);
+  for (let i = 0; i < before.length; i += 4) {
+    assert.equal(colored[i + 3], before[i + 3]);
+    if (!before[i + 3]) assert.deepEqual(colored.subarray(i, i + 4), before.subarray(i, i + 4));
+    else {
+      assert.ok(colored[i + 2]! > colored[i]!);
+      const x = (i / 4) % 40 + 6, y = Math.floor(i / 160) + 84;
+      expected.set(colored.subarray(i, i + 3), 4 * (320 * y + x));
+    }
+  }
+  assert.deepEqual(next, expected);
+  assert.deepEqual(await pixels(original.id), before);
+  let scene = first;
+  const edit = async (edit: Edit) => {
+    const response = await post('/scene/commands', { command: { commandId: randomUUID(), target: 'left',
+      edit, expectedRevision: scene.revisionId } });
+    assert.equal(response.statusCode, 201, response.body);
+    scene = BuiltScene.parse(response.json().scene);
+  };
+  await edit({ type: 'SetPivot', variantId: original.id, pivot: { x: 12, y: 59 } });
+  await edit({ type: 'SetLock', lock: 'artwork' });
+  const review = (await get('/candidates/' + candidateId)).json();
+  assert.deepEqual(review.pivot, { x: 12, y: 59 });
+  const selection = { ...target, candidateId, revisionId: scene.revisionId, requestId: 'apply-color' };
+  const lock = await post('/candidates/apply', selection);
+  assert.equal(lock.statusCode, 409);
+  const applied = await post('/candidates/apply', { ...selection, confirmation: lock.json().confirmation });
+  assert.equal(applied.statusCode, 201, applied.body);
+  const final = BuiltScene.parse(applied.json().scene);
+  assert.deepEqual(drawScene(final).sprites, drawScene(scene).sprites.map(s =>
+    s.imageId === original.id ? { ...s, imageId: candidateId } : s));
+  const store = memoryStore();
+  const point = await backupPoint(dir, store);
+  const destination = join(dir, 'color-restore');
+  await mkdir(destination);
+  await restorePoint(point, destination, store);
+  const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+  try {
+    restored.read(tx => {
+      assert.deepEqual(openScene(tx, scope).scene, final);
+      assert.deepEqual(candidate(tx, scope, candidateId).artwork, artwork);
+      assert.ok(chatHistory(tx, scope.projectId).entries.some(e => e.message.kind === 'prompt' && e.message.prompt === prompt));
+    });
+  } finally { restored.close(); }
+  db.write(tx => tx.run("UPDATE artwork_variants SET record=json_set(record,'$.settings.color.hex','#aaaaaa') WHERE id=?",
+    candidateId));
+  await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
+});
+
+test('offline generation waits while local color runs, and a part-specific request reaches the provider', async t => {
+  const { post, get, db, artworkRoot, target, turn, dir } = await fixture(t);
+  const submit = async (prompt: string) => (await post('/refinements', {
+    requestId: randomUUID(), payload: { kind: 'refine', ...target, change: { kind: 'prompt', prompt } },
+  })).json().id;
+  const prompt = 'Make the lantern handle red';
+  const handle = await submit(prompt);
+  const color = await submit('Make this red');
+  const handler = refinementHandler(db, artworkRoot);
+  await runTurn(db, undefined, handler, { now: () => 1000 });
+  await runTurn(db, undefined, handler, { now: () => 1001 });
+  const waiting = (await get('/refinements/' + handle)).json();
+  assert.equal(waiting.job.state, 'waiting');
+  assert.deepEqual(waiting.workflow, selectLayerWorkflow('regenerate'));
+  assert.equal((await get('/jobs/' + color)).json().state, 'completed');
+  const png = await sharp(await designPng()).resize(256, 512, { fit: 'fill' }).png().toBuffer();
+  const provider = await turn(png);
+  assert.equal((await provider.submitted).prompt['2']!.inputs.text, prompt);
+  const result = (await get('/jobs/' + handle)).json().result;
+  const generated = (await get('/candidates/' + result.variantId)).json().artwork;
+  assert.equal(generated.provider, 'comfyui');
+  assert.notEqual(generated.variant.maskId, 'left-cutout');
+
+  // Same text submitted before the color workflow existed must remain generated.
+  const historical = await submit('Make this red');
+  db.write(tx => tx.run(`UPDATE refinements SET spec=json_set(json_remove(spec,'$.color'),
+    '$.workflow.id','flux-variant','$.workflow.version','v1') WHERE job=?`, historical));
+  await backupPoint(dir, memoryStore());
+  await turn(png);
+  const old = (await get('/refinements/' + historical)).json();
+  assert.equal(old.job.state, 'completed');
+  assert.deepEqual(old.workflow, { id: 'flux-variant', version: 'v1' });
+  await backupPoint(dir, memoryStore());
+});
+
+test('a retired color workflow blocks until an explicit same-workflow upgrade', async t => {
+  const { db, post, get, artworkRoot, target, dir } = await fixture(t);
+  db.write(tx => tx.run(`UPDATE artwork_variants SET record=json_set(record,
+    '$.workflow.id','guided-color','$.workflow.version','retired') WHERE id=?`, target.variantId));
+  const payload = { kind: 'refine', ...target, change: { kind: 'prompt', prompt: 'Paint it red' } };
+  const job = (await post('/refinements', { requestId: 'old', payload })).json();
+  const handler = refinementHandler(db, artworkRoot);
+  await runTurn(db, undefined, handler);
+  const old = (await get('/refinements/' + job.id)).json();
+  assert.equal(old.blockedReason, 'unknown_workflow');
+  assert.equal(old.canUpgrade, true);
+  const next = await post('/refinements', { requestId: 'new', payload, workflow: 'latest', upgradeOf: job.id });
+  assert.equal(next.statusCode, 201, next.body);
+  await runTurn(db, undefined, handler);
+  const updated = (await get('/refinements/' + next.json().id)).json();
+  assert.deepEqual(updated.workflow, { id: 'guided-color', version: 'v1' });
+  assert.equal(updated.job.state, 'completed');
+  await backupPoint(dir, memoryStore());
+});
+
+test('color rejects a mismatched mask or damaged lighting before publishing anything', async t => {
+  const { db, post, get, artworkRoot, scope, target, first } = await fixture(t);
+  const variant = first.variants.find(v => v.id === target.variantId)!;
+  const handler = refinementHandler(db, artworkRoot);
+  for (const id of [variant.maskId!, variant.effects!.shadow]) {
+    const job = (await post('/refinements', { requestId: randomUUID(), payload: {
+      kind: 'refine', ...target, change: { kind: 'prompt', prompt: 'Paint it red' },
+    } })).json();
+    const row = db.read(tx => tx.get('SELECT batch,slot,sha256 FROM artwork_files WHERE project=? AND id=?',
+      scope.projectId, id))!;
+    const path = join(artworkRoot, String(row.batch), String(row.slot));
+    const bytes = await readFile(path);
+    if (id === variant.maskId) {
+      const { createHash } = await import('node:crypto');
+      const mask = await white(40, 80);
+      await writeFile(path, mask);
+      db.write(tx => tx.run('UPDATE artwork_files SET sha256=? WHERE id=?', createHash('sha256').update(mask).digest('hex'), id));
+    } else await writeFile(path, 'bad pixels');
+    await runTurn(db, undefined, handler);
+    const details = (await get('/refinements/' + job.id)).json();
+    assert.equal(details.blockedReason, 'invalid_artwork');
+    assert.equal(details.job.result, null);
+    await writeFile(path, bytes);
+    db.write(tx => tx.run('UPDATE artwork_files SET sha256=? WHERE id=?', row.sha256!, id));
+  }
+});
+
+test('color after a mask correction pins that exact cutout on repeat and permits explicit generation', async t => {
+  const { post, get, db, dir, mask, artworkRoot, scope, target, turn } = await fixture(t);
+  const edge = (await post('/refinements', mask)).json();
+  await turn(await white(44, 80));
+  const corrected = (await get('/jobs/' + edge.id)).json().result.variantId;
+  const applied = await post('/candidates/apply', { ...target, candidateId: corrected, requestId: 'accept-edge' });
+  const scene = BuiltScene.parse(applied.json().scene);
+  const variant = scene.variants.find(v => v.id === corrected)!;
+  const local = (await post('/refinements', { requestId: 'ruby', payload: {
+    kind: 'refine', ...target, variantId: corrected, revisionId: scene.revisionId,
+    change: { kind: 'prompt', prompt: 'Make this red' },
+  } })).json();
+  const handler = refinementHandler(db, artworkRoot);
+  await runTurn(db, undefined, handler);
+  const first = (await get('/jobs/' + local.id)).json().result.variantId;
+  const { artwork } = (await get('/candidates/' + first)).json();
+  assert.equal(artwork.settings.color.variantId, corrected);
+  assert.equal(artwork.settings.lighting, 'silhouette-v1');
+  assert.equal(artwork.variant.maskId, variant.maskId);
+  assert.deepEqual(artwork.variant.crop, variant.crop);
+  const issue = db.read(tx => chatHistory(tx, scope.projectId).entries.find(e =>
+    e.jobId === local.id && e.message.kind === 'issue'))?.message;
+  assert.ok(issue?.kind === 'issue');
+  const retry = async (options: object) => (await post('/jobs/' + local.id + '/control', {
+    kind: 'retryElement', elementId: 'left', issueId: issue.issueId, requestId: randomUUID(), ...options,
+  })).json().id;
+  const repeat = await retry({});
+  await backupPoint(dir, memoryStore());
+  await runTurn(db, undefined, handler);
+  const repeated = (await get('/jobs/' + repeat)).json().result.variantId;
+  assert.deepEqual((await get('/files/' + repeated)).rawPayload, (await get('/files/' + first)).rawPayload);
+  const redesign = await retry({ strategy: 'regenerate', workflow: 'latest' });
+  const saved = db.read(tx => frozen(tx, scope.projectId, redesign));
+  assert.deepEqual(saved.workflow, selectLayerWorkflow('regenerate'));
+  assert.equal(saved.color, undefined);
+  assert.ok(saved.operation.kind === 'regenerate' && saved.operation.sourceId === artwork.variant.sourceId);
+  await backupPoint(dir, memoryStore());
+});
+
 test('preservation retries keep full color unless upgraded, while an artist redesign uses the latest graph', async t => {
   const { flag, dir, db, scope, post, target } = await fixture(t);
   const spec = (id: string) => db.read(tx => frozen(tx, scope.projectId, id));

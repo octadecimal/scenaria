@@ -212,6 +212,26 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   send the variant's full `sourceId` and `maskId` alongside the payload.
   Points are in source pixels. Keep can expand the crop. For a prompt omit
   both IDs. The server resolves them from the immutable artwork.
+- A single whole-prop color instruction such as `Make this cobalt blue`,
+  `Recolor the entire prop red` or `Paint it #008080` selects `guided-color/v1`
+  for a registered 1:1 cutout with a mask and lighting. The worker maps the
+  existing light and dark detail to the requested hue. Black and white paint
+  reserve contrast for shading. Coverage, contact, shadow and glow stay fixed.
+  This affects every visible part, including trim and pedestals. It cannot
+  recover details missing from the selected cutout.
+  [Supported names and instructions](../../libs/refinements/color.ts) are
+  deliberately narrow. Requests like `Make the handle red`, `Blue glass`,
+  unknown colors and multi-part designs go to the image provider, where
+  shape and color can vary.
+- Both routes keep the exact prompt and use the same queued `regenerate`
+  request format. Read `workflow` to distinguish them. Local color works
+  while the provider is offline. Its artwork records provider `local`, model
+  `none`, no seed and the input cutout ID and target hex in `settings.color`.
+  A new full source carries the visible color into later brush edits while
+  retaining the original hidden pixels. Repeating a flagged color operation
+  uses that same input cutout. An explicit `regenerate` strategy requests
+  image generation from the reported artwork. Previously queued image
+  requests keep their saved workflow even when the text matches a color.
 - POST `/jobs/:id/control` with `retryElement` uses the saved issue inputs.
   Omit `strategy` to repeat the operation. A plate accepts `reconstruct`
   (local fill) or `inpaint` (new empty scene from the reference). Props
@@ -258,7 +278,8 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   current source pixels in place across crop changes, including when
   the original pivot came from an older contact rule. A pivot set or
   reset on the candidate takes precedence. Reset uses its inferred pivot.
-  Prompted designs have new pixels and use their own contact point.
+  Local color follows the current pivot on the matching mask and crop.
+  Generated designs have new pixels and use their own contact point.
   Saved pivots are unchanged. When switching from an older design with
   a pivot below its visible base, the new design can appear lower. Adjust
   the pivot or move the prop once if needed.
@@ -276,3 +297,8 @@ Pass the latter to `layerProvider` with the same database and artwork root.
 The queue's guarded settlement publishes the immutable files, result and
 any edge issue together. The runner quarantines uncommitted batches.
 No worker may apply a candidate automatically.
+
+Update the worker and recovery tools before enabling color submissions on
+the API. Older builds cannot read specs containing `color`. Once these jobs
+exist, keep compatible readers even after completion or restore a verified
+pre-change backup, which loses subsequent work.

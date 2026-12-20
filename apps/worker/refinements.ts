@@ -6,10 +6,11 @@ import { assessPlate } from '../../libs/assessment/index.ts';
 import type { CropTransform, Dimensions, OperationResult, Region, VariantRef } from '../../libs/contracts/index.ts';
 import { publishResult, reportIssue } from '../../libs/jobs/index.ts';
 import type { openDatabase, Transaction } from '../../libs/persistence/src/index.ts';
-import { expandCrop } from '../../libs/provider/masks.ts';
+import { expandCrop, lightingClearance } from '../../libs/provider/masks.ts';
 import { InvalidLayerArtwork } from '../../libs/provider/layers.ts';
 import { ProviderError } from '../../libs/provider/workflows.ts';
-import { type Advance, type Job } from '../../libs/queue/index.ts';
+import { type Advance, type Decision, type Job } from '../../libs/queue/index.ts';
+import { colorWorkflow, recolor } from '../../libs/refinements/color.ts';
 import { brushFits, frozen, publicationInputs, type Spec } from '../../libs/refinements/index.ts';
 import { framePivot, propPivot } from '../../libs/scene/index.ts';
 import { inspectFrame, plateWarnings, readImage } from './build-art.ts';
@@ -153,44 +154,106 @@ async function stage(store: Store, project: string, spec: Publication, record: A
   return { insert, variant, originalId, warnings, tight: layer.lightingClearance === 'tight' };
 }
 
+async function stageColor(store: Store, project: string, spec: Publication, input: Artwork) {
+  const { operation, color, workflow, parent, prior } = spec;
+  const { id, sourceId, maskId, effects, crop } = input.variant;
+  const { source, region, output } = crop;
+  // A repeat reads the original cutout. The reported color candidate has
+  // distinct file IDs but must still have identical registration.
+  const registered = prior ? { ...input.variant, id: prior.id, sourceId: prior.sourceId } : input.variant;
+  if (!color || color.variantId !== id || !maskId || !effects || spec.role !== 'prop'
+    || !equal(registered, prior ?? parent) || input.variant.assetId !== parent.assetId || operation.kind !== 'regenerate'
+    || operation.sourceId !== sourceId || !equal(operation.region, region) || !equal(operation.dimensions, source)
+    || region.width !== output.width || region.height !== output.height) throw new DamagedFile('Unregistered input');
+
+  const cut = await store.read(project, id);
+  const rgba = await sharp(cut.bytes).toColourspace('srgb').ensureAlpha().raw().toBuffer();
+  const mask = await store.read(project, maskId);
+  const image = sharp(mask.bytes);
+  if (mask.width === source.width && mask.height === source.height) {
+    image.extract({ ...output, left: region.x, top: region.y });
+  }
+  const { hasAlpha } = await image.metadata();
+  const alpha = await image.extractChannel(hasAlpha ? 'alpha' : 0).raw().toBuffer();
+  if (cut.width !== output.width || cut.height !== output.height || alpha.length !== output.width * output.height
+    || !alpha.some(Boolean) || !alpha.every((v, i) => rgba[i * 4 + 3] === v)) throw new DamagedFile('Wrong mask');
+
+  // A future Keep stroke reads the full opaque source. Replace only visible
+  // samples and retain every hidden pixel, including those inside the crop.
+  const full = await readSource(store, project, spec);
+  if (full.some((value, i) => i % 4 === 3 && value !== 255)) throw new DamagedFile('Expected an opaque source');
+  recolor(rgba, color.hex);
+  for (let i = 0; i < alpha.length; i++) {
+    if (!alpha[i]) continue;
+    const x = region.x + i % output.width, y = region.y + Math.floor(i / output.width);
+    const offset = 4 * (y * source.width + x);
+    for (let c = 0; c < 3; c++) full[offset + c] = rgba[4 * i + c]!;
+  }
+  const variant = { ...input.variant, id: randomUUID(), sourceId: randomUUID() };
+  const originalId = randomUUID();
+  const original = await sharp(full, { raw: { ...source, channels: 4 } })
+    .extract({ ...output, left: region.x, top: region.y }).png().toBuffer();
+  const clearance = lightingClearance(alpha, output);
+  const inputVariantId = (prior ?? parent).id;
+  const insert = await store.stagePublication(project, {
+    variant, workflow, provider: 'local', model: 'none', prompt: operation.prompt,
+    settings: { originalId, inputVariantId, operation, color, lighting: input.settings.lighting ?? 'retained',
+      lightingClearance: clearance },
+    references: [...new Set([inputVariantId, id, sourceId, maskId])], derivatives: [originalId],
+  }, [
+    { id: variant.id, bytes: await png(rgba, output) },
+    { id: variant.sourceId, bytes: await png(full, source) },
+    { id: originalId, bytes: original },
+  ]);
+  return { insert, variant, originalId, warnings: [], tight: clearance === 'tight' };
+}
+
 export function refinementHandler(db: Database, artworkRoot: string): Handler {
   const store = artworkStore(db, artworkRoot);
   const prepared = new WeakMap<Advance, { claim: Job['claim']; insert(tx: Transaction): void }>();
+  async function prepare(job: Job, result?: OperationResult): Promise<Decision> {
+    const { projectId } = job;
+    const spec = db.read(tx => publicationInputs(tx, job));
+    const record = db.read(tx => getArtwork(tx, projectId, spec.color?.variantId ?? (spec.prior ?? spec.parent).id));
+    let staged;
+    try {
+      staged = result ? await stage(store, projectId, spec, record, result)
+        : await stageColor(store, projectId, spec, record);
+    } catch (error) {
+      if (error instanceof DamagedFile || error instanceof UnknownFile) {
+        return { kind: 'blocked', reason: 'invalid_artwork' };
+      }
+      throw error;
+    }
+    if (!staged) return { kind: 'blocked', reason: 'rejected_output' };
+    const step: Advance = { kind: 'advance', progress: 1, checkpoint: { candidate: staged.variant.id } };
+    prepared.set(step, { claim: job.claim, insert(tx) {
+      const { elementId } = spec;
+      staged.insert(tx);
+      tx.run('UPDATE refinements SET candidate=?, original=? WHERE project=? AND job=?',
+        staged.variant.id, staged.originalId, projectId, job.id);
+      publishResult(tx, projectId, job.id, { kind: 'candidate', elementId, variantId: staged.variant.id });
+      for (const warning of staged.warnings) reportIssue(tx, projectId, job.id, { elementId, ...warning });
+      if (staged.tight) reportIssue(tx, projectId, job.id, {
+        elementId, text: 'Tight crop. Inspect the shadow and glow at the edges.',
+      });
+    } });
+    return step;
+  }
   return {
     input(job) {
       const spec = db.read(tx => frozen(tx, job.projectId, job.id));
+      if (spec.color || spec.workflow.id === colorWorkflow.id) {
+        if (!equal(spec.workflow, colorWorkflow)) {
+          return { async local() { return { kind: 'blocked', reason: 'unknown_workflow' }; } };
+        }
+        return { local: () => prepare(job) };
+      }
       // The old API could accept a valid stroke count with excessive area.
       if (!brushFits(spec)) return { async local() { return { kind: 'blocked', reason: 'invalid_artwork' }; } };
       return { operation: spec.operation, workflow: spec.workflow };
     },
-    async prepare(job, result) {
-      const { projectId } = job;
-      const spec = db.read(tx => publicationInputs(tx, job));
-      const record = db.read(tx => getArtwork(tx, projectId, (spec.prior ?? spec.parent).id));
-      let staged;
-      try {
-        staged = await stage(store, projectId, spec, record, result);
-      } catch (error) {
-        if (error instanceof DamagedFile || error instanceof UnknownFile) {
-          return { kind: 'blocked', reason: 'invalid_artwork' };
-        }
-        throw error;
-      }
-      if (!staged) return { kind: 'blocked', reason: 'rejected_output' };
-      const step: Advance = { kind: 'advance', progress: 1, checkpoint: { candidate: staged.variant.id } };
-      prepared.set(step, { claim: job.claim, insert(tx) {
-        const { elementId } = spec;
-        staged.insert(tx);
-        tx.run('UPDATE refinements SET candidate=?, original=? WHERE project=? AND job=?',
-          staged.variant.id, staged.originalId, projectId, job.id);
-        publishResult(tx, projectId, job.id, { kind: 'candidate', elementId, variantId: staged.variant.id });
-        for (const warning of staged.warnings) reportIssue(tx, projectId, job.id, { elementId, ...warning });
-        if (staged.tight) reportIssue(tx, projectId, job.id, {
-          elementId, text: 'Tight crop. Inspect the shadow and glow at the edges.',
-        });
-      } });
-      return step;
-    },
+    prepare,
     canPublish(_tx, job, step) { return !!job.claim && prepared.get(step)?.claim === job.claim; },
     publish(tx, _job, step) { prepared.get(step)!.insert(tx); },
   };

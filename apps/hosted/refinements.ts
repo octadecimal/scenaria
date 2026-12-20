@@ -4,6 +4,7 @@ import { JobPayload, OperationInput, RetryElement, SubmitRefinement } from '../.
 import { readJob } from '../../libs/jobs/index.ts';
 import type { Snapshot } from '../../libs/persistence/src/index.ts';
 import { lookupLayer } from '../../libs/provider/workflows.ts';
+import { colorWorkflow } from '../../libs/refinements/color.ts';
 import { getJob, type Job } from '../../libs/queue/index.ts';
 import { frozen, refinementInputs, retryInputs, validateUpgrade } from '../../libs/refinements/index.ts';
 import { openRevision } from '../../libs/revisions/index.ts';
@@ -52,14 +53,15 @@ export function validateRefinements(tx: Snapshot) {
       validateUpgrade(tx, projectId, job.id, request, spec);
       if ('payload' in request ? request.requestId !== job.requestId || !equal(request.payload, payload)
         : !equal(request, payload)) invalid();
-      const expected = 'payload' in request ? refinementInputs(tx, scene, request)
+      const expected = 'payload' in request ? refinementInputs(tx, scene, request, spec.workflow)
         : retryInputs(tx, scope, request, scene);
       if (!expected || spec.workflow.id !== expected.workflow.id) invalid();
       // The default version may have advanced since submission. A saved
       // workflow of the same kind stays pinned unless explicitly upgraded.
       const source = getArtwork(tx, projectId, (expected.prior ?? expected.parent).id);
       const inherited = !request.workflow && source.workflow.id === spec.workflow.id;
-      if (inherited ? !equal(source.workflow, spec.workflow) : !lookupLayer(spec.workflow)) invalid();
+      if (inherited ? !equal(source.workflow, spec.workflow)
+        : spec.color ? !equal(spec.workflow, colorWorkflow) : !lookupLayer(spec.workflow)) invalid();
       const inputId = (expected.prior ?? expected.parent).id;
       const maskInputId = expected.maskInput?.id;
       expected.workflow = spec.workflow;
@@ -81,6 +83,19 @@ export function validateRefinements(tx: Snapshot) {
       if (result?.kind !== 'candidate' || result.variantId !== row.candidate || result.elementId !== elementId
         || !row.original || !equal(job.checkpoint, { candidate: result.variantId })) invalid();
       const art = getArtwork(tx, projectId, result.variantId);
+      if (spec.color) {
+        const original = getArtwork(tx, projectId, spec.color.variantId);
+        const input = original.variant;
+        if (operation.kind !== 'regenerate' || input.sourceId !== operation.sourceId
+          || art.provider !== 'local' || art.model !== 'none' || art.prompt !== operation.prompt
+          || !equal(art.settings.color, spec.color) || art.settings.seed !== undefined
+          || art.settings.lighting !== (original.settings.lighting ?? 'retained')
+          || !art.references.includes(inputId)
+          || !art.references.includes(input.id) || !art.references.includes(input.sourceId)
+          || !input.maskId || !input.effects || !art.references.includes(input.maskId)
+          || art.variant.sourceId === input.sourceId
+          || !equal(art.variant, { ...input, id: result.variantId, sourceId: art.variant.sourceId })) invalid();
+      }
       // A 1900 job can finish on either worker. Validate each complete
       // lineage format, including the previous split of report and mask.
       const { inputVariantId, maskVariantId, reportedVariantId } = art.settings;
