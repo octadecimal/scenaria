@@ -12,7 +12,7 @@ import './scene.css';
 export function SceneEditor({ controller, session, artwork, title, chat, controls, production }: {
   production?: {
     selected: string; select: (id: string) => void; flag: (id: string) => ReactNode;
-    inspection: Inspection | undefined; inspector: ReactNode; toolbar: ReactNode;
+    inspection: Inspection | undefined; pending: boolean; inspector: ReactNode; toolbar: ReactNode;
   };
   controller: SceneController; session: Session; artwork: Artwork; title: string;
   chat: (selected: string, canGenerate: boolean) => ReactNode; controls?: ReactNode;
@@ -31,11 +31,11 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   const inspection = !current && !conflict ? production?.inspection : undefined;
   const editable = controller.editable && !current && !inspection;
   useEffect(() => {
-    if (production?.inspection && !conflict) {
+    if ((production?.pending || production?.inspection) && !conflict) {
       show(false);
       compare(undefined);
     }
-  }, [production?.inspection, conflict]);
+  }, [production?.pending, production?.inspection, conflict]);
   const status = conflict ? 'Conflict' : offline ? (dirty ? 'Offline · unsaved' : 'Offline') : dirty ? 'Saving…' : 'Saved';
 
   useEffect(() => {
@@ -114,7 +114,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           <Button disabled={!controller.canRedo || !editable} onClick={() => controller.step('redo')}>Redo</Button>
           <Button disabled={!element || !!current || !!conflict || !!inspection} aria-pressed={solo && !!element}
             onClick={() => isolate(!solo)}>Solo</Button>
-          <Button disabled={!!conflict || !!inspection} aria-pressed={history}
+          <Button disabled={!!conflict || !!inspection || production?.pending} aria-pressed={history}
             onClick={() => { show(!history); compare(undefined); }}>History</Button>
           {!conflict && !history && production?.toolbar}
         </>}

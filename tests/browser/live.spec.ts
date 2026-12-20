@@ -242,6 +242,82 @@ test('a preview arriving behind a local move leaves the selected prop in place',
   });
 });
 
+test('a confirmed prompt clears only the submitted draft after a selection change', async ({ page }) => {
+  await withProject(page, async () => {
+    const prompt = page.getByLabel('Refinement prompt');
+    await button(page, 'Left lantern').click();
+    for (const newer of ['', 'New left draft', 'Cool glass']) {
+      const held = Promise.withResolvers<void>();
+      const committed = Promise.withResolvers<void>();
+      await page.route('**/refinements', async route => {
+        const response = await route.fetch();
+        committed.resolve();
+        await held.promise;
+        await route.fulfill({ response });
+      }, { times: 1 });
+      try {
+        await prompt.fill('Cool glass');
+        await button(page, 'Generate variant').click();
+        await committed.promise;
+        await button(page, 'Right lantern').click();
+        if (newer) {
+          await button(page, 'Left lantern').click();
+          await prompt.clear();
+          await prompt.fill(newer, { timeout: 3000 });
+          await button(page, 'Right lantern').click();
+        }
+      } finally { held.resolve(); }
+      await expect(button(page, 'Right lantern')).toHaveAttribute('aria-pressed', 'true');
+      await prompt.fill('Right draft');
+      await expect(button(page, 'Generate variant')).toBeEnabled();
+      await button(page, 'Left lantern').click();
+      await expect(prompt).toHaveValue(newer);
+      if (!newer) await expect(button(page, 'Generate variant')).toBeDisabled();
+    }
+  });
+});
+
+for (const kind of ['mask', 'retry'] as const) {
+  test('blocked ' + kind + ' upgrades the saved request beyond the first Chat page', async ({ page }) => {
+    await withProject(page, async server => {
+      await button(page, 'Left lantern').click();
+      const endpoint = kind === 'mask' ? '**/refinements' : '**/control';
+      if (kind === 'mask') {
+        await button(page, 'Refine cutout').click();
+        await page.getByRole('img', { name: 'Mark source' }).click();
+      } else await page.getByLabel('Retry method').selectOption('regenerate');
+      const first = page.waitForResponse(endpoint);
+      await button(page, kind === 'mask' ? 'Refine marked area' : 'Retry element').click();
+      const response = await first;
+      expect(response.ok()).toBe(true);
+      const original = response.request().postDataJSON();
+      const blocked = once(server, 'message');
+      server.send('block-old');
+      await blocked;
+      await page.reload();
+      await expect(button(page, 'Earlier messages')).toBeVisible();
+      await expect(button(page, 'Inspect Left lantern')).toHaveCount(0);
+      await expect(page.getByText(/saved workflow is unavailable/)).toBeVisible();
+      const writes: string[] = [];
+      page.on('request', request => {
+        if (request.method() === 'POST') writes.push(request.url());
+      });
+      page.once('dialog', dialog => dialog.dismiss());
+      await button(page, 'Use latest workflow').click();
+      expect(writes).toEqual([]);
+      const upgraded = page.waitForResponse(endpoint);
+      page.once('dialog', dialog => dialog.accept());
+      await button(page, 'Use latest workflow').click();
+      const latest = await upgraded;
+      expect(latest.ok()).toBe(true);
+      expect(writes).toEqual([response.url()]);
+      const body = latest.request().postDataJSON();
+      expect(body.requestId).not.toBe(original.requestId);
+      expect(body).toEqual({ ...original, workflow: 'latest', requestId: body.requestId });
+    });
+  });
+}
+
 test('a blocked workflow upgrade requires explicit choice and uses a new request', async ({ page }) => {
   await withProject(page, async () => {
     const job = { id: 'blocked-prompt', state: 'blocked', requestId: 'old', attempt: 1, warning: null,
@@ -255,7 +331,7 @@ test('a blocked workflow upgrade requires explicit choice and uses a new request
       await route.fulfill({ json: snapshot });
     });
     await page.route('**/refinements/blocked-prompt', route => route.fulfill({ json: {
-      job, warning: 'The saved workflow is unavailable.', canUpgrade: true, blockedReason: 'unknown_workflow',
+      job, warning: 'The saved workflow is unavailable.', canUpgrade: true, blockedReason: 'unknown_workflow', retry: null,
       workflow: { id: 'regenerate', version: 'old' }, elementId: 'left', operation: {
         kind: 'regenerate', prompt: 'Amber', sourceId: 'painting', dimensions: { width: 320, height: 180 },
         region: { x: 6, y: 84, width: 40, height: 80 },
@@ -468,6 +544,15 @@ test('a lock applied while retrying survives both declined and confirmed overrid
     expect(attempts).toHaveLength(2);
     expect(attempts[1]).toEqual({ ...attempts[0], confirmation: expect.any(String) });
     await expect(button(page, 'Lock Left lantern')).toHaveAttribute('aria-pressed', 'true');
+    const selected = await page.getByLabel('Artwork variant').inputValue();
+    page.once('dialog', dialog => dialog.dismiss());
+    await button(page, 'Undo').click();
+    await expect(page.getByLabel('Artwork variant')).toHaveValue(selected);
+    page.once('dialog', dialog => dialog.accept());
+    await button(page, 'Undo').click();
+    await expect(page.getByLabel('Artwork variant')).toHaveValue('left-1');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await expect(button(page, 'Lock Left lantern')).toHaveAttribute('aria-pressed', 'true');
   });
 });
 
@@ -539,6 +624,18 @@ test('automatic replacement during masking suspends the old marks and keeps revi
     await expect(button(page, 'Show')).toBeVisible();
     await expect(button(page, 'Retry element')).toBeEnabled();
     await expect(button(page, 'Refine cutout')).toBeEnabled();
+    await button(page, 'Show').click();
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    const box = (await page.locator('canvas').boundingBox())!;
+    const x = box.x + box.width * 26 / 320;
+    const y = box.y + box.height * 116 / 180;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 16, y);
+    await page.mouse.up();
+    await expect(button(page, 'Left lantern')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByLabel('X', { exact: true })).not.toHaveValue('26');
+    await expect(page.getByText(/Artwork changed/)).toBeVisible();
     await page.getByLabel('Artwork variant').selectOption('left-1');
     await expect(button(page, 'Undo mark')).toBeEnabled();
   });
@@ -566,6 +663,19 @@ test('a hierarchy flag uses the latest report and exits History comparison', asy
     await expect(page.getByText('Snapshot / Current')).toBeVisible();
     const flag = button(page, 'Inspect Left lantern');
     await expect(flag).toHaveAttribute('title', 'Inspect the new glow.');
+    const held = Promise.withResolvers<void>();
+    await page.route('**/files/painting', async route => {
+      await held.promise;
+      await route.fulfill({ status: 503 });
+    }, { times: 1 });
+    try {
+      await flag.click();
+      await expect(page.getByText('Loading preview…')).toBeVisible();
+      await expect(button(page, 'History')).toHaveAttribute('aria-pressed', 'false');
+      await expect(button(page, 'History')).toBeDisabled();
+    } finally { held.resolve(); }
+    await expect(page.getByText(/Preview unavailable/)).toBeVisible();
+    await expect(button(page, 'History')).toHaveAttribute('aria-pressed', 'false');
     await flag.click();
     await expect(page.getByText('Concept / Scene')).toBeVisible();
     await expect(button(page, 'History')).toHaveAttribute('aria-pressed', 'false');
@@ -618,6 +728,35 @@ test('a failed identity check keeps unsaved work hidden until the same session i
     await page.unroute('**/session');
     await expect(page.getByText('Offline · unsaved')).toBeVisible();
     await expect(button(page, 'Left lantern')).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
+test('an interrupted preview unlocks after the owner continues the verified session', async ({ page }) => {
+  await withProject(page, async () => {
+    const held = Promise.withResolvers<void>();
+    await page.route('**/files/other-lantern', async route => {
+      await held.promise;
+      await route.continue();
+    });
+    await button(page, 'Left lantern').click();
+    const preview = button(page, 'Compare alternative 1');
+    try {
+      const started = page.waitForRequest('**/files/other-lantern');
+      await preview.click();
+      await started;
+      await expect(preview).toBeDisabled();
+      await page.evaluate(() => {
+        const channel = new BroadcastChannel('scenerra-session');
+        channel.postMessage('signing-out');
+        channel.close();
+      });
+      await expect(page.locator('canvas')).toBeHidden();
+      await button(page, 'Continue session').click({ timeout: 10000 });
+      await expect(preview).toBeEnabled();
+      await expect(button(page, 'Refine cutout')).toBeEnabled();
+    } finally { held.resolve(); }
+    await preview.click();
+    await expect(button(page, 'Isolated')).toBeVisible();
   });
 });
 

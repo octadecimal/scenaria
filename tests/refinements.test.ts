@@ -143,6 +143,7 @@ test('only the owner can submit marks against the matching full source and mask'
   }
   const sent = await send(mask);
   assert.equal(sent.statusCode, 201, sent.body);
+  assert.equal((await get('/refinements/' + sent.json().id)).json().retry, null);
   assert.deepEqual((await send(mask)).json(), sent.json());
   assert.equal((await send({ ...mask, workflow: 'latest' })).statusCode, 409);
   assert.equal((await get('/jobs')).json().jobs.length, 1);
@@ -623,13 +624,18 @@ test('a selected candidate replays without classifying itself as superseded', as
 });
 
 test('a missing saved extraction blocks until an explicit upgrade and a prop can also regenerate', async t => {
-  const { flag, get, turn, dir } = await fixture(t);
+  const { flag, get, turn, dir, stranger } = await fixture(t);
   const retry = flag('right');
   const old = (await retry()).json();
   const matte = await white(40, 80);
   const offline = await turn(matte);
   assert.equal(offline.uploads.length, 0);
   const blocked = (await get('/refinements/' + old.id)).json();
+  assert.equal((await get('/refinements/' + old.id, stranger)).statusCode, 404);
+  const issue = (await get('/jobs')).json().chat.entries.find((e: { message: { kind: string } }) => e.message.kind === 'issue');
+  assert.deepEqual(blocked.retry, {
+    kind: 'retryElement', jobId: issue.jobId, issueId: issue.message.issueId, elementId: 'right',
+  });
   assert.equal(blocked.workflow.version, 'unavailable');
   assert.equal(blocked.job.state, 'blocked');
   assert.match(blocked.warning, /workflow.*latest/);

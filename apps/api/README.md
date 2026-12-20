@@ -217,7 +217,10 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   (local fill) or `inpaint` (new empty scene from the reference). A prop
   accepts `extract` or `regenerate`. A frame must keep all reel cells clear.
 - GET `/refinements/:jobId` returns the job, frozen operation and workflow,
-  base revision, element, `blockedReason`, `canUpgrade` and warning. Show
+  base revision, element, `blockedReason`, `canUpgrade` and warning. For an
+  element retry, `retry` holds the saved source job, issue, element and any
+  strategy choice. For a direct refinement it is null. Use these identifiers
+  even if the original issue is on an earlier Chat page. Show
   the warning if blocked. Only offer upgrades when `canUpgrade` is true. With
   explicit consent only, submit a fresh request ID with `workflow` set to
   `latest`. Without that choice the same operation keeps its saved version.
