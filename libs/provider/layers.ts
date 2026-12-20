@@ -5,6 +5,7 @@ import { expandCrop, guidance, lighting, lightingClearance, punch, type PriorMas
 import { lookupLayer, ProviderError, segmenter, selectLayerWorkflow } from './workflows.ts';
 import { recoverRails } from './rails.ts';
 import { boundaryGuide, boundaryPlate } from './boundary-plate.ts';
+import { lightingGuide } from './lighting-plate.ts';
 import { designGuide, designPrompt } from './design.ts';
 import { registeredGuide, registeredPlate } from './registered-plate.ts';
 import { repairFlatRegions, sceneryGuide } from './scenery.ts';
@@ -158,7 +159,8 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
       },
     };
   }
-  const boundary = processing === 'plate-v6' ? boundaryGuide(source, size, operation.regions) : undefined;
+  const boundary = processing === 'plate-v7' ? lightingGuide(source, size, operation.regions)
+    : processing === 'plate-v6' ? boundaryGuide(source, size, operation.regions) : undefined;
   const legacyMask = workflow.id === 'flux-plate' && processing !== 'plate-v5' && !boundary;
   const registered = processing === 'plate-v5' ? registeredGuide(source, size, operation.regions) : undefined;
   const data = boundary?.guide ?? registered?.guide ?? (processing === 'plate-v4' ? sceneryGuide(source, size, operation.regions)

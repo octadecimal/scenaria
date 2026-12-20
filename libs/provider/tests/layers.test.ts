@@ -66,7 +66,7 @@ test('explicit alternative conditions the whole plate on a cleared reference', a
   assert.ok(upload.every(v => v === 255));
 });
 
-for (const [version, processing] of [['v3', 'plate-v5'], ['v4', 'plate-v6']] as const) {
+for (const [version, processing] of [['v3', 'plate-v5'], ['v4', 'plate-v6'], ['v5', 'plate-v7']] as const) {
   test(version + ' requires masked sampling and keeps the original PNG separate from the registered result', async t => {
     const { origin, requests, submitted, fake } = await endpoint(t, black, model);
     const provider = createComfyProvider(origin, { resolve: async () => ({ source }) });

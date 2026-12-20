@@ -14,7 +14,7 @@ the recorded requests, crops, masks and processing with synthetic pixels.
 Add `--latest` to exercise pixel-center guidance, masked sampling, frame
 recovery, texture guides and the revised variant conditioning. Neither
 dry run contacts ComfyUI. With `--latest`, broad and tight rectangles
-use Local fill (`flux-plate/v4`, the new build default). The empty
+use Local fill (`flux-plate/v5`, the new build default). The empty
 comparison uses Regenerate entire background (`flux-empty/v2`), which
 can change scenery outside the rectangles. The observations below refer
 to the original engineering runs.
@@ -182,6 +182,54 @@ independent background remains an explicit retry option.
 - Desert (75,291,136,138), (0,414,168,29), (339,114,290,32),
   (338,141,32,253), (594,140,34,257), (337,386,294,42),
   (804,188,100,255), (691,433,193,22).
+
+## Local fill v5
+
+Run `node --test libs/provider/tests/lighting-plate.test.ts libs/provider/tests/boundary.test.ts`.
+Set `SCENERRA_PLATE_PROOF` to an existing scratch directory to save the
+synthetic wall, occluded input and both echo results alongside the older
+comparison sheets. The wall has a lighting gradient, a baseboard and a
+floor step. A frame and two props hide parts of all three, with the left
+prop reaching the edge. Even an echo of the v4 guide breaks the baseboard.
+Mean contrast at the left crop falls to 5.88 levels against a target of 18.
+With v5 it reaches 18. The largest vertical step error across the three
+repairs in the measured band falls within two levels.
+
+Using the seam measure below, courtyard echo error falls from 3.47 to
+2.56 and greenhouse from 3.30 to 2.62. The checks also compare the adverse
+sample and intact reference. The sloping estuary retains byte-identical
+v4 results in all three cases. A separate test holds back a two-pixel
+strip on the lit wall to verify the narrow-donor fallback.
+
+### Offline engineering comparison
+
+Visible discontinuities already appeared in the isolated background and
+retry views of both engineering scenes. The provider receives rectangular
+frame and prop removals, including the opening. Neither the composited
+cutouts nor their lighting sprites are needed to reproduce the break.
+The original sampler outputs and exact masks were unavailable for this
+comparison. The screenshots alone cannot establish the sampler's share
+of the error.
+
+Locally resample the engineering concept views to 1152 × 672 and estimate
+the removal union conservatively. Expand the rectangles by 8, 12 and 20
+pixels to hide additional visible scenery. Echo each guide through the
+normal finishing pass. Score the RGB gradient normal to each expanded
+edge within the withheld strip, including the join, only where both
+pixels lie outside the estimated original union. Lower is better.
+
+| Scene | 8 pixels, v4 → v5 | 12 pixels, v4 → v5 | 20 pixels, v4 → v5 |
+| --- | ---: | ---: | ---: |
+| Temple | 4.12 → 3.52 | 4.11 → 3.84 | 4.54 → 3.77 |
+| Arctic | 2.32 → 1.91 | 2.30 → 2.04 | 2.32 → 2.32 |
+
+The widest Arctic mask leaves a narrow donor and keeps v4. Mean seam
+error can hide individual defects. At 12 pixels on Temple, peak step
+error rose from 110 to 121 and mean channel error from 8.76 to 8.85.
+Exterior shadows remain fixed. The guide can still misread perspective
+and smooth texture. These measurements test visible strips, not the
+unknown scenery under the subjects. No new live generation or artist
+acceptance was performed. Inspect the background in Solo before applying.
 
 ## Local fill v4
 
