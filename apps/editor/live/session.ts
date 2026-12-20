@@ -37,10 +37,23 @@ export function openProject({ account, signal, expire, project, client }: Access
     updates.dispatchEvent(new Event('change'));
   }, { once: true });
 
-  async function load(id: string, { width, height }: Dimensions) {
+  async function load(id: string, size: Dimensions) {
     const active = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
+    active.throwIfAborted();
+    // ImageBitmap decoding cannot be cancelled. Release the shared load at
+    // the deadline so a new attempt can start even if decoding never settles.
+    const stopped = Promise.withResolvers<never>();
+    const stop = () => stopped.reject(active.reason);
+    active.addEventListener('abort', stop);
+    try {
+      await Promise.race([decode(id, size, active), stopped.promise]);
+    } finally { active.removeEventListener('abort', stop); }
+  }
+  async function decode(id: string, { width, height }: Dimensions, active: AbortSignal) {
     const response = await artwork(client.file(id), path, active);
-    const image = await createImageBitmap(await response.blob());
+    const blob = await response.blob();
+    active.throwIfAborted();
+    const image = await createImageBitmap(blob);
     try {
       active.throwIfAborted();
       if (image.width !== width || image.height !== height) throw new Error('Artwork dimensions changed');

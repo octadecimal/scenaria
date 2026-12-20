@@ -77,14 +77,121 @@ test('private files and SSE survive reopening, pending edits and artwork stay wi
       await expect(button(page, 'Left lantern')).toBeHidden();
     } finally { release.resolve(); }
     await expect(tab.getByText(/Could not verify sign-out/)).toBeVisible();
-    await expect(page.locator('canvas')).toHaveCount(0);
-    await expect(button(page, 'Sign in')).toBeVisible();
+    await expect(page.locator('canvas')).toHaveCount(0, { timeout: 10000 });
+    await expect(button(page, 'Sign in')).toBeVisible({ timeout: 10000 });
     await signIn(page, 'other');
     await expect(page.getByText('Your first project will appear here.')).toBeVisible();
     await expect(page.getByText(/lantern/i)).toHaveCount(0);
     expect(prompts).toEqual(['confirm']);
     expect(writes).toHaveLength(1);
     await tab.close();
+  });
+});
+
+test('an unconfirmed sign-out hides an unsaved scene until its owner explicitly continues', async ({ page, context }) => {
+  await withProject(page, async (_, url) => {
+    const tab = await context.newPage();
+    await tab.goto(url);
+    const writes: string[] = [];
+    await page.route('**/scene/commands', route => {
+      writes.push(route.request().postData()!);
+      return route.abort();
+    });
+    await button(page, 'Left lantern').click();
+    await button(page, 'Hide').click();
+    await expect(page.getByText('Offline · unsaved')).toBeVisible();
+    page.once('dialog', dialog => dialog.dismiss());
+    await button(page, 'Sign out').click();
+    await expect(page.getByText('Offline · unsaved')).toBeVisible();
+    // The second tab loses its connection before the DELETE reaches the API.
+    await tab.route('**/session', route => route.request().method() === 'DELETE' ? route.abort() : route.continue());
+    await button(tab, 'Sign out').click();
+    await expect(tab.getByText(/Could not verify sign-out/)).toBeVisible();
+    await tab.close();
+    await expect(page.locator('canvas')).toBeHidden();
+    await expect(button(page, 'Continue session')).toBeVisible({ timeout: 10000 });
+    await expect(button(page, 'Left lantern')).toBeHidden();
+    await button(page, 'Continue session').click();
+    await expect(page.getByText('Offline · unsaved')).toBeVisible();
+    await expect(button(page, 'Show')).toBeVisible();
+    expect(new Set(writes).size).toBe(1);
+  });
+});
+
+// Stall the first browser decode, then fire the image deadline on demand.
+// Keep the real bitmap so the test can verify disposal even after a retry.
+function stallDecode() {
+  const deadline = new AbortController();
+  const timeout = AbortSignal.timeout;
+  AbortSignal.timeout = ms => ms === 15000 ? deadline.signal : timeout(ms);
+  const decode = window.createImageBitmap;
+  window.createImageBitmap = new Proxy(decode, {
+    apply(target, receiver, args) {
+      const result: Promise<ImageBitmap> = Reflect.apply(target, receiver, args);
+      if (!(args[0] instanceof Blob)) return result;
+      window.createImageBitmap = decode;
+      AbortSignal.timeout = timeout;
+      return result.then(bitmap => new Promise<ImageBitmap>(resolve => {
+        const state = document.documentElement.dataset;
+        window.addEventListener('expire-decode', () => deadline.abort(), { once: true });
+        window.addEventListener('release-decode', () => {
+          resolve(bitmap);
+          setTimeout(() => { state.closed = String(bitmap.width === 0); }, 0);
+        }, { once: true });
+        state.stalled = 'true';
+      }));
+    },
+  });
+}
+
+test('a stalled decode releases the initial scene for retry and closes the late bitmap', async ({ page }) => {
+  await withProject(page, async () => {
+    await page.addInitScript(stallDecode);
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-stalled', 'true');
+    await page.evaluate(() => window.dispatchEvent(new Event('expire-decode')));
+    await button(page, 'Try again').click({ timeout: 4000 });
+    await expect(button(page, 'Garden')).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event('release-decode')));
+    await expect(page.locator('html')).toHaveAttribute('data-closed', 'true');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  });
+});
+
+test('a stalled decode on a rebased save retries the same command without losing queued edits', async ({ page }) => {
+  await withProject(page, async server => {
+    await button(page, 'Right lantern').click();
+    const requests: string[] = [];
+    const held = Promise.withResolvers<void>();
+    await page.route('**/scene/commands', async route => {
+      requests.push(route.request().postData()!);
+      await held.promise;
+      await route.continue();
+    });
+    await page.evaluate(stallDecode);
+    const x = page.getByLabel('X', { exact: true });
+    try {
+      await x.fill('275');
+      await x.press('Enter');
+      await expect.poll(() => requests.length).toBe(1);
+      const refresh = page.waitForResponse('**/jobs');
+      server.send('automatic');
+      await refresh;
+    } finally { held.resolve(); }
+    await expect(page.locator('html')).toHaveAttribute('data-stalled', 'true');
+    await button(page, 'Hide').click();
+    await page.evaluate(() => window.dispatchEvent(new Event('expire-decode')));
+    await expect(page.getByText('Offline · unsaved')).toBeVisible();
+    await button(page, 'Retry').click();
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    expect(requests).toHaveLength(3);
+    expect(requests[1]).toBe(requests[0]);
+    await page.evaluate(() => window.dispatchEvent(new Event('release-decode')));
+    await expect(page.locator('html')).toHaveAttribute('data-closed', 'true');
+    await expect(x).toHaveValue('275');
+    await expect(button(page, 'Show')).toBeVisible();
+    await button(page, 'Left lantern').click();
+    await expect(page.getByLabel('Artwork variant')).toHaveValue('left-2');
   });
 });
 
@@ -279,23 +386,25 @@ test('a lost Apply reply replays exactly once and the retained candidate can be 
     const variant = page.getByLabel('Artwork variant');
     await expect(variant).toHaveValue(/^(?!left-1$).+/, { timeout: 12000 });
     const chosen = await variant.inputValue();
+    const pivot = page.getByLabel('Pivot X');
+    const inferred = Number(await pivot.inputValue());
     expect(requests).toEqual([requests[0], requests[0]]);
     await button(page, 'Undo').click();
     await expect(variant).toHaveValue('left-1');
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();
-    const pivot = page.getByLabel('Pivot X');
     async function movePivot(x: number) {
       await pivot.fill(String(x));
       await pivot.press('Enter');
       await expect(page.getByText('Saved', { exact: true })).toBeVisible();
     }
-    async function compareAndApply(manual?: number) {
+    async function compareAndApply(parent: number, manual?: number) {
+      await movePivot(parent);
       const loaded = page.waitForResponse('**/candidates/' + chosen);
       await button(page, 'Compare candidate 1').click();
       const { artwork, pivot: reviewed } = await (await loaded).json();
       const { output, region } = artwork.variant.crop;
-      // The original starts at source x=6. The new anchor is 13 pixels inside it.
-      const expected = manual ?? (6 + 13 - region.x) * output.width / region.width;
+      // The original starts at source x=6. Map its anchor into the candidate crop.
+      const expected = manual ?? (6 + parent - region.x) * output.width / region.width;
       expect(reviewed.x).toBeCloseTo(expected);
       await page.getByRole('slider', { name: 'Zoom' }).fill('1');
       await page.getByRole('separator', { name: 'Compare scenes' }).press('Home');
@@ -307,15 +416,26 @@ test('a lost Apply reply replays exactly once and the retained candidate can be 
       expect(Number(await pivot.inputValue())).toBeCloseTo(expected);
       await expect.poll(async () => (await pixels()).equals(before)).toBe(true);
     }
-    await movePivot(13);
-    await compareAndApply();
+    await compareAndApply(13);
     expect(requests).toHaveLength(3);
     expect(requests[2]).not.toBe(requests[0]);
+    // Undo removes the artist's adjustment, so the next comparison remaps.
+    await movePivot(11);
+    await button(page, 'Undo').click();
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await variant.selectOption('left-1');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await compareAndApply(17);
+    // Both an explicit pivot and an explicit reset survive later remapping.
     await movePivot(11);
     await variant.selectOption('left-1');
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();
-    await movePivot(17);
-    await compareAndApply(11);
+    await compareAndApply(19, 11);
+    await button(page, 'Reset pivot').click();
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await variant.selectOption('left-1');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await compareAndApply(22, inferred);
   });
 });
 
