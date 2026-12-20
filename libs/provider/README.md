@@ -141,7 +141,10 @@ halo. Artists can adjust them independently. Leave at least eight blur
 radii of clear space around a prop (one radius is the shorter crop side
 divided by 40, rounded to at least one pixel). A tight crop can truncate
 the effects. Surface `result.layer.lightingClearance === 'tight'` as a
-review warning. The provider preserves the approved crop and placement.
+review warning. Only the warning ignores coverage below 8/255 (about 3%)
+to avoid flagging faint mask noise. The provider preserves every alpha
+value, the approved crop and placement. Prop results require both lighting
+version and clearance. Frames carry neither field.
 Prompt edits can change ornament and silhouette while
 preserving unwanted colors. Compare candidates before applying them.
 
