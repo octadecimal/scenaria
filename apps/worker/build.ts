@@ -251,6 +251,7 @@ export function buildHandler(db: Database, root: string, guard: Guard,
         report(tx, job, State.parse(job.checkpoint).issues, 'Review incomplete. Keep editing and compare flagged regions.');
       } else {
         report(tx, job, [], 'Build stopped. Inspect the region and opening, then confirm a corrected plan. Completed previews are saved.');
+        return 'blocked';
       }
     },
   };

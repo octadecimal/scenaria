@@ -15,6 +15,7 @@ import { controlJob, getJob, runningClaim } from '../libs/queue/index.ts';
 import { editScene, openScene } from '../libs/revisions/index.ts';
 import 'tsx/esm';
 import { submitJob, snapshot } from '../libs/jobs/index.ts';
+import { concepts, confirm, currentApproval, editPlan, publishDirection } from '../libs/concepts/index.ts';
 import { appMigrations } from '../libs/migrations/index.ts';
 import { openDatabase } from '../libs/persistence/src/index.ts';
 import { createProject, insertAccount } from '../libs/projects/index.ts';
@@ -77,11 +78,11 @@ test('previews are valid before there is a revision, with a separately committed
 });
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
-function worker(f: Fixture) {
+function worker(f: Fixture, guardOverride?: Parameters<typeof buildHandler>[2]) {
   const { db, root, scope, payload, id } = f;
   let current = payload;
-  const guard: Parameters<typeof buildHandler>[2] = (tx, job) =>
-    job.claim && runningClaim(tx, job.claim)?.id === id ? current : undefined;
+  const guard: Parameters<typeof buildHandler>[2] = guardOverride ?? ((tx, job) =>
+    job.claim && runningClaim(tx, job.claim)?.id === id ? current : undefined);
   const resolve = buildResolver(db, root, guard);
   const calls: OperationInput[] = [];
   const provider: ImageOperations = {
@@ -191,7 +192,7 @@ test('missing masks retry immediately and never substitute the concept', async t
   const f = await fixture(t);
   const w = worker(f);
   damage(w, r => { if (r.layer?.variant?.effects) delete r.layer.variant; });
-  await w.until(() => w.read().state === 'failed');
+  await w.until(() => w.read().state === 'blocked');
   assert.equal(w.read().retries, 2);
   assert.equal(w.calls.length, 5);
   assert.equal(w.scene().state, 'unbuilt');
@@ -256,7 +257,7 @@ test('rejects holes, blocked cells and opaque props, stopping at six retries acr
   });
   // Regenerated frames have a 512-wide provider raster. Supply a solid
   // reference for the frame so the adapter can punch the approved opening.
-  await w.until(() => w.read().state === 'failed');
+  await w.until(() => w.read().state === 'blocked');
   assert.equal(w.read().retries, 6);
   assert.equal(w.calls.length, 10);
   assert.equal(w.scene().state, 'unbuilt');
@@ -399,4 +400,30 @@ test('a corrected confirmation starts a distinct build after a blocked opening',
   await next.until(() => next.read().state === 'completed');
   assert.equal(next.scene().state, 'built');
   assert.equal(first.read().state, 'blocked');
+});
+test('exhausted extraction unlocks Edit Plan, reconfirmation initializes under the persisted approval', async t => {
+  const f = await fixture(t);
+  const { db, scope: { projectId }, payload: { approval: plan } } = f;
+  const project = { projectId, sceneId: plan.sceneId, name: 'Garden' };
+  const first = db.write(tx => {
+    controlJob(tx, projectId, f.id, { kind: 'cancel' });
+    const direction = submitJob(tx, projectId, 'concept', {
+      kind: 'concept', prompt: 'Garden', references: [], dimensions: source,
+    });
+    controlJob(tx, projectId, direction.id, { kind: 'cancel' });
+    publishDirection(tx, { jobId: direction.id, plan, references: [], uncertain: [] });
+    return confirm(tx, project, { conceptId, planRevision: 1, source, requestId: 'first' }, true);
+  });
+  const failed = worker({ ...f, id: first.job!.id }, currentApproval);
+  damage(failed, r => { if (r.layer?.variant?.effects) delete r.layer.variant; });
+  await failed.until(() => ['blocked', 'failed'].includes(failed.read().state));
+  assert.equal(db.read(tx => concepts(tx, projectId).current?.canEdit), true);
+  const next = db.write(tx => {
+    const draft = editPlan(tx, project, plan.approvalId);
+    return confirm(tx, project, { conceptId, planRevision: draft.plan.planRevision, source, requestId: 'again' }, true);
+  });
+  const active = worker({ ...f, id: next.job!.id, payload: next.frozen }, currentApproval);
+  await active.until(() => active.read().state === 'completed');
+  assert.equal(active.scene().state, 'built');
+  assert.equal(db.read(tx => concepts(tx, projectId).current?.canEdit), false);
 });
