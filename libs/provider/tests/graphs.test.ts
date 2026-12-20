@@ -69,6 +69,32 @@ test('new plates prefer empty backgrounds while recorded reconstruction stays pi
   assert.equal(selectLayerWorkflow('inpaint').id, 'flux-empty');
   const recorded = { id: 'flux-plate', version: 'v0' };
   assert.deepEqual(selectLayerWorkflow('inpaint', recorded), recorded);
-  assert.deepEqual(selectLayerWorkflow('inpaint', recorded, 'latest'), { id: 'flux-plate', version: 'v1' });
+  assert.deepEqual(selectLayerWorkflow('inpaint', recorded, 'latest'), { id: 'flux-plate', version: 'v2' });
   assert.equal(selectLayerWorkflow('reconstruct').id, 'flux-plate');
+});
+
+test('explicit upgrades change local processing only and preserve recorded graph wiring', async () => {
+  const cases = [
+    { kind: 'reconstruct', id: 'flux-plate', versions: ['plate-v2', 'plate-v3'],
+      operation: { ...common, kind: 'inpaint', prompt: 'deck', regions: [region] } },
+    { kind: 'refine', id: 'guided-mask', versions: ['cutout-v1', 'cutout-v2'],
+      operation: { ...common, kind: 'refine', maskId: 'old',
+        marks: [{ mode: 'keep', radius: 0.4, points: [{ x: 10.5, y: 10.5 }] }] } },
+  ] as const;
+  for (const { kind, id, versions, operation } of cases) {
+    const v1 = { id, version: 'v1' };
+    const v2 = { id, version: 'v2' };
+    assert.deepEqual(selectLayerWorkflow(kind, v1), v1);
+    assert.deepEqual(selectLayerWorkflow(kind), v2);
+    assert.deepEqual(selectLayerWorkflow(kind, v1, 'latest'), v2);
+    for (const [i, workflow] of [v1, v2].entries()) {
+      const job = await prepareLayer({ requestId: 'sample', workflow, operation, seed: 29 }, 'proof',
+        resolve, new AbortController().signal);
+      assert.deepEqual(job.graph, await graph(id, operation));
+      const { result, provenance } = await job.finish(source.slice());
+      assert.deepEqual(result.workflow, workflow);
+      assert.equal(provenance.processing, versions[i]);
+      if ('lighting' in provenance) assert.equal(provenance.lighting, 'silhouette-v1');
+    }
+  }
 });

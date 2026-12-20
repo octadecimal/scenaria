@@ -7,6 +7,27 @@ host outside CI. ComfyUI-RMBG exposed BiRefNet-general with its support
 files. The node API did not report a package revision. See the
 [registry and dependencies](README.md#layers-and-revisions).
 
+## Reproducing the checks
+
+After `npm ci`, run `node libs/provider/layer-smoke.ts --dry-run` to validate
+the recorded requests, crops, masks and processing with synthetic pixels.
+Add `--latest` to use the new pixel-center and local seam algorithms.
+Neither dry run contacts ComfyUI. The new versions have offline coverage
+only. The observations below refer to the original engineering runs.
+
+For a deliberate live run on an authorized machine outside CI, provision
+the [listed dependencies](README.md#layers-and-revisions) separately.
+Set `SCENERRA_COMFY_ORIGIN` to the trusted loopback origin for the process
+and run `node libs/provider/layer-smoke.ts --live`. This submits up to
+23 jobs one at a time, checking for an idle queue before each submission.
+It stops on failure without retrying. The default replays the shipped v1
+workflows with both broad and tight rectangles. It does not reproduce
+discarded pre-release experiments. Add `--latest` only to request upgrades.
+Keep the printed temporary directory, input files, history and outputs
+private. Compare the saved PNGs at full size for paving continuity, frame
+clearance, brush polarity, clipped edges, lighting and prompt adherence.
+Record human judgments separately.
+
 ## Inputs
 
 Use `flux-concept/v1` at 960 × 544, no references and these common

@@ -78,11 +78,37 @@ test('the fake concept carries matching provenance and its original through the 
       sourceId: 'painting', region: { x: 0, y: 0, ...approval.source },
     },
   };
-  const withEvidence = { ...fakeOperations, run: async () => result };
-  await runOperation(withEvidence, regenerate, signal);
-  await runOperation(fakeOperations, regenerate, signal);
-  await assert.rejects(runOperation(withEvidence, { ...regenerate, seed: 73 }, signal), /mismatch/);
-  await assert.rejects(runOperation(withEvidence, {
-    ...regenerate, operation: { ...regenerate.operation, prompt: 'other' },
-  }, signal), /mismatch/);
+  await assert.rejects(runOperation({ ...fakeOperations, run: async () => result }, regenerate, signal), /mismatch/);
+});
+
+test('all synthetic layer operations carry correlated evidence and reject bare results', async () => {
+  const { signal } = new AbortController();
+  const base = { sourceId: 'painting', dimensions: approval.source };
+  const region = { x: 10, y: 20, width: 32, height: 16 };
+  const workflow = { id: 'garden', version: 'v1' };
+  for (const operation of [
+    { ...base, kind: 'extract', region },
+    { ...base, kind: 'inpaint', regions: [region], prompt: 'pond' },
+    { ...base, kind: 'refine', maskId: 'mask', marks: [{ mode: 'keep', radius: 1, points: [{ x: 4, y: 4 }] }] },
+    { ...base, kind: 'regenerate', region, prompt: 'gold' },
+  ]) {
+    const request = { requestId: 'layer', workflow, seed: 42, operation };
+    const result = await runOperation(fakeOperations, request, signal);
+    const replay = { ...fakeOperations, run: async () => result };
+    const bare = { ...fakeOperations, run: async () => ({ ...result, layer: undefined }) };
+    await assert.rejects(runOperation(bare, request, signal), /Layer evidence mismatch/);
+    assert.deepEqual(result.layer?.operation, operation);
+    assert.ok(result.layer?.original.length);
+    await assert.rejects(runOperation(replay, {
+      ...request, operation: { ...operation, sourceId: 'other' },
+    }, signal), /Layer evidence mismatch/);
+    if ('prompt' in operation) {
+      assert.equal(result.layer.seed, 42);
+      await assert.rejects(runOperation(replay, { ...request, seed: 43 }, signal), /Layer evidence mismatch/);
+    }
+    if (operation.kind !== 'inpaint') {
+      assert.ok(result.layer.variant?.effects);
+      assert.equal(result.layer.variant.effects.shadow.length, result.rgba.length);
+    }
+  }
 });

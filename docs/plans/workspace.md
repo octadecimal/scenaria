@@ -382,6 +382,10 @@ The [layer provider](../../libs/provider/README.md#layers-and-revisions)
 extracts registered cutouts, refines masks, generates variants and offers
 two plate strategies. [Engineering runs](../../libs/provider/layer-proof.md)
 show where plate reconstruction and automatic masking need correction.
+Human assessment is still outstanding. No waiver or artist acceptance
+has been recorded. The tested variants changed ornament but missed
+requested colors and materials. Slice 19 still needs to verify prompt
+adherence independently.
 
 Rules:
 

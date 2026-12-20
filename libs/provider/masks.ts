@@ -32,17 +32,20 @@ export function expandCrop(op: Refine, prior?: PriorMask): Region {
 
 // RGB carries prior, Keep and Remove respectively. Painting in order makes
 // overlapping strokes deterministic. All coordinates are source pixels.
-export function guidance(op: Refine, prior: PriorMask, crop: Region) {
+export function guidance(op: Refine, prior: PriorMask, crop: Region, processing: 'cutout-v1' | 'cutout-v2') {
   const data = new Uint8Array(crop.width * crop.height * 3);
   const offset = (x: number, y: number) => ((y - crop.y) * crop.width + x - crop.x) * 3;
   const r = prior.region;
   for (let i = 0; i < prior.alpha.length; i++) {
     data[offset(r.x + i % r.width, r.y + Math.floor(i / r.width))] = prior.alpha[i]!;
   }
+  // Shift the path, not the source rectangle. Retain legacy corner sampling.
+  const offsetToCenter = processing === 'cutout-v2' ? 0.5 : 0;
   let budget = 32_000_000;
   for (const { mode, points, radius } of op.marks) {
-    let a = points[0]!;
-    for (const b of points) {
+    const path = points.map(({ x, y }) => ({ x: x - offsetToCenter, y: y - offsetToCenter }));
+    let a = path[0]!;
+    for (const b of path) {
       const dx = b.x - a.x, dy = b.y - a.y;
       const left = Math.max(crop.x, Math.ceil(Math.min(a.x, b.x) - radius));
       const top = Math.max(crop.y, Math.ceil(Math.min(a.y, b.y) - radius));
@@ -73,12 +76,27 @@ export function punch(alpha: Uint8Array, crop: Region, opening: Region) {
   }
 }
 
+function blurRadius({ width, height }: Dimensions) {
+  return Math.max(1, Math.round(Math.min(width, height) / 40));
+}
+
+export function lightingClearance(alpha: Uint8Array, size: Dimensions) {
+  const margin = 8 * blurRadius(size);
+  const { width, height } = size;
+  const tight = alpha.some((coverage, i) => {
+    if (!coverage) return false;
+    const x = i % width, y = Math.floor(i / width);
+    return x < margin || y < margin || x >= width - margin || y >= height - margin;
+  });
+  return tight ? 'tight' : 'clear';
+}
+
 export async function lighting(alpha: Uint8Array, size: Dimensions) {
   const { width, height } = size;
   const foot = new Uint8Array(alpha.length);
   const lowest = alpha.findLastIndex(value => value >= 128);
   const baseline = Math.floor(lowest / width);
-  const radius = Math.max(1, Math.round(Math.min(width, height) / 40));
+  const radius = blurRadius(size);
   for (let x = 0; x < width; x++) {
     for (let y = baseline; y >= Math.max(0, baseline - radius * 4); y--) {
       if (alpha[y * width + x]! < 128) continue;

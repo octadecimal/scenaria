@@ -1,8 +1,8 @@
 import { randomInt } from 'node:crypto';
 import sharp from 'sharp';
 import { OperationInput, OperationResult, Region, contains, type Dimensions } from '../contracts/index.ts';
-import { expandCrop, guidance, lighting, punch, type PriorMask } from './masks.ts';
-import { lookup, ProviderError, segmenter, selectLayerWorkflow } from './workflows.ts';
+import { expandCrop, guidance, lighting, lightingClearance, punch, type PriorMask } from './masks.ts';
+import { lookupLayer, ProviderError, segmenter, selectLayerWorkflow } from './workflows.ts';
 
 type Layer = Exclude<OperationInput['operation'], { kind: 'concept' }>;
 export type LayerResolver = (operation: Layer, signal: AbortSignal) => Promise<{
@@ -50,11 +50,10 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
   const parsed = OperationInput.safeParse(raw);
   if (!parsed.success || parsed.data.operation.kind === 'concept') reject('Invalid layer request');
   const { workflow, operation, requestId } = parsed.data;
-  const entry = lookup(workflow);
-  if (!entry || !resolve) {
-    throw new ProviderError('unavailable', 'Layer workflow or source resolver unavailable');
-  }
-  selectLayerWorkflow(operation.kind, workflow); // Reject an ID from a different operation.
+  selectLayerWorkflow(operation.kind, workflow);
+  const entry = lookupLayer(workflow);
+  if (!entry) throw new ProviderError('unavailable', 'Recorded layer workflow unavailable');
+  if (typeof resolve !== 'function') reject('Missing layer source resolver');
   const size = operation.dimensions;
   const { width, height } = size;
   if (width > 2048 || height > 2048 || width * height > 1_572_864
@@ -63,15 +62,24 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
     || (operation.kind === 'refine' && operation.marks.reduce((n, m) => n + m.points.length, 0) > 16384)) {
     reject('Unsupported layer inputs');
   }
-  const { source, opening, prior } = await resolve(structuredClone(operation), signal);
+  let resolved: Awaited<ReturnType<LayerResolver>>;
+  try {
+    resolved = await resolve(structuredClone(operation), signal);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof ProviderError && error.kind === 'failed') reject('Invalid layer source');
+    throw new ProviderError('unavailable', 'Layer source unavailable');
+  }
+  const { source, opening, prior } = resolved;
   if (!(source instanceof Uint8Array) || source.length !== width * height * 4
     || source.some((v, i) => i % 4 === 3 && v !== 255)) reject('Expected an opaque source');
   signal.throwIfAborted();
   const seed = parsed.data.seed ?? randomInt(2 ** 32);
-  const { model, settings } = entry;
+  const { model, settings, processing } = entry;
   const base = { requestId, workflow, provider: 'comfyui', model };
   const image = prefix + '.png';
   if (operation.kind !== 'inpaint') {
+    if (!('lighting' in entry)) reject('Expected cutout processing');
     const region = operation.kind === 'refine' ? expandCrop(operation, prior) : operation.region;
     const output = { width: region.width, height: region.height };
     if (opening && (!Region.safeParse(opening).success || opening.x < region.x || opening.y < region.y
@@ -88,13 +96,13 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
       height: 16 * Math.max(1, Math.round(output.height * scale / 16)),
     } : output;
     const bytes = operation.kind === 'refine'
-      ? await sharp(guidance(operation, prior!, region), { raw: { ...output, channels: 3 } }).png().toBuffer()
+      ? await sharp(guidance(operation, prior!, region, entry.processing), { raw: { ...output, channels: 3 } }).png().toBuffer()
       : await sharp(original, { raw: { ...output, channels: 4 } }).resize({ ...render, fit: 'fill' }).png().toBuffer();
     const graph = entry.graph({
       seed, dimensions: render, model, settings, prompt: sampling ? operation.prompt : '',
     }, prefix);
     const provenance = {
-      ...base, operation, crop, opening, processing: 'cutout-v1', lighting: opening ? undefined : 'silhouette-v1',
+      ...base, operation, crop, opening, processing, lighting: opening ? undefined : entry.lighting,
       ...(sampling ? { seed, settings: { ...settings }, render, segmenter } : {}),
     };
     return {
@@ -120,7 +128,8 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
         const effects = opening ? undefined : await lighting(alpha, output);
         return {
           result: OperationResult.parse({ ...base, dimensions: output, rgba }),
-          provenance, variant: { crop, unmasked, alpha, effects },
+          provenance: { ...provenance, lightingClearance: opening ? undefined : lightingClearance(alpha, output) },
+          variant: { crop, unmasked, alpha, effects },
         };
       },
     };
@@ -130,18 +139,36 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
   const bytes = await sharp(data, { raw: { ...size, channels: 4 } }).png().toBuffer();
   // Blend generated pixels towards the cleared guide at the seam, never
   // towards the removed subject. Do not touch the outside of the union.
-  const feather = Math.min(width, height) < 128 ? 0 : Math.min(4,
+  const legacyFeather = Math.min(width, height) < 128 ? 0 : Math.min(4,
     ...operation.regions.map(r => Math.floor(Math.min(r.width, r.height) / 2)));
   function guideWeight(i: number) {
     if (data[i + 3]) return 1;
     const x = (i / 4) % width, y = Math.floor(i / 4 / width);
-    for (let d = 1; d < feather; d++) {
-      if ((x >= d && data[i + 3 - d * 4]) || (x + d < width && data[i + 3 + d * 4])
-        || (y >= d && data[i + 3 - d * width * 4]) || (y + d < height && data[i + 3 + d * width * 4])) {
-        return 1 - d / feather;
+    // Only seven neighbors per direction can affect a four-pixel ramp.
+    // Measure contiguous spans in the union, including overlapping rectangles.
+    if (processing === 'plate-v3') {
+      function distance(step: number, limit: number) {
+        for (let d = 1; d <= Math.min(7, limit); d++) {
+          if (data[i + 3 + d * step]) return d;
+        }
+        return Math.min(8, limit + 1);
       }
+      const left = distance(-4, x), right = distance(4, width - x - 1);
+      const up = distance(-4 * width, y), down = distance(4 * width, height - y - 1);
+      const span = Math.min(left + right - 1, up + down - 1);
+      return weight(Math.min(4, Math.floor(span / 2)));
     }
-    return 0;
+    return weight(legacyFeather);
+
+    function weight(feather: number) {
+      for (let d = 1; d < feather; d++) {
+        if ((x >= d && data[i + 3 - d * 4]) || (x + d < width && data[i + 3 + d * 4])
+          || (y >= d && data[i + 3 - d * width * 4]) || (y + d < height && data[i + 3 + d * width * 4])) {
+          return 1 - d / feather;
+        }
+      }
+      return 0;
+    }
   }
   const graph = entry.graph({ seed, dimensions: size, model, settings, prompt: operation.prompt }, prefix);
   return {
@@ -156,7 +183,7 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
       }
       return {
         result: OperationResult.parse({ ...base, dimensions: size, rgba }),
-        provenance: { ...base, operation, seed, settings: { ...settings }, processing: 'plate-v2' },
+        provenance: { ...base, operation, seed, settings: { ...settings }, processing },
         variant: undefined,
       };
     },

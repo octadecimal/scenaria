@@ -70,7 +70,13 @@ graph, URL or model from a job. Supply these extra fields as applicable.
 - For refinement, return `prior: { sourceId, maskId, region, alpha }` with
   matching IDs, original source rectangle and one coverage byte per pixel
   in that rectangle. Keep the full unmasked source for later expansion.
-  Brush coordinates are source pixels. Later strokes win.
+  Brush coordinates are continuous source pixels. Later strokes win.
+
+Throw `ProviderError('failed', ...)` for a deterministic resolver rejection
+such as an invalid source ID. Unexpected resolver failures, including
+database contention, are treated as unavailable before upload. Missing
+resolver configuration and mismatched operation and workflow IDs fail
+validation. Unknown recorded versions remain blocked by the worker probe.
 
 Use `selectLayerWorkflow(kind, recorded?, 'latest'?)` with an operation kind,
 or `'reconstruct'` to select localized inpainting. Omit the last argument
@@ -90,10 +96,19 @@ rejections fail. Never automatically resubmit an interrupted prompt.
 | Kind | Workflow | Processing |
 | --- | --- | --- |
 | extract | biref-cut/v1 | BiRefNet-general on the source crop |
-| refine | guided-mask/v1 | Add Keep and subtract Remove from prior coverage |
-| reconstruct | flux-plate/v1 | Clear the union, mask latent sampling, denoise 0.48 and blend inside the seam |
+| refine | guided-mask/v2 | Sample Keep and Remove strokes at pixel centers over prior coverage |
+| reconstruct | flux-plate/v2 | Clear the union, mask latent sampling, denoise 0.48 and blend inside each local span |
 | inpaint | flux-empty/v1 | New full image from a cleared reference, denoise 0.78 |
 | regenerate | flux-variant/v1 | Prompt and reference crop at 512 long side, denoise 0.68, then BiRefNet-general |
+
+The workflow version pins local processing as well as the ComfyUI graph.
+Mask v1 retains corner sampling (`cutout-v1`), while v2 uses `cutout-v2`.
+Reconstruction v1 retains the shipped global feather (`plate-v2`),
+including the small-image exception. Reconstruction v2 (`plate-v3`)
+uses both axes of the local removal union at any image size. These
+changes reuse the same remote nodes, models and settings. The earlier
+`plate-v1` in the proof was a pre-release experiment. It is not a
+supported replay target. Keep those original outputs for comparison.
 
 All FLUX graphs use the concept checkpoint and sampler settings except for
 denoise. Use ComfyUI 0.25.0 with the existing ComfyUI-RMBG
@@ -125,7 +140,9 @@ reference. The lighting sprites approximate the lower silhouette and outer
 halo. Artists can adjust them independently. Leave at least eight blur
 radii of clear space around a prop (one radius is the shorter crop side
 divided by 40, rounded to at least one pixel). A tight crop can truncate
-the effects. Prompt edits can change ornament and silhouette while
+the effects. Surface `result.layer.lightingClearance === 'tight'` as a
+review warning. The provider preserves the approved crop and placement.
+Prompt edits can change ornament and silhouette while
 preserving unwanted colors. Compare candidates before applying them.
 
 Run `node --test libs/provider/tests/*.test.ts` offline. See the
