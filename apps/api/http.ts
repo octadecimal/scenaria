@@ -17,9 +17,10 @@ import {
   createProject, CreateProject, credentials, listProjects, ownedProject,
   RequestConflict, revoke, sessionAccount, startSession, Username,
 } from '../../libs/projects/index.ts';
-import { appMigrations } from '../../libs/migrations/index.ts';
+import { migrateApiDatabase } from './database.ts';
 import { revisionController } from './revisions.ts';
 import { jobController } from './jobs.ts';
+import { conceptController } from './concepts.ts';
 
 declare module '@fastify/secure-session' {
   interface SessionData {
@@ -70,18 +71,19 @@ function validCsrf(req: FastifyRequest) {
 }
 
 interface ApiOptions {
+  buildEnabled?: boolean;
   artworkRoot?: string;
   db: ReturnType<typeof openDatabase>;
   origin: string;
   key: Buffer;
 }
 
-export async function createApi({ db, origin, key, artworkRoot }: ApiOptions) {
+export async function createApi({ db, origin, key, artworkRoot, buildEnabled = false }: ApiOptions) {
   const url = new URL(origin);
   if (url.origin !== origin || (url.protocol !== 'https:' && !origin.startsWith('http://127.0.0.1:'))) {
     throw new Error('Expected an HTTPS origin or a loopback test origin');
   }
-  db.migrate(appMigrations);
+  await migrateApiDatabase(db);
   const adapter = new FastifyAdapter({ bodyLimit: 16 * 1024 });
   const server = adapter.getInstance();
   // A late guest response must never overwrite the cookie issued by a newer login.
@@ -94,7 +96,8 @@ export async function createApi({ db, origin, key, artworkRoot }: ApiOptions) {
   // Cover 8192 escaped UTF-16 units and 32 bounded reference IDs.
   // Keep the smaller default limit for sessions and other commands.
   server.addHook('onRoute', route => {
-    if (route.method === 'POST' && route.url === '/projects/:project/jobs') {
+    if (route.method === 'POST' && ['/projects/:project/jobs', '/concepts',
+      '/projects/:project/concepts/draft'].includes(route.url)) {
       route.bodyLimit = 96 * 1024;
     }
   });
@@ -190,6 +193,7 @@ export async function createApi({ db, origin, key, artworkRoot }: ApiOptions) {
   @Module({ controllers: [
     SessionController, ProjectsController, revisionController(db, requireAccount),
     jobController(db, artworkRoot, requireAccount),
+    conceptController(db, buildEnabled, requireAccount),
   ] })
   class ApiModule {}
 

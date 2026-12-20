@@ -109,7 +109,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           edit={change => controller.edit(change)} before={conflict ?? current?.target}
           comparison={conflict ? 'Saved / Local' : 'Snapshot / Current'} />}
         inspector={conflict ? <Conflict controller={controller} />
-          : history ? <History key={scene.revisionId} controller={controller} api={session.api} review={current} compare={compare} />
+          : history ? <History controller={controller} api={session.api} review={current} compare={compare} />
           : element ? <Inspector key={element.id} scene={scene} element={element} disabled={!editable}
             edit={edit => controller.edit({ target: selected, edit })} />
           : <p className="panel-copy">Select a layer or click the canvas to edit. Double-click to go deeper, Ctrl-click for a single layer and Escape to move up.</p>}

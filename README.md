@@ -34,8 +34,15 @@ npm run build
 npm run test:browser
 ```
 
-For interactive inspection, run `npm run preview` after the build and open
-the printed URL. Home offers a prompt-driven synthetic concept and the
+The normal editor at `/` uses the same-origin session, project and concept
+APIs. To try it after building with only synthetic data, run
+`node --import tsx tests/home-preview.ts 4315` and sign in at the printed
+URL with `artist` and password `test`. Use `second` for a separate account.
+The in-memory preview accepts example prompts, serves garden artwork and
+stops at approval. Reload to restore a project. Stop with Ctrl+C.
+
+For the standalone fixtures, run `npm run preview` after building. Open
+`/workspace` for a prompt-driven synthetic concept and the
 sample Moonlit Garden project. Open the project to resize the panels and
 compare the background with the composition. At `/contracts`, switch between
 five roles, a nested group and an unbuilt scene. Expand **Validated JSON** to

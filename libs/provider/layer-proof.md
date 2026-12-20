@@ -23,6 +23,13 @@ and run `node libs/provider/layer-smoke.ts --live`. This submits up to
 It stops on failure without retrying. The default replays the shipped v1
 workflows with both broad and tight rectangles. It does not reproduce
 discarded pre-release experiments. Add `--latest` only to request upgrades.
+
+The live runner saves each `<id>-request.json` before preflight and writes
+`<id>.json` with the outcome or error. A request alone means the outcome
+is unknown. Check the queue and history before trying again. Successful
+runs save the exact provider bytes in `<id>-original.png` alongside
+the processed `<id>.png` and any unmasked crop and lighting sprites.
+
 Keep the printed temporary directory, input files, history and outputs
 private. Compare the saved PNGs at full size for paving continuity, frame
 clearance, brush polarity, clipped edges, lighting and prompt adherence.

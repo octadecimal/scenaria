@@ -1,4 +1,5 @@
 import type { ImageOperations } from '../../libs/contracts/index.ts';
+import { DamagedFile, UnknownFile } from '../../libs/artwork/index.ts';
 import type { openDatabase } from '../../libs/persistence/src/index.ts';
 import { createComfyProvider, ProviderError } from '../../libs/provider/index.ts';
 import type { LayerResolver } from '../../libs/provider/layers.ts';
@@ -23,7 +24,15 @@ export function layerProvider(db: ReturnType<typeof openDatabase>, endpoint: str
       };
       const provider = createComfyProvider(endpoint, {
         async resolve(operation, abort) {
-          const result = await resolve(active(), operation, abort);
+          let result;
+          try {
+            result = await resolve(active(), operation, abort);
+          } catch (error) {
+            if (error instanceof UnknownFile || error instanceof DamagedFile) {
+              throw new ProviderError('failed', 'Missing or damaged layer input');
+            }
+            throw error;
+          }
           abort.throwIfAborted();
           active();
           return result;

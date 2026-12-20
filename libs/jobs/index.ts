@@ -89,6 +89,7 @@ export function publishResult(tx: Transaction, project: string, jobId: string, i
     case 'concept':
       checkFiles(tx, project, [result.conceptId, ...result.thumbnailId ? [result.thumbnailId] : []]);
       break;
+    case 'buildPreview': checkFiles(tx, project, result.previews); break;
     case 'build':
       projectRevision(tx, project, result.revisionId);
       checkFiles(tx, project, result.previews);
@@ -166,7 +167,8 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
       project, payload.issueId, payload.jobId, payload.elementId);
       if (!flag) throw new MissingReference();
       const terminal = ['completed', 'failed', 'blocked', 'cancelled'];
-      if (!terminal.includes(source.state) || !view(tx, source).result) {
+      const result = view(tx, source).result;
+      if (!terminal.includes(source.state) || !result || result.kind === 'buildPreview') {
         throw new InvalidTransition();
       }
       // BEGIN IMMEDIATE keeps this check and enqueue together. Interrupted

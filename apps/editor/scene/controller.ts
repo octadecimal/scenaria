@@ -1,6 +1,7 @@
 import type { BuiltScene } from '../../../libs/contracts/index.ts';
+import { changesBetween, independent } from '../../../libs/revisions/changes.ts';
 import { applyEdit, LockError, SceneConflict } from '../../../libs/scene/index.ts';
-import { Rejected, type Change, type Review, type Revisions, type Write } from './revisions.ts';
+import { AccessUnavailable, Rejected, type Change, type Review, type Revisions, type Write } from './revisions.ts';
 
 export type Session = {
   ownerId: string;
@@ -30,6 +31,29 @@ function prepare(base: BuiltScene, item: Pending, confirm: Confirm) {
 type Stack = 'undo' | 'redo';
 type Save = { request: Write; prediction?: BuiltScene };
 
+// The server proved independence for the first write only. Compare the
+// acknowledged scene back to our prediction (it may contain new variants),
+// then validate every remaining edit before advancing any of them.
+function replay(saved: BuiltScene, prediction: BuiltScene, queue: Pending[]) {
+  const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const locks = new Map(saved.hierarchy.elements.map(e => [e.id, e.lock]));
+  if (prediction.hierarchy.elements.some(e => locks.get(e.id) !== e.lock)) return;
+  try {
+    const changes = changesBetween(saved, prediction, equal);
+    let next = saved;
+    for (const item of queue) {
+      if (changes.some(remote => !independent(saved, remote, item.change))) return;
+      const result = prepare(next, item, () => false);
+      if (!result) return;
+      next = result.scene;
+    }
+    return next;
+  } catch {
+    // Structure, preconditions or variant bindings no longer match.
+    return;
+  }
+}
+
 // One writer per open scene. Freeze the exact request through ambiguous failures.
 // Only the first edit has a real expectedRevision until the server acknowledges it.
 export class SceneController {
@@ -58,7 +82,7 @@ export class SceneController {
 
   get owner() { return this.session.current() === this.session.ownerId; }
   get dirty() { return !!this.active || this.queue.length > 0; }
-  get editable() { return this.owner && !this.conflict && (!this.active || this.active.request.path === '/commands'); }
+  get editable() { return this.owner && !this.conflict && this.active?.request.path !== '/restore'; }
   get ready() { return this.editable && !this.dirty && !this.offline && !this.refresh && !this.reading; }
   get pending() { return this.queue.map(item => item.change); }
   get canUndo() { return !!this.stacks.undo.length && this.editable; }
@@ -173,6 +197,40 @@ export class SceneController {
     return { request: { path: '/commands', body: result.body }, prediction: result.scene };
   }
 
+  private async write() {
+    let save: Save;
+    let saved: BuiltScene | undefined;
+    try {
+      save = this.active ??= this.nextSave();
+      saved = await this.session.api.save(save.request);
+    } catch (error) {
+      if (!(error instanceof Rejected)) throw error;
+      if (!this.owner || !this.mounted) return;
+      this.error = error.message;
+      const snapshot = this.active?.request.path === '/history';
+      this.active = undefined;
+      // A rejected snapshot never consumed a queued edit. Resume the writer
+      // (including pending refreshes) unless the saved base needs review.
+      if (this.queue.length && (!snapshot || error.saved)) this.conflict = error.saved ?? this.base;
+      else if (error.saved) this.scene = this.base = error.saved;
+      return;
+    }
+    if (!this.owner || !this.mounted) return;
+    this.active = undefined;
+    this.error = '';
+    if (save.request.path === '/commands') this.queue.shift();
+    if (save.request.path === '/restore') this.stacks = { undo: [], redo: [] };
+    if (saved) {
+      this.base = saved;
+      if (!this.queue.length) this.scene = saved;
+      else if (save.prediction && JSON.stringify({ ...saved, revisionId: save.prediction.revisionId }) !== JSON.stringify(save.prediction)) {
+        const next = replay(saved, save.prediction, this.queue);
+        if (next) this.scene = next;
+        else this.conflict = saved;
+      }
+    }
+  }
+
   private async drain() {
     if (this.running) return;
     this.running = true;
@@ -187,39 +245,17 @@ export class SceneController {
           const previous = this.base;
           const current = await this.session.api.open().finally(() => { this.reading = false; });
           if (!this.owner || !this.mounted) break;
+          if (this.error === AccessUnavailable.hint) this.error = '';
           if (!this.dirty && previous === this.base) this.base = this.scene = current;
           this.emit();
           continue;
         }
-        const save = this.active ??= this.nextSave();
-        const saved = await this.session.api.save(save.request);
-        if (!this.owner || !this.mounted) break;
-        this.active = undefined;
-        this.error = '';
-        if (save.request.path === '/commands') this.queue.shift();
-        if (save.request.path === '/restore') this.stacks = { undo: [], redo: [] };
-        if (saved) {
-          this.base = saved;
-          if (!this.queue.length) this.scene = saved;
-          // A server rebase can overlap the *next* buffered edit. Never silently
-          // move that edit or its lock override onto an unreviewed document.
-          else if (JSON.stringify({ ...saved, revisionId: save.prediction?.revisionId }) !== JSON.stringify(save.prediction)) {
-            this.conflict = saved;
-          }
-        }
+        await this.write();
         this.emit();
       }
     } catch (error) {
-      if (error instanceof Rejected) {
-        this.error = error.message;
-        if (this.queue.length && error.saved) this.conflict = error.saved;
-        else if (!this.queue.length) {
-          this.active = undefined;
-          if (error.saved) this.scene = this.base = error.saved;
-        } else this.offline = true;
-        if (this.conflict) this.active = undefined;
-      } else this.disconnect();
-      this.emit();
+      if (error instanceof AccessUnavailable) this.error = error.message;
+      this.disconnect();
     } finally {
       this.running = false;
     }

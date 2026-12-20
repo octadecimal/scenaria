@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -171,6 +172,29 @@ function save(tx: Transaction, project: string, record: Artwork, files: Map<stri
 }
 
 export class UnknownFile extends Error {}
+export class DamagedFile extends Error {}
+export class MissingArtworkFile extends DamagedFile {}
+export class ArtworkDigestMismatch extends DamagedFile {}
+
+// A turn owns only the batches it stages. Never scan for orphans on a live
+// store. A fresh read after settlement also covers a lost COMMIT response.
+const staging = new AsyncLocalStorage<Set<() => Promise<void>>>();
+
+export async function withStagedArtwork<T>(work: () => Promise<T>): Promise<T> {
+  const batches = new Set<() => Promise<void>>();
+  try {
+    return await staging.run(batches, work);
+  } finally {
+    for (const finish of batches) {
+      try {
+        await finish();
+      } catch (error) {
+        // An unreadable database is not evidence of rollback. Keep the files.
+        process.emitWarning(new Error('Artwork cleanup deferred to offline recovery', { cause: error }));
+      }
+    }
+  }
+}
 
 export function hasFile(tx: Snapshot, project: string, id: string) {
   return !!tx.get('SELECT 1 FROM artwork_files WHERE project = ? AND id = ?', project, id);
@@ -192,22 +216,24 @@ export function artworkStore(db: ReturnType<typeof openDatabase>, directory: str
         Id.parse(project), Id.parse(id));
     });
     if (!row) throw new UnknownFile('Unknown artwork file');
-    const { batch, slot, ...info } = FileInfo.parse(row);
+    const parsed = FileInfo.safeParse(row);
+    if (!parsed.success) throw new DamagedFile(parsed.error.message, { cause: parsed.error });
+    const { batch, slot, ...info } = parsed.data;
     const folder = join(root, batch);
     const path = join(folder, String(slot));
     let bytes: Buffer;
     try {
-      if (!(await fs.lstat(folder)).isDirectory()) throw new Error(`Unsafe artwork folder for ${id}`);
+      if (!(await fs.lstat(folder)).isDirectory()) throw new DamagedFile(`Unsafe artwork folder for ${id}`);
       const stat = await fs.lstat(path);
-      if (!stat.isFile() || stat.size > maxBytes) throw new Error(`Unsafe artwork file for ${id}`);
+      if (!stat.isFile() || stat.size > maxBytes) throw new DamagedFile(`Unsafe artwork file for ${id}`);
       bytes = await fs.readFile(path);
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-        throw new Error(`Missing artwork file for ${id}`, { cause: error });
+        throw new MissingArtworkFile(`Missing artwork file for ${id}`, { cause: error });
       }
       throw error;
     }
-    if (digest(bytes) !== info.sha256) throw new Error(`Artwork digest mismatch for ${id}`);
+    if (digest(bytes) !== info.sha256) throw new ArtworkDigestMismatch(`Artwork digest mismatch for ${id}`);
     return { ...info, bytes };
   }
 
@@ -277,9 +303,19 @@ export function artworkStore(db: ReturnType<typeof openDatabase>, directory: str
   }
 
   // A worker may lose its claim before settlement. Only the supplied transaction
-  // makes the batch visible. Offline quarantine handles any uncommitted batches.
+  // makes the batch visible. Retire the callback before testing for rollback.
   async function stagePublication(project: string, input: Artwork, files: readonly FileInput[]) {
-    return (await stageBatch(project, input, files)).insert;
+    const { batch, folder, insert } = await stageBatch(project, input, files);
+    let retired = false;
+    staging.getStore()?.add(async () => {
+      retired = true;
+      const committed = db.read(tx => tx.get('SELECT 1 FROM artwork_files WHERE batch = ?', batch));
+      if (!committed) await quarantine(folder, batch);
+    });
+    return (tx: Transaction) => {
+      if (retired) throw new Error('Staged publication expired');
+      insert(tx);
+    };
   }
 
   async function publish(project: string, input: Artwork, files: readonly FileInput[],

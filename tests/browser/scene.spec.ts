@@ -228,3 +228,125 @@ test('drag and resize, reorder, pivot, switch artwork and edit a linked glow at 
   await expect(page.getByLabel('Pivot X')).toHaveValue('16');
   await expect(page.getByRole('status')).toHaveText('Saved');
 });
+
+test('reconnect replays two independent edits across a director update without losing undo', async ({ page, context }) => {
+  await button(page, 'Left lantern').click();
+  await expect(button(page, 'Update right glow')).toBeEnabled();
+  await context.setOffline(true);
+  await set(page, 'X', '62');
+  await set(page, 'Scale X', '1.4');
+  const response = await fetch(new URL('/fixture/automatic', page.url()), {
+    method: 'POST', headers: { 'x-scene-demo': '1' }, body: '{}',
+  });
+  expect(response.status).toBe(200);
+  await context.setOffline(false);
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await expect(button(page, 'Update right glow')).toBeEnabled();
+  await expect(page.getByLabel('Scale X')).toHaveValue('1.4');
+  await button(page, 'Undo').click();
+  await expect(page.getByLabel('Scale X')).toHaveValue('1');
+  await expect(page.getByLabel('X', { exact: true })).toHaveValue('62');
+  await button(page, 'Undo').click();
+  await expect(page.getByLabel('X', { exact: true })).toHaveValue('26');
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await button(page, 'Glow').last().click();
+  await expect(page.getByLabel('Opacity')).toHaveValue('0.35');
+});
+
+async function dragLantern(page: Page, pixels: number, halfway?: () => Promise<void>) {
+  await expect(page.locator('canvas')).toHaveAttribute('width', '320');
+  const box = (await page.locator('canvas').boundingBox())!;
+  const x = box.x + box.width * 26 / 320;
+  const y = box.y + box.height * 116 / 180;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + pixels / 2, y);
+  await halfway?.();
+  await page.mouse.move(x + pixels, y);
+  await page.mouse.up();
+}
+
+test('a save receipt mid-drag keeps the original anchor', async ({ page }) => {
+  await button(page, 'Left lantern').click();
+  const gate = Promise.withResolvers<void>();
+  await page.route('**/fixture/commands', async route => {
+    const response = await route.fetch();
+    await gate.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await set(page, 'Scale Y', '0.9');
+  await expect(page.getByRole('status')).toHaveText('Saving…');
+  await dragLantern(page, 40, async () => {
+    gate.resolve();
+    await expect(page.getByRole('status')).toHaveText('Saved');
+  });
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  const box = (await page.locator('canvas').boundingBox())!;
+  expect(Number(await page.getByLabel('X', { exact: true }).inputValue())).toBeCloseTo(26 + 40 * 320 / box.width, 0);
+  await button(page, 'Undo').click();
+  await expect(page.getByLabel('Scale Y')).toHaveValue('0.9');
+  await expect(page.getByRole('status')).toHaveText('Saved');
+});
+
+test('a changed parent transform cancels a drag visibly', async ({ page, context }) => {
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await button(other, 'Lantern pair').click();
+  await button(page, 'Left lantern').click();
+  await dragLantern(page, 40, async () => {
+    await set(other, 'Scale X', '1.2');
+    await expect(other.getByRole('status')).toHaveText('Saved');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(page.getByRole('alert')).toContainText('Drag cancelled');
+  });
+  await other.close();
+  await expect(page.getByLabel('X', { exact: true })).toHaveValue('26');
+  await expect(button(page, 'Undo')).toBeDisabled();
+});
+
+test('a slight pointer wobble selects without editing', async ({ page }) => {
+  await dragLantern(page, 1);
+  await expect(page.locator('.workspace-inspector h3')).toHaveText('Lantern pair');
+  await expect(button(page, 'Undo')).toBeDisabled();
+  await expect(page.getByLabel('X', { exact: true })).toHaveValue('0');
+});
+
+test('a picker gesture is one protected adjustment and one undo', async ({ page }) => {
+  await button(page, 'Glow').last().click();
+  await page.getByLabel('Protection').selectOption('artwork');
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  let approvals = 0;
+  page.on('dialog', async dialog => { approvals++; await dialog.accept(); });
+  const color = page.getByLabel('Color');
+  await color.evaluate((input: HTMLInputElement) => {
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    for (const tint of ['#ff0000', '#ee1100', '#dd2200', '#cc3300', '#bb4400']) {
+      setValue.call(input, tint);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await expect(color).toHaveValue('#bb4400');
+  expect(approvals).toBe(1);
+  await button(page, 'Undo').click();
+  await expect(color).toHaveValue('#ffb445');
+  await expect(page.getByRole('status')).toHaveText('Saved');
+});
+
+test('a pending snapshot name survives an autosave receipt', async ({ page }) => {
+  const gate = Promise.withResolvers<void>();
+  await page.route('**/fixture/commands', async route => {
+    await gate.promise;
+    await route.continue();
+  });
+  await button(page, 'Left lantern').click();
+  await set(page, 'X', '40');
+  await button(page, 'History').click();
+  await page.getByLabel('Snapshot name').fill('Twilight');
+  gate.resolve();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await expect(page.getByLabel('Snapshot name')).toHaveValue('Twilight');
+  await button(page, 'Save snapshot').click();
+  await expect(page.getByText('Twilight')).toBeVisible();
+});

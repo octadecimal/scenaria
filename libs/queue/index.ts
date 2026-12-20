@@ -171,6 +171,8 @@ export type Advance = { kind: 'advance'; progress: number; checkpoint: Job['chec
 export type Decision = Advance | { kind: 'reject'; retryContext?: Job['checkpoint'] } | { kind: 'blocked' };
 export type Outcome = Decision | { kind: 'offline' | 'interrupted' | 'yield' };
 export interface Publisher {
+  // An exhausted operation may require corrected inputs before a fresh job.
+  stopped?(tx: Transaction, job: Job): 'blocked' | void;
   canPublish(tx: Snapshot, job: Job, step: Advance): boolean;
   publish(tx: Transaction, job: Job, step: Advance): undefined;
 }
@@ -194,10 +196,14 @@ export function settle(
     }
     case 'interrupted':
     case 'blocked':
+      if (outcome.kind === 'blocked') publisher.stopped?.(tx, job);
       return save(tx, { ...released, state: outcome.kind });
     case 'reject':
       if (outcome.retryContext !== undefined) released.retryContext = outcome.retryContext;
-      if (job.stepRetries >= 2 || job.retries >= 6) return save(tx, { ...released, state: 'failed' });
+      if (job.stepRetries >= 2 || job.retries >= 6) {
+        const state = publisher.stopped?.(tx, job) === 'blocked' ? 'blocked' : 'failed';
+        return save(tx, { ...released, state });
+      }
       return save(tx, { ...released, state: next, retries: job.retries + 1, stepRetries: job.stepRetries + 1 });
     case 'advance': {
       if (outcome.progress < job.progress) throw new Error('Job progress cannot move backwards');

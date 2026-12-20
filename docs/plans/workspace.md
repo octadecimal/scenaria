@@ -467,63 +467,45 @@ Rules:
 
 ### Slice 14: Persisted concept choices
 
-- **Status:** in progress
+- **Status:** merged in #45
 - **Depends on:** Slice 9, Slice 13
-- **Merge:** after testing
+- **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The [concept API](../../apps/api/README.md#persisted-concepts) creates a
+project from one prompt and keeps each generated direction and editable
+plan. Confirmation freezes the selected painting, grid, hierarchy and
+references for one build.
 
-**Outcome** A single prompt creates a project with one generated direction.
-Further requests add alternatives without losing the original (D1, D33, D45).
+Rules:
 
-Connect 9's operation to 13's private job lifecycle. Own the concept job,
-draft breakdown and approval endpoints. Use 4a to create project, initial
-job, Chat entry and event once per account and request ID. Propose an
-editable opening and subject regions from image bounds and expected
-composition. Mark uncertain placements for correction.
-Store each direction and its draft separately. Freeze the selected concept,
-grid, breakdown and references together on confirmation. Submit exactly
-one Build Scene job against that snapshot when its handler is enabled.
-
-If blocked or cancelled before initialization, allow Edit plan to copy the
-frozen inputs into a new draft. Supersede the old attempt. Reconfirmation
-creates a fresh snapshot and one new build. For simplicity rebuild all
-layers, retaining prior results for inspection. After initialization,
-retry individual elements instead of reinitializing the scene.
-
-**Verify** Test concurrent submit, failed generation with an existing
-concept, edited group nesting, stale confirmation and cross-project inputs.
-With the trusted adapter, recover the same concept after disconnecting.
-Use a fake build handler to inspect the frozen inputs. Inject a failure
-before enqueue and confirm no orphan project. Block a build, correct its
-opening, confirm twice and verify exactly one replacement job.
+- Retry the first prompt with its original request ID. Save the draft
+  with its stored revision and confirm with the returned revision.
+- Dispatch concept jobs through [conceptHandler](../../apps/worker/concepts.ts).
+  Enable build submission only with the build handler installed.
+- Check [currentApproval](../../libs/concepts/index.ts) in the worker's
+  publication transaction. Before initialization, reopen an unsubmitted
+  approval or a blocked, cancelled or failed build. Use a fresh request
+  ID for the corrected build.
 
 ### Slice 15: Home to approval
 
-- **Status:** in progress
+- **Status:** merged in #44
 - **Depends on:** Slice 2, Slice 12, Slice 13
-- **Merge:** after testing
+- **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+Home lists the signed-in artist's projects and starts one direction from
+a prompt. The [editor](../../apps/editor/home/Review.tsx) reopens Chat and
+jobs, compares alternatives and previews exact reels before saving the
+adjusted plan and confirming its revision.
 
-**Outcome** The editor can sign in, open a recent project, submit a prompt
-and review a concept through the HTTP client (D1, D33, D45–46, D64).
+Rules:
 
-**Changes for members** Home shows only your projects. The exact grid can
-be checked against the original before confirming the scene.
-
-Own routing, session state, scoped subscriptions and the concept controller.
-Connect 2's screen to 12's exact preview and 13's job client. Use contract
-responses in browser tests until 14 is available. Save the adjusted plan
-before approval. Update the grid live as the opening moves. Show pending,
-failed, waiting and interrupted states. Offer explicit retry or dismissal
-with 8's warning. Reopening an existing project retrieves state and Chat
-without starting another request. Clear cached content and subscriptions
-on account changes.
-
-**Verify** Test sign-in failure, first prompt, reload, alternate selection,
-grid correction, repeated confirmation, cancel and session expiry. Verify
-a second account never sees the first account's cached items.
+- Keep both session cookies in the browser and replace the CSRF token on
+  sign-in. Abort project requests and streams on account or route changes.
+- Reconnect with reads only. Reconcile uncertain job controls against the
+  saved attempt and reuse the request ID for an explicit replay.
+- Keep local edits per direction. Invalidate stale confirmation and submit
+  the revision returned by the draft save with the original image size.
 
 ### Slice 16: Edits that survive reopening
 
@@ -565,41 +547,24 @@ Rules:
 
 ### Slice 18: Build Scene orchestration
 
-- **Status:** in progress
+- **Status:** merged in #49
 - **Depends on:** Slice 10, Slice 11, Slice 13, Slice 17
-- **Merge:** after testing
+- **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The [build worker](../../apps/worker/build.md) publishes layer previews
+and initializes the editable scene as soon as the approved composition
+fits. Headless comparison flags differences while artists continue editing.
 
-**Outcome** A worker builds an editable first composition, reviews it and
-keeps useful results when quality varies (D9, D15, D21–22, D31–32, D68, D73).
+Rules:
 
-Own the build handler. Test against a frozen approval fixture. Run 10's
-operations with 13's job contracts and consult 17 for extraction, placement
-and repair. Preserve the plate, open frame, named reels and two independent
-props with 10's shadow and glow children. Follow the approved tree.
-Emit asset previews, then call 5's InitializeScene via 11 as soon as the
-background covers the scene, all required roles resolve and the grid fits.
-Check the current approval and active attempt, append the revision and
-record progress in one 4a transaction. Composite 5's shared draw inputs
-headlessly for comparison. The worker needs no browser or WebGL.
-
-Use 8's retry accounting with two retries per operation and six per job.
-Retry blockers immediately. If still blocked, preserve the concept and
-completed assets. Let the artist correct the region or opening and retry
-from a newly confirmed plan. Run targeted visual review after the first
-usable pass. Apply only compatible corrections to the live scene. Keep
-alternatives, flag unresolved flaws and summarize differences
-and affected regions. Respect pause and cancellation between steps and
-guard every scene publication against a cancelled or stale job.
-
-**Verify** Test missing masks, bad geometry, retry exhaustion, cancellation
-during commit, progress through API restart and editing during review.
-Check the worker composite against an independent fixture. Confirm no
-flattened painting stands in for a missing layer. Reject a late first
-publication after a corrected approval. Run 17 on new images generated
-with 10 and compare flags and misses to human inspection. Tune or disable
-unreliable automated corrections before relying on them.
+- Stage worker artwork before settlement and publish its references with
+  the active claim and domain guard in one transaction. Never scan for
+  orphan files while writers are active.
+- Keep the first build revision for comparison and issue retries. A
+  preview alone cannot authorize an element retry. Forward the worker's
+  stopped callback so an exhausted build can return to Edit Plan.
+- Compare the initial composition before targeted review. Preserve
+  uncertain corrections as alternatives and respect later edits and locks.
 
 ### Slice 19: Guided correction and prompted variants
 

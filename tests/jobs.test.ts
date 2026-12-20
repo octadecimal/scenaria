@@ -549,6 +549,23 @@ for (const state of ['blocked', 'failed', 'cancelled'] as const) {
   });
 }
 
+test('a cancelled job with only a build preview cannot start an element retry', async t => {
+  const f = await fixture(t);
+  await artwork(f);
+  const source = (await f.request('/jobs', command)).json();
+  let issueId = '';
+  await runTurn(f.worker, fakeOperations, {
+    ...handler,
+    async prepare() { return { kind: 'advance', progress: 0.5, checkpoint: null }; },
+    publish(tx, job) {
+      issueId = reportIssue(tx, job.projectId, job.id, { elementId: 'left', text: 'Preview only' });
+      publishResult(tx, job.projectId, job.id, { kind: 'buildPreview', previews: ['art'] });
+    },
+  });
+  await endJob(f, source.id, 'cancelled');
+  assert.equal((await f.request('/jobs/' + source.id + '/control', { ...retry, issueId })).statusCode, 409);
+});
+
 test('a flag without a usable result cannot be retried', async t => {
   const f = await fixture(t);
   const source = (await f.request('/jobs', command)).json();

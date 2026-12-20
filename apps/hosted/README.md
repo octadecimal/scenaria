@@ -7,14 +7,16 @@ R2 access need separate authorization.
 ## Rehearse with synthetic data
 
 1. On Node 24.10+ with dependencies installed, run
-   `node --test tests/hosted.test.ts tests/hosting-policy.test.ts`. A worker
+   `node --test tests/hosted.test.ts tests/hosting-policy.test.ts tests/recovery-integrity.test.ts`. A worker
    connection publishes a scene and job result. An in-memory private object
    store takes the backup while another connection queues a later job.
    Check that only the captured jobs return, the owner can reopen the scene,
    a second account cannot and an older catalog's unique file decodes.
 2. The same test removes the historical object, removes the source file,
    damages an upload and swaps database bytes. Each must fail. Only the
-   intact point gets a completion record.
+   intact point gets a completion record. The integrity tests also reject
+   missing projects, orphaned results and cross-project revisions, including
+   a damaged restore with a matching database digest.
 3. On a disposable Linux runner with Node, iproute2, util-linux, iptables,
    ip6tables and passwordless sudo, use `bash tests/hosted-network.sh`.
    CI runs this inside the Plans check. It creates a new network namespace
@@ -52,6 +54,28 @@ The worker reads SCENERRA_COMFY_ORIGIN from its own environment. SIGTERM
 must signal the worker loop, allow the current turn to settle and then
 close SQLite. Never restart the worker with the API or kill it on a short
 stop timer. Investigate a stuck writer before forcing shutdown.
+
+### Prepare shared storage before either unit starts
+
+Repeat these steps after initial database provisioning and after each
+restore. Keep both services stopped and all SQLite connections closed.
+An umask can remove permissions but cannot add group write access.
+The recovery command deliberately creates private files.
+
+1. Confirm the selected data directory belongs to this installation and
+   contains only its own database, sidecars and artwork. Keep a restored
+   `jobs.disabled` marker in place.
+2. Set the group of the data directory, database and artwork tree to
+   `scenerra-data`. Set the directory and artwork subdirectories to
+   `2770` so new entries inherit the group. Give restored artwork files
+   mode `0660`.
+3. Set `scenerra.sqlite` to mode `0660` explicitly. If
+   `scenerra.sqlite-wal` or `scenerra.sqlite-shm` exists, set its group
+   to `scenerra-data` and mode to `0660` too. Never remove sidecars to
+   repair permissions. Verify the group and mode when SQLite recreates them.
+4. In the packaged rehearsal (21a), use disposable data to commit a test
+   write as each service identity and read it back as the other. Repeat
+   after restore and after a clean close and reopen. Keep generation paused.
 
 ## Egress preflight
 
@@ -95,9 +119,11 @@ ComfyUI nor requires it to be online.
 
 Use a dedicated private R2 bucket with public access, custom domains and
 public Workers disabled. Confirm privacy independently. The backup identity
-alone needs bucket-scoped object access, read access to the live database,
-WAL and artwork, and private temporary space for a snapshot and complete
-read-back. Keep credentials out of artifacts, service environments, logs
+alone needs bucket-scoped object access and private temporary space for a
+snapshot and complete read-back. Grant that identity directory traversal
+and read access to the artwork, `scenerra.sqlite`, `scenerra.sqlite-wal`
+and `scenerra.sqlite-shm`. Use read-only ACLs that also cover newly created
+files. Keep credentials out of artifacts, service environments, logs
 and CI. Supply R2_ACCOUNT (32 lowercase hex digits), R2_BUCKET,
 R2_ACCESS_KEY, R2_SECRET_KEY and R2_PRIVATE=yes to the recovery process
 through a protected secret source. The flag records that privacy was checked.
@@ -111,7 +137,11 @@ node dist/node/apps/hosted/r2.js backup /var/lib/scenerra
 node dist/node/apps/hosted/r2.js restore "$EMPTY_PRIVATE_DIRECTORY" "$POINT_ID"
 ```
 
-Schedule backups independently of the API. The online SQLite backup
+Schedule this read-only backup while at least one service has the database
+open and both sidecars are present and readable. A clean shutdown can
+remove them. The backup identity cannot recreate them in a read-only
+directory. Defer the backup until the API or worker reopens the database
+and verify access again. The online SQLite backup
 includes committed WAL state. The copied database pins the immutable file
 inventory and hashes. Keep all referenced files available throughout.
 Each UUID prefix has a database object, separate art objects by batch and
@@ -128,7 +158,8 @@ The restore rechecks the digest, integrity, migrations, ownership-scoped
 revision references and every image via the artwork adapter. It pauses
 queued and waiting jobs, interrupts uncertain dispatches and writes
 `jobs.disabled` before publishing the database. Never promote partial output.
-Review restored permissions and ownership, revoke stale sessions before any
+Repeat [shared storage preparation](#prepare-shared-storage-before-either-unit-starts),
+revoke stale sessions before any
 live cutover, and verify both current and earlier artwork offline. Keep the
 worker disabled until separate operational authorization and a decision
 on interrupted work. Never replay an uncertain dispatch automatically.
