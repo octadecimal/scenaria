@@ -119,8 +119,17 @@ returns the whole generated plate without compositing or repair.
 
 Artwork segments the generated image and resizes its RGB and coverage
 separately. The output matches the approved source-space crop and retains
-unmasked generated RGB for later Keep strokes. The frame opening is punched
-after registration. Props receive separate shadow and glow masks. The original
+unmasked generated RGB for later Keep strokes. Frames measure the generated
+silhouette and the four inner rail contours. Both RGB and matte use the same
+piecewise fit to the approved crop and opening. The matte clears the measured
+backing between the rails before the final opening punch. Neighboring traces
+filter isolated contour changes. Clearance for continuous ornament can move
+the straight rails by up to one twentieth of the shorter opening side,
+rounded and bounded to 2–12 output pixels. The opening clips any remaining
+protrusions. Frames with unmeasurable geometry or rails that would stretch
+more than four times their whole-frame scale return a failed artwork result
+so the worker can request a fresh seed.
+Props receive separate shadow and glow masks. The original
 PNG, actual sampling dimensions, model, segmenter, seed and settings are
 available in layer evidence for artwork. Both workflows use existing installed
 nodes and weights.

@@ -97,7 +97,10 @@ for (const frame of [false, true]) {
     const render = { width: 768, height: 512 };
     const rgba = pixels(render, 74, 0);
     for (let y = 96; y < 416; y++) {
-      for (let x = 96; x < 672; x++) rgba[(y * render.width + x) * 4 + 3] = x < 192 ? 128 : 255;
+      for (let x = 96; x < 672; x++) {
+        const clear = frame && x >= 240 && x < 528 && y >= 176 && y < 336;
+        rgba[(y * render.width + x) * 4 + 3] = clear ? 0 : x < 192 ? 128 : 255;
+      }
     }
     const png = await encode(rgba, render);
     const first = await generate(t, request, png, pixels(dimensions, 1), render, frame ? opening : undefined);
@@ -115,10 +118,8 @@ for (const frame of [false, true]) {
     assert.equal(layer.segmenter, 'BiRefNet-general');
     assert.deepEqual(crop, { source: dimensions, region, output });
     assert.deepEqual(result.dimensions, output);
-    assert.deepEqual(unmasked, Buffer.from(pixels(output, 74)));
+    assert.deepEqual(new Uint8Array(unmasked), pixels(output, 74));
     assert.deepEqual(result.rgba.filter((_, index) => index % 4 === 3), new Uint8Array(alpha));
-    assert.equal(alpha[0], 0);
-    assert.equal(alpha[8 * output.width + 4], 128);
     if (frame) {
       assert.deepEqual(layer.opening, opening);
       for (let y = opening.y; y < opening.y + opening.height; y++) {
@@ -131,6 +132,8 @@ for (const frame of [false, true]) {
       const grid = { opening, columns: 3, rows: 2, symbols: Array<string>(6).fill('bell') };
       assert.ok(assessFrame({ crop, frame: result, grid }).findings.every(finding => finding.category !== 'blocked-cell'));
     } else {
+      assert.equal(alpha[0], 0);
+      assert.equal(alpha[8 * output.width + 4], 128);
       assert.equal(alpha[8 * output.width + 10], 255);
       assert.ok(effects);
       assert.ok(effects.shadow.some(Boolean));
@@ -168,4 +171,111 @@ test('rejects a scenery response of the wrong size and an artwork opening outsid
   await assert.rejects(provider.run(artwork, signal), { kind: 'failed', message: 'Opening must fit inside the crop' });
   assert.deepEqual(requests, []);
   await assert.rejects(provider.run(scenery, signal), { kind: 'failed', message: 'Unexpected workflow format or dimensions' });
+});
+
+test('maps an asymmetric generated frame and its real aperture to the approved crop and opening', async t => {
+  const dimensions = { width: 192, height: 128 };
+  const region = { x: 30, y: 20, width: 120, height: 96 };
+  const opening = { x: 48, y: 55, width: 76, height: 40 };
+  const output = { width: region.width, height: region.height };
+  const render = { width: 768, height: 608 };
+  const rgba = pixels(render, 80, 0);
+  for (let y = 65; y < 530; y++) {
+    for (let x = 75; x < 674; x++) {
+      const inset = x >= 180 && x < 610 && y >= 146 && y < 447;
+      const crest = x >= 320 && x < 408 && y < 180;
+      const rail = !inset || crest;
+      const rgb = rail ? [155 + Math.floor(x / 12), 48 + Math.floor(y / 9), 21] : [10, 66, 82];
+      rgba.set([...rgb, rail ? 255 : 180], (y * render.width + x) * 4);
+    }
+  }
+  for (let y = 28; y < 65; y++) {
+    for (let x = 320; x < 408; x++) rgba.set([193, 53, 21, 255], (y * render.width + x) * 4);
+  }
+  const png = await encode(rgba, render);
+  const request = OperationInput.parse({ ...artwork, operation: { ...artwork.operation, dimensions, region,
+    prompt: 'Asymmetric brass frame with blank blue backing and a crest', } });
+  const { result, layer } = await generate(t, request, png, pixels(dimensions, 3), render, opening);
+  const { alpha, unmasked } = layer.variant!;
+  const at = (x: number, y: number) => y * output.width + x;
+  const inner = { x: opening.x - region.x, y: opening.y - region.y };
+  // Retain the crest below the nominal top rail while removing the adjacent backing.
+  assert.equal(alpha[at(52, inner.y - 2)], 255);
+  assert.equal(alpha[at(33, inner.y - 2)], 0);
+  assert.equal(alpha[at(65, inner.y + 3)], 0);
+  // Margin pixels in the original must not keep the actual silhouette inset.
+  assert.equal(alpha[at(1, 60)], 255);
+  assert.equal(alpha[at(118, 60)], 255);
+  assert.equal(alpha[at(52, 1)], 255);
+  assert.equal(alpha[at(65, 94)], 255);
+  assert.ok(alpha.every((a, i) => a !== 255 || unmasked[i * 4 + 2] === 21));
+  assert.deepEqual(result.rgba.filter((_, i) => i % 4 !== 3), unmasked.filter((_, i) => i % 4 !== 3));
+  assert.ok(new Set(Array.from({ length: 30 }, (_, y) => unmasked[at(1, y + 34) * 4 + 1])).size > 20);
+});
+
+test('rejects a filled matte with no reliable frame opening as a failed artwork result', async t => {
+  const render = { width: 768, height: 512 };
+  const png = await encode(pixels(render, 74), render);
+  const { origin, requests } = await endpoint(t, png, model);
+  const provider = createComfyProvider(origin, { resolve: async () => ({ source: pixels(dimensions, 1), opening }) });
+  await assert.rejects(provider.run(artwork, signal), {
+    kind: 'failed', message: 'Generated frame has no measurable four-sided opening',
+  });
+  assert.equal(requests.filter(({ pathname }) => pathname === '/prompt').length, 1);
+  assert.ok(requests.every(({ pathname }) => pathname !== '/upload/image'));
+});
+
+for (const shape of ['noisy', 'rounded'] as const) {
+  test('fits the rail consensus around a ' + shape + ' opening without a wide gap or backing stub', async t => {
+    const dimensions = { width: 256, height: 192 };
+    const region = { x: 12, y: 12, width: 192, height: 144 };
+    const opening = { x: 36, y: 65, width: 144, height: 68 };
+    const render = { width: 768, height: 576 };
+    const rgba = pixels(render, 100, 0);
+    for (let y = 40; y < 536; y++) {
+      for (let x = 40; x < 728; x++) {
+        let panel = x >= 126 && x < 642 && y >= 178 && y < 450;
+        if (shape === 'rounded' && panel) {
+          const dx = Math.max(0, 192 - x, x - 575);
+          const dy = Math.max(0, 244 - y, y - 383);
+          panel = dx * dx + dy * dy <= 66 * 66;
+        }
+        const noisy = shape === 'noisy' && x === 310 && y >= 178 && y < 242;
+        rgba.set(panel && !noisy ? [11, 53, 82, 255] : [195, 100, 22, 255], (y * render.width + x) * 4);
+      }
+    }
+    const request = OperationInput.parse({ ...artwork, operation: { ...artwork.operation, dimensions, region } });
+    const { layer } = await generate(t, request, await encode(rgba, render), pixels(dimensions, 3), render, opening);
+    const { alpha, unmasked } = layer.variant!;
+    const top = opening.y - region.y, left = opening.x - region.x;
+    const at = (x: number, y: number) => y * region.width + x;
+    // The stronger cross-axis contour at a corner or one corrupt column
+    // cannot pull the flat majority of the upper rail away from the grid.
+    for (let x = 45; x < 147; x++) {
+      assert.ok(alpha[at(x, top - 5)]! >= 128, 'upper rail gap exceeds four pixels');
+      for (let y = top - 5; y < top; y++) {
+        const i = at(x, y);
+        assert.ok(alpha[i]! < 128 || unmasked[i * 4]! > 110,
+          'opaque backing at ' + x + ',' + y + ' (' + alpha[i] + ' alpha, red ' + unmasked[i * 4] + ')');
+      }
+    }
+    for (let y = top; y < top + opening.height; y++) {
+      assert.ok(alpha.subarray(at(left, y), at(left + opening.width, y)).every(a => a === 0));
+    }
+  });
+}
+
+test('rejects an aperture surrounded by rails too thin to fit the approved margins', async t => {
+  const render = { width: 768, height: 512 };
+  const rgba = pixels(render, 74, 0);
+  for (let y = 96; y < 416; y++) {
+    for (let x = 96; x < 672; x++) {
+      if (y < 100 || y >= 412 || x < 150 || x >= 610) rgba[(y * render.width + x) * 4 + 3] = 255;
+    }
+  }
+  const { origin } = await endpoint(t, await encode(rgba, render), model);
+  const provider = createComfyProvider(origin, { resolve: async () => ({ source: pixels(dimensions, 1), opening }) });
+  await assert.rejects(provider.run(artwork, signal), {
+    kind: 'failed', message: 'Generated frame has no measurable four-sided opening',
+  });
 });

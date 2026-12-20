@@ -12,6 +12,7 @@ import { designGuide, designPrompt, isDesignProcessing } from './design.ts';
 import { registeredGuide, registeredPlate } from './registered-plate.ts';
 import { repairFlatRegions, sceneryGuide } from './scenery.ts';
 import { recoverSupport } from './support.ts';
+import { registerFrame } from './frame-registration.ts';
 
 type Layer = Exclude<OperationInput['operation'], { kind: 'concept' }>;
 export type LayerResolver = (operation: Layer, signal: AbortSignal) => Promise<{
@@ -154,17 +155,18 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
         // Resize straight RGB and coverage independently. Premultiplication
         // would erase hidden source pixels needed by a later Keep stroke.
         const coverage = decoded.filter((_, i) => i % 4 === (sampling ? 3 : 0));
+        const registeredFrame = independent && opening ? registerFrame(decoded, coverage, render, region, opening) : undefined;
         if (sampling) {
           for (let i = 3; i < decoded.length; i += 4) decoded[i] = 255;
         }
-        const unmasked = sampling
+        const unmasked = registeredFrame?.unmasked ?? (sampling
           ? await sharp(decoded, { raw: { ...render, channels: 4 } })
             .resize({ ...output, fit: 'fill' }).raw().toBuffer()
-          : original!;
-        const alpha = sampling
+          : original!);
+        const alpha = registeredFrame?.alpha ?? (sampling
           ? await sharp(coverage, { raw: { ...render, channels: 1 } })
             .resize({ ...output, fit: 'fill' }).greyscale().raw().toBuffer()
-          : coverage;
+          : coverage);
         let restoredRailPixels: number | undefined;
         if (opening && (processing === 'cutout-v3' || processing === 'cutout-v5' || processing === 'cutout-v6')) {
           restoredRailPixels = recoverRails(alpha, source, size, region, opening, processing !== 'cutout-v3');
