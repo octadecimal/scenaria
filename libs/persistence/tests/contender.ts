@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { openDatabase, appendEvent } from "../src/index.ts";
 import { migrations } from "./fixture.ts";
 
@@ -6,6 +7,7 @@ if (!path || !process.send) throw new Error("Run via the persistence test");
 
 process.once("message", () => {
   const db = openDatabase(path);
+  assert.equal(db.read((tx) => tx.get("PRAGMA foreign_keys")?.foreign_keys), 1);
   db.migrate(migrations);
   process.once("message", () => {
     const worker = String(process.pid);

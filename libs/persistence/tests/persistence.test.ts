@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import {
   appendEvent,
@@ -220,8 +221,33 @@ test("a blocked writer times out before running its callback and can try again",
   assert.deepEqual(writer.read(state), { projects: 2, jobs: 2, cursor: 1 });
 });
 
-test("two processes migrate a fresh file and only one claims the job and publishes", async (t) => {
-  const { path, connect } = database(t);
+test("two processes migrate a fresh file and only one claims the job and publishes", (t) =>
+  raceClaims(database(t)));
+
+test("two processes reopen during WAL recovery without losing committed rows", async (t) => {
+  const target = database(t);
+  const path = target.path + ".source";
+  const source = new DatabaseSync(path);
+  try {
+    source.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA wal_autocheckpoint = 0;
+      CREATE TABLE samples(data BLOB) STRICT;
+      WITH RECURSIVE rows(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM rows WHERE n < 6000)
+      INSERT INTO samples SELECT zeroblob(4096) FROM rows;
+    `);
+    // Simulate a restart with committed pages still in the WAL and no shared index.
+    copyFileSync(path, target.path);
+    copyFileSync(path + "-wal", target.path + "-wal");
+  } finally {
+    source.close();
+  }
+
+  await raceClaims(target);
+  assert.equal(target.connect().read((tx) => tx.get("SELECT count(*) AS n FROM samples")?.n), 6000);
+});
+
+async function raceClaims({ path, connect }: ReturnType<typeof database>) {
   const entry = join(import.meta.dirname, "contender" + extname(import.meta.filename));
   const start = () => fork(entry, [path], { execArgv: [] });
   const children = [start(), start()];
@@ -260,4 +286,4 @@ test("two processes migrate a fresh file and only one claims the job and publish
     for (const child of children) if (child.exitCode === null) child.kill();
     await Promise.all(exits);
   }
-});
+}
