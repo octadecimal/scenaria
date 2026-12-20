@@ -13,6 +13,7 @@ import { registeredGuide, registeredPlate } from './registered-plate.ts';
 import { repairFlatRegions, sceneryGuide } from './scenery.ts';
 import { recoverSupport } from './support.ts';
 import { registerFrame } from './frame-registration.ts';
+import { validatePropSilhouette } from './prop-silhouette.ts';
 
 type Layer = Exclude<OperationInput['operation'], { kind: 'concept' }>;
 export type LayerResolver = (operation: Layer, signal: AbortSignal) => Promise<{
@@ -117,7 +118,7 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
     }
     const crop = { source: size, region, output };
     const sampling = operation.kind === 'regenerate';
-    const independent = processing === 'artwork-v1';
+    const independent = processing === 'artwork-v1' || processing === 'artwork-v2';
     const design = isDesignProcessing(processing);
     if (design && (!sampling || opening)) reject('Expected a prop redesign');
     const original = independent ? undefined : await sharp(source, { raw: { ...size, channels: 4 } })
@@ -155,7 +156,11 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
         // Resize straight RGB and coverage independently. Premultiplication
         // would erase hidden source pixels needed by a later Keep stroke.
         const coverage = decoded.filter((_, i) => i % 4 === (sampling ? 3 : 0));
-        const registeredFrame = independent && opening ? registerFrame(decoded, coverage, render, region, opening) : undefined;
+        const fitted = processing === 'artwork-v2';
+        if (fitted && !opening) validatePropSilhouette(coverage, render);
+        const registeredFrame = independent && opening
+          ? registerFrame(decoded, coverage, render, region, opening, fitted)
+          : undefined;
         if (sampling) {
           for (let i = 3; i < decoded.length; i += 4) decoded[i] = 255;
         }

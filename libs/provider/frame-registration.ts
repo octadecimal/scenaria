@@ -150,14 +150,99 @@ function coordinates(length: number, target: Span, axis: Axis, across: Span, gap
   });
 }
 
-export function registerFrame(rgba: Uint8Array, coverage: Uint8Array, render: Dimensions, crop: Region, opening: Region) {
+// The first strong edge can lie between two shades of painted backing.
+// Extend from the cleared panel only if a nearby material change identifies
+// the rail on this line and on its neighbors.
+function clearPanelFringe(rgba: Uint8Array, coverage: Uint8Array, axis: Axis, across: Axis,
+  stride: number, step: number, direction: -1 | 1) {
+  const end = direction < 0 ? axis.outer.start : axis.outer.end - 1;
+  const edges = direction < 0 ? axis.first : axis.last;
+  const depthLimit = Math.min(32, Math.round((axis.outer.end - axis.outer.start) / 24));
+  const candidates = new Uint8Array(edges.length);
+  const start = across.inner.start, stop = across.inner.end;
+  const delta = direction * step;
+  const chromaLimit = 0.075;
+
+  for (let line = start; line < stop; line++) {
+    const near = edges[line]! - Number(direction < 0);
+    const anchor = near - direction * 3;
+    if (line < across.first[anchor]! || line >= across.last[anchor]!) continue;
+    const base = line * stride + anchor * step;
+    if (coverage[base]) continue;
+    const r = rgba[base * 4]!, g = rgba[base * 4 + 1]!, b = rgba[base * 4 + 2]!;
+    const sum = r + g + b;
+    if (sum < 36) continue;
+
+    // Normalize brightness so steps between shadows on the same backing
+    // cannot count as a transition to the neighboring rail material.
+    function distance(i: number) {
+      const red = rgba[i * 4]!, green = rgba[i * 4 + 1]!, blue = rgba[i * 4 + 2]!;
+      const light = red + green + blue;
+      return light === 0 ? Infinity : Math.abs(red / light - r / sum)
+        + Math.abs(green / light - g / sum) + Math.abs(blue / light - b / sum);
+    }
+
+    const first = line * stride + near * step;
+    if (coverage[first - delta]) continue;
+    const railDepth = Math.abs(end - near);
+    const limit = Math.min(depthLimit, Math.floor(railDepth / 3), railDepth - 2);
+    const brightness = (i: number) => rgba[i * 4]! + rgba[i * 4 + 1]! + rgba[i * 4 + 2]!;
+    let previous = brightness(first - delta);
+    let depth = 0;
+    while (depth < limit && distance(first + delta * depth) < chromaLimit) {
+      const light = brightness(first + delta * depth);
+      // A neutral molding can share the backing's chroma. A strong step
+      // or sustained brightness change within the band makes it ambiguous.
+      if (Math.abs(light - previous) >= 120 || Math.abs(light - sum) >= 0.42 * sum) {
+        depth = limit;
+        break;
+      }
+      previous = light;
+      depth++;
+    }
+    if (depth < 2 || depth >= limit) continue;
+    const rail = first + delta * depth;
+    if (coverage[rail]! < 128 || coverage[rail + delta]! < 128 || coverage[rail + 2 * delta]! < 128
+      || distance(rail + delta) < chromaLimit || distance(rail + 2 * delta) < chromaLimit) continue;
+    candidates[line] = depth;
+  }
+
+  let changed = false;
+  for (let line = start; line < stop; line++) {
+    const depth = candidates[line]!;
+    if (!depth) continue;
+    const edge = edges[line]! + direction * depth;
+    let support = 0;
+    for (let i = Math.max(start, line - 3); i < Math.min(stop, line + 4); i++) {
+      if (candidates[i] && Math.abs(edges[i]! + direction * candidates[i]! - edge) <= 3) support++;
+    }
+    if (support < 4) continue;
+    const first = line * stride + (edges[line]! - Number(direction < 0)) * step;
+    for (let i = 0; i < depth; i++) {
+      const pixel = first + delta * i;
+      if (coverage[pixel]) changed = true;
+      coverage[pixel] = 0;
+    }
+  }
+  return changed;
+}
+
+export function registerFrame(rgba: Uint8Array, coverage: Uint8Array, render: Dimensions, crop: Region, opening: Region,
+  clearFringe = false) {
   const outer = silhouette(coverage, render);
-  const x = measureAxis(rgba, coverage, render.width, 1, outer.x, outer.y, render.width, render.height);
-  const y = measureAxis(rgba, coverage, 1, render.width, outer.y, outer.x, render.height, render.width);
+  const measure = () => ({
+    x: measureAxis(rgba, coverage, render.width, 1, outer.x, outer.y, render.width, render.height),
+    y: measureAxis(rgba, coverage, 1, render.width, outer.y, outer.x, render.height, render.width),
+  });
+  const initial = measure();
+  const { x, y } = initial;
   const left = opening.x - crop.x, top = opening.y - crop.y;
   const gap = Math.max(2, Math.min(12, Math.round(Math.min(opening.width, opening.height) / 20)));
-  const columns = coordinates(crop.width, { start: left, end: left + opening.width }, x, y.inner, gap);
-  const rows = coordinates(crop.height, { start: top, end: top + opening.height }, y, x.inner, gap);
+  const fit = ({ x, y }: typeof initial) => ({
+    columns: coordinates(crop.width, { start: left, end: left + opening.width }, x, y.inner, gap),
+    rows: coordinates(crop.height, { start: top, end: top + opening.height }, y, x.inner, gap),
+  });
+  let placement = fit(initial);
 
   // Remove only backing between the measured opposing contours. Keep the
   // original color everywhere, including under transparent coverage.
@@ -166,7 +251,19 @@ export function registerFrame(rgba: Uint8Array, coverage: Uint8Array, render: Di
       if (row >= y.first[col]! && row < y.last[col]!) coverage[row * render.width + col] = 0;
     }
   }
+  if (clearFringe) {
+    const adjusted = [
+      clearPanelFringe(rgba, coverage, y, x, 1, render.width, -1),
+      clearPanelFringe(rgba, coverage, y, x, 1, render.width, 1),
+      clearPanelFringe(rgba, coverage, x, y, render.width, 1, -1),
+      clearPanelFringe(rgba, coverage, x, y, render.width, 1, 1),
+    ];
+    // Both the voted rail positions and the local opening span must
+    // describe what remains after trimming the connected backing.
+    if (adjusted.some(Boolean)) placement = fit(measure());
+  }
 
+  const { columns, rows } = placement;
   const unmasked = new Uint8Array(crop.width * crop.height * 4);
   const alpha = new Uint8Array(crop.width * crop.height);
   for (let row = 0; row < crop.height; row++) {

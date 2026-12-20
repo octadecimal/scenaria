@@ -884,6 +884,65 @@ test('a new confirmation dispatches the empty plate from the approved art direct
   assert.ok(Number.isInteger(input.seed));
 });
 
+test('new independent approvals direct named and generic props as centered studio assets', async t => {
+  const f = await confirmed(t, plan => { plan.elements.find(e => e.id === 'right')!.name = 'Right subject'; });
+  const w = worker(f, currentApproval);
+  await w.turn();
+  const job = w.read();
+  const checkpoint = job.checkpoint;
+  assert.ok(checkpoint && typeof checkpoint === 'object' && !Array.isArray(checkpoint));
+  const frame = w.handler.input({ ...job, checkpoint: { ...checkpoint, previews: ['plate'] } });
+  assert.ok('operation' in frame && frame.operation.kind === 'regenerate');
+  assert.deepEqual(frame.workflow, { id: 'flux-artwork', version: 'v2' });
+  assert.match(frame.operation.prompt, /four complete rails.*200:120.*Approved frame: Gilded frame/si);
+
+  for (const [id, previews] of [['left', ['plate', 'frame']], ['right', ['plate', 'frame', 'left']]] as const) {
+    const input = w.handler.input({ ...job, checkpoint: { ...checkpoint, previews: [...previews] } });
+    assert.ok('operation' in input && input.operation.kind === 'regenerate');
+    assert.deepEqual(input.workflow, { id: 'flux-artwork', version: 'v2' });
+    const element = f.payload.approval.elements.find(e => e.id === id);
+    assert.ok(element?.kind === 'prop');
+    assert.deepEqual(input.operation.region, element.region);
+    const { prompt } = input.operation;
+    assert.match(prompt, /centered standalone/i);
+    assert.match(prompt, /70–80%.*corresponding image dimension/i);
+    assert.match(prompt, /entire.*base.*room.*glow and shadow/i);
+    assert.match(prompt, /solid neutral studio background/i);
+    assert.match(prompt, /omit.*landscape.*horizon/i);
+    assert.match(prompt, /placement.*assembly/i);
+    assert.match(prompt, /palette.*materials.*style/i);
+    assert.ok(prompt.includes(artDirection));
+    if (id === 'left') assert.ok(prompt.includes('Approved subject: Left lantern.'));
+    else {
+      assert.match(prompt, /choose one prominent thematic accent/i);
+      assert.doesNotMatch(prompt, /right side|right subject|approved subject/i);
+    }
+  }
+});
+
+test('generic prop roles request distinct identities and leave their positions to assembly', async t => {
+  const f = await confirmed(t, plan => {
+    plan.elements.find(e => e.id === 'left')!.name = 'Left subject';
+    plan.elements.find(e => e.id === 'right')!.name = 'Right subject';
+  });
+  const w = worker(f, currentApproval);
+  await w.turn();
+  const job = w.read();
+  const checkpoint = job.checkpoint;
+  assert.ok(checkpoint && typeof checkpoint === 'object' && !Array.isArray(checkpoint));
+  const left = w.handler.input({ ...job, checkpoint: { ...checkpoint, previews: ['plate', 'frame'] } });
+  const right = w.handler.input({ ...job, checkpoint: { ...checkpoint, previews: ['plate', 'frame', 'left'] } });
+  assert.ok('operation' in left && left.operation.kind === 'regenerate');
+  assert.ok('operation' in right && right.operation.kind === 'regenerate');
+  assert.notEqual(left.operation.prompt, right.operation.prompt);
+  assert.match(left.operation.prompt, /object named for the left role.*signature motif/i);
+  assert.match(right.operation.prompt, /object named for the right role.*complementary accessory.*distinct identity/i);
+  for (const { prompt } of [left.operation, right.operation]) {
+    assert.match(prompt, /one prominent, centered standalone object/i);
+    assert.match(prompt, /leave scene placement to assembly/i);
+  }
+});
+
 test('a new build with an opening touching the frame edge stops before sampling', async t => {
   const f = await fixture(t, plan => { plan.grid.opening.x = 52; });
   const w = worker(f);
@@ -981,7 +1040,7 @@ test('Keep strokes stay inside independently generated pixels after applying and
   finally { restored.db.close(); }
 });
 
-test('independent artwork builds the exact grid, reopens after recovery and keeps explicit repair methods', async t => {
+test('current independent artwork keeps its exact grid, saved directions and repair methods', async t => {
   const f = await confirmed(t, plan => {
     plan.elements.find(e => e.id === 'right')!.name = 'Right subject';
   });
@@ -1016,13 +1075,13 @@ test('independent artwork builds the exact grid, reopens after recovery and keep
   await w.until(() => w.read().state === 'completed', freshHandler);
   const [, frameFailure, frame, left, right] = w.calls;
   for (const [index, input] of [frameFailure!, frame!, left!, right!].entries()) {
-    assert.deepEqual(input.workflow, { id: 'flux-artwork', version: 'v1' });
+    assert.deepEqual(input.workflow, { id: 'flux-artwork', version: 'v2' });
     assert.equal(input.operation.kind, 'regenerate');
     assert.ok(input.operation.prompt.includes(artDirection));
     assert.ok(Number.isInteger(input.seed));
     assert.match(input.operation.prompt, index < 2 ? /four complete rails.*200:120.*Gilded frame/si
-      : index === 2 ? /entire object and its base.*Approved subject: Left lantern/si
-      : /foreground subject described for the right side/i);
+      : index === 2 ? /Approved subject: Left lantern.*entire object and its base/si
+      : /object named for the right role.*complementary accessory/si);
     if (index < 2) assert.match(input.operation.prompt, /8 pixels from the left and 8 from the top.*8 top, 8 right, 8 bottom and 8 left/s);
   }
   assert.notEqual(frameFailure!.seed, frame!.seed);
