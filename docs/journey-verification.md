@@ -369,13 +369,15 @@ The owner theme and artistic acceptance remain pending.
 
 ### Independent-layer engineering rehearsals · 20 December 2026
 
-Fresh approvals after #89 request an independent plate with `flux-scenery/v1`
-and separate frame and prop artwork with `flux-artwork/v1`. Saved builds retain
-their recorded workflows. A scoped UI rehearsal completed with one automatic
-frame retry after its initial aperture could not be registered. All four rails
-and 15 runtime cells were visible. The independent plate had continuous ground
-and no visible removal streaks. The frame retained pale backing along the upper
-inner edge, and the props were too small to read at normal editor scale.
+The initial release in #89 used `flux-scenery/v1` for the plate and
+`flux-artwork/v1` for the frame and props. New approvals after #91 use
+`flux-artwork/v2` for the frame and props. Saved builds retain their
+recorded workflows. A scoped UI rehearsal of the initial release completed
+with one automatic frame retry after its initial aperture could not be
+registered. All four rails and 15 runtime cells were visible. The independent
+plate had continuous ground and no visible removal streaks. The frame
+retained pale backing along the upper inner edge, and the props were too
+small to read at normal editor scale.
 
 A separate engineering rehearsal of the pre-merge `flux-artwork/v2` candidate
 completed on the first attempt for each layer. The opening had four visible rails
@@ -389,3 +391,29 @@ Both completed rehearsals verified the runtime grid, Background Solo, prop
 movement and visibility, and saved state after reopening from Home. They did
 not repeat the entire refinement and redesign checklist. These are engineering
 observations. The two artist acceptance journeys remain pending.
+
+### Directed independent-layer rehearsals · 20 December 2026
+
+Engineering used Edit plan to set four names from each generated concept
+and align the frame, props and opening before approval. Both rehearsals
+used `flux-scenery/v1` and `flux-artwork/v2`. The merged worker reproduced
+the archived rehearsal's request text, workflow, seed and geometry for
+the Temple scenery and all three frame attempts. It also reproduced both
+planned prop requests, which the blocked build never dispatched.
+
+| Check | Directed coastal theme | Directed Temple of the Sun |
+| --- | --- | --- |
+| Concept and plan | Named the two separable subjects, ornate frame and empty landscape. Approved their placement and the 5 × 3 opening. | Named both statues, the frame and the empty courtyard from the painting. The concept had no distinct bottom rail, so the approved crop left room for an independent rail. |
+| Background, frame and props | Background Solo showed clear scenery. The frame retained four ornate rails and left all 15 cells visible. The props were distinct and broadly matched their named identities. | The plate retained continuous paving but included a baked portal and several statues. All three frame requests executed and downloaded. Local registration rejected each because it could not measure a four-sided opening. The worker stopped after its two automatic retries and kept the plate preview. |
+| Editing and saved state | Moved and resized one prop and hid the other. The glow followed the moved prop. The separate shadow was too faint to establish visually. Applied a guided correction and switched among the three retained artwork variants. The visibility, placement, selection, prompt log and flags returned after reopening, and another edit saved. | Reopening recovered the blocked approval and plate preview. Without an editable scene, the grid, prop edits, effects, refinements and saved-scene checks remained pending. |
+| Prompted design | The candidate's apparent contact held. It omitted the requested addition and changed the color. Kept the guided correction selected and retained the design for comparison. | Pending. |
+
+Offline inspection of the three saved Temple frame outputs showed a doorway
+and both statues in all three RGB images. The alpha channel removed most of
+the frame in two attempts. The other retained both statues and discarded a
+section of the top rail. Replaying registration reproduced the failure at
+left inner rail detection on each output, before fitting to the approved crop.
+
+These are engineering results. The default-name and directed runs used
+separately generated concepts, so the visual differences do not isolate the
+effect of naming. The two artist acceptance journeys remain open.
