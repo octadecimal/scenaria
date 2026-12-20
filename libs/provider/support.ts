@@ -160,6 +160,53 @@ export function recoverSupport(alpha: Uint8Array, rgb: Uint8Array, prior: Uint8A
     }
     return supported / (right - left);
   }
+  function traceAttachment(bounds: Array<Span | undefined>, firstSupport: number) {
+    const nativeWidth = generated.width;
+    const reached = new Uint8Array(nativeWidth * generated.height);
+    const bottom = Math.min(generated.height, Math.ceil(bounds.length * scaleY));
+    for (let y = Math.floor(contactTop * scaleY); y < bottom; y++) {
+      const span = bounds[Math.floor((y + 0.5) / scaleY)];
+      if (!span) continue;
+      const left = Math.floor(span.left * scaleX);
+      const right = Math.min(nativeWidth, Math.ceil(span.right * scaleX));
+      const row = y * nativeWidth;
+      const noise = noiseAt(y);
+      let runStart = left;
+      let rooted = false;
+      // Only a seeded run or a run touching the previous native row can
+      // continue downward. Sampling every row keeps a slanted backdrop
+      // slit intact even when each output row looks mostly connected.
+      for (let x = left; x <= right; x++) {
+        if (x < right) {
+          const anchor = anchors[Math.floor((x + 0.5) / scaleX)]!;
+          const inContact = anchor >= 0 && y < (firstSupport + 0.5) * scaleY;
+          const solid = inContact && generated.alpha[row + x]! >= 96;
+          const fading = inContact && generated.alpha[row + x]! >= 24
+            && generated.alpha[row - nativeWidth + x]! >= 96 && y + 1 < generated.height
+            && distanceFromBackdrop(y + 1, x) >= 12;
+          if (solid || fading || distanceFromBackdrop(y, x) > noise) {
+            rooted ||= (solid && y <= (anchor + 1) * scaleY) || reached[row - nativeWidth + x] === 1;
+            continue;
+          }
+        }
+        if (rooted) reached.fill(1, row + runStart, row + x);
+        runStart = x + 1;
+        rooted = false;
+      }
+    }
+    return (x: number, y: number) => {
+      const left = x * scaleX, right = (x + 1) * scaleX;
+      const top = y * scaleY, bottom = (y + 1) * scaleY;
+      let attached = 0;
+      for (let v = Math.floor(top); v < Math.min(generated.height, Math.ceil(bottom)); v++) {
+        const h = Math.min(bottom, v + 1) - Math.max(top, v);
+        for (let u = Math.floor(left); u < Math.min(nativeWidth, Math.ceil(right)); u++) {
+          if (reached[v * nativeWidth + u]) attached += h * (Math.min(right, u + 1) - Math.max(left, u));
+        }
+      }
+      return attached >= (right - left) * (bottom - top) * 0.5;
+    };
+  }
 
   const runs: Row[] = [];
   const connections: number[] = [];
@@ -207,24 +254,45 @@ export function recoverSupport(alpha: Uint8Array, rgb: Uint8Array, prior: Uint8A
 
   // A short bright transition can be a floor seam or matte fringe.
   if (runs.length < minDepth) return 0;
+  const bounds: Array<Span | undefined> = [];
+  for (let y = contactTop; y <= contact; y++) bounds[y] = { ...body };
+  for (const i of connections) {
+    const y = Math.floor(i / width), x = i % width;
+    const span = bounds[y];
+    if (span) {
+      span.left = Math.min(span.left, x);
+      span.right = Math.max(span.right, x + 1);
+    } else bounds[y] = { left: x, right: x + 1 };
+  }
+  for (const run of runs) bounds[run.y] = run;
+  const first = runs[0]!;
+  const attached = traceAttachment(bounds, first.y);
+  const attachedRunPixels: number[] = [];
+  let attachedDepth = 0;
+  for (const { y, left, right } of runs) {
+    const start = attachedRunPixels.length;
+    for (let x = left; x < right; x++) if (attached(x, y)) attachedRunPixels.push(y * width + x);
+    if (attachedRunPixels.length - start >= (right - left) * 0.5) attachedDepth++;
+  }
+  if (attachedDepth < minDepth) return 0;
+
   let restored = 0;
   function cover(i: number) {
     if (alpha[i] === 255) return;
     alpha[i] = 255;
     restored++;
   }
-  for (const i of connections) cover(i);
-  for (const { y, left, right } of runs) for (let x = left; x < right; x++) cover(y * width + x);
+  for (const i of connections) if (attached(i % width, Math.floor(i / width))) cover(i);
+  for (const i of attachedRunPixels) cover(i);
 
   // A top step can show beside the body above the lowest contact. Require
   // distinct side edges and a continuous generated shoulder into the step.
-  const first = runs[0]!;
   const hasRowEvidence = rowEvidence(first);
   for (let y = first.y - 1; y >= contactTop; y--) {
     const shoulder = brightSpan(y, true);
     if (!shoulder || shoulder.left < first.left || shoulder.right > first.right) break;
     for (let x = shoulder.left; x < shoulder.right; x++) {
-      if ((x < body.left || x >= body.right) && contrast(y, x) >= 24
+      if ((x < body.left || x >= body.right) && contrast(y, x) >= 24 && attached(x, first.y)
         && footprint(x, y, first.y, false, hasRowEvidence) >= 0.5) {
         cover(y * width + x);
       }

@@ -280,8 +280,10 @@ For the other three operations, v1 remains available for replay.
   body coverage at thin contacts and creases. Recovery measures attachment
   across the source pixels contributing to each output pixel, so a
   partially covered edge can still connect. Weak runs need support from
-  surrounding material or a short color ramp. Sustained backdrop gaps
-  separate the surfaces, including gaps with faint matte coverage.
+  surrounding material or a short color ramp. Recovery traces attachment
+  down from the body through each provider row. A backdrop slit can split
+  a surface even when most of each output row appears connected, and faint
+  matte coverage alone cannot bridge a sustained gap.
   Shoulders above contact need visible side edges on both
   sides, and sustained, centered contours can taper into a rounded foot.
   Keep is available for a shoulder whose opposite edge is ambiguous.
