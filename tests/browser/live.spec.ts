@@ -757,19 +757,28 @@ test('a lost Apply reply replays exactly once and the retained candidate can be 
     // Reset later selects the candidate's independently inferred default.
     expect(Number(await pivot.inputValue())).toBeCloseTo(20);
     expect(requests).toEqual([requests[0], requests[0]]);
-    await button(page, 'Undo').click();
+    // Saved confirms the write, but its SSE refresh can still disable Apply
+    // between pointer-down and pointer-up. Observe that exact revision first.
+    async function editAndSync(edit: () => Promise<unknown>) {
+      const revision = page.waitForResponse('**/scene/commands').then(async response => {
+        expect(response.ok()).toBe(true);
+        return (await response.json()).scene.revisionId;
+      });
+      await Promise.all([revision, page.waitForResponse(async response =>
+        response.url().endsWith('/scene') && (await response.json()).scene.revisionId === await revision), edit()]);
+      await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    }
+    await editAndSync(() => button(page, 'Undo').click());
     await expect(variant).toHaveValue('left-1');
-    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
     async function movePivot(x: number) {
       await pivot.fill(String(x));
-      await pivot.press('Enter');
-      await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+      await editAndSync(() => pivot.press('Enter'));
     }
     async function compareAndApply(parent: number, manual?: number) {
       await movePivot(parent);
       const loaded = page.waitForResponse('**/candidates/' + chosen);
       await button(page, 'Compare candidate 1').click();
-      const { artwork, pivot: reviewed } = await (await loaded).json();
+      const { artwork, pivot: reviewed, currentRevision } = await (await loaded).json();
       const { output, region } = artwork.variant.crop;
       // The original starts at source x=6. Map its anchor into the candidate crop.
       const expected = manual ?? (6 + parent - region.x) * output.width / region.width;
@@ -779,7 +788,12 @@ test('a lost Apply reply replays exactly once and the retained candidate can be 
       const canvas = page.locator('canvas');
       const pixels = () => canvas.screenshot({ style: '.scene-box,.ember-comparison-divider{visibility:hidden!important}' });
       const before = await pixels();
-      await button(page, 'Apply candidate').click();
+      const [applied] = await Promise.all([
+        page.waitForResponse('**/candidates/apply', { timeout: 5000 }),
+        button(page, 'Apply candidate').click(),
+      ]);
+      expect(applied.ok()).toBe(true);
+      expect(applied.request().postDataJSON()).toMatchObject({ candidateId: chosen, revisionId: currentRevision });
       await expect(variant).toHaveValue(chosen);
       expect(Number(await pivot.inputValue())).toBeCloseTo(expected);
       await expect.poll(async () => (await pixels()).equals(before)).toBe(true);
@@ -791,20 +805,15 @@ test('a lost Apply reply replays exactly once and the retained candidate can be 
     expect(requests[2]).not.toBe(requests[0]);
     // Undo removes the artist's adjustment, so the next comparison remaps.
     await movePivot(11);
-    await button(page, 'Undo').click();
-    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
-    await variant.selectOption('left-1');
-    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await editAndSync(() => button(page, 'Undo').click());
+    await editAndSync(() => variant.selectOption('left-1'));
     await compareAndApply(17);
     // Both an explicit pivot and an explicit reset survive later remapping.
     await movePivot(11);
-    await variant.selectOption('left-1');
-    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await editAndSync(() => variant.selectOption('left-1'));
     await compareAndApply(19, 11);
-    await button(page, 'Reset pivot').click();
-    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
-    await variant.selectOption('left-1');
-    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await editAndSync(() => button(page, 'Reset pivot').click());
+    await editAndSync(() => variant.selectOption('left-1'));
     await compareAndApply(22, inferred);
   });
 });

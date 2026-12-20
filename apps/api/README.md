@@ -236,8 +236,11 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   open. Retrying the same inputs on the same variant replays the original
   command even after a placement edit. If the first write never reached the
   server and the revision changed, that replay can return 409. Review the
-  new scene before submitting again. After reopening or changing the target
-  or inputs, check progress and Chat for the earlier job before resubmitting.
+  new scene before submitting again. A replay that returns a cancelled,
+  failed or blocked job confirms the earlier outcome. Keep the draft and
+  wait for explicit resubmission with a new request ID. After reopening or
+  changing the target or inputs, check progress and Chat for the earlier job
+  before resubmitting.
 - GET `/candidates/:variantId` with the job result's variant ID returns
   `artwork.variant`, the effective comparison `pivot`, the base target,
   `currentRevision` and `current` variant ID. Read the cutout and effects via the private
