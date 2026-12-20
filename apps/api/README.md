@@ -226,7 +226,24 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   even if the original issue is on an earlier Chat page. Show
   the warning if blocked. Only offer upgrades when `canUpgrade` is true. With
   explicit consent only, submit a fresh request ID with `workflow` set to
-  `latest`. Without that choice the same operation keeps its saved version.
+  `latest` and `upgradeOf` set to the blocked job ID. Preserve its operation
+  and, for a retry, the exact issue, source job and strategy. Reuse the same
+  request ID and original revision if the response is lost. A direct prompt
+  must still refer to the saved source and crop. A non-null `upgradedBy`
+  identifies a live or completed replacement and retires the warning.
+  Cancellation, failure or blocking releases that request for another explicit
+  upgrade with a fresh ID. An independent request, even one with the same
+  inputs, leaves the blocked job unchanged.
+
+  The editor keeps unconfirmed commands in memory while the project stays
+  open. Retrying the same inputs on the same variant replays the original
+  command even after a placement edit. If the first write never reached the
+  server and the revision changed, that replay can return 409. Review the
+  new scene before submitting again. A replay that returns a cancelled,
+  failed or blocked job confirms the earlier outcome. Keep the draft and
+  wait for explicit resubmission with a new request ID. After reopening or
+  changing the target or inputs, check progress and Chat for the earlier job
+  before resubmitting.
 - GET `/candidates/:variantId` with the job result's variant ID returns
   `artwork.variant`, the effective comparison `pivot`, the base target,
   `currentRevision` and `current` variant ID. Read the cutout and effects via the private

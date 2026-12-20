@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { z } from 'zod';
 import { Id, Point, VariantRef, type BuiltScene, type Region } from '../../../libs/contracts/index.ts';
 import { conceptView, sceneView } from '../../../libs/renderer/index.ts';
@@ -14,7 +14,8 @@ export type Candidate = z.infer<typeof Candidate>;
 export type Comparison = Pick<Candidate, 'elementId' | 'pivot' | 'artwork'>;
 export type Mark = { mode: 'keep' | 'remove'; radius: number; points: Point[] };
 export type Brush = {
-  marks: Mark[]; mode: Mark['mode']; radius: number; commit: (mark: Mark) => void;
+  marks: Mark[]; mode: Mark['mode']; radius: number;
+  begin: () => void; cancel: () => void; commit: (mark: Mark) => void;
 };
 
 function Strokes({ brush, matrix, source, crop }: {
@@ -24,6 +25,13 @@ function Strokes({ brush, matrix, source, crop }: {
   const [draft, draw] = useState<Mark>();
   const group = useRef<SVGGElement>(null);
   const { a, b, c, d, tx, ty } = matrix;
+  // A conflict or canvas error can remove the SVG before pointer capture is lost.
+  const { cancel } = brush;
+  useLayoutEffect(() => () => {
+    if (!pending.current) return;
+    pending.current = null;
+    cancel();
+  }, [cancel]);
 
   function pointer(e: PointerEvent<SVGSVGElement>) {
     const inverse = group.current?.getScreenCTM()?.inverse();
@@ -37,6 +45,7 @@ function Strokes({ brush, matrix, source, crop }: {
     // Split at the source boundary. Do not join a stroke across an excursion.
     const inside = x >= 0 && y >= 0 && x < source.width && y < source.height;
     if (inside) {
+      if (!pending.current) brush.begin();
       const stroke = pending.current ??= { pointer: e.pointerId,
         mark: { mode: brush.mode, radius: brush.radius, points: [] } };
       if (stroke.pointer !== e.pointerId) return;
@@ -53,7 +62,11 @@ function Strokes({ brush, matrix, source, crop }: {
   return <svg className="live-marks" aria-label="Mark source" role="img"
     viewBox={[crop.x, crop.y, crop.width, crop.height].join(' ')} preserveAspectRatio="none"
     onPointerDown={pointer} onPointerMove={pointer} onPointerUp={pointer}
-    onLostPointerCapture={() => { pending.current = null; draw(undefined); }}>
+    onLostPointerCapture={() => {
+      if (pending.current) brush.cancel();
+      pending.current = null;
+      draw(undefined);
+    }}>
     <g ref={group} transform={'matrix(' + [a, b, c, d, tx, ty].join(' ') + ')'}>
       {[...brush.marks, ...draft ? [draft] : []].map(({ mode, points, radius }, i) =>
         <polyline key={i} fill="none" stroke={mode === 'keep' ? '#4cf7ca' : '#ff5478'}
