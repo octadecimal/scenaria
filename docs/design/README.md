@@ -71,6 +71,14 @@ elements that need independent editing, reuse or movement. Keep incidental
 details together and allow later splits or grouping. Choose extraction,
 background reconstruction or reference-guided regeneration per element.
 
+**D15 · Hybrid scene production.** For the first milestone, Build Scene
+establishes a clean background and keeps it available for later edits.
+Extract distinctive artwork from the approved concept when it holds up on
+its own. Regenerate elements from the reference where extraction falls short.
+Keep shadows and glow separate from the objects. The art director compares
+the assembled scene with the approved concept as it works and corrects
+unintended differences while respecting manual edits and locks.
+
 **D2 · The artist has priority.** The art director can evaluate, retry and
 place artwork autonomously. Show concise progress with expandable detail.
 Support pause, resume, stop, immediate steering and queued follow-ups.
@@ -171,8 +179,8 @@ areas exactly. Fine flame edges and glow still need separate evaluation.
 
 ## Where to resume
 
-1. Review the controlled study. Decide how much manual correction is acceptable
-   in the first milestone and when to generate separate assets from the start.
+1. Review the controlled study. Decide how artists can correct an imperfect
+   extraction in the first milestone.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
