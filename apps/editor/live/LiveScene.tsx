@@ -265,7 +265,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
               <option value="extract">Extract again</option>
               <option value="regenerate">{element.kind === 'frame' ? 'Regenerate frame' : 'Regenerate'}</option>
             </> : <>
-              <option value="reconstruct">Local fill</option><option value="inpaint">New background</option>
+              <option value="reconstruct">Local fill</option><option value="inpaint">Regenerate entire background</option>
             </>}
           </select></label>}
         <Button disabled={!ready} onClick={() => send('/jobs/' + flag.jobId + '/control', {
