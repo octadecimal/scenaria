@@ -88,7 +88,7 @@ test('thin rails, short gaps and sparse decoration over a plain field stay usabl
 test('isolates an offset smooth fill within patterned scenery, including the opening', () => {
   const plate = image('plate-1');
   const frame = { region: frameCrop.region, opening: grid.opening };
-  const check = () => assessPlate({ source, concept, plate, frame, occluded: [] })
+  const check = (candidate = plate) => assessPlate({ source, concept, plate: candidate, frame, occluded: [] })
     .filter(f => f.category === 'smooth-patch');
   assert.deepEqual(check(), []); // gradients, stars and a horizon
   for (let y = 0; y < source.height; y++) {
@@ -110,6 +110,9 @@ test('isolates an offset smooth fill within patterned scenery, including the ope
   assert.ok(Math.abs(match.region.width - patch.width) <= 9 && Math.abs(match.region.height - patch.height) <= 9);
   assert.ok(match.evidence.pixels > 0);
   assert.ok(!assessPlate({ source, concept, plate, occluded: [crop.region] }).some(f => f.category === 'smooth-patch'));
+  const withSky = { ...plate, rgba: plate.rgba.slice() };
+  paint(withSky, { x: 0, y: 0, width: source.width, height: 40 }, [44, 87, 82, 255]);
+  assert.deepEqual(check(withSky), []); // the smooth sky above the patch offers no surrounding texture
   paint(plate, { x: 0, y: 0, width: source.width, height: 140 }, [44, 87, 82, 255]);
   assert.deepEqual(check(), []); // a smooth sky over textured ground
 });

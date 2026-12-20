@@ -35,7 +35,7 @@ export function components(mask: Uint8Array, size: Dimensions, visit: (box: Regi
   let length = 0;
   function enqueue(p: number) {
     if (mask[p] !== 1) return;
-    mask[p] = 0;
+    mask[p] = 3; // Keep visited marks distinct from unmarked pixels during boundary checks.
     queue[length++] = p;
   }
   for (let start = 0; start < mask.length; start++) {
