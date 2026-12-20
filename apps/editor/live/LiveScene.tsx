@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { JobControl, JobView, SubmitRefinement, type JobSnapshot, type Region } from '../../../libs/contracts/index.ts';
 import { JobHttpError } from '../../../libs/job-client/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
@@ -7,7 +7,7 @@ import { denied } from '../home/http.ts';
 import type { SceneController } from '../scene/controller.ts';
 import { SceneEditor } from '../scene/SceneEditor.tsx';
 import { Candidate, inspect, type Comparison, type Mark } from './inspection.tsx';
-import { Blocked } from './Blocked.tsx';
+import { Blocked, endedWithoutResult } from './Blocked.tsx';
 import { resource, type Access, type DocumentSession } from './session.ts';
 
 type Props = Access & {
@@ -15,8 +15,23 @@ type Props = Access & {
   status: ReactNode; info: ReactNode; conceptId: string | undefined;
   offline: boolean; refresh: () => Promise<void>;
 };
+type Mask = { kind: 'mask'; id: string; marks: Mark[]; drawing?: boolean; confirmed?: Set<Mark> };
 type Mode = { kind: 'concept'; id: string; region?: Region } | { kind: 'candidate'; item: Candidate }
-  | { kind: 'alternative'; item: Comparison } | { kind: 'mask'; id: string };
+  | { kind: 'alternative'; item: Comparison }
+  | Mask;
+
+// Marks are immutable and only appended or undone. Each last mark identifies
+// one exact prefix of this review, even when a redraw uses the same points.
+function submitted(mask: Mask) {
+  const last = mask.marks.at(-1);
+  return !!last && mask.confirmed?.has(last);
+}
+
+function cancelStroke(current: Mode | undefined): Mode | undefined {
+  if (current?.kind !== 'mask' || !current.drawing) return current;
+  if (submitted(current)) return;
+  return { ...current, drawing: false };
+}
 
 export function LiveScene({ controller, document, project, snapshot, status, info, client, conceptId,
   signal, account, expire, offline, refresh }: Props) {
@@ -25,7 +40,6 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const [mode, review] = useState<Mode>();
   const [zoom, scale] = useState(2);
   const [isolated, isolate] = useState(false);
-  const [marks, paint] = useState<Mark[]>([]);
   const [tool, choose] = useState<Mark['mode']>('keep');
   const [radius, resize] = useState(4);
   const [prompts, write] = useState(new Map<string, { text: string }>());
@@ -33,7 +47,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const [busy, wait] = useState(false);
   const [pending, setPending] = useState(false);
   const [strategies, setStrategies] = useState(new Map<string, string>());
-  const requests = useRef(new Map<string, string>());
+  const requests = useRef(new Map<string, object>());
   const generation = useRef(0);
   const { scene } = controller;
   const element = scene.hierarchy.elements.find(e => e.id === selected);
@@ -52,14 +66,27 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const alternatives = snapshot.jobs.flatMap(({ result }) => result?.kind === 'build'
     ? (result.alternatives ?? []).filter(a => a.elementId === selected && a.variant.assetId === variant?.assetId)
     : []);
-  const brush = { marks, mode: tool, radius, commit: (mark: Mark) => paint(list => [...list, mark]) };
+  const marks = mode?.kind === 'mask' ? mode.marks : [];
+  function paint(edit: (list: Mark[]) => Mark[]) {
+    review(current => current?.kind === 'mask' ? { ...current, drawing: false, marks: edit(current.marks) } : current);
+  }
+  const brush = { marks, mode: tool, radius,
+    begin: () => review(current => current?.kind === 'mask' ? { ...current, drawing: true } : current),
+    cancel: useCallback(() => review(cancelStroke), []),
+    commit: (mark: Mark) => paint(list => [...list, mark]),
+  };
   const inspection = mode?.kind === 'mask'
     ? variant && mode.id === variant.id ? inspect(scene, selected, zoom, false, { kind: 'mask', variant, brush }) : undefined
     : mode && inspect(scene, selected, zoom, isolated, mode);
 
+  // An automatic replacement can remove the overlay before pointer-up.
+  useEffect(() => {
+    if (!inspection && mode?.kind === 'mask' && mode.drawing) review(cancelStroke);
+  }, [inspection, mode]);
   useEffect(() => () => {
     generation.current++;
     setPending(false);
+    review(cancelStroke);
   }, []);
   function select(id: string) {
     generation.current++;
@@ -67,7 +94,6 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     setSelected(id);
     review(undefined);
     fail('');
-    paint([]);
     isolate(false);
   }
   async function show(id: string, load: () => Promise<Mode>, magnification = 2) {
@@ -106,32 +132,36 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     });
   }
 
-  // An explicit retry of an uncertain write reuses the exact command ID.
+  // A placement edit can advance the revision while a receipt is missing.
+  // Match by intent, then replay the entire original command including its revision.
   async function send(path: string, body: object) {
     if (!ready || signal.aborted) return;
-    const key = JSON.stringify([path, body]);
-    const requestId = requests.current.get(key) ?? crypto.randomUUID();
+    const key = JSON.stringify([path, body], (field, value) => field === 'revisionId' ? undefined : value);
     const schema = path === '/refinements' ? SubmitRefinement : JobControl;
-    const command = schema.safeParse({ requestId, ...body });
+    const command = schema.safeParse(requests.current.get(key) ?? { requestId: crypto.randomUUID(), ...body });
     const invalid = 'Check your request. For a large correction, try fewer or shorter strokes.';
     if (!command.success) {
       fail(invalid);
-      return false;
+      return;
     }
-    requests.current.set(key, requestId);
+    requests.current.set(key, command.data);
     wait(true);
     fail('');
     try {
-      await resource(document.path, path, JobView, signal, account.csrfToken, command.data);
+      const job = await resource(document.path, path, JobView, signal, account.csrfToken, command.data);
       requests.current.delete(key);
-      return true;
+      if (endedWithoutResult(job)) {
+        const outcome = job.state === 'failed' ? 'failed' : 'was ' + job.state;
+        fail('The previous request ' + outcome + '. Submit again to start a new job.');
+        return;
+      }
+      return job.id;
     } catch (error) {
       if (denied(error)) expire();
       else if (error instanceof JobHttpError && [400, 409].includes(error.status)) {
         requests.current.delete(key);
         fail(error.status === 400 ? invalid : 'Check the latest artwork and active jobs before trying again.');
       } else fail('Request not confirmed. Check progress before trying again.');
-      return false;
     } finally {
       if (!signal.aborted) await refresh();
       wait(false);
@@ -146,7 +176,17 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       sourceId: variant.sourceId, maskId: variant.maskId,
     }) });
     if (done) {
-      if (change.kind === 'prompt') write(previous => {
+      if (change.kind === 'mask') {
+        // Clear the exact submitted draft even if a privacy check interrupted
+        // its preview. A stroke in progress can still commit a newer draft.
+        review(current => {
+          if (current?.kind !== 'mask' || change.marks.some((mark, i) => mark !== current.marks[i])) return current;
+          if (!current.drawing && current.marks.length === change.marks.length) return;
+          return { ...current, confirmed: new Set(current.confirmed).add(change.marks.at(-1)!) };
+        });
+        return;
+      }
+      write(previous => {
         // Selection can change while submitting. Clear only the exact draft
         // we sent, even if a new draft happens to have the same words.
         if (previous.get(selected) !== draft) return previous;
@@ -190,10 +230,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         <label>Radius · {radius} source px<input type="range" min="1" max="36" value={radius}
           onChange={e => resize(Number(e.target.value))} /></label>
         <div className="scene-row">
-          <Button disabled={!marks.length} onClick={() => paint(marks.slice(0, -1))}>Undo mark</Button>
-          <Button disabled={!ready || !marks.length} tone="primary"
+          <Button disabled={!marks.length || mode.drawing} onClick={() => paint(list => list.slice(0, -1))}>Undo mark</Button>
+          <Button aria-busy={busy} disabled={!ready || !marks.length || mode.drawing || submitted(mode)} tone="primary"
             onClick={() => refine({ kind: 'mask', marks })}>Refine marked area</Button>
         </div>
+        {!mode.drawing && submitted(mode) && <p>These marks were submitted. Change them to refine again.</p>}
       </>}
       {(item || mode?.kind === 'alternative') && <div className="scene-row">
         <Button aria-pressed={isolated} onClick={() => isolate(true)}>Isolated</Button>
@@ -234,7 +275,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       {element?.kind === 'prop' && variant.maskId && <Button disabled={pending} onClick={() =>
         show(selected, async () => {
           await document.image(variant.sourceId, variant.crop.source);
-          return { kind: 'mask', id: variant.id };
+          return { kind: 'mask', id: variant.id, marks: [] };
         })}>Refine cutout</Button>}
       {alternatives.map(({ elementId, variant }, i) => <Button key={variant.id} disabled={pending}
         onClick={() => show(selected, async () => {
@@ -262,7 +303,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     }} chat={(_, canGenerate) => <>
       <GenerationReady value={ready && canGenerate}>{info}</GenerationReady>
       {snapshot.jobs.filter(j => j.state === 'blocked').map(job =>
-        <Blocked key={job.id} path={document.path} jobId={job.id}
+        <Blocked key={job.id} path={document.path} jobId={job.id} jobs={snapshot.jobs}
           {...{ scene, signal, expire, send }} ready={ready && canGenerate} />)}
       {element?.kind === 'prop' && variant && !inspection && <>
         <label>Refine {element.name}<textarea className="live-prompt" aria-label="Refinement prompt" rows={2}

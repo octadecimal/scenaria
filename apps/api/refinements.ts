@@ -9,7 +9,7 @@ import type { openDatabase, Snapshot } from '../../libs/persistence/src/index.ts
 import { ownedProject } from '../../libs/projects/index.ts';
 import { getJob, InvalidTransition } from '../../libs/queue/index.ts';
 import { selectLayerWorkflow } from '../../libs/provider/workflows.ts';
-import { applyCandidate, brushFits, candidate, frozen, requestRefinement } from '../../libs/refinements/index.ts';
+import { applyCandidate, brushFits, candidate, frozen, requestRefinement, upgradedBy } from '../../libs/refinements/index.ts';
 import { RevisionConflict, RevisionMissing } from '../../libs/revisions/index.ts';
 import { LockError } from '../../libs/scene/index.ts';
 
@@ -51,7 +51,8 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
         const saved = getJob(tx, project, id);
         const blockedReason = saved?.blockedReason ?? null;
         const retry = RetryElement.safeParse(saved?.payload);
-        const canUpgrade = operation.kind !== 'concept'
+        const replacement = job.state === 'blocked' ? upgradedBy(tx, project, id) : null;
+        const canUpgrade = !replacement && operation.kind !== 'concept'
           && selectLayerWorkflow(operation.kind, workflow, 'latest').version !== workflow.version;
         const warnings = {
           unknown_workflow: 'The saved workflow is unavailable.',
@@ -65,7 +66,7 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
         const warning = blockedReason
           ? warnings[blockedReason] + (upgrade ? ' Choose latest explicitly to upgrade.' : '') : job.warning;
         return { job, warning, blockedReason, canUpgrade, workflow, operation, revisionId, elementId,
-          retry: retry.success ? retry.data : null };
+          retry: retry.success ? retry.data : null, upgradedBy: replacement };
       }));
     }
 
