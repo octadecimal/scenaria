@@ -295,26 +295,22 @@ unknown versions and malformed external events.
 
 ### Slice 4a: Shared SQLite transactions
 
-- **Status:** in progress
+- **Status:** merged in #3
 - **Merge:** after testing
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The API and worker can use the [persistence library](../../libs/persistence/README.md)
+to migrate one SQLite file, commit related writes together and replay
+project events in order. Temporary-file tests cover competing processes,
+rollback and visibility across a commit.
 
-**Outcome** Both processes can safely compose repository writes and an
-ordered event journal in one SQLite transaction (D52, D58, D64).
+Rules:
 
-Own a standalone persistence library with one driver, foreign keys enabled
-on every connection, WAL, bounded busy waits and a migration runner with
-ordered, unique migration IDs. Use an explicit shared transaction handle
-for all repositories, including journal appends keyed by project and
-sequence. Keep payloads opaque here. Callers validate them using 4. Run
-standalone database tests with the Node test runner on temporary files.
-Use a separate test entry point until the root tooling collects it.
-
-**Verify** Run migrations twice and from competing connections. Race
-conditional writes from two processes. Roll back a simulated project,
-job and event together after an injected failure. Confirm readers never
-observe a partial commit or miss a committed event.
+- Register the same complete migration list in both processes. Append higher
+  IDs and keep applied SQL unchanged.
+- Pass one synchronous transaction handle through all repository writes and
+  event appends for a command. Validate payloads in the calling layer.
+- Read state and the project cursor in one snapshot, then replay events
+  strictly after that cursor in a fresh snapshot.
 
 ### Slice 5: Scene commands and manual undo
 
