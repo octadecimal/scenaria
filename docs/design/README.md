@@ -167,6 +167,13 @@ artist accepts the suggestion. A subtle indicator on the orientation toggle
 can signal a pending suggestion. If the artist explicitly requests both
 layouts, apply the addition to both without a separate review.
 
+**D27 · Configurable Delete behavior.** When an element appears in both
+layouts, Delete defaults to **Ask each time**. Offer **Hide in Portrait**
+(or **Hide in Landscape**) to preserve the element in the other layout,
+and **Delete from scene** to remove it from both. Users can set either
+action as their personal default in Preferences. A proposed context menu
+keeps both actions available for one-off exceptions.
+
 **D13 · Responsive positioning.** Position elements and groups relative to
 the safe area by default. Allow individual elements or groups to follow
 viewport anchors with configurable offsets and constraints. For example,
@@ -254,8 +261,8 @@ Generating a faithful one from a flat concept remains an open challenge.
 
 ## Where to resume
 
-1. Decide what Delete does when the selected element appears in both
-   Landscape and Portrait.
+1. Decide how much of an existing layout the art director can suggest
+   rearranging when a new element does not fit.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
