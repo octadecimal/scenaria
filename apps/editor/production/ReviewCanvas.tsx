@@ -20,7 +20,7 @@ type Props = {
   detail: boolean;
   zoom: number;
   brush: Brush | null;
-  onMark: (mark: Mark) => void;
+  onMark: ((mark: Mark) => void) | null;
   comparison: Artwork | 'concept' | null;
   split: number;
   onSplit: (value: number) => void;
@@ -94,8 +94,10 @@ export function ReviewCanvas({ scene, active, focus, assembled, detail, zoom, br
       ctx.rect(view.x + view.width * split / 100, view.y, view.width, view.height);
       ctx.clip();
       ctx.clearRect(view.x, view.y, view.width, view.height);
-      if (comparison === 'concept') ctx.drawImage(concept, 0, 0);
-      else layers(comparison);
+      if (comparison === 'concept') {
+        if (detail) transform(ctx, sourceMatrix(sprite.transform, crop));
+        ctx.drawImage(concept, 0, 0);
+      } else layers(comparison);
       ctx.restore();
     } else if (brush && marking) {
       transform(ctx, sourceMatrix(sprite.transform, crop));
@@ -114,18 +116,18 @@ export function ReviewCanvas({ scene, active, focus, assembled, detail, zoom, br
   }
 
   useLayoutEffect(() => {
-    if (!marking) stroke.current = null;
+    if (!marking || !onMark) stroke.current = null;
     render();
   });
 
   function pointer(event: PointerEvent<HTMLCanvasElement>) {
-    if (!brush || !marking) return;
+    if (!brush || !marking || !onMark) return;
     const canvas = event.currentTarget;
     const rect = canvas.getBoundingClientRect();
     const screen = { x: event.clientX - rect.left, y: event.clientY - rect.top };
     const { axisX, axisY, point } = brushMapping(sprite.transform, crop,
       viewport(rect.width, rect.height), brush.diameter / 2);
-    const p = point(screen);
+    const p = point(screen, stroke.current?.pointer === event.pointerId);
     if (cursor.current) {
       cursor.current.hidden = !p;
       cursor.current.style.left = screen.x + 'px';
@@ -137,7 +139,7 @@ export function ReviewCanvas({ scene, active, focus, assembled, detail, zoom, br
       stroke.current = { pointer: event.pointerId, mark: { mode: brush.mode, axisX, axisY, points: [p] } };
     } else if (stroke.current?.pointer === event.pointerId) {
       if (p) stroke.current.mark.points.push(p);
-      if (!p || event.type === 'pointerup') {
+      if (event.type === 'pointerup') {
         onMark(stroke.current.mark);
         stroke.current = null;
       }
@@ -150,10 +152,10 @@ export function ReviewCanvas({ scene, active, focus, assembled, detail, zoom, br
       <span>{label}</span></div>
     <div className="artboard-image production-stage">
       <canvas id={id} ref={ref} width={detail ? 720 : 1280} height={720} role="img" aria-label={label}
-        className={marking ? 'marking' : ''} onPointerDown={pointer} onPointerMove={pointer}
+        className={marking && onMark ? 'marking' : ''} onPointerDown={pointer} onPointerMove={pointer}
         onPointerUp={pointer} onLostPointerCapture={() => { stroke.current = null; render(); }}
         onPointerLeave={() => { if (cursor.current) cursor.current.hidden = true; }} />
-      {marking && brush && <span className={'brush-ring ' + brush.mode} ref={cursor} hidden
+      {marking && onMark && brush && <span className={'brush-ring ' + brush.mode} ref={cursor} hidden
         style={{ width: brush.diameter, height: brush.diameter }} />}
       {comparison && <>
         {split > 21 && <span className="comparison-label start">Current</span>}

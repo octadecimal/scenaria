@@ -4,6 +4,11 @@ function button(page: Page, name: string) {
   return page.getByRole('button', { name, exact: true });
 }
 
+function pixel(page: Page, x: number, y: number) {
+  return page.locator('.workspace-canvas canvas').evaluate((node, point) =>
+    [...(node as HTMLCanvasElement).getContext('2d')!.getImageData(point.x, point.y, 1, 1).data], { x, y });
+}
+
 test.beforeEach(async ({ page }) => {
   await page.goto('/production-review');
   await expect(button(page, 'Refine cutout')).toBeVisible();
@@ -26,6 +31,7 @@ test('show the concept through assembly, then edit through the last stage', asyn
 test('refine in place and inspect both environments before applying', async ({ page }) => {
   const canvas = page.locator('.workspace-canvas canvas');
   const original = await canvas.elementHandle();
+  const before = await canvas.evaluate(node => (node as HTMLCanvasElement).toDataURL());
   await button(page, 'Refine cutout').click();
   await button(page, 'Keep').click();
   await canvas.click({ position: { x: 200, y: 150 } });
@@ -43,10 +49,74 @@ test('refine in place and inspect both environments before applying', async ({ p
   await expect(canvas).toHaveAccessibleName('Cutout in scene');
   await button(page, 'Apply cutout').click();
   await expect(button(page, 'Correction 1')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('Needs review')).toHaveCount(0);
+  expect(await canvas.evaluate(node => (node as HTMLCanvasElement).toDataURL())).not.toBe(before);
   await button(page, 'Original').click();
   await expect(button(page, 'Original')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('Needs review')).toBeVisible();
+  expect(await canvas.evaluate(node => (node as HTMLCanvasElement).toDataURL())).toBe(before);
   expect(await original!.evaluate(node => node.isConnected)).toBe(true);
 });
+
+test('a single stroke reaches the source edge and resumes after re-entry', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button(page, 'Refine cutout').click();
+  const box = (await page.locator('.workspace-canvas canvas').boundingBox())!;
+  // Unzoomed Detail spans x = -34..86. Cross the left edge at source y = 130.
+  const move = (x: number) => page.mouse.move(box.x + (x + 34) * box.width / 120, box.y + box.height / 2);
+  await move(-4);
+  await page.mouse.down();
+  await move(10);
+  await page.mouse.up();
+  await expect(button(page, 'Undo')).toBeDisabled();
+  await page.mouse.down();
+  for (const x of [-4, 10, 60]) await move(x);
+  await page.mouse.up();
+  await button(page, 'Isolated').click();
+  const alpha = async (x: number) => (await pixel(page, 6 * (x + 34), 360))[3];
+  expect([await alpha(-2), await alpha(3), await alpha(55)]).toEqual([0, 255, 255]);
+  await button(page, 'Undo').click();
+  await expect(button(page, 'Apply cutout')).toBeDisabled();
+});
+
+test('focused concept follows the moved and resized roof while Scene stays fixed', async ({ page }) => {
+  await page.getByLabel('Position X').fill('160');
+  await page.getByRole('slider', { name: 'Size' }).fill('80');
+  await button(page, 'Compare clipped roof').click();
+  await page.getByRole('separator', { name: 'Comparison divider' }).press('Home');
+  // The roof at (26,90) is 40 source pixels above the focused center.
+  const roof = [55, 26, 47, 255];
+  expect(await pixel(page, 360, 360 - 40 * 0.8 * 6)).toEqual(roof);
+  await button(page, 'Scene').click();
+  expect(await pixel(page, 26 * 4, 90 * 4)).toEqual(roof);
+});
+
+test('keep the roof warning until a correction covers the missing pixels', async ({ page }) => {
+  await button(page, 'Refine cutout').click();
+  await button(page, 'Remove').click();
+  await page.locator('.workspace-canvas canvas').click({ position: { x: 400, y: 200 } });
+  await button(page, 'Apply cutout').click();
+  await expect(button(page, 'Retry')).toBeVisible();
+  await expect(page.getByText('Needs review')).toBeVisible();
+  await button(page, 'Refine cutout').click();
+  await page.getByRole('slider', { name: 'Brush size' }).fill('80');
+  await button(page, 'Scene').click();
+  const box = (await page.locator('.workspace-canvas canvas').boundingBox())!;
+  await page.mouse.click(box.x + box.width * 26 / 320, box.y + box.height / 2);
+  await button(page, 'Apply cutout').click();
+  await expect(button(page, 'Correction 2')).toBeVisible();
+  await expect(page.getByText('Needs review')).toHaveCount(0);
+  await expect(button(page, 'Retry')).toHaveCount(0);
+});
+
+for (const action of ['Refine cutout', 'Compare concept', 'Compare clipped roof']) {
+  test('Escape cancels immediately after opening ' + action, async ({ page }) => {
+    await button(page, action).press('Enter');
+    await expect(button(page, 'Cancel')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(button(page, 'Refine cutout')).toBeVisible();
+  });
+}
 
 test('paint past the crop after moving, scaling and zooming, then cancel', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
