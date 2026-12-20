@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import sharp from 'sharp';
 import type { Region } from '../../contracts/index.ts';
-import { prepareLayer } from '../layers.ts';
+import { prepareUploadedLayer } from './upload.ts';
 import { boundaryGuide, boundaryPlate } from '../boundary-plate.ts';
 import { lightingGuide } from '../lighting-plate.ts';
 
@@ -29,7 +29,7 @@ function surface() {
 }
 
 function prepare(source: Uint8Array, version: string, boxes: Region[] = regions) {
-  return prepareLayer({ requestId: 'fill', seed: 37, workflow: { id: 'flux-plate', version },
+  return prepareUploadedLayer({ requestId: 'fill', seed: 37, workflow: { id: 'flux-plate', version },
     operation: { kind: 'inpaint', sourceId: 'source', dimensions, regions: boxes, prompt: 'Empty room' } },
   'test', async () => ({ source }), new AbortController().signal);
 }

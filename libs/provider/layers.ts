@@ -12,6 +12,7 @@ import { designGuide, designPrompt, isDesignProcessing } from './design.ts';
 import { registeredGuide, registeredPlate } from './registered-plate.ts';
 import { repairFlatRegions, sceneryGuide } from './scenery.ts';
 import { recoverSupport } from './support.ts';
+import { registerFrame } from './frame-registration.ts';
 
 type Layer = Exclude<OperationInput['operation'], { kind: 'concept' }>;
 export type LayerResolver = (operation: Layer, signal: AbortSignal) => Promise<{
@@ -92,6 +93,20 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
   const { model, settings, processing } = entry;
   const base = { requestId, workflow, provider: 'comfyui', model };
   const image = prefix + '.png';
+  if (operation.kind === 'inpaint' && processing === 'scenery-v1') {
+    const graph = entry.graph({ seed, dimensions: size, model, settings, prompt: operation.prompt }, prefix);
+    return {
+      workflow, graph, output: '8', size, upload: undefined,
+      async finish(rgba: Uint8Array) {
+        if (rgba.some((v, i) => i % 4 === 3 && v !== 255)) reject('Expected opaque scenery');
+        return {
+          result: OperationResult.parse({ ...base, dimensions: size, rgba }),
+          provenance: { ...base, operation, seed, settings, processing },
+          variant: undefined,
+        };
+      },
+    };
+  }
   if (operation.kind !== 'inpaint') {
     if (!('lighting' in entry)) reject('Expected cutout processing');
     const region = operation.kind === 'refine' ? expandCrop(operation, prior) : operation.region;
@@ -100,26 +115,30 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
       || !contains(output, { ...opening, x: opening.x - region.x, y: opening.y - region.y }))) {
       reject('Opening must fit inside the crop');
     }
-    const original = await sharp(source, { raw: { ...size, channels: 4 } })
-      .extract({ ...output, left: region.x, top: region.y }).raw().toBuffer();
     const crop = { source: size, region, output };
     const sampling = operation.kind === 'regenerate';
+    const independent = processing === 'artwork-v1';
     const design = isDesignProcessing(processing);
     if (design && (!sampling || opening)) reject('Expected a prop redesign');
-    const guide = design ? designGuide(original, operation.sourceId, region, prior) : undefined;
-    const scale = (design ? 768 : 512) / Math.max(output.width, output.height);
+    const original = independent ? undefined : await sharp(source, { raw: { ...size, channels: 4 } })
+      .extract({ ...output, left: region.x, top: region.y }).raw().toBuffer();
+    const guide = design ? designGuide(original!, operation.sourceId, region, prior) : undefined;
+    const scale = (design || independent ? 768 : 512) / Math.max(output.width, output.height);
     const render = sampling ? {
       width: 16 * Math.max(1, Math.round(output.width * scale / 16)),
       height: 16 * Math.max(1, Math.round(output.height * scale / 16)),
     } : output;
-    // Retain luminance and a quarter of the reference chroma so the
-    // previous palette competes less with the new prompt.
-    const reference = sharp(guide?.pixels ?? original, { raw: { ...output, channels: 4 } });
+    // Retain luminance and a quarter of the reference chroma for fitted variants.
     const referenceSaturation = processing === 'cutout-v4' || design ? 0.25 : undefined;
-    if (referenceSaturation !== undefined) reference.modulate({ saturation: referenceSaturation });
-    const bytes = operation.kind === 'refine'
-      ? await sharp(guidance(operation, prior!, region, entry.processing), { raw: { ...output, channels: 3 } }).png().toBuffer()
-      : await reference.resize({ ...render, fit: 'fill' }).png().toBuffer();
+    let upload: { image: string; bytes: Buffer } | undefined;
+    if (original) {
+      const reference = sharp(guide?.pixels ?? original, { raw: { ...output, channels: 4 } });
+      if (referenceSaturation !== undefined) reference.modulate({ saturation: referenceSaturation });
+      const bytes = operation.kind === 'refine'
+        ? await sharp(guidance(operation, prior!, region, entry.processing), { raw: { ...output, channels: 3 } }).png().toBuffer()
+        : await reference.resize({ ...render, fit: 'fill' }).png().toBuffer();
+      upload = { image, bytes };
+    }
     const prompt = sampling ? operation.prompt : '';
     const positivePrompt = design ? designPrompt(prompt) : prompt;
     const graph = entry.graph({ seed, dimensions: render, model, settings, prompt: positivePrompt }, prefix);
@@ -131,22 +150,23 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
       }, render, segmenter } : {}),
     };
     return {
-      workflow, graph, output: '8', size: render, upload: { image, bytes },
+      workflow, graph, output: '8', size: render, upload,
       async finish(decoded: Uint8Array) {
         // Resize straight RGB and coverage independently. Premultiplication
         // would erase hidden source pixels needed by a later Keep stroke.
         const coverage = decoded.filter((_, i) => i % 4 === (sampling ? 3 : 0));
+        const registeredFrame = independent && opening ? registerFrame(decoded, coverage, render, region, opening) : undefined;
         if (sampling) {
           for (let i = 3; i < decoded.length; i += 4) decoded[i] = 255;
         }
-        const unmasked = sampling
+        const unmasked = registeredFrame?.unmasked ?? (sampling
           ? await sharp(decoded, { raw: { ...render, channels: 4 } })
             .resize({ ...output, fit: 'fill' }).raw().toBuffer()
-          : original;
-        const alpha = sampling
+          : original!);
+        const alpha = registeredFrame?.alpha ?? (sampling
           ? await sharp(coverage, { raw: { ...render, channels: 1 } })
             .resize({ ...output, fit: 'fill' }).greyscale().raw().toBuffer()
-          : coverage;
+          : coverage);
         let restoredRailPixels: number | undefined;
         if (opening && (processing === 'cutout-v3' || processing === 'cutout-v5' || processing === 'cutout-v6')) {
           restoredRailPixels = recoverRails(alpha, source, size, region, opening, processing !== 'cutout-v3');

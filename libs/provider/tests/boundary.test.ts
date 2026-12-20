@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import sharp from 'sharp';
 import type { Region } from '../../contracts/index.ts';
-import { prepareLayer } from '../layers.ts';
+import { prepareUploadedLayer } from './upload.ts';
 import { selectLayerWorkflow } from '../workflows.ts';
 
 const dimensions = { width: 384, height: 240 };
@@ -27,7 +27,7 @@ function paint(fn: (x: number, y: number) => number[]) {
   return data;
 }
 function prepare(source: Uint8Array, version: string, regions = removals) {
-  return prepareLayer({ requestId: 'plate', seed: 23, workflow: { id: 'flux-plate', version },
+  return prepareUploadedLayer({ requestId: 'plate', seed: 23, workflow: { id: 'flux-plate', version },
     operation: { kind: 'inpaint', sourceId: 'source', dimensions, regions,
       prompt: 'Empty scenery only, no props, frame, reels or symbols. Turquoise courtyard' } },
   'proof', async () => ({ source }), new AbortController().signal);
