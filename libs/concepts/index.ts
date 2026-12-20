@@ -146,6 +146,8 @@ export function confirm(tx: Transaction, project: Project, command: z.infer<type
   const { plan, references } = direction(tx, projectId, conceptId);
   if (plan.planRevision !== planRevision || !isDeepStrictEqual(source, plan.source)) throw new InvalidTransition();
   const current = active(tx, projectId);
+  const prior = jobByRequest(tx, projectId, requestId);
+  if (prior && prior.id !== current?.jobId) throw new InvalidTransition();
   if (current) {
     if (current.frozen.approval.approvalId !== plan.approvalId) throw new InvalidTransition();
     if (current.jobId || !enabled) return approvalView(tx, projectId)!;
@@ -153,7 +155,6 @@ export function confirm(tx: Transaction, project: Project, command: z.infer<type
   if (built(tx, sceneId)) throw new InvalidTransition();
   const frozen = current?.frozen ?? FrozenApproval.parse({ kind: 'build', approval: plan, references });
   const request = current?.request ?? requestId;
-  if (jobByRequest(tx, projectId, request)) throw new InvalidTransition();
   if (!current) {
     if (tx.get('SELECT 1 FROM concept_approvals WHERE project = ? AND request = ?', projectId, request)) {
       throw new InvalidTransition();

@@ -178,6 +178,8 @@ test('blocked or cancelled builds reopen a copy once and cannot publish after co
   const [a, b] = await Promise.all([confirm(fixed, 'replacement'), confirm(fixed, 'replacement')]);
   const replacement = ConceptApproval.parse(a.json());
   assert.deepEqual(a.json(), b.json());
+  assert.equal((await confirm(fixed, 'build')).statusCode, 409);
+  assert.equal((await confirm(fixed, 'new')).statusCode, 409);
   assert.notEqual(replacement.job?.id, first.job?.id);
   assert.deepEqual(replacement.frozen.approval.grid, copy.plan.grid);
   assert.equal((await f.request(base + '/jobs')).json().jobs.length, 3);

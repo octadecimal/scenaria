@@ -460,36 +460,24 @@ Rules:
 
 ### Slice 14: Persisted concept choices
 
-- **Status:** in progress
+- **Status:** merged in #45
 - **Depends on:** Slice 9, Slice 13
 - **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The [concept API](../../apps/api/README.md#persisted-concepts) creates a
+project from one prompt and keeps each generated direction and editable
+plan. Confirmation freezes the selected painting, grid, hierarchy and
+references for one build.
 
-**Outcome** A single prompt creates a project with one generated direction.
-Further requests add alternatives without losing the original (D1, D33, D45).
+Rules:
 
-Connect 9's operation to 13's private job lifecycle. Own the concept job,
-draft breakdown and approval endpoints. Use 4a to create project, initial
-job, Chat entry and event once per account and request ID. Propose an
-editable opening and subject regions from image bounds and expected
-composition. Mark uncertain placements for correction.
-Store each direction and its draft separately. Freeze the selected concept,
-grid, breakdown and references together on confirmation. Submit exactly
-one Build Scene job against that snapshot when its handler is enabled.
-
-If blocked or cancelled before initialization, allow Edit plan to copy the
-frozen inputs into a new draft. Supersede the old attempt. Reconfirmation
-creates a fresh snapshot and one new build. For simplicity rebuild all
-layers, retaining prior results for inspection. After initialization,
-retry individual elements instead of reinitializing the scene.
-
-**Verify** Test concurrent submit, failed generation with an existing
-concept, edited group nesting, stale confirmation and cross-project inputs.
-With the trusted adapter, recover the same concept after disconnecting.
-Use a fake build handler to inspect the frozen inputs. Inject a failure
-before enqueue and confirm no orphan project. Block a build, correct its
-opening, confirm twice and verify exactly one replacement job.
+- Retry the first prompt with its original request ID. Save the draft
+  with its stored revision and confirm with the returned revision.
+- Dispatch concept jobs through [conceptHandler](../../apps/worker/concepts.ts).
+  Enable build submission only with the build handler installed.
+- Check [currentApproval](../../libs/concepts/index.ts) in the worker's
+  publication transaction. Only reopen a blocked or cancelled plan before
+  initialization. Use a fresh request ID for the corrected build.
 
 ### Slice 15: Home to approval
 
