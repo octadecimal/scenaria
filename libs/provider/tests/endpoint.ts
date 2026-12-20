@@ -16,6 +16,7 @@ export async function endpoint(t: TestContext, png: Buffer, model: string) {
   const submitted = Promise.withResolvers<Submission>();
   const fake = {
     models: [model], image: png, status: 'success', missing: '', drop: false, redirect: false,
+    uploadStatus: 200, dropUpload: false, fileCount: 0,
     badUpload: false, weights: true, pending: false, output: {}, otherClient: false, otherGraph: false, otherId: false,
     rejection: 0, chunked: false, wrongPromptId: false, offline: false, probeStatus: 200, viewStatus: 200, dropView: false,
   };
@@ -27,7 +28,8 @@ export async function endpoint(t: TestContext, png: Buffer, model: string) {
       if (fake.offline) return req.socket.destroy();
       res.statusCode = fake.probeStatus;
       const name = url.pathname.split('/').at(-1)!;
-      const required = { model: [['BiRefNet-general']], ckpt_name: [fake.models], sampler_name: [['euler']], scheduler: [['simple']] };
+      const image = name === 'LoadImage' ? [Array(fake.fileCount).fill('scenerra_' + 'a'.repeat(38) + '.png')] : [];
+      const required = { image, model: [['BiRefNet-general']], ckpt_name: [fake.models], sampler_name: [['euler']], scheduler: [['simple']] };
       res.end(JSON.stringify(name === fake.missing ? {} : { [name]: { input: { required } } }));
     } else if (url.pathname === '/models/rmbg') {
       res.end(JSON.stringify(fake.weights ? ['BiRefNet/BiRefNet-general.safetensors', 'BiRefNet/birefnet.py',
@@ -38,6 +40,8 @@ export async function endpoint(t: TestContext, png: Buffer, model: string) {
       }).formData();
       const image = data.get('image') as File;
       uploads.push(image);
+      if (fake.dropUpload) return req.socket.destroy();
+      res.statusCode = fake.uploadStatus;
       res.end(JSON.stringify({ name: fake.badUpload ? 'other.png' : image.name, type: 'input', subfolder: '' }));
     } else if (url.pathname === '/prompt' && req.method === 'POST') {
       submitted.resolve(await json(req) as Submission);

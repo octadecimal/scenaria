@@ -23,8 +23,8 @@ const saved = z.object({
 const nodeInfo = z.object({ input: z.object({ required: z.record(z.string(), z.unknown()) }) });
 const choices = z.tuple([z.array(z.string())]).rest(z.unknown());
 
-async function bounded(response: Response, format: 'png' | 'json') {
-  const limit = format === 'png' ? pngLimit : jsonLimit;
+async function bounded(response: Response, format: 'png' | 'json', maxJson = jsonLimit) {
+  const limit = format === 'png' ? pngLimit : maxJson;
   const tooLarge = () => new ProviderError(format === 'png' ? 'failed' : 'interrupted', 'Provider response too large');
   if (!response.ok || !response.body) {
     await response.body?.cancel();
@@ -50,7 +50,7 @@ async function bounded(response: Response, format: 'png' | 'json') {
   return Buffer.concat(chunks, size);
 }
 
-async function readJson(url: URL, signal: AbortSignal, body?: unknown): Promise<unknown> {
+async function readJson(url: URL, signal: AbortSignal, body?: unknown, maxJson = jsonLimit): Promise<unknown> {
   const response = await fetch(url, {
     signal, redirect: 'error',
     ...(body ? { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } } : {}),
@@ -59,7 +59,7 @@ async function readJson(url: URL, signal: AbortSignal, body?: unknown): Promise<
     await response.body?.cancel();
     throw new ProviderError('failed', 'ComfyUI rejected the workflow');
   }
-  return JSON.parse((await bounded(response, 'json')).toString('utf8'));
+  return JSON.parse((await bounded(response, 'json', maxJson)).toString('utf8'));
 }
 
 async function decode(png: Buffer, { width, height }: Dimensions) {
@@ -119,7 +119,9 @@ export function createComfyProvider(endpoint: string, { timeoutMs = 300_000, res
     const signal = cancellation ? AbortSignal.any([deadline, cancellation]) : deadline;
     try {
       for (const name of entry.nodes) {
-        const data = await readJson(new URL('/object_info/' + name, origin), signal);
+        // LoadImage includes all filenames. Bound it independently of job replies.
+        const limit = name === 'LoadImage' ? 16 * 1024 * 1024 : jsonLimit;
+        const data = await readJson(new URL('/object_info/' + name, origin), signal, undefined, limit);
         const nodes = z.record(z.string(), z.unknown()).parse(data);
         const info = nodeInfo.safeParse(nodes[name]);
         if (!info.success) return 'missing_dependency';
@@ -152,6 +154,7 @@ export function createComfyProvider(endpoint: string, { timeoutMs = 300_000, res
     upload?: { image: string; bytes: Buffer }) {
     cancellation.throwIfAborted();
     const signal = AbortSignal.any([cancellation, AbortSignal.timeout(timeoutMs)]);
+    let dispatched = false;
     let decoding = false;
     try {
       if (upload) {
@@ -160,10 +163,17 @@ export function createComfyProvider(endpoint: string, { timeoutMs = 300_000, res
         const response = await fetch(new URL('/upload/image', origin), {
           method: 'POST', body, signal, redirect: 'error',
         });
+        if (!response.ok) {
+          await response.body?.cancel();
+          const transient = response.status >= 500 || response.status === 408 || response.status === 429;
+          throw new ProviderError(transient ? 'unavailable' : 'failed', 'Upload rejected before submission');
+        }
         const reply = JSON.parse((await bounded(response, 'json')).toString('utf8'));
         z.object({ name: z.literal(upload.image), subfolder: z.literal(''), type: z.literal('input') }).parse(reply);
       }
       // A dropped acknowledgement may still mean work started. Never POST twice.
+      signal.throwIfAborted();
+      dispatched = true;
       const reply = await readJson(new URL('/prompt', origin), signal, { client_id: client, prompt: concept.graph });
       const { prompt_id } = submission.parse(reply);
       const file = await waitForOutput(origin, prompt_id, client, concept, signal);
@@ -177,6 +187,11 @@ export function createComfyProvider(endpoint: string, { timeoutMs = 300_000, res
       return { rgba, png };
     } catch (error) {
       cancellation.throwIfAborted();
+      if (!dispatched) {
+        if (error instanceof ProviderError && error.kind !== 'interrupted') throw error;
+        const invalid = error instanceof SyntaxError || error instanceof z.ZodError || error instanceof ProviderError;
+        throw new ProviderError(invalid ? 'failed' : 'unavailable', 'Upload failed before submission');
+      }
       if (signal.aborted) throw new ProviderError('interrupted', 'Workflow request timed out');
       if (error instanceof ProviderError) throw error;
       if (decoding) throw new ProviderError('failed', 'Invalid workflow image');
@@ -198,15 +213,33 @@ export function createComfyProvider(endpoint: string, { timeoutMs = 300_000, res
   async function runLayer(raw: unknown, signal: AbortSignal) {
     signal.throwIfAborted();
     const client = randomUUID();
-    const job = await prepareLayer(raw, 'scenerra_' + client, resolve, signal);
+    const job = await prepareLayer(raw, 'scenerra_' + client, resolve, signal).catch(error => {
+      signal.throwIfAborted();
+      if (error instanceof ProviderError && error.kind !== 'interrupted') throw error;
+      throw new ProviderError('failed', 'Cannot prepare layer source');
+    });
     if (await probe(job.workflow, signal) !== 'ready') {
       signal.throwIfAborted();
       throw new ProviderError('unavailable', 'Layer workflow dependencies unavailable');
     }
     const { rgba, png } = await execute(client, job, job.size, signal, job.upload);
-    const layer = await job.finish(rgba);
+    const layer = await job.finish(rgba).catch(() => {
+      signal.throwIfAborted();
+      throw new ProviderError('failed', 'Cannot process layer output');
+    });
     signal.throwIfAborted();
-    return { ...layer, png };
+    const { provenance, variant } = layer;
+    const evidence = {
+      original: png, variant, operation: provenance.operation, processing: provenance.processing,
+      seed: provenance.seed, settings: provenance.settings,
+      ...('crop' in provenance ? {
+        render: provenance.render, segmenter: provenance.segmenter,
+        opening: provenance.opening, lighting: provenance.lighting,
+      } : {}),
+    };
+    const result = OperationResult.safeParse({ ...layer.result, layer: evidence });
+    if (!result.success) throw new ProviderError('failed', 'Invalid layer evidence');
+    return { ...layer, result: result.data, png };
   }
 
   const run: ImageOperations['run'] = async (input, signal) => {

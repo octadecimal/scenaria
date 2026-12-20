@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto';
 import sharp from 'sharp';
 import { OperationInput, OperationResult, Region, contains, type Dimensions } from '../contracts/index.ts';
 import { expandCrop, guidance, lighting, punch, type PriorMask } from './masks.ts';
-import { lookup, maskGraph, ProviderError, referenceGraph, segmenter, selectLayerWorkflow, variantGraph } from './workflows.ts';
+import { lookup, ProviderError, segmenter, selectLayerWorkflow } from './workflows.ts';
 
 type Layer = Exclude<OperationInput['operation'], { kind: 'concept' }>;
 export type LayerResolver = (operation: Layer, signal: AbortSignal) => Promise<{
@@ -51,10 +51,10 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
   if (!parsed.success || parsed.data.operation.kind === 'concept') reject('Invalid layer request');
   const { workflow, operation, requestId } = parsed.data;
   const entry = lookup(workflow);
-  if (!entry || !resolve || (workflow.id !== selectLayerWorkflow(operation.kind).id
-    && !(operation.kind === 'inpaint' && workflow.id === 'flux-empty'))) {
+  if (!entry || !resolve) {
     throw new ProviderError('unavailable', 'Layer workflow or source resolver unavailable');
   }
+  selectLayerWorkflow(operation.kind, workflow); // Reject an ID from a different operation.
   const size = operation.dimensions;
   const { width, height } = size;
   if (width > 2048 || height > 2048 || width * height > 1_572_864
@@ -90,9 +90,9 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
     const bytes = operation.kind === 'refine'
       ? await sharp(guidance(operation, prior!, region), { raw: { ...output, channels: 3 } }).png().toBuffer()
       : await sharp(original, { raw: { ...output, channels: 4 } }).resize({ ...render, fit: 'fill' }).png().toBuffer();
-    const graph = sampling
-      ? variantGraph({ seed, dimensions: render, model, settings, prompt: operation.prompt }, prefix, image)
-      : maskGraph(prefix, image, operation.kind === 'refine');
+    const graph = entry.graph({
+      seed, dimensions: render, model, settings, prompt: sampling ? operation.prompt : '',
+    }, prefix);
     const provenance = {
       ...base, operation, crop, opening, processing: 'cutout-v1', lighting: opening ? undefined : 'silhouette-v1',
       ...(sampling ? { seed, settings: { ...settings }, render, segmenter } : {}),
@@ -130,23 +130,33 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
   const bytes = await sharp(data, { raw: { ...size, channels: 4 } }).png().toBuffer();
   // Blend generated pixels towards the cleared guide at the seam, never
   // towards the removed subject. Do not touch the outside of the union.
-  const feather = masked && Math.min(width, height) >= 128
-    ? await sharp(data, { raw: { ...size, channels: 4 } }).extractChannel(3).blur(4).raw().toBuffer()
-    : undefined;
-  const graph = referenceGraph({ seed, dimensions: size, model, settings, prompt: operation.prompt }, prefix, image, masked);
+  const feather = Math.min(width, height) < 128 ? 0 : Math.min(4,
+    ...operation.regions.map(r => Math.floor(Math.min(r.width, r.height) / 2)));
+  function guideWeight(i: number) {
+    if (data[i + 3]) return 1;
+    const x = (i / 4) % width, y = Math.floor(i / 4 / width);
+    for (let d = 1; d < feather; d++) {
+      if ((x >= d && data[i + 3 - d * 4]) || (x + d < width && data[i + 3 + d * 4])
+        || (y >= d && data[i + 3 - d * width * 4]) || (y + d < height && data[i + 3 + d * width * 4])) {
+        return 1 - d / feather;
+      }
+    }
+    return 0;
+  }
+  const graph = entry.graph({ seed, dimensions: size, model, settings, prompt: operation.prompt }, prefix);
   return {
     workflow, graph, output: '8', size, upload: { image, bytes },
     async finish(rgba: Uint8Array) {
       if (masked) {
         for (let i = 0; i < data.length; i += 4) {
-          const mix = data[i + 3] ? 1 : Math.min(1, (feather?.[i / 4] ?? 0) / 128);
+          const mix = guideWeight(i);
           for (let c = i; c < i + 3; c++) rgba[c] = Math.round(data[c]! * mix + rgba[c]! * (1 - mix));
           rgba[i + 3] = 255;
         }
       }
       return {
         result: OperationResult.parse({ ...base, dimensions: size, rgba }),
-        provenance: { ...base, operation, seed, settings: { ...settings }, processing: 'plate-v1' },
+        provenance: { ...base, operation, seed, settings: { ...settings }, processing: 'plate-v2' },
         variant: undefined,
       };
     },

@@ -73,18 +73,26 @@ graph, URL or model from a job. Supply these extra fields as applicable.
   Brush coordinates are source pixels. Later strokes win.
 
 Use `selectLayerWorkflow(kind, recorded?, 'latest'?)` with an operation kind,
-or `'empty'` for the alternative inpaint strategy. Omit the last argument
+or `'reconstruct'` to select localized inpainting. Omit the last argument
 unless the artist explicitly chooses an upgrade. Probe the saved version.
-Dispatch once with `runLayer(input, signal)` to get the complete result.
-`run` is for callers that need only the operation pixels. Never resubmit an
-interrupted request automatically.
+New inpaint jobs default to full reference-guided generation because both
+large-area reconstructions left artifacts. Choosing reconstruction keeps
+outside pixels exact. Reruns retain the recorded strategy and version.
+
+Dispatch once with the worker's `runOperation`. Its validated `result.layer`
+contains the original provider PNG, operation, processing versions, any
+sampler settings and actual seed, plus the registered variant when present.
+The provider's direct `runLayer` also exposes these through separate
+provenance, PNG and variant fields. Never submit both. Upload failures
+occur before dispatch. Temporary outages return unavailable and definite
+rejections fail. Never automatically resubmit an interrupted prompt.
 
 | Kind | Workflow | Processing |
 | --- | --- | --- |
 | extract | biref-cut/v1 | BiRefNet-general on the source crop |
 | refine | guided-mask/v1 | Add Keep and subtract Remove from prior coverage |
-| inpaint | flux-plate/v1 | Clear the union, mask latent sampling, denoise 0.48 and blend inside the seam |
-| empty | flux-empty/v1 | New full image from a cleared reference, denoise 0.78 |
+| reconstruct | flux-plate/v1 | Clear the union, mask latent sampling, denoise 0.48 and blend inside the seam |
+| inpaint | flux-empty/v1 | New full image from a cleared reference, denoise 0.78 |
 | regenerate | flux-variant/v1 | Prompt and reference crop at 512 long side, denoise 0.68, then BiRefNet-general |
 
 All FLUX graphs use the concept checkpoint and sampler settings except for
@@ -92,7 +100,12 @@ denoise. Use ComfyUI 0.25.0 with the existing ComfyUI-RMBG
 `BiRefNetRMBG` node and pre-provisioned BiRefNet-general weights and support
 files. The adapter checks the node menu and local file inventory. Do not
 enable downloads on the worker. The trusted host retains randomly named
-input PNGs, history and output. Keep these private.
+input PNGs, history and output. Keep these private. LoadImage metadata
+has its own 16 MiB limit because it lists the input directory. During
+authorized private host maintenance, after stopping writers and reconciling
+queued, running and interrupted jobs, archive or expire only confirmed
+Scenerra uploads (scenerra_ plus UUID and .png) no longer referenced by any
+job. The adapter never deletes shared inputs or sends queue control calls.
 
 Each source may have up to 1,572,864 pixels and 2,048 per side. Plates
 need multiples of 16 and at most 64 removal rectangles. Use tight regions
@@ -109,7 +122,11 @@ Use separate immutable files for these. For a regenerated variant retain
 its new unmasked RGB as the source of future corrections, replacing the
 corresponding region in a private copy of the full source. Keep its parent
 reference. The lighting sprites approximate the lower silhouette and outer
-halo. Artists can adjust them independently.
+halo. Artists can adjust them independently. Leave at least eight blur
+radii of clear space around a prop (one radius is the shorter crop side
+divided by 40, rounded to at least one pixel). A tight crop can truncate
+the effects. Prompt edits can change ornament and silhouette while
+preserving unwanted colors. Compare candidates before applying them.
 
 Run `node --test libs/provider/tests/*.test.ts` offline. See the
 [engineering runs](layer-proof.md) for safe prompts and limitations.

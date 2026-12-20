@@ -108,3 +108,33 @@ turquoise instead of cobalt. Both held their crop and retained unmasked
 RGB. The two new shadows followed the lower contours, with soft exterior
 halos visible separately. These samples demonstrate revision and partial
 prompt adherence. They do not establish a reliable color change.
+
+## Additional checks after review
+
+Both frames ran through `flux-variant/v1` once on their original crops,
+with seed 718209 for harbor and 718210 for desert.
+
+> One complete rectangular brass picture frame with intricate engraved ornament, straight sides, front view with empty open center.
+
+Both variants had zero nontransparent pixels in the specified opening.
+The desert frame acquired ornate corners and kept four complete rails.
+The harbor variant's pale wood gained small decorative details, but the
+mask dropped part of the lower rail. A single `guided-mask/v1` correction
+on the regenerated unmasked RGB with the harbor strokes above restored
+that rail and left zero blocked pixels. Neither matched brass closely.
+Color and material changes need visual review. No human judgment or waiver
+has been recorded.
+
+A final `flux-plate/v1` run per theme used the same plate prompts and seeds,
+the narrower linear seam blend (`plate-v2`), and the rectangles below.
+This kept more of each horizon than the earlier broad interpolations
+(`plate-v1`), but both skies still show a faint frame outline and the deck
+and tiles have discontinuities. Prefer the independent background for new
+jobs. Use reconstruction explicitly when unchanged outside pixels matter.
+
+- Harbor (127,354,180,116), (0,457,240,21), (309,111,348,34),
+  (308,140,30,295), (623,140,35,295), (306,425,354,39),
+  (692,389,88,82), (660,457,111,16).
+- Desert (75,291,136,138), (0,414,168,29), (339,114,290,32),
+  (338,141,32,253), (594,140,34,257), (337,386,294,42),
+  (804,188,100,255), (691,433,193,22).

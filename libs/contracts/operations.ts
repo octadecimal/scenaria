@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { contains, Dimensions, Id, Point, Region } from './geometry.ts';
+import { contains, CropTransform, Dimensions, Id, Point, Region } from './geometry.ts';
 
 export const JobState = z.enum([
   'queued', 'waiting', 'running', 'paused', 'interrupted', 'blocked', 'failed', 'cancelled', 'completed',
@@ -74,15 +74,58 @@ export const GenerationProvenance = z.strictObject({
 });
 export type GenerationProvenance = z.infer<typeof GenerationProvenance>;
 
+// Provider-native PNG may be a coverage map or a larger sampling raster.
+// It is distinct from the concept PNG, whose dimensions match the result.
+const bytes = z.instanceof(Uint8Array);
+export const LayerEvidence = z.strictObject({
+  operation: OperationInput.shape.operation.refine(operation => operation.kind !== 'concept'),
+  original: bytes,
+  processing: Id,
+  seed: seed.optional(),
+  settings: z.record(z.string().min(1), z.json()).optional(),
+  render: Dimensions.optional(),
+  segmenter: Id.optional(),
+  opening: Region.optional(),
+  lighting: Id.optional(),
+  variant: z.strictObject({
+    crop: CropTransform,
+    unmasked: bytes,
+    alpha: bytes,
+    effects: z.strictObject({ shadow: bytes, glow: bytes }).optional(),
+  }).optional(),
+});
+export type LayerEvidence = z.infer<typeof LayerEvidence>;
+
 // Validate the header at the shared boundary. The provider decodes the full PNG.
 const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
 export const OperationResult = z.strictObject({
   ...identity,
   rgba: z.instanceof(Uint8Array),
+  layer: LayerEvidence.optional(),
   provenance: GenerationProvenance.optional(),
   png: z.instanceof(Uint8Array).optional(),
 }).refine(({ rgba, dimensions }) => rgba.length === dimensions.width * dimensions.height * 4,
   'Expected four bytes per pixel')
+  .refine(({ layer, dimensions, rgba, png }) => {
+    if (!layer) return true;
+    if (png || layer.original.length === 0) return false;
+    const { operation, variant, opening } = layer;
+    const source = operation.dimensions;
+    if ('prompt' in operation && (layer.seed === undefined || !layer.settings)) return false;
+    if (operation.kind === 'inpaint') {
+      return !variant && !opening && source.width === dimensions.width && source.height === dimensions.height;
+    }
+    if (!variant) return false;
+    const { crop, effects } = variant;
+    if ('region' in operation && (operation.region.x !== crop.region.x || operation.region.y !== crop.region.y
+      || operation.region.width !== crop.region.width || operation.region.height !== crop.region.height)) return false;
+    return crop.source.width === source.width && crop.source.height === source.height
+      && crop.output.width === dimensions.width && crop.output.height === dimensions.height
+      && variant.unmasked.length === rgba.length && variant.alpha.length * 4 === rgba.length
+      && (opening ? !effects && opening.x >= crop.region.x && opening.y >= crop.region.y
+        && contains(crop.region, { ...opening, x: opening.x - crop.region.x, y: opening.y - crop.region.y })
+        : effects?.shadow.length === rgba.length && effects.glow.length === rgba.length);
+  }, 'Layer evidence mismatch')
   .refine(({ png, provenance, requestId, dimensions, workflow, provider, model }) => {
     if (!png || !provenance) return !png && !provenance;
     if (png.byteLength < 33 || !pngSignature.every((byte, i) => png[i] === byte)) return false;

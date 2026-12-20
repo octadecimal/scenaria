@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import sharp from 'sharp';
+import { OperationResult } from '../../contracts/index.ts';
 import { assessCutout, assessFrame } from '../../assessment/index.ts';
 import { createComfyProvider, selectLayerWorkflow } from '../index.ts';
+import { runOperation } from '../../../apps/worker/index.ts';
 import { endpoint } from './endpoint.ts';
 
 const dimensions = { width: 64, height: 32 };
@@ -59,7 +61,7 @@ test('rejects misdirected upload acknowledgements before submission', async t =>
   const { origin, requests, fake } = await endpoint(t, black, model);
   fake.badUpload = true;
   const provider = createComfyProvider(origin, { resolve: async () => ({ source }) });
-  await assert.rejects(provider.run(plate, signal), { kind: 'interrupted' });
+  await assert.rejects(provider.run(plate, signal), { kind: 'failed' });
   assert.equal(requests.some(r => r.pathname === '/prompt'), false);
 });
 
@@ -115,7 +117,9 @@ test('retains unmasked RGB, holes and registered effects at the crop edges', asy
   }
   const input = { crop, cutout: job.result, reference };
   assert.equal(assessCutout(input).findings[0]?.category, 'silhouette');
-  job.result.rgba[3] = 255;
+  // An unsupported connected strip clips the top and left edges.
+  for (let x = 0; x <= 7; x++) job.result.rgba[(20 + x) * 4 + 3] = 255;
+  for (let y = 1; y <= 6; y++) job.result.rgba[(y * 20) * 4 + 3] = 255;
   assert.equal(assessCutout(input).findings[0]?.category, 'clipped');
   assert.ok(effects);
   const at = (a: Uint8Array, x: number, y: number) => a[(y * 20 + x) * 4 + 3]!;
@@ -173,7 +177,7 @@ test('expands only for Keep, handles continuous strokes and applies last mark at
 });
 
 test('regeneration uses the reference, prompt and seed and returns registered sprites', async t => {
-  const png = await sharp({ create: { width: 512, height: 512, channels: 4, background: '#11885500' } }).png().toBuffer();
+  const png = await sharp({ create: { width: 512, height: 512, channels: 4, background: '#11885580' } }).png().toBuffer();
   const { origin, submitted } = await endpoint(t, png, model);
   const provider = createComfyProvider(origin, { resolve: async () => ({ source }) });
   const { variant, result } = await provider.runLayer({ ...extract, workflow: { id: 'flux-variant', version: 'v1' },
@@ -183,6 +187,8 @@ test('regeneration uses the reference, prompt and seed and returns registered sp
   assert.equal(prompt['6']!.inputs.seed, 42);
   assert.equal(prompt['5']!.class_type, 'VAEEncode');
   assert.ok(variant?.effects);
+  assert.equal(variant.alpha[0], 128);
+  assert.equal(result.rgba[3], 128);
   assert.equal(variant.effects.glow.length, result.rgba.length);
   assert.deepEqual(Array.from(variant.unmasked.subarray(0, 4)), [17, 136, 85, 255]);
   assert.deepEqual(result.dimensions, cropSize);
@@ -205,4 +211,76 @@ test('invalid source, crop and mask bounds fail without uploading', async t => {
     await assert.rejects(provider.runLayer({ ...extract, operation }, signal), { kind: 'failed' });
   }
   assert.equal(requests.length, 0);
+});
+
+test('large LoadImage menus do not conceal capabilities', async t => {
+  const { provider, fake } = await endpoint(t, matte, model);
+  fake.fileCount = 12_000;
+  assert.equal(await provider.probe(extract.workflow), 'ready');
+  fake.missing = 'LoadImage';
+  assert.equal(await provider.probe(extract.workflow), 'missing_dependency');
+});
+
+test('classifies pre-dispatch errors without implying an active prompt', async t => {
+  for (const [uploadStatus, dropUpload, kind] of [[413, false, 'failed'], [500, false, 'unavailable'],
+    [200, true, 'unavailable']] as const) {
+    const { origin, requests, fake } = await endpoint(t, matte, model);
+    Object.assign(fake, { uploadStatus, dropUpload });
+    const provider = createComfyProvider(origin, { resolve: async () => ({ source }) });
+    await assert.rejects(provider.runLayer(extract, signal), { kind });
+    assert.equal(requests.some(r => r.pathname === '/prompt'), false);
+  }
+});
+
+test('private resolver errors fail before any network request', async t => {
+  const { origin, requests } = await endpoint(t, matte, model);
+  const provider = createComfyProvider(origin, { resolve: async () => { throw Error('private details'); } });
+  await assert.rejects(provider.runLayer(extract, signal), { kind: 'failed' });
+  assert.equal(requests.length, 0);
+});
+
+test('the worker retains variant evidence and a frame remains open after regeneration', async t => {
+  const png = await sharp({ create: { width: 512, height: 512, channels: 4, background: '#118855ff' } }).png().toBuffer();
+  for (const frame of [true, false]) {
+    const { origin } = await endpoint(t, png, model);
+    const opening = { x: 14, y: 12, width: 10, height: 10 };
+    const provider = createComfyProvider(origin, { resolve: async () => frame ? { source, opening } : { source } });
+    const input = { ...extract, workflow: selectLayerWorkflow('regenerate'),
+      operation: { ...common, region, kind: 'regenerate', prompt: 'ornament' } };
+    const rendered = await runOperation(provider, input, signal);
+    const { layer, rgba } = rendered;
+    assert.ok(layer?.variant);
+    assert.ok(Number.isSafeInteger(layer.seed));
+    assert.equal(layer.original.length, png.length);
+    for (const invalid of [{ seed: undefined }, { variant: { ...layer.variant, alpha: new Uint8Array(1) } },
+      { variant: { ...layer.variant, crop: { ...layer.variant.crop, region: { ...region, x: 2 } } } }]) {
+      assert.equal(OperationResult.safeParse({ ...rendered, layer: { ...layer, ...invalid } }).success, false);
+    }
+    assert.deepEqual(layer.operation, input.operation);
+    assert.equal(layer.processing, 'cutout-v1');
+    assert.equal(layer.variant.unmasked.length, rgba.length);
+    assert.deepEqual(layer.variant.crop.region, region);
+    assert.equal(rgba[(4 * 20 + 4) * 4 + 3], frame ? 0 : 255);
+    assert.equal(rgba[3], 255);
+    assert.equal(Boolean(layer.variant.effects), !frame);
+    if (!frame) assert.equal(layer.variant.effects?.shadow.length, rgba.length);
+  }
+});
+
+test('feathers only inside the union toward cleared pixels and keeps narrow centers generated', async t => {
+  const size = { width: 128, height: 128 };
+  const png = await sharp({ create: { ...size, channels: 3, background: '#000' } }).png().toBuffer();
+  for (const width of [4, 32]) {
+    const { origin } = await endpoint(t, png, model);
+    const reference = new Uint8Array(128 * 128 * 4).fill(255);
+    for (let x = 32; x < 32 + width; x++) reference[(48 * 128 + x) * 4] = 0;
+    const provider = createComfyProvider(origin, { resolve: async () => ({ source: reference }) });
+    const input = { ...plate, operation: { ...plate.operation, dimensions: size,
+      regions: [{ x: 32, y: 32, width, height: 32 }] } };
+    const { rgba } = await provider.run(input, signal);
+    const row = (x: number) => rgba[(48 * 128 + x) * 4];
+    assert.equal(row(31), 255);
+    assert.equal(row(32 + width / 2), 0);
+    if (width === 32) assert.deepEqual([32, 33, 34, 35, 36].map(row), [191, 128, 64, 0, 0]);
+  }
 });
