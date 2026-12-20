@@ -46,6 +46,12 @@ and the rest of the scene intact. After reopening, verify that both variants
 remain available. Multi-element prompts, conversation branches and repeated
 autonomous refinement can follow later.
 
+**D42 · Save and reopen before export.** The first batch ends when the
+artist can reopen the project in Scenerra and continue editing with the
+same artwork, variants, hierarchy and placements. Keep scene data and
+asset references independent of the editor interface so a later batch
+can package the artwork with a versioned JSON scene definition.
+
 ## Design references
 
 | Reference | What to carry forward |
@@ -303,8 +309,8 @@ Start symbol sets with a concept sheet, then make individual transparent
 assets. Check visual hierarchy, distinctive silhouettes and legibility at
 actual reel size. Named runtime containers preview live content. Reel previews
 support manual placement, shuffle, locked cells and saved arrangements.
-Export artwork and a versioned scene definition first. Keep a path to a
-reusable PixiJS renderer separate from editing controls.
+The first export format is described in D42. Keep a path to a reusable
+PixiJS renderer separate from editing controls.
 
 **D6 · Runtime direction.** Start self-hosted with centralized project storage
 and background jobs. Use a desktop editor and a phone companion for review,
@@ -400,8 +406,8 @@ with the preserved original for generated replacements.
 
 ## Where to resume
 
-1. Decide whether the first batch ends with saving and reopening in the
-   editor or also includes a portable export for use outside Scenerra.
+1. Decide what the first batch should preserve if the artist closes the
+   editor while Build Scene is running.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
