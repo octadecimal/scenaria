@@ -15,16 +15,45 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 2
           persist-credentials: false
+      - name: Detect docs-only changes
+        id: changes
+        shell: bash
+        run: |
+          # HEAD is the PR test merge. Its first parent is the base used for that merge.
+          status=0
+          git diff --quiet --no-renames HEAD^1 HEAD -- . \
+            ':(exclude,glob)**/*.md' \
+            ':(exclude,glob)docs/plans/mockups/*/*.html' \
+            ':(exclude,glob)docs/**/*.png' \
+            ':(exclude,glob)docs/**/*.jpg' \
+            ':(exclude,glob)docs/**/*.jpeg' \
+            ':(exclude,glob)docs/**/*.gif' \
+            ':(exclude,glob)docs/**/*.webp' \
+            ':(exclude,glob)docs/**/*.avif' \
+            ':(exclude,glob)docs/**/*.svg' || status=$?
+          case "$status" in
+            0) echo "docs_only=true" >> "$GITHUB_OUTPUT" ;;
+            1) ;;
+            *) echo "::warning::git diff exited with status $status. Running full checks." ;;
+          esac
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
       - run: npm run upshot -- plans check
       - run: node tools/check-mockups.mjs
       - run: npm ci
+        if: steps.changes.outputs.docs_only != 'true'
       - run: npx playwright install --with-deps chromium --only-shell
+        if: steps.changes.outputs.docs_only != 'true'
       - run: npm run lint
+        if: steps.changes.outputs.docs_only != 'true'
       - run: npm run typecheck
+        if: steps.changes.outputs.docs_only != 'true'
       - run: npm test
+        if: steps.changes.outputs.docs_only != 'true'
       - run: npm run build
+        if: steps.changes.outputs.docs_only != 'true'
       - run: npm run test:browser
+        if: steps.changes.outputs.docs_only != 'true'
