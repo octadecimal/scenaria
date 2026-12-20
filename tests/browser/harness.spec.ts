@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 test('mounts validated documents and switches the synthetic hierarchy', async ({ page }) => {
   const errors: Error[] = [];
   page.on('pageerror', error => errors.push(error));
-  await page.goto('/');
+  await page.goto('/contracts');
   const fixture = page.getByRole('combobox', { name: 'Fixture' });
   await expect(fixture).toHaveValue('five');
   await expect(page.getByRole('img', { name: 'Synthetic concept' })).toBeVisible();
