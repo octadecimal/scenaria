@@ -461,13 +461,18 @@ future products. Share the UI and design tokens as workspace libraries.
 Keep the Ember and Emotiona themes distinct. Batch completion determines
 when the move can begin. The expected date is an estimate.
 
+**D51 · Evolve Emotiona's repository.** Once the batch in D50 is complete,
+rename Emotiona's existing repository for the product family. Retain its
+Nx and pnpm setup, Git history and working CI and deployment configuration.
+Bring Scenerra into that workspace with its history intact. The umbrella
+name remains open.
+
 **Transition recommendation.** Use a single local UI import path for
 Scenerra while the repositories are separate. Avoid introducing a temporary
-package release process. Preserve both products' histories when combining
-them. Keep app state, navigation and editor behavior with their respective
-products. Start sharing tokens, controls, dialogs and feedback states as
-both apps need them. Test shared changes against both products and keep
-deployments independent.
+package release process. Keep app state, navigation and editor behavior
+with their respective products. Start sharing tokens, controls, dialogs
+and feedback states as both apps need them. Test shared changes against
+both products and keep deployments independent.
 
 Emotiona already uses [Nx and pnpm](https://github.com/octadecimal/emotiona/blob/a15f96b0/package.json).
 Its [workspace configuration](https://github.com/octadecimal/emotiona/blob/a15f96b0/pnpm-workspace.yaml)
@@ -477,17 +482,21 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide whether to use Emotiona's existing Nx workspace as the starting
-   point for the shared repository or import both into a new workspace.
+1. Decide whether the first Scenerra backend runs generation jobs inside
+   the API process or delegates them to a separate worker. Both designs
+   keep ComfyUI independent and support reconnecting to a job (D43).
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, job tracking and the backend. The client
    direction is strict TypeScript, React, Tailwind, shadcn/Radix, Hookstate,
    TanStack Router and PixiJS. NestJS remains an option.
 4. When formal planning is requested, establish repository guidance, a pinned
-   Upshot launcher, plan index and CI. The protected `master` branch requires
-   PRs. Require the stable CI check after its first successful run and before
-   the first merge. Decide licensing before distributing software or artwork.
+   Upshot launcher, plan index and CI. If work lands in Scenerra's current
+   repository, its protected `master` requires PRs. Require the stable CI
+   check after its first successful run and before the first merge. For
+   work in the shared workspace, verify the existing branch rules and
+   required checks there. Decide licensing before distributing software or
+   artwork.
 
 ## Later iterations
 
