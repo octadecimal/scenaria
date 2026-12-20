@@ -9,6 +9,7 @@ test('Escape returns focus to the invoking Build Scene button without submitting
   for (const build of await button(page, 'Build Scene').all()) {
     await build.click();
     await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(page.getByRole('dialog')).not.toContainText(/background first/i);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(build).toBeFocused();

@@ -4,6 +4,7 @@ import { canGroup, group, openingInsideFrame, regionOf, setRegion, siblings, ung
 
 type Props = {
   plan: Plan;
+  newBuild: boolean;
   editing: boolean;
   invalid: boolean;
   selected: string;
@@ -24,12 +25,16 @@ function NumberField({ label, value, onChange, onCommit }: {
     onChange={event => onChange(event.target.valueAsNumber)} /></label>;
 }
 
-export function PlanInspector({ plan, editing, invalid, selected, select, edit, stageGrid, commitGrid, toggleEdit }: Props) {
+const examples = { background: 'Harbor at dusk', frame: 'Carved oak frame', prop: 'Red enamel kettle' };
+
+export function PlanInspector({ plan, newBuild, editing, invalid, selected, select, edit,
+  stageGrid, commitGrid, toggleEdit }: Props) {
   const [open, setOpen] = useState(true);
   const [checked, check] = useState<string[]>([]);
   const groupable = canGroup(plan, checked);
   const { elements, roots, grid } = plan;
   const active = elements.find(item => item.id === selected);
+  const example = newBuild && active && 'region' in active ? examples[active.kind] : undefined;
   const region = active && regionOf(plan, active);
   const family = siblings(plan, selected);
   const index = family.indexOf(selected);
@@ -72,6 +77,10 @@ export function PlanInspector({ plan, editing, invalid, selected, select, edit, 
       ? 'Check names, required roles and source bounds. Use a valid grid with room for each cell.'
       : 'Keep the entire reel opening inside the frame. Adjust the opening or the frame region.'}</FieldError>}
     <div id="concept-plan" hidden={!open}>
+      {newBuild && <p className="panel-copy">
+        Your prompt sets the theme. Descriptive names guide the background, frame and props.
+        The regions and reel opening set the layout.
+      </p>}
       {tree(roots)}
       {!editing ? <p className="panel-copy">{grid.columns} × {grid.rows} reels · Revision {plan.planRevision}</p> :
         <div className="cr-fields">
@@ -88,10 +97,15 @@ export function PlanInspector({ plan, editing, invalid, selected, select, edit, 
           </div>
           {checked.length > 1 && !groupable && <p>Choose adjacent elements at the same level to preserve layer order.</p>}
           {active && <>
-            <label>Element name<input value={active.name} onChange={event => {
-              const value = event.target.value;
-              edit(draft => { draft.elements.find(item => item.id === selected)!.name = value; });
-            }} /></label>
+            <label>Element name
+              <input value={active.name} aria-describedby={example ? 'cr-name-guide' : undefined} onChange={event => {
+                const value = event.target.value;
+                edit(draft => { draft.elements.find(item => item.id === selected)!.name = value; });
+              }} />
+            </label>
+            {example && <p id="cr-name-guide">
+              Keep the default or guide the {active.kind} with a name like “{example}”.
+            </p>}
             <div className="cr-row">
               <Button disabled={index <= 0} onClick={() => move(-1)}>Move up</Button>
               <Button disabled={index < 0 || index === family.length - 1} onClick={() => move(1)}>Move down</Button>

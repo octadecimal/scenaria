@@ -317,6 +317,44 @@ test('lost create response reuses its ID, reload and reconnect replay only reads
   expect(submissions).toEqual(['/session', '/concepts', '/concepts']);
 });
 
+for (const [theme, width, background, prop] of [
+  ['harbor', 1280, 'Arctic harbor with a wooden deck', 'Red enamel kettle'],
+  ['desert', 375, 'Sandstone plaza at sunset', 'Turquoise ceramic vase'],
+] as const) {
+  test(`new build guidance follows the editable ${theme} plan at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    const row = await create(page, theme);
+    const original = row.concepts.directions[0]!.plan;
+    const inspector = page.getByRole('region', { name: 'Inspector' });
+    await expect(inspector).toContainText(/prompt.*names.*layout/i);
+    const name = inspector.getByRole('textbox', { name: 'Element name' });
+    for (const [label, value] of [
+      ['Garden background', background], ['Left lantern prop', prop], ['Gilded frame frame', 'Gold filigree frame'],
+    ] as const) {
+      await button(page, label).click();
+      await expect(name).toHaveAccessibleDescription(/default.*guide/i);
+      await name.fill(value);
+    }
+    await button(page, 'Runtime reels reels').click();
+    await expect(name).toHaveAccessibleDescription('');
+    await button(page, 'Done').click();
+    await button(page, 'Build Scene').first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toHaveAccessibleDescription(/background first.*frame.*props.*visual direction.*may differ/i);
+    await expect(dialog).toBeInViewport({ ratio: 0.99 });
+    await expect(button(page, 'Confirm build')).toBeInViewport({ ratio: 0.99 });
+    await button(page, 'Confirm build').click();
+    await expect(button(page, 'Edit plan')).toBeVisible();
+    const approved = row.concepts.current!.frozen.approval;
+    const names = new Map([['plate', background], ['left', prop], ['frame', 'Gold filigree frame']]);
+    expect(approved.elements).toEqual(original.elements.map(item => ({ ...item, name: names.get(item.id) ?? item.name })));
+    expect(approved.grid).toEqual(original.grid);
+    await button(page, 'Build Scene').first().click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog).not.toContainText(/background first/i);
+  });
+}
+
 test('alternatives retain the prompt, exact pixels follow the opening and approval freezes the saved revision', async ({ page }) => {
   const row = await create(page, 'painter');
   row.buildEnabled = true;

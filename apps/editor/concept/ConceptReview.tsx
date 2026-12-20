@@ -22,12 +22,13 @@ type Props = {
   status?: ReactNode;
   chat?: ReactNode;
   frozen?: boolean;
+  newBuild?: boolean;
   canReconfirm?: boolean;
   busy?: boolean;
 };
 
-function Confirmation({ plan, title, cancel, approve }: {
-  plan: Plan; title: string; cancel: () => void; approve: () => void;
+function Confirmation({ plan, title, newBuild, cancel, approve }: {
+  plan: Plan; title: string; newBuild: boolean; cancel: () => void; approve: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -39,10 +40,15 @@ function Confirmation({ plan, title, cancel, approve }: {
     dialog.current?.close();
     cancel();
   }
-  return <dialog className="cr-confirm" ref={dialog} aria-labelledby="cr-approve" onCancel={dismiss}>
+  return <dialog className="cr-confirm" ref={dialog} aria-labelledby="cr-approve"
+    aria-describedby={newBuild ? 'cr-build-guide' : undefined} onCancel={dismiss}>
     <h2 id="cr-approve">Build scene from {title}?</h2>
     <p>{plan.source.width} × {plan.source.height} px · {plan.grid.columns} × {plan.grid.rows} reels</p>
     <p>{plan.elements.length} elements · Revision {plan.planRevision}</p>
+    {newBuild && <p id="cr-build-guide">
+      New builds generate the background first, then the frame and two props as separate layers.
+      The concept sets the visual direction. Final layers may differ.
+    </p>}
     <div className="cr-row">
       <Button onClick={dismiss}>Cancel</Button>
       <Button tone="primary" onClick={approve}>Confirm build</Button>
@@ -51,7 +57,7 @@ function Confirmation({ plan, title, cancel, approve }: {
 }
 
 export function ConceptReview({ directions, project, prompt, onExplore, onChange, onApprove,
-  exactPreview, status, chat, frozen = false, canReconfirm = false, busy = false }: Props) {
+  exactPreview, status, chat, frozen = false, newBuild = false, canReconfirm = false, busy = false }: Props) {
   const [choice, choose] = useState(directions[0].plan.conceptId);
   const current = directions.find(d => d.plan.conceptId === choice) ?? directions[0];
   const { plan, image, title } = current;
@@ -189,11 +195,12 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
           <Button disabled={busy || pending || sent} onClick={explore}>Explore variations</Button>
         </div>
       </>}
-      inspector={<div inert={pending || sent}><PlanInspector key={plan.conceptId} plan={plan}
+      inspector={<div inert={pending || sent}><PlanInspector key={plan.conceptId} plan={plan} newBuild={newBuild}
         stageGrid={stageGrid} commitGrid={commitGrid} editing={editing && !pending && !sent}
         toggleEdit={() => { setEditing(!editing); setCompare(false); }}
         invalid={!valid} selected={active} select={select} edit={edit} /></div>}
     />
-    {confirmation && !stale && <Confirmation plan={confirmation} title={title} cancel={() => confirm(null)} approve={approve} />}
+    {confirmation && !stale && <Confirmation plan={confirmation} title={title} newBuild={newBuild}
+      cancel={() => confirm(null)} approve={approve} />}
   </main>;
 }
