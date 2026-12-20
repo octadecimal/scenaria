@@ -384,6 +384,13 @@ through the image provider adapter. Limit that access to the ComfyUI
 service. The browser communicates with Scenerra on the VPS. Users can
 open, edit and save existing projects while the Desktop is offline.
 
+**D56 · Queue requests while ComfyUI is offline.** If the VPS worker
+cannot reach Desktop ComfyUI, keep new generation requests in the
+persistent queue. Show “Waiting for ComfyUI” and let the artist cancel
+while waiting. Start queued work automatically when ComfyUI is available,
+even if the artist has closed the browser. Recovery of jobs interrupted
+mid-generation remains a separate decision (D43).
+
 ## D10 · Decomposition evidence
 
 **Study 1, Temple of the Sun.** One fixed 1152 × 672 FLUX.1 dev FP8 render
@@ -508,8 +515,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide what happens when someone requests generation while Desktop
-   ComfyUI is offline. Clarify project ownership and persistence next.
+1. Clarify who owns a project and who can access it. Use that decision
+   to guide project and artwork storage.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle how the editor receives progress and reconnects to the worker's
