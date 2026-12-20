@@ -23,11 +23,15 @@ export function Regions({ plan, selected, select, edit }: {
     return rect && Object.values(rect).every(Number.isFinite) ? [{
       id: item.id, name: item.kind === 'reels' ? 'Opening' : item.name, rect,
     }] : [];
-  }).sort((a, b) => b.rect.width * b.rect.height - a.rect.width * a.rect.height);
+  });
+  // Keep smaller regions reachable without moving the node holding pointer capture.
+  const stack = regions.toSorted((a, b) => b.rect.width * b.rect.height - a.rect.width * a.rect.height);
+  const rank = new Map(stack.map(({ id }, i) => [id, i]));
 
   return <div className="cr-regions" ref={frame}>
     {regions.map(({ id, name, rect }) =>
-      <div key={id} className="cr-region" data-active={selected === id} style={bounds(rect, source)}>
+      <div key={id} className="cr-region" data-active={selected === id}
+        style={{ ...bounds(rect, source), zIndex: rank.get(id) }}>
         {[false, true].map(resize => {
           const action = resize ? 'Resize' : 'Move';
           function change(start: Region, x: number, y: number) {

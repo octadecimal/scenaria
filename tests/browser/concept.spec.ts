@@ -1,7 +1,75 @@
 import { expect, test, type Page } from '@playwright/test';
+import { approval } from '../../libs/testing/index.ts';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const field = (page: Page, name: string) => page.getByRole('spinbutton', { name, exact: true });
+
+test('Escape returns focus to the invoking Build Scene button without submitting', async ({ page }) => {
+  await page.goto('/concept-review');
+  for (const build of await button(page, 'Build Scene').all()) {
+    await build.click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(build).toBeFocused();
+    await expect(page.getByLabel('Confirmed request')).toHaveCount(0);
+  }
+});
+
+test('typing dimensions commits once per field and preserves the symbol arrangement', async ({ page }) => {
+  await page.goto('/concept-review');
+  await button(page, 'Edit').click();
+  const columns = field(page, 'Columns');
+  await columns.fill('');
+  await columns.pressSequentially('10');
+  await columns.press('Enter');
+  await columns.fill('5');
+  await columns.press('Tab');
+  const rows = field(page, 'Rows');
+  await rows.fill('');
+  await rows.pressSequentially('12');
+  await rows.press('Enter');
+  await rows.fill('3');
+  await button(page, 'Build Scene').first().click();
+  await button(page, 'Confirm build').click();
+  const request = JSON.parse(await page.getByLabel('Confirmed request').textContent() ?? '');
+  expect(request.grid).toEqual(approval.grid);
+  expect(request.planRevision).toBe(approval.planRevision + 4);
+});
+
+test('pending invalid dimensions block both buttons before and after blur', async ({ page }) => {
+  await page.goto('/concept-review');
+  await button(page, 'Edit').click();
+  const columns = field(page, 'Columns');
+  for (const value of ['', '0', '2.5', '201']) {
+    await columns.fill(value);
+    await expect(page.getByRole('alert')).toBeVisible();
+    for (const build of await button(page, 'Build Scene').all()) await expect(build).toBeDisabled();
+    await columns.press('Tab');
+    for (const build of await button(page, 'Build Scene').all()) await expect(build).toBeDisabled();
+  }
+  await columns.fill('5');
+  await columns.press('Enter');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  for (const build of await button(page, 'Build Scene').all()) await expect(build).toBeEnabled();
+});
+
+test('a misplaced opening and nonadjacent grouping explain how to correct the plan', async ({ page }) => {
+  await page.goto('/concept-review');
+  await button(page, 'Edit').click();
+  await field(page, 'X').fill('51');
+  await expect(page.getByRole('alert')).toContainText(/inside the frame/i);
+  for (const build of await button(page, 'Build Scene').all()) await expect(build).toBeDisabled();
+  await field(page, 'X').fill('52');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.getByLabel('Group Left lantern').check();
+  await page.getByLabel('Group Garden').check();
+  await expect(button(page, 'Group selected')).toBeDisabled();
+  await expect(page.getByText(/adjacent/i)).toBeVisible();
+  await page.getByLabel('Group Garden').uncheck();
+  await page.getByLabel('Group Right lantern').check();
+  await expect(button(page, 'Group selected')).toBeEnabled();
+});
 
 for (const width of [1280, 1440]) {
   test(`compares directions and retains split, focus and plan at ${width}px`, async ({ page }) => {
@@ -105,6 +173,11 @@ test('corrects an opening and a subject in source pixels at two zoom levels', as
     await drag('Resize Left lantern', 4, 3);
     await expect(field(page, 'Width')).toHaveValue(zoom === 100 ? '44' : '48');
     await expect(field(page, 'Height')).toHaveValue(zoom === 100 ? '83' : '86');
+    await drag('Resize Left lantern', -16, -16);
+    await expect(field(page, 'Width')).toHaveValue(zoom === 100 ? '28' : '32');
+    await expect(field(page, 'Height')).toHaveValue(zoom === 100 ? '67' : '70');
+    await drag('Resize Left lantern', 16, 16);
+    await expect(field(page, 'Width')).toHaveValue(zoom === 100 ? '44' : '48');
     const grid = (await page.getByRole('group', { name: 'Exact grid' }).boundingBox())!;
     expect(Math.abs(grid.x - (await opening.boundingBox())!.x)).toBeLessThan(1);
   }

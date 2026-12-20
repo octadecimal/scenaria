@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Comparison, FieldError } from '../../../libs/ui/index.tsx';
 import { Workspace } from '../Workspace.tsx';
-import { stillCurrent, validated, type Edit, type Plan } from './plan.ts';
+import { setGrid, stillCurrent, validated, type Edit, type Plan } from './plan.ts';
 import { PlanInspector } from './PlanInspector.tsx';
 import { Regions } from './Regions.tsx';
 import '../workspace.css';
@@ -12,6 +12,7 @@ type Props = {
   directions: [Direction, ...Direction[]];
   project: ReactNode;
   prompt: string;
+  /** For an empty Explore request, the live controller must reuse the original prompt. */
   onExplore: (conceptId: string, text: string) => void;
   onChange: (draft: Plan) => void;
   onApprove: (request: Plan) => void | Promise<void>;
@@ -28,12 +29,16 @@ function Confirmation({ plan, title, cancel, approve }: {
     element.showModal();
     return () => element.close();
   }, []);
-  return <dialog className="cr-confirm" ref={dialog} aria-labelledby="cr-approve" onCancel={cancel}>
+  function dismiss() {
+    dialog.current?.close();
+    cancel();
+  }
+  return <dialog className="cr-confirm" ref={dialog} aria-labelledby="cr-approve" onCancel={dismiss}>
     <h2 id="cr-approve">Build scene from {title}?</h2>
     <p>{plan.source.width} × {plan.source.height} px · {plan.grid.columns} × {plan.grid.rows} reels</p>
     <p>{plan.elements.length} elements · Revision {plan.planRevision}</p>
     <div className="cr-row">
-      <Button onClick={() => { dialog.current?.close(); cancel(); }}>Cancel</Button>
+      <Button onClick={dismiss}>Cancel</Button>
       <Button tone="primary" onClick={approve}>Confirm build</Button>
     </div>
   </dialog>;
@@ -56,7 +61,9 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
   const [pending, setPending] = useState(false);
   const [sent, setSent] = useState(false);
   const locked = useRef(false);
-  const valid = validated(plan);
+  const [gridInput, setGridInput] = useState<{ base: Plan; draft: Plan } | null>(null);
+  const staged = gridInput?.base === plan ? gridInput.draft : null;
+  const valid = validated(staged ?? plan);
   const stale = confirmation && !stillCurrent(confirmation, valid);
   useEffect(() => {
     if (stale) confirm(null);
@@ -68,6 +75,19 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
     change(draft);
     draft.planRevision++;
     onChange(draft);
+  }
+
+  function stageGrid(columns: number, rows: number) {
+    // Each keystroke starts from the committed symbols, never from the preceding digit.
+    const draft = structuredClone(plan);
+    setGrid(draft, columns, rows);
+    draft.planRevision++;
+    setGridInput({ base: plan, draft });
+  }
+
+  function commitGrid() {
+    if (staged && !locked.current && !confirmation) onChange(staged);
+    setGridInput(null);
   }
 
   async function approve() {
@@ -88,7 +108,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
   }
 
   const build = (primary: boolean) => <Button {...(primary && { tone: 'primary' })}
-    disabled={!valid || pending || sent} onClick={() => confirm(valid)}>
+    disabled={!valid || pending || sent} onClick={() => { commitGrid(); confirm(valid); }}>
     {pending ? 'Submitting…' : sent ? 'Scene approved' : 'Build Scene'}
   </Button>;
   const active = selected || plan.elements.find(item => item.kind === 'reels')?.id || '';
@@ -154,7 +174,8 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
           <Button disabled={pending || sent} onClick={explore}>Explore variations</Button>
         </div>
       </>}
-      inspector={<div inert={pending || sent}><PlanInspector key={plan.conceptId} plan={plan} editing={editing && !pending && !sent}
+      inspector={<div inert={pending || sent}><PlanInspector key={plan.conceptId} plan={staged ?? plan}
+        stageGrid={stageGrid} commitGrid={commitGrid} editing={editing && !pending && !sent}
         toggleEdit={() => { setEditing(!editing); setCompare(false); }}
         invalid={!valid} selected={active} select={select} edit={edit} /></div>}
     />
