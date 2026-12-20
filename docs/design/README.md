@@ -116,6 +116,11 @@ the approved concept in Chat. Let the artist compare the whole scene or
 select a change to focus the canvas and open the comparison slider over
 that region.
 
+**D32 · Retry priorities.** Retry issues that block assembly immediately,
+within the configured limits. For example, a reel frame that cannot fit
+the required grid takes priority over a halo around a flame. Finish a
+first pass of the whole composition before retrying cosmetic flaws.
+
 **D31 · Imperfect results.** When a visible flaw remains after automatic
 retries, keep the best editable result on the canvas. Flag the element
 in the Hierarchy and explain the issue in the art director's completion
@@ -283,10 +288,30 @@ background reduced it further to 0.27. Fine flame edges still showed errors
 on light backgrounds. This tests the value of keeping a clean background.
 Generating a faithful one from a flat concept remains an open challenge.
 
+**Study 3, Moonlit Cove.** Eight independent FLUX.1 dev FP8 generations
+shared written art direction. The layer generations used no concept pixels.
+The first concept omitted the board and a retry showed 5 × 5. A separately
+assembled preview used six symbol designs in an exact 5 × 3 grid. All 15
+cells cleared the frame. Moving, resizing and hiding props revealed intact
+scenery. All 12 saved views reconstructed independently within three RGB
+levels out of 255, with no holes.
+
+Generation took 189.55 seconds and matting took 38.47 seconds, excluding
+human work. The artist chose a gold frame, measured its opening, reframed
+the ship and moon, flipped the chest and added procedural lighting and
+shadows. The result differed from the concept. These checks establish
+layering accuracy for one guided example. Automatic style matching and
+dynamic relighting remain unproven.
+
+The study supports D15's hybrid approach. For new art, consider generating
+the empty background and movable elements separately. Keep guided extraction
+and background repair available for existing artwork. The choice of default
+technique for each source remains a recommendation.
+
 ## Where to resume
 
-1. Decide how the art director allocates automatic retries between a
-   complete first pass and improvements to individual elements.
+1. Decide when an exact reel grid should first appear in the concept
+   workflow if the artist has already specified the dimensions.
 2. Define the minimum scene document, asset identity and layout rules. Decide
    how an orientation override behaves when a sibling is added or removed.
 3. Settle persistence, background job recovery and the backend. The client
