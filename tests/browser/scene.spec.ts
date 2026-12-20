@@ -250,14 +250,14 @@ test('reconnect replays two independent edits across a director update without l
   await expect(page.getByLabel('Opacity')).toHaveValue('0.35');
 });
 
-async function dragLantern(page: Page, pixels: number, halfway?: () => Promise<void>) {
+async function dragLantern(page: Page, pixels: number, halfway?: () => Promise<void>, initialPixels = pixels / 2) {
   await expect(page.locator('canvas')).toHaveAttribute('width', '320');
   const box = (await page.locator('canvas').boundingBox())!;
   const x = box.x + box.width * 26 / 320;
   const y = box.y + box.height * 116 / 180;
   await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(x + pixels / 2, y);
+  await page.mouse.move(x + initialPixels, y);
   await halfway?.();
   await page.mouse.move(x + pixels, y);
   await page.mouse.up();
@@ -285,7 +285,7 @@ test('a save receipt mid-drag keeps the original anchor', async ({ page }) => {
   await expect(page.getByRole('status')).toHaveText('Saved');
 });
 
-test('a changed parent transform cancels a drag visibly', async ({ page, context }) => {
+test('a changed parent transform cancels a drag visibly through later lighting updates', async ({ page, context }) => {
   const other = await context.newPage();
   await other.goto(page.url());
   await button(other, 'Lantern pair').click();
@@ -295,6 +295,10 @@ test('a changed parent transform cancels a drag visibly', async ({ page, context
     await expect(other.getByRole('status')).toHaveText('Saved');
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await expect(page.getByRole('alert')).toContainText('Drag cancelled');
+    await updateLighting(page);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(button(page, 'Update right glow')).toBeEnabled();
+    await expect(page.getByRole('alert')).toContainText('Drag cancelled');
   });
   await other.close();
   await expect(page.getByLabel('X', { exact: true })).toHaveValue('26');
@@ -302,6 +306,33 @@ test('a changed parent transform cancels a drag visibly', async ({ page, context
   await set(page, 'X', '42');
   await expect(page.getByRole('status')).toHaveText('Saved');
   await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('a second save receipt keeps the drag cancellation visible until selection changes', async ({ page, context }) => {
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await button(other, 'Lantern pair').click();
+  const gate = Promise.withResolvers<void>();
+  await page.route('**/fixture/commands', async route => {
+    await gate.promise;
+    await route.continue();
+  }, { times: 1 });
+  await button(page, 'Gilded frame').click();
+  await set(page, 'X', '148');
+  await set(page, 'Scale X', '1.1');
+  await button(page, 'Left lantern').click();
+  await dragLantern(page, 40, async () => {
+    await set(other, 'Scale X', '1.2');
+    await expect(other.getByRole('status')).toHaveText('Saved');
+    gate.resolve();
+    await expect(page.getByRole('status')).toHaveText('Saved');
+  });
+  await other.close();
+  await expect(page.getByRole('alert')).toContainText('Drag cancelled');
+  await expect(page.getByLabel('X', { exact: true })).toHaveValue('26');
+  await button(page, 'Gilded frame').click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByLabel('Scale X')).toHaveValue('1.1');
 });
 
 test('a slight pointer wobble selects without editing', async ({ page }) => {
@@ -428,6 +459,8 @@ test('a stale snapshot leaves an unrelated queued move and its undo intact', asy
   await expect(page.getByLabel('Opacity')).toHaveValue('0.35');
   await button(page, 'History').click();
   await expect(page.getByLabel('Snapshot name')).toHaveValue('Dusk');
+  await page.getByLabel('Snapshot name').clear();
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
 test('a placement refresh during a stationary click does not report a cancelled drag', async ({ page, context }) => {
@@ -443,4 +476,70 @@ test('a placement refresh during a stationary click does not report a cancelled 
   });
   await other.close();
   await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(button(page, 'Undo')).toBeDisabled();
+});
+
+test('a drag starting after a held press uses the refreshed pose and protection', async ({ page, context }) => {
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await button(other, 'Left lantern').click();
+  await button(page, 'Left lantern').click();
+  let confirmations = 0;
+  page.on('dialog', async dialog => { confirmations++; await dialog.accept(); });
+  await dragLantern(page, 60, async () => {
+    await set(other, 'X', '35');
+    await other.getByLabel('Protection').selectOption('layout');
+    await expect(other.getByRole('status')).toHaveText('Saved');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(page.getByLabel('X', { exact: true })).toHaveValue('35');
+    await expect(page.getByLabel('Protection')).toHaveValue('layout');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  }, 0);
+  await other.close();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  const box = (await page.locator('canvas').boundingBox())!;
+  expect(Number(await page.getByLabel('X', { exact: true }).inputValue())).toBeCloseTo(35 + 60 * 320 / box.width, 0);
+  expect(confirmations).toBe(1);
+  await button(page, 'Undo').click();
+  await expect(page.getByLabel('X', { exact: true })).toHaveValue('35');
+  expect(confirmations).toBe(2);
+});
+
+test('a held press on a now hidden subtree reports cancellation only if it moves', async ({ page, context }) => {
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await button(other, 'Lantern pair').click();
+  await button(page, 'Left lantern').click();
+  await dragLantern(page, 60, async () => {
+    await button(other, 'Hide').click();
+    await expect(other.getByRole('status')).toHaveText('Saved');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(button(page, 'Lantern pair')).toContainText('Hidden');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  }, 0);
+  await other.close();
+  await expect(page.getByRole('alert')).toContainText('Drag cancelled');
+  await expect(button(page, 'Undo')).toBeDisabled();
+  await expect(page.getByLabel('X', { exact: true })).toHaveValue('26');
+});
+
+test('a moved resize handle cannot resize from its old anchor', async ({ page, context }) => {
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await button(other, 'Left lantern').click();
+  await button(page, 'Left lantern').click();
+  const handle = (await button(page, 'Resize selection').boundingBox())!;
+  await page.mouse.move(handle.x + 6, handle.y + 6);
+  await page.mouse.down();
+  await set(other, 'X', '42');
+  await expect(other.getByRole('status')).toHaveText('Saved');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.getByLabel('X', { exact: true })).toHaveValue('42');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.mouse.move(handle.x + 36, handle.y + 6);
+  await page.mouse.up();
+  await other.close();
+  await expect(page.getByRole('alert')).toContainText('Drag cancelled');
+  await expect(page.getByLabel('Scale X')).toHaveValue('1');
+  await expect(button(page, 'Undo')).toBeDisabled();
 });

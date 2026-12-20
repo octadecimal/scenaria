@@ -106,6 +106,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         chat={<div className="chat-content"><strong>{element?.name ?? 'Whole scene'}</strong>
           {chat(selected, controller.ready && !current)}</div>}
         canvas={<Canvas {...{ scene, artwork, selected, solo, editable }}
+          localEdits={controller.localEdits}
           select={id => { select(id); show(false); }}
           edit={change => controller.edit(change)} before={conflict ?? current?.target}
           comparison={conflict ? 'Saved / Local' : 'Snapshot / Current'} />}

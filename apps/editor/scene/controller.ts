@@ -75,6 +75,7 @@ export class SceneController {
   private version = 0;
   private mounted = false;
   offline = false;
+  localEdits = 0;
   error = '';
   snapshotName = '';
   snapshotError = '';
@@ -133,6 +134,7 @@ export class SceneController {
       this.stacks[direction === 'undo' ? 'redo' : 'undo'].push(result.inverse);
       this.scene = result.scene;
       this.queue.push(item);
+      this.localEdits++;
       this.error = '';
       this.emit();
       void this.drain();
@@ -148,6 +150,7 @@ export class SceneController {
   }
 
   draftName(name: string) {
+    if (name !== this.snapshotName) this.snapshotError = '';
     this.snapshotName = name;
     this.emit();
   }
