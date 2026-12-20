@@ -1,23 +1,13 @@
-import { ApprovedBreakdown, type Dimensions, type Region } from '../../../libs/contracts/index.ts';
+import { ApprovedBreakdown, frameOpeningFits, type Dimensions, type Region } from '../../../libs/contracts/index.ts';
 import { provisionalSymbols } from '../../../libs/scene/symbols.ts';
 
 export type Plan = ApprovedBreakdown;
 export type Item = Plan['elements'][number];
 export type Edit = (draft: Plan) => void;
 
-export function openingInsideFrame(plan: Plan) {
-  const frame = plan.elements.find(item => item.kind === 'frame');
-  if (frame?.kind !== 'frame') return false;
-  const { region } = frame;
-  const { opening } = plan.grid;
-  return opening.x >= region.x && opening.y >= region.y
-    && opening.x + opening.width <= region.x + region.width
-    && opening.y + opening.height <= region.y + region.height;
-}
-
-export function validated(plan: Plan) {
+export function validated(plan: Plan, requireRails = false) {
   const result = ApprovedBreakdown.safeParse(plan);
-  if (!result.success || !openingInsideFrame(plan)) return null;
+  if (!result.success || !frameOpeningFits(plan, requireRails ? 1 : 0)) return null;
   const { columns, rows, opening } = plan.grid;
   return columns <= opening.width && rows <= opening.height
     && plan.grid.symbols.every(id => provisionalSymbols.includes(id)) ? result.data : null;

@@ -885,8 +885,12 @@ test('a new confirmation dispatches the empty plate from the approved art direct
 });
 
 test('a new build with an opening touching the frame edge stops before sampling', async t => {
-  const f = await confirmed(t, plan => { plan.grid.opening.x = 52; });
-  const w = worker(f, currentApproval);
+  const f = await fixture(t, plan => { plan.grid.opening.x = 52; });
+  const w = worker(f);
+  f.db.write(tx => tx.run("UPDATE worker_jobs SET job=json_set(job,'$.checkpoint',json(?)) WHERE id=?", JSON.stringify({
+    artDirection, workflows: { inpaint: { id: 'flux-scenery', version: 'v1' }, regenerate: { id: 'flux-artwork', version: 'v1' } },
+    previews: [], issues: [], repairs: [],
+  }), f.id));
   await w.until(() => w.read().state === 'blocked');
   assert.equal(w.calls.length, 0);
   assert.equal(f.state().jobs.find(j => j.id === f.id)!.result, null);

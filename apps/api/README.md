@@ -181,7 +181,8 @@ The following routes start with `/projects/:projectId/concepts`.
   approval returns 409. Reload before retrying. Without a build handler
   the approval is frozen with a null job. With `createApi({ …, buildEnabled:
   true })`, confirming queues one build, including on explicit reconfirmation
-  of an approval saved while disabled. Reuse the same request ID.
+  of an approval saved while disabled. An opening without room for all four
+  frame rails returns 400 before a build is queued. Reuse the same request ID.
 - POST `/edit` with `{ approvalId }` only when `current.canEdit` is true.
   Before initialization, reopen an approval that has no job or a blocked,
   cancelled or failed build. Correct the draft, save and confirm with a

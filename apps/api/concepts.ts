@@ -1,6 +1,6 @@
-import { Controller, Get, NotFoundException, Param, Post, Req } from '@nestjs/common';
+import { BadRequestException, Controller, Get, NotFoundException, Param, Post, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
-import { concepts, confirm, editPlan, saveDraft, startConcept } from '../../libs/concepts/index.ts';
+import { concepts, confirm, editPlan, NoFrameRailSpace, saveDraft, startConcept } from '../../libs/concepts/index.ts';
 import { ConceptDraft, ConfirmPlan, EditPlan, Id, SubmitJob } from '../../libs/contracts/index.ts';
 import type { openDatabase, Snapshot, Transaction } from '../../libs/persistence/src/index.ts';
 import { ownedProject, type Project } from '../../libs/projects/index.ts';
@@ -42,7 +42,12 @@ export function conceptController(
 
     @Post('projects/:project/concepts/confirm')
     approve(@Req() req: FastifyRequest, @Param('project') id: string) {
-      return write(req, id, (tx, scope) => confirm(tx, scope, parse(ConfirmPlan, req.body), buildEnabled));
+      try {
+        return write(req, id, (tx, scope) => confirm(tx, scope, parse(ConfirmPlan, req.body), buildEnabled));
+      } catch (error) {
+        if (error instanceof NoFrameRailSpace) throw new BadRequestException(error.message);
+        throw error;
+      }
     }
 
     @Post('projects/:project/concepts/edit')

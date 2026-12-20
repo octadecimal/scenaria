@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { frameOpeningFits, frameRailClearanceMessage } from '../../../libs/contracts/index.ts';
 import { Button, FieldError, PanelToggle } from '../../../libs/ui/index.tsx';
-import { canGroup, group, openingInsideFrame, regionOf, setRegion, siblings, ungroup, type Edit, type Plan } from './plan.ts';
+import { canGroup, group, regionOf, setRegion, siblings, ungroup, type Edit, type Plan } from './plan.ts';
 
 type Props = {
   plan: Plan;
@@ -73,9 +74,10 @@ export function PlanInspector({ plan, newBuild, editing, invalid, selected, sele
       <span>{elements.length} elements</span>
       <Button onClick={() => { setOpen(true); check([]); toggleEdit(); }}>{editing ? 'Done' : 'Edit'}</Button>
     </div>
-    {invalid && <FieldError id="invalid-plan">{openingInsideFrame(plan)
-      ? 'Check names, required roles and source bounds. Use a valid grid with room for each cell.'
-      : 'Keep the entire reel opening inside the frame. Adjust the opening or the frame region.'}</FieldError>}
+    {invalid && <FieldError id="invalid-plan">{!frameOpeningFits(plan)
+      ? 'Keep the entire reel opening inside the frame. Adjust the opening or the frame region.'
+      : newBuild && !frameOpeningFits(plan, 1) ? frameRailClearanceMessage
+        : 'Check names, required roles and source bounds. Use a valid grid with room for each cell.'}</FieldError>}
     <div id="concept-plan" hidden={!open}>
       {newBuild && <p className="panel-copy">
         Your prompt sets the theme. Descriptive names guide the background, frame and props.

@@ -526,6 +526,30 @@ test('unfinished grid input survives a background job event', async ({ page }) =
   await expect(page.getByRole('dialog')).toContainText('6 × 3');
 });
 
+test('new builds require room for the frame rails before opening confirmation', async ({ page }) => {
+  await create(page, 'rails');
+  await button(page, 'Edit').click();
+  const x = page.getByRole('spinbutton', { name: 'X', exact: true });
+  await x.fill('52');
+  await x.press('Tab');
+  await expect(page.getByText(/leave room for frame rails on all four sides/i)).toBeVisible();
+  for (const build of await button(page, 'Build Scene').all()) await expect(build).toBeDisabled();
+  await x.fill('53');
+  await x.press('Tab');
+  await expect(button(page, 'Build Scene').first()).toBeEnabled();
+});
+
+test('an unsubmitted legacy approval with a flush opening explains how to correct the saved plan', async ({ page }) => {
+  const row = await create(page, 'legacy-rails');
+  const { plan } = row.concepts.directions[0]!;
+  plan.grid.opening.x = 52;
+  row.concepts.current = { frozen: { kind: 'build', approval: plan, references: [] }, job: null, canEdit: true };
+  await page.reload();
+  await expect(page.getByRole('alert').filter({ hasText: /choose edit plan to adjust the opening/i })).toBeVisible();
+  await expect(button(page, 'Edit plan')).toBeEnabled();
+  await expect(button(page, 'Build Scene').first()).toBeDisabled();
+});
+
 async function confirmBuild(page: Page) {
   await button(page, 'Build Scene').first().click();
   await button(page, 'Confirm build').click();

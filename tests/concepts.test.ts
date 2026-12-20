@@ -274,6 +274,30 @@ test('approval waits for a build handler and starts once on explicit reconfirmat
   assert.deepEqual((await confirm()).json(), resumed);
 });
 
+for (const launch of ['initial', 'reconfirmation'] as const) {
+  test(`${launch} approval with no room for a frame rail fails before creating a build job`, async t => {
+    const f = await setup(t, launch === 'initial');
+    const { draft, route, base, read } = await generate(f);
+    const frame = draft.plan.elements.find(item => item.kind === 'frame');
+    assert.ok(frame?.kind === 'frame');
+    draft.plan.grid.opening.x = frame.region.x;
+    const update = await f.request(route + '/draft', draft);
+    const revised = ConceptDraft.parse(update.json());
+    const confirm = () => f.request(route + '/confirm', confirmation(revised));
+    if (launch === 'reconfirmation') {
+      assert.equal(ConceptApproval.parse((await confirm()).json()).job, null);
+      await (await f.disconnect())(true);
+    }
+    const rejected = await confirm();
+    assert.equal(rejected.statusCode, 400);
+    assert.match(rejected.json().message, /room for frame rails on all four sides/i);
+    assert.equal((await f.request(base + '/jobs')).json().jobs.length, 1);
+    const { current } = await read();
+    if (launch === 'initial') assert.equal(current, null);
+    else assert.ok(current?.job === null && current.canEdit);
+  });
+}
+
 test('a disabled approval reserves its request and cannot be displaced by another operation', async t => {
   const f = await setup(t, false);
   const { draft, route, base } = await generate(f);

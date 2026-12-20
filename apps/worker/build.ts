@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { artworkStore, getArtwork } from '../../libs/artwork/index.ts';
 import { reservedApproval } from '../../libs/concepts/index.ts';
 import { assessCutout, compareComposition, type Image } from '../../libs/assessment/index.ts';
-import { FrozenApproval, Id, Region, Workflow, type ApprovedBreakdown, type OperationInput } from '../../libs/contracts/index.ts';
+import { frameOpeningFits, FrozenApproval, Id, Region, Workflow, type ApprovedBreakdown, type OperationInput } from '../../libs/contracts/index.ts';
 import { appendChat, publishResult, readJob, reportIssue } from '../../libs/jobs/index.ts';
 import type { openDatabase, Snapshot, Transaction } from '../../libs/persistence/src/index.ts';
 import { ProviderError, selectLayerWorkflow, selectRepairWorkflow } from '../../libs/provider/index.ts';
@@ -52,8 +52,6 @@ function authorized(tx: Snapshot, job: Job, guard: Guard) {
 function validGeometry(plan: ApprovedBreakdown, independent: boolean) {
   const { source, grid: { opening, symbols, rows, columns } } = plan;
   const layers = subjects(plan);
-  const frame = layers[1]!.region;
-  const margin = independent ? 1 : 0;
   const stack = [...plan.roots];
   const order: string[] = [];
   const byId = new Map(plan.elements.map(e => [e.id, e]));
@@ -66,9 +64,7 @@ function validGeometry(plan: ApprovedBreakdown, independent: boolean) {
     && equal(layers[0]!.region, { ...source, x: 0, y: 0 })
     && source.width <= 2048 && source.height <= 2048 && source.width * source.height <= 1_572_864
     && source.width % 16 === 0 && source.height % 16 === 0
-    && opening.x >= frame.x + margin && opening.y >= frame.y + margin
-    && opening.x + opening.width <= frame.x + frame.width - margin
-    && opening.y + opening.height <= frame.y + frame.height - margin
+    && frameOpeningFits(plan, independent ? 1 : 0)
     && opening.width >= columns && opening.height >= rows && symbols.every(id => provisionalSymbols.includes(id));
 }
 

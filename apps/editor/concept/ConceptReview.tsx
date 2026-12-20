@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { frameOpeningFits, frameRailClearanceMessage } from '../../../libs/contracts/index.ts';
 import { Button, Comparison, FieldError } from '../../../libs/ui/index.tsx';
 import { Workspace } from '../Workspace.tsx';
 import { setGrid, stillCurrent, validated, type Edit, type Plan } from './plan.ts';
@@ -79,7 +80,8 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
   const complete = sent && !canReconfirm;
   const locked = useRef(false);
   const gridInput = useRef<{ initial: string[]; staged: string[] } | null>(null);
-  const valid = validated(plan);
+  const valid = validated(plan, newBuild);
+  const needsRailClearance = canReconfirm && newBuild && !frameOpeningFits(plan, 1);
   const stale = confirmation && (complete || busy || current.conflict || !stillCurrent(confirmation, valid));
   useEffect(() => {
     if (stale) confirm(null);
@@ -163,8 +165,10 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
       chat={<div className="chat-content">
         {chat ?? <p className="chat-prompt">{prompt}</p>}
         <strong>Art director</strong>
-        <p>{canReconfirm ? 'Choose Build Scene to confirm the saved plan again when builds are available.'
-          : 'Review the opening and subjects, or describe a variation. Only Build Scene opens confirmation.'}</p>
+        {needsRailClearance ? <FieldError id="cr-reconfirm-rails">
+          {`${frameRailClearanceMessage} Choose Edit plan to adjust the opening.`}
+        </FieldError> : <p>{canReconfirm ? 'Choose Build Scene to confirm the saved plan again when builds are available.'
+          : 'Review the opening and subjects, or describe a variation. Only Build Scene opens confirmation.'}</p>}
         {build(false)}
         {error && <FieldError id="cr-submit-error">Could not submit the plan. Review it and try again.</FieldError>}
         <textarea aria-label="Variation request" maxLength={8192} disabled={sent || busy || pending} value={text} onChange={event => setText(event.target.value)}
