@@ -773,14 +773,14 @@ test('a prompted candidate retains its generated base through comparison, Apply 
     server.send('finish');
     const compare = button(page, 'Compare candidate 1');
     await expect(compare).toBeVisible({ timeout: 8000 });
+    const variant = page.getByLabel('Artwork variant');
+    await expect(variant).toHaveValue('left-1');
     const comparison = page.waitForResponse(r => r.url().includes('/candidates/') && r.request().method() === 'GET');
     await compare.click();
     const { artwork } = await (await comparison).json();
     expect(artwork.workflow).toEqual({ id: 'flux-variant', version: 'v4' });
     expect(artwork.settings.settings.restoredSupportPixels).toBeGreaterThan(0);
 
-    const variant = page.getByLabel('Artwork variant');
-    await expect(variant).toHaveValue('left-1');
     await button(page, 'Isolated').click();
     await button(page, 'In scene').click();
     await button(page, 'Apply candidate').click();
