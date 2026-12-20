@@ -411,6 +411,14 @@ workflow inputs and returns the results to Scenerra. Keep ComfyUI graph
 details inside the adapter so artists can work entirely in Scenerra (D48).
 Record the workflow ID and version with each resulting variant (D2).
 
+**D70 · Preserve the original workflow on regeneration.** When rerunning
+the same operation on an existing variant, use its recorded workflow
+version by default. Let the artist explicitly choose the latest version.
+If the original can no longer run, warn the artist before switching.
+Keep the original artwork and record the version actually used on the
+new variant. The first milestone only needs to track versions and check
+availability. It does not require archiving every model or dependency.
+
 **D64 · HTTP commands and Server-Sent Events.** Send commands such as
 starting or cancelling generation over HTTP. Stream generation progress,
 Chat responses and art director updates from the NestJS API to the editor
@@ -623,8 +631,8 @@ workspace discovery checks during migration.
 
 ## Where to resume
 
-1. Decide which workflow version to use when refining an older artwork
-   variant. The client direction is strict TypeScript, React,
+1. Decide whether Scenerra and Emotiona should share user accounts, and
+   when. The client direction is strict TypeScript, React,
    Tailwind, shadcn/Radix, Hookstate, TanStack Router and PixiJS.
 2. Define the minimum scene document, asset identity and layout rules.
    When adding the second layout, specify how to resolve an override if
