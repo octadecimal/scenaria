@@ -307,6 +307,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           {...{ scene, signal, expire, send }} ready={ready && canGenerate} />)}
       {element?.kind === 'prop' && variant && !inspection && <>
         <label>Refine {element.name}<textarea className="live-prompt" aria-label="Refinement prompt" rows={2}
+          placeholder="Describe how the finished prop should look…"
           value={prompt} maxLength={8192} onChange={e => {
             const text = e.target.value;
             write(previous => new Map(previous).set(selected, { text }));

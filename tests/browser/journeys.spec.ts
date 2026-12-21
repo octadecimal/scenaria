@@ -275,7 +275,9 @@ test('two independent concepts become editable scenes with isolated, preserved r
         expect(await maskAt(stack, id, correctedProp, x, y)).toBe(after);
       }
 
-      await page.getByLabel('Refinement prompt').fill(ornamentRedesignPrompt);
+      const refinementPrompt = page.getByLabel('Refinement prompt');
+      await expect(refinementPrompt).toHaveAttribute('placeholder', 'Describe how the finished prop should look…');
+      await refinementPrompt.fill(ornamentRedesignPrompt);
       await button(page, 'Generate variant').click();
       await button(page, 'Compare candidate 2').click();
       await expect(page.getByRole('separator', { name: 'Compare scenes' })).toBeVisible();

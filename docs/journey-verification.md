@@ -73,11 +73,13 @@ the generated evidence in its private directory.
    and contact. Move and resize one prop and hide the other. Check the
    revealed scenery and whether the glow and shadow follow the moved prop.
 3. On the moved prop, use Refine cutout with Keep and Remove. Compare the
-   candidate in Isolated and In scene views, then apply. Prompt for a design
-   change such as a new pedestal shape and compare the generated candidate.
-   Confirm the requested design, stable anchor and unchanged surroundings
-   outside both footprints. Switch to the original and back from Artwork
-   variant. In a separate comparison, request a whole-prop color change such
+   candidate in Isolated and In scene views, then apply. Describe how the
+   finished prop should look, such as one with a wider pedestal. Before
+   applying the generated candidate, check the placement, direction and shape
+   of the requested change. Confirm that the prop stays anchored and that the
+   surroundings outside both footprints stay the same.
+   Switch to the original and back under Artwork variant. In a separate
+   comparison, request a whole-prop color change such
    as “Make this cobalt blue” and check that the color changes while the
    silhouette and contact hold. Keep both candidates available to inspect
    after reopening.
