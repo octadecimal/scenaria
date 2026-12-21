@@ -127,8 +127,9 @@ Resolve any state issue before restarting.
 
 An intentional code revert goes through master as a new commit. Keep all
 applied migrations and their SQL intact. A revert that drops an applied
-migration also trips the gate. Prefer a forward correction. The SSH key
-cannot force a schema change or a downgrade.
+migration also trips the gate. Prefer a forward correction. The deploy
+receiver trusts the authenticated publisher to submit the fingerprint from
+the checked build.
 
 For an approved migration or a database with no known baseline, use a
 maintenance window with a host administrator.
@@ -148,8 +149,8 @@ maintenance window with a host administrator.
    revision, provenance and increasing order. With the deployment lock held,
    stage it under a fresh root-owned `releases/<order>-<sha>-<id>-<digest>`
    using the reviewed receiver's `unpack` function with the expected
-   provenance. Keep the installed fingerprint unchanged. Record the relative
-   target in `.installed`, atomically replace `current` with that relative
+   provenance. Preserve the fingerprint shipped in the new artifact. Record
+   the relative target in `.installed`, atomically replace the `current`
    symlink and start the service. Only the API identity runs migration code.
 4. Keep ingress closed while checking the health SHA, database integrity,
    sign-in, project reads and artwork. On failure stop both units, preserve
