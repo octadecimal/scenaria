@@ -103,109 +103,167 @@ normalized figure scores, so use the individual results for comparison.
 
 ## Slices
 
-**Proposed sequence.** Start 1 and 2 together. Join them in 3. Only a
-supported change proceeds to 4 and then 5. The merged refinement and editor
-paths already support this work. No slice needs `workspace/22` to start.
-That slice retains the [journey report](../journey-verification.md) and
-both full artist runs. This comparison cannot close them. Leave D15
-plate-first assembly and the packaged recovery rehearsal unchanged.
+**Proposed sequence.** Start 1 and 2 together. Join the graphs and the
+baseline in 2a before running 3. After a positive verdict, 4 and 4a can
+start together once their respective gates clear. Only 5 switches the
+local default. A negative verdict leaves current behavior in place.
+
+Use dedicated synthetic fixtures for this plan. Leave the journey provider
+and wire doubles, [journey report](../journey-verification.md) and both
+full artist runs with `workspace/22`. No slice needs that work or the
+`workspace/21a` rehearsal to start. The existing refinement and editor
+paths are available. Keep D15 plate-first assembly unchanged.
 
 ### Slice 1: Two versioned provider workflows
 
 - **Status:** proposed
 
-**Outcome** The local ComfyUI adapter can run both methods on a registered
-prop without changing normal workflow selection (Decisions 1 and 3).
+**Outcome** The adapter can exercise both methods locally without changing
+normal workflow selection (Decisions 1 and 3).
 
-Keep graph definitions and file checks inside the adapter.
+Pin the following proposed graphs in [the registry](../../libs/provider/workflows.ts).
 
-- Pin the graphs, models, nodes and local processing in `libs/provider`.
-  Use FLUX.1 dev FP8, an empty latent at denoise 1.00 and Canny edges
-  from the registered guide at 0.1/0.3. Apply
-  `flux1-dev-controlnet-union-pro-2.0.safetensors` at strength 0.7
-  through 80% of sampling. Use `flux1-dev-kontext_fp8_scaled.safetensors`
-  with guidance 2.5 and no regional mask. Use 20 Euler steps and the
-  simple scheduler for both. Pin the installed loader dependencies too.
-- Preserve generated RGB under alpha, registered crop, matte, support
-  recovery and linked effects. Record the actual method, seed, settings,
-  model files, processing version and reference mask in the layer evidence.
-- Probe each workflow's required nodes and exact loader choices before
-  upload. Check the provider's file inventory where a menu can offer a
-  download. A missing file or node blocks that method with
-  `missing_dependency`. An offline provider waits. Never download,
-  silently switch or require either new model for unrelated operations.
+- Give `flux-control/v1` and `flux-kontext/v1` separate `regenerate`
+  families in `selectLayerWorkflow`, each with its own latest version.
+  Keep `flux-variant/v4` as the default and expose the new graphs only
+  to local tests until 2a adds the worker guard.
+- In `layers.ts` and `design.ts`, share v4's registered gray `designGuide`, `designPrompt` suffix,
+  768-pixel long side rounded to multiples of 16, 20 Euler steps, simple
+  scheduler and CFG 1. Require decoded dimensions to match the planned
+  render. Keep generated RGB under alpha, BiRefNet, `recoverSupport`
+  and linked effects. Record model files, processing version, settings and
+  reference mask. Validate family-specific evidence in `matchesDesign`.
+- For control use `CheckpointLoaderSimple` with FLUX.1 dev FP8, guidance
+  4 and an empty latent at denoise 1.00. Feed Canny edges (0.1/0.3)
+  through `ControlNetLoader` and `ControlNetApplyAdvanced` with
+  `flux1-dev-controlnet-union-pro-2.0.safetensors`, strength 0.7,
+  start 0 and end 0.8.
+- For Kontext propose `UNETLoader` with
+  `flux1-dev-kontext_fp8_scaled.safetensors`, `DualCLIPLoader`,
+  `VAELoader` and reference conditioning at the fixed render size,
+  guidance 2.5, full denoise, no regional mask or `FluxKontextImageScale`.
+  Verify the loader types and pin all installed filenames before freezing
+  either graph. Record any differences from the trial. Missing dependencies
+  block the method. No downloads or silent substitutions.
+- In [the adapter](../../libs/provider/index.ts) and
+  [runner](../../apps/worker/runner.ts), preserve `missing_dependency`
+  through both the initial probe and the pre-upload recheck. Check node
+  menus and file inventories. A missing required node, file or a 404 on
+  its discovery endpoint blocks the job. Transient outages wait. Uncertain
+  submissions stay interrupted.
 
-**Verify** Extend the [HTTP double](../../libs/provider/tests/endpoint.ts)
-with synthetic PNGs. Assert graph inputs, registered output and evidence.
-Remove each required dependency in turn and check zero uploads and submissions
-on a failed probe. Confirm v4, independent layers and repairs still select
-their existing workflows.
+**Verify** Extend the [provider HTTP double](../../libs/provider/tests/endpoint.ts)
+to check graph inputs, non-square output, dimensions, mask and model
+evidence. Simulate a missing dependency at either probe, including removal
+between probes. Assert blocked state, zero uploads and zero submissions.
+Check offline recovery and unchanged v4, build and repair selection.
 
 ### Slice 2: A repeatable baseline through Scenerra
 
 - **Status:** proposed
 
-**Outcome** A trusted test stack can repeat a v4 redesign on a fixed prop
-and seed and distinguish a generation miss from lost coverage or placement.
+**Outcome** A trusted test stack reproduces a v4 redesign and measures
+generation, segmentation and placement separately.
 
-Use the existing refinement and comparison paths.
+Use the real submission, queue, worker and candidate publication.
 
-- Freeze the source, crop, prior mask, placement, prompt, workflow and seed
-  in an isolated test run. Supply the method and seed from the test stack
-  only. Use the real refinement submission, queue, worker, provider and
-  candidate publication. Keep arbitrary graphs and test overrides out of
-  the public API. Normal redesigns currently take a random seed.
-- Measure the unmasked RGB, fresh matte and finished cutout separately.
-  Record raw overlap and contact delta in crop pixels before any alignment.
-  Check the study's normalized measure separately on synthetic silhouettes.
-  Check [pivot mapping](../../libs/refinements/index.ts) and
-  [rendered placement](../../libs/scene/drawing.ts) separately, including
-  artist pivots, shadow and glow. Trace any shift before crediting a pass.
+- In a private test harness, bind a fixed seed to each job in the run
+  manifest. Supply it at the worker handler's input boundary on every
+  attempt. Check it against `OperationInput` and saved layer evidence.
+  Use a v4 design request outside the direct-color grammar. This needs
+  neither a new public field nor a change to the stored refinement spec.
+- Score the finished registered cutout after `recoverSupport`, which may
+  restore prior coverage locally. Threshold both masks at alpha 128 in
+  crop coordinates. For props use raw IoU ≥ 0.90 and
+  absolute bottom-row delta ≤ 2 pixels. For the figure use only Study 4
+  normalized overlap ≥ 85.5% as its geometry gate. Record the pre-recovery
+  matte and whole prior mask on identical RGB as separate diagnostics.
+- Check the [documented pivot rules](../../apps/api/README.md#guided-correction-and-prompted-variants)
+  in [rendered coordinates](../../libs/scene/drawing.ts). A generated
+  design measures its own base and carries the automatic contact offset
+  from a correction. A manual pivot on the original stays there. A pivot
+  set on the candidate wins. Check the expected world anchor, visible
+  contact, shadow and glow separately.
 
-**Verify** Use the [deterministic provider](../../tests/journey-provider.ts)
-and synthetic scenes in CI (Decision 4). Reproduce a fixed seed, a lost
-base, a changed shape and a moved anchor. Check boundary values and prove
-that an unchanged numeric placement cannot conceal shifted contact.
-Compare, apply, switch back and reopen. Require zero changed pixels outside
-the union of the old and new group footprints.
+**Verify** Build a seed-sensitive synthetic double with known masks and
+a lost base. Exercise both sides of each threshold, a changed shape and
+an unexpected shift with unchanged placement fields. Check Compare, Apply,
+switching back and reopening. Require zero changed pixels outside the union
+of the two prop-and-effects footprints. Verify ordinary whole-prop color
+still runs locally.
 
-### Slice 3: Same-scene comparison and artist verdict
+### Slice 2a: Bind and validate the candidate methods
 
 - **Status:** proposed
 - **Depends on:** Slice 1, Slice 2
 
-**Outcome** This plan records whether either method beats v4 for a given
-kind of change, with the owner's verdict beside the engineering results.
+**Outcome** The trusted stack runs all three families on the same frozen
+prop. A hosted worker cannot dispatch either trial method.
 
-The comparison needs both real graphs from 1 and the repeatable path from 2.
+Join 1's registered workflows to 2's repeatable path before collecting evidence.
 
-- Bind both methods to the frozen design input and validate their evidence
-  at publication. Run all five subjects on Desktop ComfyUI (RTX 4070 Ti,
-  12 GB). Stage the study figure as a registered test prop. Use the same
-  saved input, private instruction and two fixed seeds per subject across
-  all three methods, 30 runs total. Hold framing and finishing constant.
-  Record any workflow-specific conditioning. Use no hand fitting. Confirm
-  that all three went through the worker with the intended seed and mask.
-- Apply the gates above to every method. Use the same product matte for
-  all three, reporting the figure's normalized score separately. Inspect
-  appearance in RGB and again after cutting out. Check contact, anchor and
-  isolation as in 2. Compare prior and fresh masks on identical RGB for
-  lost supports, clipping, fringes and exposed backdrop. Keep that
-  diagnostic separate from the fresh-matte scores.
-- Retain a sanitized results table here (Decision 4) with subject, change
-  class, crop dimensions, seeds, workflow versions, settings, manual steps,
-  retries, time, per-run scores, failures and trade-offs. Show the owner the
-  original and all candidates privately, isolated and in place. Include the
-  bases, fine detail and style. Date each verdict and record accept, reject
-  or pending separately from engineering and Decision 2.
+- In [refinements](../../libs/refinements/index.ts), allow an injected
+  test policy at submission to select one of the three design families
+  before `colorTarget`. Freeze the chosen workflow with the original
+  revision, prop, source, crop, mask and prompt. Reject unregistered inputs
+  for the new families in `bindDesign`. Limit its v2 fallback to the
+  `flux-variant` family. Expose no graph, seed or test switch to clients.
+- Update `refinementInputs`, `retryInputs`, API upgrade checks,
+  [worker staging](../../apps/worker/refinements.ts) and
+  [recovery validation](../../apps/hosted/refinements.ts) together.
+  Preserve the recorded family and input on repeat. Upgrade only by
+  explicit choice within that family (D70). Reject mismatched workflow,
+  processing, model, seed or reference evidence before publication.
+- Require explicit trusted local configuration in both API and worker.
+  Deny the two new methods by default, including restored jobs and retries.
+  Enforce the worker check before probing or uploading. Keep hosted
+  entry points disabled for both even when Desktop advertises every file.
 
-**Verify** Reconcile every run with its saved provenance. Compare pass counts
-by method and class against v4, including misses on held-out props. Propose
-a method only if more runs pass both gates, placement and isolation hold
-and the owner accepts a passing example for each covered subject.
-Record the owner's separate decision on changing that class's default.
-Keep v4 wherever evidence or approval is missing. A negative verdict
-completes the comparison and leaves the default alone.
+**Verify** Use synthetic jobs for all three methods, including a prompt
+that would normally select direct color. Check the actual seed, mask,
+evidence, replay, retry, upgrade and restore. Reject tampering. With a
+ready provider double, prove a hosted submission is denied and a queued
+trial job blocks without provider traffic. Ordinary hosted v4 still works.
+
+### Slice 3: Same-scene comparison and artist verdict
+
+- **Status:** proposed
+- **Depends on:** Slice 2a
+
+**Outcome** This plan records the matched engineering results and the
+owner's separate verdict. Use the tested paths from 2a without code changes.
+
+Run the following comparison privately on Desktop ComfyUI (RTX 4070 Ti, 12 GB).
+
+- Use isolated copies of the built scenes for the four props, including
+  the bird and leaf. Register the study figure in a private test scene.
+  Verify every source, crop, mask, pivot, placement and linked effect
+  before dispatch. For each subject freeze one private instruction and
+  two seeds across all three methods, 30 core runs. No hand fitting.
+  Use the product finish throughout. The earlier figure control trial
+  used 18 steps, guidance 3.5, 512 × 768 and the study matte.
+- Judge the requested appearance on unmasked RGB and check the finished
+  cutout for lost detail. Apply 2's geometry and placement checks to all
+  methods. Compare the diagnostic masks for missing supports, clipping,
+  fringe and exposed backdrop. Never count them as extra passes.
+- Keep every scheduled run in the denominator. Log attempts and failures.
+  Bounded queue retries reuse the seed. Count `rejected_output` and
+  exhausted memory-error retries as failures. Resolve interruptions
+  explicitly. Never replace a failed seed or promote from incomplete data.
+- Retain a sanitized table here with the inputs by class, crop dimensions,
+  seeds, workflow settings and versions, manual steps, retries, timings,
+  individual scores and trade-offs (Decision 4). Show the owner originals
+  and candidates privately, isolated and in place, including bases, fine
+  detail and style. Record dated accept, reject or pending per example
+  separately from engineering and Decision 2.
+
+**Verify** Reconcile runs with provenance. Require more passes on both
+gates together than v4 in the same class, intact placement and isolation,
+and an owner-accepted pass per covered subject. A single subject cannot
+establish a class default. Before promoting a class represented once,
+repeat the matched protocol on a second held-out prop for that class
+(six further runs). Without that evidence, Beach remains an example only.
+Record the owner's separate decision on each proposed default.
 
 ### Slice 4: Record the supported redesign choices
 
@@ -219,44 +277,76 @@ changes warrant a new route and why, before any production switch.
 Use the comparison from 3 to update the design record.
 
 - Add the matched results, manual interventions and limits to D10.
-- Update D41 with the approved scope, rationale, rejected cases and
-  remaining limits (Decision 4). Preserve the distinction between precise
-  whole-prop color, generated surface changes and structural requests.
+- Update D41 with the approved scope, rationale and exclusions (Decision 4).
+  Distinguish whole-prop color, surface changes and structural requests.
 
-**Verify** Trace each recommendation to the recorded results and owner
-verdict. Confirm that the default is still unchanged and D15 is intact.
+**Verify** Trace each choice to the results and owner verdict. Confirm
+that v4 is still the default and D15 is intact.
+
+### Slice 4a: Submit a redesign as one action
+
+- **Status:** proposed
+- **Depends on:** Slice 3
+- **Gates:** The owner approves the supported classes, how artists identify the requested change, which candidates run and what to offer if all are blocked.
+
+**Outcome** One action creates the approved set of candidate jobs atomically
+and can be replayed or reopened without duplicating work.
+
+Use 3's approved methods to test the contract in isolation. Keep production
+routing off until 5.
+
+- Give the [refinement API](../../apps/api/refinements.ts) one typed
+  submission with a project-scoped action ID and approved intent.
+  Resolve allowed methods and seeds on the server. In one transaction
+  validate ownership and revision, freeze one common input and persist
+  the group, ordered job IDs, per-job request IDs and seeds. Pass each
+  saved seed to the worker and publish each result independently. Reject
+  conflicting replay. Identical replay returns the original group even
+  after a scene edit.
+- Update contracts, jobs, refinement storage, client and recovery checks
+  together. Preserve an opening Chat event per job as required by
+  [recovery](../../apps/hosted/links.ts). Return persistent membership
+  on snapshot and reconnect so the editor can show one prompt.
+  Keep retries and cancellation tied to individual jobs. Preserve the
+  local-only guard from 2a. Update callers and tests together. If older
+  test builds need support, ask the owner before adding it (Decision 4).
+
+**Verify** Test concurrent edits, lost replies, conflicting IDs, cross-project
+denial, event replay and recovery. For pairs, fail the second enqueue and
+prove rollback, then test independent settlement. Verify candidate count,
+seed policy, group membership on reopen and no duplicate dispatch.
 
 ### Slice 5: Choose a redesign in place
 
 - **Status:** proposed
-- **Depends on:** Slice 4
-- **Gates:** The owner chooses how methods are selected and approves a mockup of candidate comparison, partial results and failure states before editor work.
+- **Depends on:** Slice 4, Slice 4a
+- **Gates:** The owner approves a mockup of the chosen routing, comparison, partial results and all-blocked recovery.
 
-**Outcome** New prompts use the routes justified in 4. The artist controls
-which result, if any, replaces the selected prop.
+**Outcome** The local editor uses the approved defaults from 4 and the
+grouped submission from 4a. The artist controls which result to apply.
 
-**Changes for members** Artists can inspect alternatives in place, keep the
-original and return to their saved choices after reopening.
+**Changes for members** Artists can inspect alternatives in place, keep
+the original and return to saved choices after reopening.
 
-The proposed flow uses the approved scope from 4.
+Wire the approved flow into the live editor.
 
-- For surface edits, offer both approved methods where supported. Keep one
-  job and request ID per candidate. Group them under one artist action
-  and freeze the same revision, source, mask and prop for both.
-  Preserve local `guided-color/v1` for eligible whole-prop colors. Keep
-  recorded workflows on retries and require explicit upgrades (D69–70).
-- Reuse Compare and Apply. Publish results independently, show the blocked
-  method if a dependency is missing and allow another result to be inspected.
-  Keep the scene editable. Recheck locks and revisions, require fresh
-  comparison after edits and never auto-apply a late result. Restore the
-  original and compare again before applying another result bound to it.
+- Keep eligible precise whole-prop changes on `guided-color/v1`.
+  Leave structural and unclassified design requests on v4. Show the
+  approved number and kind of candidates for supported surface changes.
+- Show results as they arrive. Explain blocked methods individually.
+  If none can run, preserve the draft and original, offer the approved
+  recovery action and never silently switch. Keep the scene editable.
+- Reuse Compare and Apply. Recheck locks and revision, compare again after
+  edits and never auto-apply late results. Restore the original and compare
+  again before applying another result bound to it.
 
-**Verify** Exercise both orders of completion, partial failure, cancellation,
-replay, offline color, a competing edit, undo and reopen with the packaged
-[provider double](../../tests/journey-wire.ts). Confirm no duplicate work,
-cross-project access or changes outside the two footprints. Repeat supported
-cases privately through the editor on Desktop. Show the owner the requested
-change, fixed contact and reopened alternatives for hands-on acceptance.
+**Verify** Use a dedicated synthetic HTTP double for the packaged worker
+with workflow-specific responses and missing files. Exercise the approved
+routes, both completion orders for pairs, partial and total failure,
+cancellation, reconnect, offline color, competing edits, undo and reopen.
+Check one visible prompt and 2's isolation rules. Confirm hosted routing
+stays unchanged. Show the owner supported cases privately in the Desktop
+editor for hands-on acceptance of appearance, contact and saved choices.
 
 ## Considered and set aside
 
@@ -271,23 +361,28 @@ change, fixed contact and reopened alternatives for hands-on acceptance.
 
 **Open choices and proposed defaults**
 
-- **Method selection.** Before 5, have the owner choose between automatic
-  classification, running both methods or offering a method choice. Prefer
-  both for an explicit surface edit when both qualify, with the artist
-  picking the result. Show the measured wait. Where just one method
-  qualifies, propose two seeds from it. Keep other requests on their
-  existing path.
+- **Routing.** Before 4a, the owner chooses how to distinguish surface
+  changes from structure and whether to classify automatically, offer
+  both methods or let artists choose one. Prefer explicit surface intent
+  and class in the editor. Keep ambiguous free text on its existing path.
+  Propose one result per qualifying method, or two distinct seeds when
+  just one qualifies. Show the measured wait before deciding.
+- **All candidates blocked.** Before 4a, decide whether to offer a separate
+  v4 submission or wait for operator repair. Prefer a new, explicit v4
+  request after checking the current selection. This changes families
+  and cannot use D70's same-family upgrade.
 - **Interior changes.** In 3, ask the owner to judge changed plinth color,
-  flatter style and lost detail. Treat these as pending until reviewed.
-  Rejection excludes that use from 4.
-- **Figure.** Keep it as a failure case in 3. Before 4, decide with the
-  owner whether to document the limitation or commission further tuning.
-  Prefer documenting it and retaining direct color for whole props only.
-- **Hosted use.** Keep trials local. The control and edit models share the
-  base model's non-commercial license family. The owner needs a license
-  review before enabling either on the hosted instance. Permission for
-  that use remains unresolved. No deployment follows.
-- **Other findings.** Trace pivot and contact in 2 and 3. A reproducible
-  shift blocks the affected route. Defer a same-image comparison of matting
-  models to follow-up if losses persist in 3. A flip command changes
-  orientation and stays outside this plan.
+  flatter style and lost detail. Keep these pending until reviewed.
+  Rejection excludes that use from 4 and 4a.
+- **Figure.** Before 4, decide with the owner whether to document the
+  limitation or commission further tuning. Prefer documenting it and
+  retaining direct color for whole props only.
+- **Hosted use.** D55 connects the hosted worker to the same Desktop
+  provider. Model availability grants no permission. The control and edit
+  models share the base model's non-commercial license family. Keep hosted
+  use disabled throughout. A future change requires separate license
+  review and authorization.
+- **Other findings.** In 2 and 3, block a route for unexplained movement
+  against the documented pivot rules. Record expected differences for
+  artist review. Defer a same-image matting comparison to follow-up if
+  losses persist in 3. A flip command stays outside this plan.
