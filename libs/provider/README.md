@@ -130,7 +130,9 @@ and surface color distinct from a darkening of the backdrop. Existing coverage
 on both flanks or below the gap protects openings. The provider can continue a
 short interruption in the contour when the intervening RGB agrees with the
 adjoining surfaces. A neighboring cast shadow can also expose an earlier
-material edge along the bottom contour. The provider records how many pixels
+material edge along the bottom contour. Recovery follows the visible surface
+from the existing matte and leaves backdrop openings and detached pieces
+clear. The provider records how many pixels
 it restores during artwork registration. In a bounded source, the
 centerline of a Keep mark can select the missing support. The mask graph
 subtracts overlapping Remove marks from the result.
@@ -338,8 +340,9 @@ Prop masks, manual corrections and regenerated frames bypass rail recovery.
   sides, and sustained, centered contours can taper into a rounded foot.
   If bright-support recovery finds nothing, the measured prop contour can
   recover a darker support when the prior mask covers most of the visible
-  support and its lower face. This recovery keeps the new RGB and clips the
-  restored coverage to the prior matte, including its holes and soft edges.
+  support and reaches its lower face and both sides. This recovery keeps the
+  new RGB, treats prior alpha below 128 as excluded, and uses the original
+  prior alpha for the restored pixels.
   Keep is available for a shoulder whose opposite edge is ambiguous.
   Settings record `restoredSupportPixels`, including zero when the evidence
   is weak. Keep still edits the generated source.

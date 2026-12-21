@@ -274,11 +274,69 @@ export function propSupport(alpha: Uint8Array, rgba: Uint8Array, { width, height
   const best = candidates[0];
   if (!best || candidates.some(other => other.area >= best.area * 0.6
     && Math.min(best.right, other.right) - Math.max(best.left, other.left) < (other.right - other.left) * 0.8)) return;
-  return best.columns;
+  return connectedMaterial(best, alpha, rgba, width);
+}
+
+function connectedMaterial(candidate: Candidate, alpha: Uint8Array, rgba: Uint8Array, width: number) {
+  const { columns, left, right } = candidate;
+  const states = new Uint8Array(alpha.length);
+  const distinctRow = new Uint8Array(alpha.length / width);
+  const queue: number[] = [];
+  const outerLeft = left - 4, outerRight = right + 3;
+  for (const { x, top, bottom } of columns) for (let y = top; y < bottom; y++) {
+    const row = y * width, i = row + x;
+    const a = row + outerLeft, b = row + outerRight;
+    const clearLeft = alpha[a]! < 128, clearRight = alpha[b]! < 128;
+    let distance = 0;
+    if (clearLeft || clearRight) {
+      const t = clearLeft && clearRight ? (x - outerLeft) / (outerRight - outerLeft) : Number(clearRight);
+      for (let c = 0; c < 3; c++) {
+        const backdrop = rgba[4 * a + c]! * (1 - t) + rgba[4 * b + c]! * t;
+        distance = Math.max(distance, Math.abs(rgba[4 * i + c]! - backdrop));
+      }
+    }
+    if (alpha[i]! >= 128 || distance >= 12) {
+      states[i] = 2;
+      distinctRow[y] = 1;
+    } else if (distance >= 8) states[i] = 1;
+  }
+  // A faint span can belong to a highlighted surface. A whole row with
+  // only faint or matching pixels breaks the connection to a lower slab.
+  const material = (i: number) => states[i] === 2 || (states[i] === 1 && distinctRow[Math.floor(i / width)] === 1);
+  for (const { x, top } of columns) {
+    const i = top * width + x;
+    if (!material(i) || (alpha[i]! < 128 && alpha[i - width]! < 128)) continue;
+    states[i] = 3;
+    queue.push(i);
+  }
+  // Follow only observed material touching the existing silhouette. A
+  // backdrop opening remains clear and a full gap stops the connection.
+  for (const i of queue) {
+    for (const j of [i - width, i + width, i - 1, i + 1]) {
+      if (!material(j)) continue;
+      states[j] = 3;
+      queue.push(j);
+    }
+  }
+  const connected: Column[] = [];
+  for (const { x, top, bottom } of columns) {
+    let start = -1;
+    for (let y = top; y <= bottom; y++) {
+      if (y < bottom && states[y * width + x] === 3) {
+        if (start < 0) start = y;
+      } else if (start >= 0) {
+        connected.push({ x, top: start, bottom: y });
+        start = -1;
+      }
+    }
+  }
+  return connected;
 }
 
 function priorConfirmsSupport(support: Column[], alpha: Uint8Array, prior: Uint8Array, width: number) {
   let missing = 0, shared = 0, base = 0, sharedBase = 0;
+  const face = new Uint16Array(width);
+  const priorFace = new Uint16Array(width);
   for (const { x, top, bottom } of support) {
     const lowerThird = bottom - Math.ceil((bottom - top) / 3);
     for (let y = top; y < bottom; y++) {
@@ -290,12 +348,20 @@ function priorConfirmsSupport(support: Column[], alpha: Uint8Array, prior: Uint8
       if (y >= lowerThird) {
         base++;
         sharedBase += covered;
+        face[x] = face[x]! + 1;
+        priorFace[x] = priorFace[x]! + covered;
       }
     }
   }
-  // Matching just the upper face of a deeper replacement cannot confirm
-  // its new ground contact.
-  return missing > 0 && shared >= missing * 0.75 && base > 0 && sharedBase >= base * 0.6;
+  if (!missing || shared < missing * 0.75 || !base || sharedBase < base * 0.6) return false;
+  const matchesSide = (count: number, x: number) => count > 0 && priorFace[x]! >= count * 0.6;
+  const left = face.findIndex(count => count > 0);
+  const right = face.findLastIndex(count => count > 0);
+  const tolerance = Math.max(2, Math.floor((right - left + 1) * 0.06));
+  // A matching upper face cannot confirm a deeper replacement, and a
+  // matching center cannot confirm sides that extend far beyond the prior.
+  const priorLeft = face.findIndex(matchesSide);
+  return priorLeft >= 0 && priorLeft <= left + tolerance && face.findLastIndex(matchesSide) >= right - tolerance;
 }
 
 export function restorePropSupport(alpha: Uint8Array, rgba: Uint8Array, size: Dimensions, prior?: Uint8Array) {

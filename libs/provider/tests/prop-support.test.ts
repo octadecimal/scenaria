@@ -10,7 +10,7 @@ const signal = new AbortController().signal;
 const pixel = (x: number, y: number) => y * size.width + x;
 
 type Fixture = 'wide' | 'tall' | 'angled' | 'highlight' | 'slot'
-  | 'detached' | 'floor' | 'shadow' | 'hard-shadow' | 'hole' | 'thin-rim';
+  | 'detached' | 'floor' | 'shadow' | 'hard-shadow' | 'hole' | 'thin-rim' | 'open-base' | 'split-base';
 
 function fixture(kind: Fixture) {
   const alpha = new Uint8Array(size.width * size.height);
@@ -37,6 +37,8 @@ function fixture(kind: Fixture) {
       : enclosed ? (kind === 'thin-rim' && insideHole ? [240, 181, 139] : [211, 208, 204])
       : kind === 'hard-shadow' ? [floor, floor - 3, floor - 7].map(value =>
         y >= 78 && y < 108 && x >= 37 && x < 155 ? value - 40 : value)
+      : kind === 'open-base' && x >= 57 && x < 135 && y >= 88 && y < 98 ? background
+      : kind === 'split-base' && y === 93 ? background
       : base && strip && kind === 'slot' ? background
       : base && strip && kind === 'highlight' ? stone.map((v, c) => Math.round(v + (background[c]! - v) * fade))
       : base && kind !== 'floor' && kind !== 'shadow' ? stone
@@ -137,6 +139,29 @@ test('redesign does not partially restore a deeper replacement from the old shal
   assert.equal(variant.alpha[pixel(75, 121)], 0);
 });
 
+test('redesign does not truncate a wider support to the old silhouette', async () => {
+  const prior = widePrior();
+  for (let y = 78; y < 106; y++) {
+    prior.fill(0, pixel(37, y), pixel(50, y));
+    prior.fill(0, pixel(142, y), pixel(155, y));
+  }
+  const { variant } = await register(fixture('wide'), prior);
+  assert.equal(variant.alpha[pixel(95, 103)], 0);
+});
+
+for (const redesign of [false, true]) test(`a newly open support stays open after ${redesign ? 'redesign' : 'registration'}`, async () => {
+  const { variant } = await register(fixture('open-base'), redesign ? widePrior() : undefined);
+  assert.equal(variant.alpha[pixel(95, 93)], 0);
+  assert.equal(variant.alpha[pixel(95, 103)], 255, 'attached lower rail is still recovered');
+});
+
+test('prop registration does not cross a single full backdrop row above a detached slab', async () => {
+  const { variant } = await register(fixture('split-base'));
+  assert.equal(variant.alpha[pixel(95, 88)], 255);
+  assert.equal(variant.alpha[pixel(95, 93)], 0);
+  assert.equal(variant.alpha[pixel(95, 103)], 0);
+});
+
 for (const kind of ['floor', 'hard-shadow', 'detached', 'hole'] as const) test('redesign keeps the omission transparent for ' + kind, async () => {
   const { variant, provenance } = await register(fixture(kind), widePrior());
   assert.equal(variant.alpha[pixel(90, 103)], 0);
@@ -188,4 +213,17 @@ test('a later Remove can clear the Keep centerline that would recover the suppor
   const guidePixels = await guide(seed, 2, 'wide', seed);
   assert.deepEqual([...guidePixels.subarray(3 * pixel(75, 98), 3 * pixel(75, 98) + 3)], [0, 0, 255]);
   assert.equal(guidePixels[3 * pixel(75, 104) + 1], 0);
+});
+
+test('a Keep seed on an open support extends the material around the opening', async () => {
+  const guidePixels = await guide({ x: 75.5, y: 102.5 }, 2, 'open-base');
+  assert.equal(guidePixels[3 * pixel(95, 93) + 1], 0);
+  assert.equal(guidePixels[3 * pixel(95, 103) + 1], 255);
+});
+
+test('a Keep seed on a detached slab retains its brush area alone', async () => {
+  const guidePixels = await guide({ x: 75.5, y: 102.5 }, 2, 'split-base');
+  assert.equal(guidePixels[3 * pixel(75, 102) + 1], 255);
+  assert.equal(guidePixels[3 * pixel(95, 103) + 1], 0);
+  assert.equal(guidePixels[3 * pixel(75, 88) + 1], 0);
 });
