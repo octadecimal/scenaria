@@ -78,8 +78,47 @@ if (phase === 'worker') {
     expect(current.variants.map(({ id }) => id)).not.toContain('archived');
     expect(changes).toBeNull();
 
-    await button('History').click();
-    await page.getByRole('button', { name: /Prompt · older-prompt/ }).click();
+    const historyButton = button('History');
+    const inspector = page.getByRole('region', { name: 'Inspector', exact: true });
+    const historyPanel = inspector.locator('section').filter({
+      has: page.getByRole('heading', { name: 'History', exact: true }),
+    });
+    const pageErrors = [];
+    const historyReads = [];
+    const recordPageError = error => pageErrors.push(error.name);
+    function recordHistoryRead(response) {
+      if (response.request().method() !== 'GET' || new URL(response.url()).pathname !== historyPath) return;
+      const read = { status: response.status(), revisionIds: [] };
+      historyReads.push(read);
+      if (response.ok()) {
+        void response.json().then(payload => {
+          read.revisionIds = payload.map(({ revisionId }) => revisionId);
+        }).catch(() => { read.unreadable = true; });
+      }
+    }
+    page.on('pageerror', recordPageError);
+    page.on('response', recordHistoryRead);
+    try {
+      await historyButton.click();
+      await expect(historyButton).toHaveAttribute('aria-pressed', 'true');
+      await expect(historyPanel).toBeVisible();
+      await expect.poll(() => historyReads, { timeout: 15_000, message: 'Browser history response' })
+        .toContainEqual({ status: 200, revisionIds: expect.arrayContaining([revisionId]) });
+      await historyPanel.getByRole('button').filter({ hasText: 'older-prompt' }).click();
+    } catch (error) {
+      console.error('History selection diagnostics', JSON.stringify({
+        toolbarPressed: await historyButton.evaluateAll(buttons => buttons.map(node => node.getAttribute('aria-pressed'))),
+        historyPanelVisible: await historyPanel.isVisible(),
+        promptLabels: await historyPanel.locator('button').evaluateAll(buttons => buttons
+          .map(node => node.firstChild?.textContent?.trim()).filter(text => text?.startsWith('Prompt · '))),
+        historyReads,
+        pageErrors,
+      }));
+      throw error;
+    } finally {
+      page.off('response', recordHistoryRead);
+      page.off('pageerror', recordPageError);
+    }
     await expect(page.getByText('Snapshot / Current', { exact: true })).toBeVisible();
     await expect(page.getByText('View only', { exact: true })).toBeVisible();
     await expect(button('Restore scene')).toBeDisabled();
