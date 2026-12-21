@@ -10,11 +10,12 @@ node=$(command -v node)
 test "${PLAYWRIGHT_BROWSERS_PATH:0:1}" = /
 for path in /opt/scenerra /etc/scenerra /var/lib/scenerra /var/lib/scenerra-rehearsal-source \
   /etc/systemd/system/scenerra-api.service /etc/systemd/system/scenerra-worker.service; do
-  test ! -e "$path"
-  test ! -L "$path"
+  sudo test ! -e "$path"
+  sudo test ! -L "$path"
 done
 for ns in scenerra-rehearsal-vps scenerra-rehearsal-provider; do
-  test ! -e "/run/netns/$ns"
+  sudo test ! -e "/run/netns/$ns"
+  sudo test ! -L "/run/netns/$ns"
 done
 for unit in scenerra-api scenerra-worker; do
   test "$(systemctl show --property=LoadState --value "$unit")" = not-found
@@ -103,18 +104,27 @@ printf '[Service]\nExecStartPost=/usr/bin/node /opt/scenerra/current/hosted-rehe
 sudo systemctl daemon-reload
 
 prepare_storage() {
+  local stage=$1 database=/var/lib/scenerra/scenerra.sqlite suffix
+  printf 'Preparing %s SQLite storage\n' "$stage"
+  if ! sudo test -f "$database"; then
+    printf 'Missing %s rehearsal database at %s\n' "$stage" "$database" >&2
+    return 1
+  fi
   sudo chgrp scenerra-data /var/lib/scenerra
   sudo chmod 2770 /var/lib/scenerra
   sudo chgrp -R scenerra-data /var/lib/scenerra/art
   sudo find /var/lib/scenerra/art -type d -exec chmod 2770 {} +
   sudo find /var/lib/scenerra/art -type f -exec chmod 0660 {} +
-  for name in scenerra.sqlite scenerra.sqlite-wal scenerra.sqlite-shm; do
-    if [[ -f "/var/lib/scenerra/$name" ]]; then
-      sudo chgrp scenerra-data "/var/lib/scenerra/$name"
-      sudo chmod 0660 "/var/lib/scenerra/$name"
+  sudo chgrp scenerra-data "$database"
+  sudo chmod 0660 "$database"
+  for suffix in -wal -shm; do
+    if sudo test -f "$database$suffix"; then
+      sudo chgrp scenerra-data "$database$suffix"
+      sudo chmod 0660 "$database$suffix"
     fi
   done
-  sudo /usr/bin/node /opt/scenerra/current/hosted-rehearsal-storage.mjs /var/lib/scenerra/scenerra.sqlite
+  printf 'Checking %s SQLite writes and sidecar permissions under both service identities\n' "$stage"
+  sudo /usr/bin/node /opt/scenerra/current/hosted-rehearsal-storage.mjs "$database"
 }
 wait_for_api() {
   if ! sudo ip netns exec "$vps" timeout 25s bash -o pipefail -c '
@@ -141,7 +151,7 @@ check_unit_identity() {
   ' "/proc/$pid/status"
 }
 sudo "$node" tests/hosted-rehearsal-fixture.mjs seed /var/lib/scenerra unused "$metadata"
-prepare_storage
+prepare_storage fresh
 runs_in "$desktop" tests/hosted-rehearsal-net.mjs provider > "$work/provider.log" 2>&1 &
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
   -addext 'subjectAltName=IP:127.0.0.1' -keyout "$work/key.pem" -out "$work/cert.pem" 2>/dev/null
@@ -163,7 +173,7 @@ sudo ip netns pids "$desktop" | xargs -r sudo kill
 sudo ip -n "$vps" link set tailscale0 down
 sudo mv -T /var/lib/scenerra /var/lib/scenerra-rehearsal-source
 sudo "$node" tests/hosted-rehearsal-fixture.mjs restore /var/lib/scenerra-rehearsal-source /var/lib/scenerra "$metadata"
-prepare_storage
+prepare_storage restored
 sudo test -f /var/lib/scenerra/jobs.disabled
 sudo systemctl start scenerra-worker
 test "$(systemctl show --property=ConditionResult --value scenerra-worker)" = no
