@@ -63,8 +63,13 @@ and mutation headers above. Scope pending edits to the signed-in account.
 | POST `/commands` | Send `{ command, confirmation? }` with an [EditCommand](../../libs/scene/commands.ts). Save the returned `scene` and keep the guarded `inverse` in memory for manual undo. |
 | GET `/history` | Latest first. Each point includes its kind, time in milliseconds, actor, command ID, revision ID and changes. |
 | POST `/history` | Send `{ commandId, expectedRevision, name }` to label the current revision. Returns the named point. |
-| GET `/history/:revisionId` | Compare `current` and `target` documents and review the ordered `changes`. |
+| GET `/history/:revisionId` | Returns `current`, `target` and ordered restore `changes`. An empty array means no restorable differences. `changes: null` marks a valid, view-only snapshot. |
 | POST `/restore` | Send a fresh `commandId`, the reviewed current ID as `expectedRevision` and the target `revisionId`. Replace local state with the returned `scene` and clear undo and redo. |
+
+History can display archived artwork absent from the current variant catalog.
+Full side-by-side comparison requires matching canvas sizes. If the current
+edit commands cannot restore a snapshot, disable Restore. A direct restore
+request for that snapshot still returns 409.
 
 An edit receipt includes `rebased: true` if the server applied it on a newer
 revision. Review any remaining buffered lock overrides again, even when
