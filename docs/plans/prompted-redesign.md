@@ -100,6 +100,14 @@ normalized figure scores, so use the individual results for comparison.
    from artist acceptance. Update the design decision and rationale before
    changing a default. Avoid compatibility shims, use synthetic CI fixtures
    and keep private art and prompts out of tracked files.
+5. **Kontext comparison configuration** ([#105](https://github.com/octadecimal/scenerra/pull/105)).
+   Use the trial checkpoint's CLIP and VAE outputs with the separate Kontext
+   UNET and the registered 768-pixel long side. Record the omission of
+   `FluxKontextImageScale` when comparing results with the earlier trial.
+6. **Trial dispatch** ([#107](https://github.com/octadecimal/scenerra/pull/107)).
+   Require separate trusted local opt-in in the API and worker. Provider
+   availability and restored jobs do not grant dispatch permission. Block
+   unauthorized work before readiness probes or uploads.
 
 ## Slices
 
