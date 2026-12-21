@@ -188,42 +188,90 @@ Rules:
 - **Merge:** on green
 - **Depends on:** Slice 2a
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/103 (1b0a6ea54b3da2ca991637c2538871d5781e9683) on 2026-12-21.
+The private Desktop comparison ran 30 original and 12 corrective jobs through Scenerra. The matched engineering set kept 18 original rows and used the separately verified 12-run block for the two held-out props. Artist verdicts were pending on 2026-12-21.
 
-**Outcome** This plan records the matched engineering results and the
-owner's separate verdict. Use the tested paths from 2a without code changes.
+Rules:
 
-Run the following comparison privately on Desktop ComfyUI (RTX 4070 Ti, 12 GB).
+- Count an engineering pass only when the requested appearance is visible in the generated RGB, the finished cutout passes geometry and the rendered placement and isolation checks pass.
+- Review each candidate with the original in place and isolated. Keep the accepted earlier Beach image separate from the verdict on these candidates.
+- Keep the current routing. Every class still awaits the required artist verdicts. Pattern and broad colour also need a matched second held-out prop. The figure had no joint pass.
 
-- Use isolated copies of the built scenes for the four props, including
-  the bird and leaf. Register the study figure in a private test scene.
-  Verify every source, crop, mask, pivot, placement and linked effect
-  before dispatch. For each subject freeze one private instruction and
-  two seeds across all three methods, 30 core runs. No hand fitting.
-  Use the product finish throughout. The earlier figure control trial
-  used 18 steps, guidance 3.5, 512 × 768 and the study matte.
-- Judge the requested appearance on unmasked RGB and check the finished
-  cutout for lost detail. Apply 2's geometry and placement checks to all
-  methods. Compare the diagnostic masks for missing supports, clipping,
-  fringe and exposed backdrop. Never count them as extra passes.
-- Keep every scheduled run in the denominator. Log attempts and failures.
-  Bounded queue retries reuse the seed. Count `rejected_output` and
-  exhausted memory-error retries as failures. Resolve interruptions
-  explicitly. Never replace a failed seed or promote from incomplete data.
-- Retain a sanitized table here with the inputs by class, crop dimensions,
-  seeds, workflow settings and versions, manual steps, retries, timings,
-  individual scores and trade-offs (Decision 4). Show the owner originals
-  and candidates privately, isolated and in place, including bases, fine
-  detail and style. Record dated accept, reject or pending per example
-  separately from engineering and Decision 2.
+**Protocol.** The four props came from isolated copies of the built scenes. The copies restored the archived placement and enabled one hidden target per scene for inspection. The figure used study RGB and its archived matte in a separate test scene with a fixed placement. Each subject kept its registered crop, mask, pivot and linked effects across methods. Scenerra submitted, finished, published and applied candidates through the trusted local path. No hand fitting was used.
 
-**Verify** Reconcile runs with provenance. Require more passes on both
-gates together than v4 in the same class, intact placement and isolation,
-and an owner-accepted pass per covered subject. A single subject cannot
-establish a class default. Before promoting a class represented once,
-repeat the matched protocol on a second held-out prop for that class
-(six further runs). Without that evidence, Beach remains an example only.
-Record the owner's separate decision on each proposed default.
+**Denominators.** The original schedule remains 30 slots. A scratch instruction-mapping error invalidated all 12 original held-out slots for appearance comparison. Those jobs ran and their records were preserved. The separate corrective schedule reused the subjects, registered inputs, settings and seeds, with only the exact archived instructions corrected. The worker inputs were checked against the independent archive before dispatch. All 12 corrective guides matched the original input bytes. The matched results below use 18 original and 12 corrective slots. 30 original and 12 corrective engine attempts were recorded. All 42 jobs published on their first attempt.
+
+| Subject | Change class | Registered crop (px) | Model render (px) | Seeds | Evidence block |
+| --- | --- | --- | --- | --- | --- |
+| Temple statue | Material | 296 × 224 | 768 × 576 | 2330076993, 2330076994 | Original |
+| Held-out bird statue | Material | 198 × 308 | 496 × 768 | 2026122201, 2026122202 | Corrective |
+| Beach prop | Pattern | 185 × 220 | 640 × 768 | 3604809424, 3604809425 | Original |
+| Held-out leaf | Broad colour | 268 × 255 | 768 × 736 | 2026122201, 2026122202 | Corrective |
+| Aurora figure | Garment colour | 512 × 768 | 512 × 768 | 513203, 513204 | Original |
+
+All graphs used 20 steps, CFG 1, Euler with the simple scheduler, a 768-pixel long side and the product BiRefNet matte and support recovery. The historical figure control trial used a different step count, guidance and matte.
+
+| Workflow | Guidance | Denoise | Conditioning |
+| --- | ---: | ---: | --- |
+| `flux-variant/v4` | 4 | 0.74 | Registered colour guide |
+| `flux-control/v1` | 4 | 1.00 | Canny 0.1/0.3, strength 0.7, steps 0–80% |
+| `flux-kontext/v1` | 2.5 | 1.00 | Separate Kontext UNET with trial checkpoint CLIP and VAE. No graph resize node |
+
+**Combined engineering gates.** A rigid prop or leaf needed registered IoU ≥ 0.90 and contact within ±2 px at alpha 128. The figure needed normalized IoU ≥ 0.855. Raw RGB appearance was assessed separately before using the finished coverage to inspect lost detail. The world anchor, visible contact anchor, linked effects and layouts held for every matched candidate. There were zero changed pixels outside the combined prop-and-effects footprint in each rendered comparison. Rendered artwork bounds shifted 0 to +1 px at the bottom edge as silhouettes changed within that footprint.
+
+| Change class | Variant | Control | Kontext |
+| --- | ---: | ---: | ---: |
+| Material | 0/4 | 2/4 | 0/4 |
+| Pattern | 0/2 | 0/2 | 2/2 |
+| Broad colour | 0/2 | 2/2 | 0/2 |
+| Garment colour | 0/2 | 0/2 | 0/2 |
+| **Total** | 0/10 | 4/10 | 2/10 |
+
+**Per-run results.** Crop Δ and render Δ are signed bottom-edge changes in registered and scene pixels, respectively. Normalized IoU applies only to the figure. Time is elapsed seconds for the local generation and publication turn. Every verdict is pending as of 2026-12-21.
+
+| Subject | Method | Seed | RGB appearance | Crop IoU | Normalized IoU | Crop Δ | Render Δ | Geometry | Attempts | Seconds | Artist |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | --- |
+| Temple statue | Variant | 2330076993 | Miss | 0.963 | — | 0 | 0 | Pass | 1 | 15.8 | Pending |
+| Temple statue | Variant | 2330076994 | Miss | 0.975 | — | -1 | 0 | Pass | 1 | 13.9 | Pending |
+| Temple statue | Control | 2330076993 | Pass | 0.945 | — | -2 | 0 | Pass | 1 | 22.8 | Pending |
+| Temple statue | Control | 2330076994 | Miss | 0.964 | — | -1 | 0 | Pass | 1 | 20.3 | Pending |
+| Temple statue | Kontext | 2330076993 | Miss | 0.526 | — | -38 | 0 | Fail | 1 | 18.2 | Pending |
+| Temple statue | Kontext | 2330076994 | Miss | 0.527 | — | -38 | 0 | Fail | 1 | 17.1 | Pending |
+| Held-out bird statue | Variant | 2026122201 | Miss | 0.807 | — | +5 | 0 | Fail | 1 | 21.9 | Pending |
+| Held-out bird statue | Variant | 2026122202 | Miss | 0.964 | — | 0 | 0 | Pass | 1 | 14.9 | Pending |
+| Held-out bird statue | Control | 2026122201 | Pass | 0.964 | — | -2 | 0 | Pass | 1 | 28.8 | Pending |
+| Held-out bird statue | Control | 2026122202 | Pass | 0.735 | — | -1 | 0 | Fail | 1 | 19.1 | Pending |
+| Held-out bird statue | Kontext | 2026122201 | Miss | 0.926 | — | 0 | +1 | Pass | 1 | 25.1 | Pending |
+| Held-out bird statue | Kontext | 2026122202 | Miss | 0.951 | — | -1 | 0 | Pass | 1 | 16.3 | Pending |
+| Beach prop | Variant | 3604809424 | Miss | 0.918 | — | -3 | 0 | Fail | 1 | 48.3 | Pending |
+| Beach prop | Variant | 3604809425 | Miss | 0.955 | — | 0 | 0 | Pass | 1 | 18.6 | Pending |
+| Beach prop | Control | 3604809424 | Miss | 0.943 | — | +3 | 0 | Fail | 1 | 51.7 | Pending |
+| Beach prop | Control | 3604809425 | Miss | 0.959 | — | 0 | 0 | Pass | 1 | 26.6 | Pending |
+| Beach prop | Kontext | 3604809424 | Pass | 0.984 | — | -1 | 0 | Pass | 1 | 29.5 | Pending |
+| Beach prop | Kontext | 3604809425 | Pass | 0.985 | — | -1 | 0 | Pass | 1 | 19.8 | Pending |
+| Held-out leaf | Variant | 2026122201 | Miss | 0.894 | — | +15 | 0 | Fail | 1 | 20.1 | Pending |
+| Held-out leaf | Variant | 2026122202 | Miss | 0.895 | — | +8 | 0 | Fail | 1 | 23.7 | Pending |
+| Held-out leaf | Control | 2026122201 | Pass | 0.978 | — | 0 | 0 | Pass | 1 | 27.7 | Pending |
+| Held-out leaf | Control | 2026122202 | Pass | 0.973 | — | 0 | 0 | Pass | 1 | 23.1 | Pending |
+| Held-out leaf | Kontext | 2026122201 | Pass | 0.720 | — | -3 | 0 | Fail | 1 | 23.2 | Pending |
+| Held-out leaf | Kontext | 2026122202 | Pass | 0.673 | — | +1 | 0 | Fail | 1 | 26.2 | Pending |
+| Aurora figure | Variant | 513203 | Miss | 0.810 | 0.718 | +3 | 0 | Fail | 1 | 22.1 | Pending |
+| Aurora figure | Variant | 513204 | Miss | 0.781 | 0.626 | -15 | 0 | Fail | 1 | 13.0 | Pending |
+| Aurora figure | Control | 513203 | Miss | 0.961 | 0.946 | +1 | 0 | Pass | 1 | 23.7 | Pending |
+| Aurora figure | Control | 513204 | Miss | 0.900 | 0.780 | +4 | 0 | Fail | 1 | 18.9 | Pending |
+| Aurora figure | Kontext | 513203 | Miss | 0.976 | 0.963 | 0 | 0 | Pass | 1 | 18.4 | Pending |
+| Aurora figure | Kontext | 513204 | Pass | 0.557 | 0.747 | -12 | 0 | Fail | 1 | 15.9 | Pending |
+
+**Trade-offs.**
+
+- **Temple statue.** Variant kept the dark surface. Control produced ivory with visible grey lines on the first seed and made the plinth paler. The second seed put the veining mainly on the plinth. Kontext produced ivory with little distinct body veining and lost both plinths during matting.
+- **Held-out bird statue.** Control produced dark oxidized bronze with green patina on both seeds. The second fresh matte broke up the sandstone pedestal. Variant gave a cool sheen and weak patina. Kontext spread green over the body and left a gap in the pedestal on its first seed despite passing the numerical geometry gate.
+- **Beach prop.** Variant kept the red skin and Control produced a blush. Both lost the small leaf in the RGB. Reusing the mask cut a leaf shape from the backdrop. Kontext retained the leaf and produced distinct red stripes on gold on both seeds.
+- **Held-out leaf.** Control produced red-orange colour and yellow veins on both seeds, with flatter shading than the original. Variant stayed green. Kontext produced the requested colours but redrew the lobes.
+- **Aurora figure.** Control retained blue in the outer cloth. Kontext held the outline on its first seed and retained blue. Its second seed turned the cloth violet but lost the shape gate.
+
+- **Beach reproduction.** Fixed-size Kontext reproduced the gold-and-red banded appearance and retained the stem and leaf. Its first seed used wider, more solid red bands than the accepted trial. The second seed had narrower, softer bands. The earlier graph scaled a larger guide before generating a 640 × 768 image. The new graph used the registered 640 × 768 guide directly and generated at that size.
+- **Same-RGB diagnostics.** The Temple plinth was visible in raw RGB. Variant support recovery restored it on both seeds. Kontext lost it on both seeds. The prior mask restored those plinths and the bird pedestal with some edge defects. It clipped lobes and exposed backdrop on the redrawn leaf. Diagnostic masks were excluded from the pass count.
+- **Figure colour.** The earlier colour-share diagnostic measured 68.7% blue pixels in the study cutout and 11.4% in the second Kontext result. That run missed the normalized geometry threshold.
 
 ### Slice 4: Record the supported redesign choices
 
