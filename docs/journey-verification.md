@@ -525,3 +525,29 @@ project and verified that the Beach frame recovery persisted.
 The supplemental material and pattern requests missed their visual checks.
 The earlier disk and leaf direction failures remain recorded. Artist
 acceptance remains open.
+
+#### Offline appearance follow-up · 20 December 2026
+
+The bounded Kontext feasibility runs used the same two requested edits on
+saved artwork outside Scenerra. The regional runs kept RGB and alpha intact
+outside the editable mask. Both missed the requested appearance.
+
+| Method | Temple of the Sun | Beach |
+| --- | --- | --- |
+| Regional Kontext | The turquoise addition clipped into a patch. Alpha was identical to the input, silhouette IoU was 1.000 and contact delta was 0. | One rightward leaf appeared detached from the stem. Silhouette IoU was 0.860 and contact delta was 0. |
+| Full-context Kontext | The plinth disappeared. Silhouette IoU was 0.477. | The result had two detached leaves. Silhouette IoU was 0.809. |
+
+Each method passed zero of two visual checks. These runs remain feasibility
+evidence outside the UI acceptance checklist. The production workflow and
+defaults stayed the same.
+
+### Engineering delivery and remaining acceptance
+
+The engineering delivery covers the packaged worker, deterministic browser
+journeys, pixel comparisons, recovery checks and private artist checklist.
+The live Scenerra rehearsals demonstrated saved editing and the Beach frame
+extraction retry. The Temple disk and Beach leaf direction missed their
+requested appearance, and the later material and pattern requests also
+missed. Carry those results into the next generation fidelity iteration.
+Both artist journeys remain open until they produce acceptable artwork with
+the required isolation and the owner verifies them through Scenerra.
