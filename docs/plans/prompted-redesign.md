@@ -306,7 +306,7 @@ that v4 is still the default and D15 is intact.
 
 ### Slice 4a: Submit a redesign as one action
 
-- **Status:** proposed
+- **Status:** authorized on Dec 21, 2026
 - **Depends on:** Slice 3
 
 **Outcome** One explicit local surface comparison creates two independent
@@ -318,45 +318,54 @@ or reopen. Decision 7 fixes the methods for this trial only.
 - Add one typed comparison action to the [refinement API](../../apps/api/refinements.ts).
   Accept a project-scoped action ID, revision, element, original variant,
   appearance intent and prompt. Keep method, model and seed selection
-  server-side. Keep the ordinary prompt action independent of trial
-  configuration, including offline `guided-color/v1` and normal v4.
+  server-side. Separate the trial capability from the single-family test
+  harness so ordinary prompts retain offline `guided-color/v1` and v4.
 - Require separate trusted local API and worker opt-ins (Decision 6),
-  including after recovery. No hosted dispatch, upgrades or browser
-  overrides. Reject unauthorized work before probes or uploads. Require a
-  registered masked prop. The [scene schema](../../libs/contracts/scene.ts)
-  has no figure discriminator. Scope trial availability to locally identified
-  non-figure targets by project, element and asset, checked on the server.
-  Expose eligibility to the editor. Use explicit surface intent, with no
-  free-text classification, structural mode or automatic routing.
-- In one transaction check ownership and eligibility, resolve an existing
-  action before testing freshness and reject conflicting reuse. Identical
-  replay returns the saved group even after edits. For new work validate
-  revision and selection once. Freeze the same prompt, original, source,
-  mask, crop, registration, pivot and linked effects. Draw one server seed
-  per pair and bind it to both jobs for matched comparison. Equal seed
-  numbers do not imply identical noise across workflows.
-- Save the ordered `flux-control/v1` and `flux-kontext/v1` jobs, distinct
-  job and request IDs, method-specific model and processing evidence, and
-  group membership together. Keep an opening Chat event per job for
-  [recovery](../../apps/hosted/links.ts). Validate those links, inputs and
-  evidence on restore and publication. Update storage, contracts, client,
-  snapshots and reconnect together. Derive one visible prompt by action
-  ID even across Chat pages. Never infer membership from text or timing.
-- Publish independently in either order. Keep waiting, cancellation and
-  acknowledged interrupted retries per job. Preserve each frozen seed on
-  dispatch retry. For terminal blocks after repair, allow an explicit
-  idempotent replacement of that member alone, linked to its predecessor
-  with the same frozen inputs, family, version and seed. Recheck access
-  and original selection. Reject concurrent replacements of the same
-  member. Preserve the prior receipt, sibling and history. A replacement
-  is a new job, distinct from replay and D70 upgrades.
+  including after recovery. Reject unauthorized work before probes or
+  uploads. Neither browser input nor restored data can enable the trial.
+- In one transaction check ownership and trusted trial permission first.
+  Look up the action ID next. Return the saved group on identical replay
+  even after selection or revision changes. Reject conflicting reuse.
+  Only for a new action check the current revision, selection, registered
+  masked prop and explicit surface intent. Expose eligibility to the editor.
+  Figures and structural edits are unsupported. The [scene schema](../../libs/contracts/scene.ts)
+  does not distinguish figures. Explain the limit at the action, without
+  an allowlist, figure detection or automatic prompt classification.
+- Freeze the same prompt, original, source, mask, crop, registration, pivot
+  and linked effects. Draw one server seed per new pair and bind it to both
+  jobs. Equal seed numbers do not imply identical noise across workflows.
+  Commit the group, ordered `flux-control/v1` and `flux-kontext/v1` jobs,
+  distinct job and request IDs, method-specific model and processing
+  evidence and one opening Chat event per job in that transaction.
+- Mark each grouped job with its project-scoped group identity. On
+  [restore](../../apps/hosted/links.ts) validate both directions, exactly
+  two distinct members in fixed method order, matching frozen inputs and
+  seed, job receipts, Chat links and per-method evidence. Reject missing,
+  orphaned or inconsistent links. A grouped job cannot become standalone
+  if its group is lost. Recheck bindings at dispatch and publication.
+  Update storage, contracts, client, snapshots and reconnect together.
+  Group Chat by action ID across pages, never by text or timing.
+- Publish independently in either order. Keep per-job pause, resume,
+  cancel, waiting, dispatch retries with the saved seed and acknowledged
+  interrupted retries or dismissal. Reject `retryElement` and `upgradeOf`
+  against grouped jobs in [job control](../../apps/api/jobs.ts) and
+  refinement submissions. Suppress their recovery affordances. Leave
+  ordinary jobs and D70 outside the group unchanged.
+- Blocked, failed and cancelled members stay terminal. Preserve both
+  receipts and any usable result. Only an explicit new comparison can
+  request another pair, with fresh validation, a new action ID and a new
+  paired seed. Never replace a member, resubmit on reconnect or fall back.
 
-**Verify** Simulate a failed second enqueue and prove no partial rows or
-events. Race edits, replays and repairs. Test lost replies, conflicting
-IDs, cross-project access, bad references, missing masks, ineligible
-targets, spoofed workflows, either opt-in absent and restored work.
-Check ordered membership, one seed, two jobs, independent settlement,
-rejected inconsistent evidence and no duplicate dispatch after reconnect.
+**Verify** Test independently with synthetic API, worker and recovery
+fixtures before the launcher exists. Fail the second enqueue and prove
+rollback including events. Race replays and edits, lose a reply, switch
+selection and repeat. Test conflicting IDs, wrong owners, stale new
+requests, missing masks or intent, spoofed methods, each absent opt-in,
+restored dispatch and both blocked retry paths. Corrupt a group, member
+order, Chat link, input, seed or output evidence and require rejection.
+Check independent settlement and retry, distinct new groups after failure
+and no duplicate dispatch. With trial enabled and disabled, assert the
+same ordinary prompts still select v4 and offline direct color.
 
 ### Slice 5: Choose a redesign in place
 
@@ -371,37 +380,60 @@ saved membership for the experiment in Decision 7.
 surface, inspect either result against Original and keep any of the three
 after reopening.
 
+**Desktop launcher**
+
+- Add and document `npm run trial:redesign` as a dedicated Desktop path
+  for the built editor, packaged API and creative worker. Bind the editor
+  and API to `127.0.0.1` with same-origin requests and normal sign-in.
+  Configure the worker with an explicit loopback ComfyUI origin. Keep
+  provider access out of the browser. Require independent trusted
+  `--api-trial` and `--worker-trial` options, each off by default.
+- Use an isolated persistent trial directory for the database and art.
+  Document first-run setup with a built scene containing a registered
+  masked prop and how to reopen the same workspace after shutdown.
+  Keep real GPU sessions private on Desktop. Never share those previews
+  or reuse operator storage. The [synthetic harness](../../tests/redesign-preview.ts)
+  uses disposable data and a double. Keep it separate. Leave packaged
+  hosted API, private dev and worker entry points without trial opt-ins.
+
 **Proposed interaction**
 
-- In [Chat](../../apps/editor/live/LiveScene.tsx), offer a separate
-  **Compare both** action beside the usual Generate variant path only
-  for eligible local props. Identify both methods, two jobs and the
-  appearance-only limit before submission. Keep one prompt per group.
-  Show progress and recovery by method. Leave the scene editable while
-  waiting. Never select a result when it arrives.
+- In [Chat](../../apps/editor/live/LiveScene.tsx), offer **Compare both**
+  separately from Generate variant for registered masked props in the
+  local trial. Make the action explicit surface intent. Identify both
+  methods, two jobs and the figure and structure limits before submission.
+  Show one prompt per group and independent progress. Leave the scene
+  editable while waiting. Never select a result when it arrives.
 - Let the artist inspect any ready result immediately. Use the existing
   split canvas and Inspector with Original on the left and the named
   method on the right. Preserve zoom, divider and In scene or Isolated
   view while switching methods. A late response cannot replace the
   artist's selection. Keep original exits review without an edit.
-- Show the reason and repair step for each blocked method. Preserve the
-  prompt, original and any usable sibling even when neither can run.
-  Offer explicit per-method retry after repair. Never substitute another
-  workflow. Keep interrupted-job warnings and cancellation available.
+- Keep ordinary per-job controls and interruption warnings. Hide issue
+  retries and workflow upgrades for grouped jobs. Explain terminal states
+  and any repair needed per method. Preserve Original, the prompt, history
+  and usable results even when both methods are blocked. Offer **Start a
+  new comparison** after repair or recheck. Explain it runs both again
+  with a fresh seed. Recheck the current selection before sending. Keep
+  identical prompts in different groups distinct.
 - Apply only the displayed candidate through the existing endpoint.
   Recheck ownership, locks, current revision, element and original
   variant. After edits require Compare latest placement. If another
   variant is active, restore Original explicitly and compare again before
-  applying a sibling. Preserve undo, the original and both published
-  candidates across reopen. Keep trial actions out of hosted sessions.
+  applying a sibling. Label the group's frozen input **Original** even
+  after Apply and reopen. Preserve undo and both published candidates.
 
-**Verify** Use a dedicated synthetic HTTP double with the packaged worker.
-Exercise both arrival orders, either and both blocked, repair, cancellation,
-late preview responses, lost replies, reconnect, competing edits, locks,
-undo and reopen. Check one visible prompt, Slice 2 isolation, unchanged
-offline color and v4, and hosted denial. For hands-on review submit once,
-switch methods and drag the divider, inspect contact and effects, keep
-Original, then apply one result and reopen to find all three. Record any
+**Verify** Launch and restart against a synthetic HTTP double. Confirm
+persistent scene and group recovery, loopback binding and both independent
+opt-in checks. Test the packaged hosted and private dev paths cannot
+enable the trial even with launcher settings present. Exercise both
+arrival orders, partial and total blocking, cancellation, failure,
+interruption, explicit fresh pairs, late previews, lost replies, reconnect,
+competing edits, locks and undo. Check one prompt per group, Slice 2
+isolation, normal offline color and v4. For hands-on review in the private
+Desktop editor, submit once, switch methods, drag the divider and check
+contact and effects. Keep Original, then apply one result and reopen.
+Find all three, restore Original and compare the other result. Record
 artist judgments separately.
 
 ### Slice 6: Route approved surface changes by default
@@ -437,14 +469,13 @@ Obtain hands-on acceptance before merging.
 - **Production routing.** Before 6 settle how to identify supported
   classes, which methods and seeds to use, and what wait and recovery
   choices to show. Keep the explicit trial independent of those answers.
-- **Duplicate or misbound work.** A lost receipt or repair race can
-  regenerate both jobs. Test action and member identity separately in 4a.
+- **Duplicate or misbound work.** A lost receipt can duplicate work. In 4a
+  distinguish replay from an explicit fresh pair and check both members.
   A late preview can target the wrong artwork. Bind Apply to the displayed
   job and compared revision in 5.
 - **Interior changes.** Changed plinth color, flatter style and lost detail
   still await artist review. Rejection excludes that use from promotion.
   Pattern and broad color still need matched second held-out props.
-
 - **Figure.** Before 4, decide with the owner whether to document the
   limitation or commission further tuning. Prefer documenting it and
   retaining direct color for whole props only.
