@@ -709,6 +709,51 @@ test('frame vocabulary in placement commands and scenery does not establish a fi
   }
 });
 
+test('frame noun phrases exclude companion subjects even inside a scenery sentence', async t => {
+  for (const { direction, setting, finish, companion } of [
+    { direction: 'A moonlit garden with a gilded frame and lanterns on each side.',
+      setting: 'moonlit garden', finish: 'gilded frame', companion: /lanterns/i },
+    { direction: 'A moonlit garden with a gilded frame and two lanterns.',
+      setting: 'moonlit garden', finish: 'gilded frame', companion: /lanterns/i },
+    { direction: 'A misty koi garden with a bronze reel frame and two stone lanterns.',
+      setting: 'misty koi garden', finish: 'bronze reel frame', companion: /stone lanterns/i },
+    { direction: 'A misty koi garden with a bronze reel frame and two lanterns with copper trim.',
+      setting: 'misty koi garden', finish: 'bronze reel frame', companion: /lanterns|copper trim/i },
+    { direction: 'A misty koi garden with a bronze reel frame and a jug of silver.',
+      setting: 'misty koi garden', finish: 'bronze reel frame', companion: /jug|silver/i },
+    { direction: 'A misty mountain valley behind a carved jade reel frame.',
+      setting: 'misty mountain valley', finish: 'carved jade reel frame', companion: /\bbehind\b/i },
+  ]) {
+    const prompts = await defaultLayerPrompts(t, direction);
+    assert.ok(prompts.background.includes(setting), prompts.background);
+    assert.ok(prompts.frame.includes(finish), prompts.frame);
+    assert.ok(!prompts.background.includes(finish), prompts.background);
+    assert.ok(!prompts.frame.includes(setting), prompts.frame);
+    assert.doesNotMatch(prompts.background, companion);
+    assert.doesNotMatch(prompts.frame, companion);
+  }
+});
+
+test('plain frame nouns and material lists keep their finish apart from scenery and incidental placement', async t => {
+  for (const { direction, finish } of [
+    { direction: 'The frame is carved jade with gold filigree.', finish: /carved jade with gold filigree/i },
+    { direction: 'Ornate gold frame with ruby inlay.', finish: /ornate gold frame with ruby inlay/i },
+    { direction: 'A reel frame of bronze, silver, and pearl.', finish: /bronze, silver, and pearl/i },
+  ]) {
+    const prompts = await defaultLayerPrompts(t, direction);
+    assert.match(prompts.frame, finish);
+    assert.doesNotMatch(prompts.background, finish);
+  }
+
+  const mixed = await defaultLayerPrompts(t, 'A jade reel frame, carved sandstone temple, soft dawn light.');
+  assert.match(mixed.background, /carved sandstone temple, soft dawn light/i);
+  assert.match(mixed.frame, /jade reel frame/i);
+  assert.doesNotMatch(mixed.frame, /sandstone temple|dawn light/i);
+  const placement = await defaultLayerPrompts(t, 'A bronze fox beside the reel frame.');
+  assert.doesNotMatch(placement.frame, /frame material and ornament reference|bronze fox/i);
+  assert.doesNotMatch(placement.background, /bronze fox/i);
+});
+
 test('detailed approved layer directions stand alone after confirmation', async t => {
   const directions = [
     'An open salt terrace under a cloudy apricot sky, with continuous alabaster paving',

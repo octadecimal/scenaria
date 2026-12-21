@@ -71,13 +71,42 @@ const placement = /\b(?:centered|centred|flanks?|flanked|(?:on|at|to) (?:the )?(
 const sceneRoles = /\b(?:reels?|slot symbols?|foreground (?:objects?|props?|subjects?))\b|\b(?:left|right|frame|props?)\s*:/i;
 const size = /\b\d+\s*(?:[×x:]|by)\s*\d+\b/gi;
 const frameGeometry = /\b(?:opening|aperture|grid|rails?)\b/i;
-const frameReference = /\b(?:reel frame|picture frame|frame rails)\b|^frame\s*:|^(?:an?|the)\s+(?:[\p{L}\p{N}'’-]+\s+){0,4}frame(?=[.!?]?$|\s+(?:of|with|made|finished)\b)/iu;
-const ornamentDetail = /^(?:and\s+)?(?:with|brushed|carved|embossed|engraved|etched|gilded|hammered|inlaid|lacquered|polished)\b/i;
-const ornamentList = /^and\s+(?!(?:an?|the)\s)/i;
+const frameNoun = /(?<![\p{L}\p{N}-])(?:(?:reel|picture)\s+)?frame(?:\s+rails)?(?![\p{L}\p{N}-])/iu;
+const frameAdjectives = /^(?:[\p{L}\p{N}'’-]+\s+){0,5}$/u;
+const frameRelation = /\b(?:beside|near|next|in|on|at|to|of|for|above|beneath|under|around|between|and|or)\b/i;
+const frameStyle = /\b(?:arched|ornate|decorative|rectangular|carved|engraved|gilded|lacquered|wooden|metal)\b/i;
+const frameMaterial = /\b(?:acrylic|alabaster|brass|bronze|ceramic|chrome|copper|enamel|glass|gold|iron|ivory|jade|lacquer|marble|oak|pearl|porcelain|silver|steel|stone|wood)[.!?]?$/i;
+const frameOrnament = /^(?:[\p{L}\p{N}'’-]+\s+){0,4}(?:beading|carvings?|filigree|gears?|inlays?|moldings?|ornaments?|portholes?|reliefs?|scrollwork|studs?|trim)\b/iu;
 
 function compositionDetail(text: string) {
   return placementCommand.test(text) || text.search(sidePosition) >= 0 || placement.test(text) || sceneRoles.test(text)
     || (frameGeometry.test(text) && text.search(size) >= 0);
+}
+
+function finishDetail(text: string) {
+  const detail = text.replace(/^(?:and\s+)?(?:with\s+)?/i, '');
+  const head = detail.split(/\s+(?:of|from|with|featuring)\s+/i, 1)[0]!;
+  return !compositionDetail(detail) && (frameMaterial.test(head) || frameOrnament.test(head));
+}
+
+function framePhrase(clause: string) {
+  const noun = frameNoun.exec(clause);
+  if (!noun) return;
+  const before = clause.slice(0, noun.index);
+  const after = clause.slice(noun.index + noun[0].length);
+  const boundary = [...before.matchAll(/\s+(?:with|featuring|behind)\s+/gi)].at(-1);
+  const start = boundary ? boundary.index + boundary[0].length : 0;
+  const adjectives = before.slice(start);
+  // A noun phrase may follow the setting. Reject descriptive verbs, compounds
+  // and references where a different object is positioned beside the frame.
+  if (!frameAdjectives.test(adjectives) || frameRelation.test(adjectives) || /^\s+(?:an?|the)\b/i.test(after)) return;
+  const identified = noun[0].toLowerCase() !== 'frame' || /^\s*:/.test(after) || /^(?:an?|the)\s+/i.test(adjectives)
+    || frameStyle.test(adjectives) || frameMaterial.test(adjectives.trimEnd());
+  if (!identified) return;
+  const joins = [...after.matchAll(/\s+and\s+/gi)];
+  const companion = joins.find((match, i) => !finishDetail(after.slice(match.index + match[0].length, joins[i + 1]?.index)));
+  const end = companion ? noun.index + noun[0].length + companion.index : clause.length;
+  return { setting: clause.slice(0, boundary?.index ?? 0), finish: clause.slice(start, end) };
 }
 
 function layerNotes(raw: string) {
@@ -89,26 +118,17 @@ function layerNotes(raw: string) {
   const setting: string[] = [];
   const finish: string[] = [];
   let afterFrame = false;
-  let inOrnamentList = false;
   for (const clause of note.split(/,\s*/)) {
-    if (clause.search(sidePosition) >= 0 || placement.test(clause) || placementCommand.test(clause)) {
-      setting.push(clause);
-      afterFrame = inOrnamentList = false;
-      continue;
-    }
-    const parts = clause.split(/(\s+(?:with|featuring)\s+)/i);
-    const frame = parts.findIndex(part => frameReference.test(part));
-    if (frame >= 0) {
-      if (frame > 0) setting.push(parts.slice(0, frame - 1).join(''));
-      finish.push(parts.slice(frame).join(''));
+    const phrase = framePhrase(clause);
+    if (phrase) {
+      if (phrase.setting) setting.push(phrase.setting);
+      finish.push(phrase.finish);
       afterFrame = true;
-      inOrnamentList = false;
-    } else if (afterFrame && (ornamentDetail.test(clause) || (inOrnamentList && ornamentList.test(clause)))) {
+    } else if (afterFrame && finishDetail(clause)) {
       finish.push(clause);
-      inOrnamentList = true;
     } else {
       setting.push(clause);
-      afterFrame = inOrnamentList = false;
+      afterFrame = false;
     }
   }
   return { setting: setting.join(', '), finish: finish.join(', ') };
