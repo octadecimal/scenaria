@@ -293,8 +293,9 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   file routes. Compare using the current placements. A tight crop warrants
   edge inspection. A design change may leave colors or materials unchanged.
   New prop pivots and contact shadows use the same silhouette support.
-  The support generally uses alpha of at least 128, or half the peak alpha
-  rounded up for a translucent cutout. Small stray islands and short,
+  The support uses alpha of at least 128. If the cutout never reaches 128,
+  the pivot uses half the peak alpha rounded up and there is no contact
+  shadow. Small stray islands and short,
   narrow edge projections are filtered from the contact calculation.
   Pivots account for nearby feet at slightly different heights. Inspect
   alignment before applying a design, especially when a translucent foot

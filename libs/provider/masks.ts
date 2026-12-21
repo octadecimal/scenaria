@@ -116,7 +116,7 @@ export function lightingClearance(alpha: Uint8Array, size: Dimensions) {
 export async function lighting(alpha: Uint8Array, size: Dimensions) {
   const { width, height } = size;
   const foot = new Uint8Array(alpha.length);
-  const contact = propContact(size, alpha);
+  const contact = alpha.some(value => value >= 128) ? propContact(size, alpha) : undefined;
   const radius = blurRadius(size);
   if (contact) {
     const top = Math.max(0, contact.pivot.y - 1 - radius * 4);
