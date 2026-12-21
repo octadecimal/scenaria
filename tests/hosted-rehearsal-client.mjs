@@ -63,9 +63,26 @@ if (phase === 'worker') {
     await button('Sign in').click();
     await page.getByRole('button', { name: /Recovery Garden/ }).click();
     await expect.poll(lanternPixel, { timeout: 15_000 }).toEqual([116, 62, 40]);
+
+    const project = '/projects/' + projectId;
+    const historyPath = project + '/scene/history';
+    const history = await page.request.get(historyPath);
+    expect(history.status(), 'Owner history status').toBe(200);
+    const entries = (await history.json()).map(({ revisionId, promptId }) => ({ revisionId, promptId }));
+    expect(entries, 'Restored history revision IDs').toContainEqual({ revisionId, promptId: 'older-prompt' });
+    const comparison = await page.request.get(historyPath + '/' + revisionId);
+    expect(comparison.status(), 'Owner comparison status for ' + revisionId).toBe(200);
+    const { current, target, changes } = await comparison.json();
+    expect(target.revisionId).toBe(revisionId);
+    expect(target.variants.map(({ id }) => id)).toContain('archived');
+    expect(current.variants.map(({ id }) => id)).not.toContain('archived');
+    expect(changes).toBeNull();
+
     await button('History').click();
     await page.getByRole('button', { name: /Prompt · older-prompt/ }).click();
     await expect(page.getByText('Snapshot / Current', { exact: true })).toBeVisible();
+    await expect(page.getByText('View only', { exact: true })).toBeVisible();
+    await expect(button('Restore scene')).toBeDisabled();
     await expect.poll(lanternPixel, { timeout: 15_000 }).toEqual([139, 193, 215]);
     await button('History').click();
     await button('Left lantern').click();
@@ -78,7 +95,6 @@ if (phase === 'worker') {
 
     const other = await browser.newContext(options);
     await session(other.request, 'other');
-    const project = '/projects/' + projectId;
     for (const path of ['', '/scene', '/scene/history/' + revisionId, '/files/left-1', '/files/archived']) {
       expect((await other.request.get(project + path)).status(), project + path).toBe(404);
     }
