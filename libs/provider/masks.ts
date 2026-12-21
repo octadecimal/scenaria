@@ -2,6 +2,7 @@ import sharp from 'sharp';
 import { contains, Region, type Dimensions, type OperationInput } from '../contracts/index.ts';
 import { propContact } from '../scene/contact.ts';
 import { ProviderError, type CutoutProcessing as Processing } from './workflows.ts';
+import { propSupport } from './prop-support.ts';
 
 type Refine = Extract<OperationInput['operation'], { kind: 'refine' }>;
 export interface PriorMask {
@@ -80,7 +81,7 @@ function brush(op: Refine, crop: Region, data?: Uint8Array) {
 
 // RGB carries prior, Keep and Remove respectively. Painting in order makes
 // overlapping strokes deterministic. All coordinates are source pixels.
-export function guidance(op: Refine, prior: PriorMask, crop: Region) {
+export function guidance(op: Refine, prior: PriorMask, crop: Region, cropRgb?: Uint8Array) {
   const data = new Uint8Array(crop.width * crop.height * 3);
   const r = prior.region;
   for (let i = 0; i < prior.alpha.length; i++) {
@@ -88,6 +89,24 @@ export function guidance(op: Refine, prior: PriorMask, crop: Region) {
     data[((y - crop.y) * crop.width + x - crop.x) * 3] = prior.alpha[i]!;
   }
   if (!brush(op, crop, data)) throw new ProviderError('failed', 'Brush coverage too large');
+  // A final Keep mark can select a visible support that segmentation omitted.
+  // Packed Remove marks are still subtracted by the mask graph.
+  if (cropRgb && prior.bounds && op.marks.some(mark => mark.mode === 'keep')) {
+    const coverage = data.filter((_, i) => i % 3 === 0);
+    const support = propSupport(coverage, cropRgb, crop);
+    if (!support) return data;
+    const seeded = support.some(({ x, top, bottom }) => {
+      for (let y = top; y < bottom; y++) {
+        const i = y * crop.width + x;
+        if (coverage[i]! < 128 && data[3 * i + 1]) return true;
+      }
+      return false;
+    });
+    if (seeded) for (const { x, top, bottom } of support) for (let y = top; y < bottom; y++) {
+      const i = 3 * (y * crop.width + x);
+      if (!data[i + 2]) data[i + 1] = 255;
+    }
+  }
   return data;
 }
 

@@ -122,8 +122,15 @@ returns the whole generated plate without compositing or repair.
 
 Artwork segments the generated image and resizes its RGB and coverage
 separately. The output matches the approved source-space crop and retains
-unmasked generated RGB for later Keep strokes. Frames measure the generated
-silhouette and the four inner rail contours. Both RGB and matte use the same
+unmasked generated RGB for later Keep strokes. An isolated prop's missing
+support can be recovered when its RGB shows sustained side edges, top and
+bottom contours, and contact with the existing matte. The provider records
+the number of added pixels. A Keep mark on a missing support in a bounded
+source can use the same contour evidence. Remove marks still take precedence
+where they overlap that recovery.
+
+Frames measure the generated silhouette and the four inner rail contours.
+Both RGB and matte use the same
 piecewise fit to the approved crop and opening. The matte clears the measured
 backing between the rails before the final opening punch. Neighboring traces
 filter isolated contour changes. Clearance for continuous ornament can move
