@@ -71,7 +71,9 @@ const placement = /\b(?:centered|centred|flanks?|flanked|(?:on|at|to) (?:the )?(
 const sceneRoles = /\b(?:reels?|slot symbols?|foreground (?:objects?|props?|subjects?))\b|\b(?:left|right|frame|props?)\s*:/i;
 const size = /\b\d+\s*(?:[×x:]|by)\s*\d+\b/gi;
 const frameGeometry = /\b(?:opening|aperture|grid|rails?)\b/i;
-const frameRole = /\b(?:frame|rails?)\b/i;
+const frameReference = /\b(?:reel frame|picture frame|frame rails)\b|^frame\s*:|^(?:an?|the)\s+(?:[\p{L}\p{N}'’-]+\s+){0,4}frame(?=[.!?]?$|\s+(?:of|with|made|finished)\b)/iu;
+const ornamentDetail = /^(?:and\s+)?(?:with|brushed|carved|embossed|engraved|etched|gilded|hammered|inlaid|lacquered|polished)\b/i;
+const ornamentList = /^and\s+(?!(?:an?|the)\s)/i;
 
 function compositionDetail(text: string) {
   return placementCommand.test(text) || text.search(sidePosition) >= 0 || placement.test(text) || sceneRoles.test(text)
@@ -80,21 +82,40 @@ function compositionDetail(text: string) {
 
 function layerNotes(raw: string) {
   const trimmed = raw.trim();
+  if (placementCommand.test(trimmed)) return { setting: '', finish: '' };
   // A leading side marker owns the object description, including its commas.
   const lead = trimmed.search(sideLead);
   const note = lead < 0 ? trimmed : trimmed.slice(0, lead);
-  const role = note.search(frameRole);
-  if (role < 0) return { setting: note, finish: '' };
-  const leadIn = [...note.slice(0, role).matchAll(/,\s*|\s+(?:with|featuring)\s+/gi)].at(-1);
-  // Once a note names the frame, trailing comma clauses describe that finish.
-  const start = leadIn ? leadIn.index + leadIn[0].length : 0;
-  return { setting: note.slice(0, leadIn?.index ?? 0), finish: note.slice(start) };
+  const setting: string[] = [];
+  const finish: string[] = [];
+  let afterFrame = false;
+  let inOrnamentList = false;
+  for (const clause of note.split(/,\s*/)) {
+    if (clause.search(sidePosition) >= 0 || placement.test(clause) || placementCommand.test(clause)) {
+      setting.push(clause);
+      afterFrame = inOrnamentList = false;
+      continue;
+    }
+    const parts = clause.split(/(\s+(?:with|featuring)\s+)/i);
+    const frame = parts.findIndex(part => frameReference.test(part));
+    if (frame >= 0) {
+      if (frame > 0) setting.push(parts.slice(0, frame - 1).join(''));
+      finish.push(parts.slice(frame).join(''));
+      afterFrame = true;
+      inOrnamentList = false;
+    } else if (afterFrame && (ornamentDetail.test(clause) || (inOrnamentList && ornamentList.test(clause)))) {
+      finish.push(clause);
+      inOrnamentList = true;
+    } else {
+      setting.push(clause);
+      afterFrame = inOrnamentList = false;
+    }
+  }
+  return { setting: setting.join(', '), finish: finish.join(', ') };
 }
 
 function contextNote(note: string) {
   const { setting } = layerNotes(note);
-  // A placement command can govern a whole comma-separated list.
-  if (placementCommand.test(setting)) return '';
   return setting.split(/,\s*/).map(part => {
     const details = part.split(detailBreak);
     const lead = details[0]!;

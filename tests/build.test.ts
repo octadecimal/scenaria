@@ -677,6 +677,38 @@ test('default layers separate frame finish and comma-led corner subjects from th
   assert.doesNotMatch(prompts.right, /ceramic fox|verdigris bronze|lower right/i);
 });
 
+test('a frame finish excludes neighboring subjects and leaves scenery and lighting with the background', async t => {
+  const placed = await defaultLayerPrompts(t,
+    'A misty koi garden, a bronze reel frame, a stone lantern on the left, and a bonsai on the right.');
+  assert.match(placed.frame, /bronze reel frame/i);
+  assert.doesNotMatch(placed.frame, /stone lantern|bonsai|misty koi garden/i);
+  assert.match(placed.background, /misty koi garden/i);
+  assert.doesNotMatch(placed.background, /bronze reel frame|stone lantern|bonsai/i);
+  assert.match(placed.left, /^Use this object as the isolated subject: a stone lantern\./i);
+  assert.match(placed.right, /^Use this object as the isolated subject: a bonsai\./i);
+
+  const mixed = await defaultLayerPrompts(t, 'A carved jade reel frame, misty mountain valley, soft dawn light.');
+  assert.match(mixed.frame, /carved jade reel frame/i);
+  assert.doesNotMatch(mixed.frame, /mountain valley|dawn light/i);
+  assert.match(mixed.background, /misty mountain valley, soft dawn light/i);
+  assert.doesNotMatch(mixed.background, /carved jade reel frame/i);
+});
+
+test('frame vocabulary in placement commands and scenery does not establish a finish', async t => {
+  const placed = await defaultLayerPrompts(t, 'Place a bronze fox to the left of the frame.');
+  assert.doesNotMatch(placed.frame, /frame material and ornament reference|bronze fox/i);
+  assert.doesNotMatch(placed.background, /bronze fox/i);
+
+  for (const scene of [
+    'Snowy peaks frame a quiet alpine lake at dawn.',
+    'A timber-frame cottage in a snowy forest.',
+  ]) {
+    const prompts = await defaultLayerPrompts(t, scene);
+    assert.ok(prompts.background.includes(scene), prompts.background);
+    assert.doesNotMatch(prompts.frame, /frame material and ornament reference/i);
+  }
+});
+
 test('detailed approved layer directions stand alone after confirmation', async t => {
   const directions = [
     'An open salt terrace under a cloudy apricot sky, with continuous alabaster paving',
