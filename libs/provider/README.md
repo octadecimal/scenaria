@@ -94,9 +94,11 @@ Dispatch once with the worker's `runOperation`. Its validated `result.layer`
 contains the original provider PNG, operation, processing versions, any
 sampler settings and actual seed, plus the registered variant when present.
 The provider's direct `runLayer` also exposes these through separate
-provenance, PNG and variant fields. Never submit both. Upload failures
-occur before dispatch. Temporary outages return unavailable and definite
-rejections fail. Never automatically resubmit an interrupted prompt.
+provenance, PNG and variant fields. Never submit both. If the pre-upload
+recheck finds a missing dependency, the adapter throws a `ProviderError`
+with kind `missing_dependency`. Block the job before dispatch and retain
+completed previews. Temporary outages return `unavailable` and definite
+upload rejections fail. Never automatically resubmit an interrupted prompt.
 
 | Kind | Workflow | Processing |
 | --- | --- | --- |

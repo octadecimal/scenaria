@@ -351,19 +351,18 @@ export function buildHandler(db: Database, root: string, guard: Guard): Handler 
     publish(tx, job, step: BuildStep) {
       step[publication]?.(tx, job);
     },
-    stopped(tx, job, now) {
-      if (job.state !== 'running') {
-        if (!reservedApproval(tx, job, now)) return;
-        const built = readJob(tx, job.projectId, job.id).result?.kind === 'build';
-        const issues = built ? State.safeParse(job.checkpoint).data?.issues ?? [] : [];
+    stopped(tx, job, now, reason) {
+      const running = job.state === 'running';
+      if (running ? !authorized(tx, job, guard) : !reservedApproval(tx, job, now)) return;
+      const built = readJob(tx, job.projectId, job.id).result?.kind === 'build';
+      const issues = built ? State.safeParse(job.checkpoint).data?.issues ?? [] : [];
+      if (!running || reason === 'missing_dependency') {
         report(tx, job, issues, buildDependencyUnavailable + (built
           ? ' Review stopped. Keep editing and compare flagged regions.' : ' Build stopped. Completed previews are saved.'));
         return;
       }
-      if (!authorized(tx, job, guard)) return;
-      const result = readJob(tx, job.projectId, job.id).result;
-      if (result?.kind === 'build') {
-        report(tx, job, State.safeParse(job.checkpoint).data?.issues ?? [], 'Review incomplete. Keep editing and compare flagged regions.');
+      if (built) {
+        report(tx, job, issues, 'Review incomplete. Keep editing and compare flagged regions.');
       } else {
         report(tx, job, [], 'Build stopped. Inspect the region and opening, then confirm a corrected plan. Completed previews are saved.');
         return 'blocked';

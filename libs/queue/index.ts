@@ -175,7 +175,7 @@ export type Decision = Advance | { kind: 'reject'; retryContext?: Job['checkpoin
   | { kind: 'blocked'; reason?: z.infer<typeof BlockReason> };
 export type Outcome = Decision | { kind: 'offline' | 'interrupted' | 'yield' };
 export interface Publisher {
-  stopped?(tx: Transaction, job: Job, now: number): 'blocked' | void;
+  stopped?(tx: Transaction, job: Job, now: number, reason?: z.infer<typeof BlockReason>): 'blocked' | void;
   // Optional work may be skipped after rejection. Its checkpoint still
   // requires normal publication authority and retains the job retry count.
   exhausted?(job: Job): Advance | undefined;
@@ -210,7 +210,7 @@ export function settle(
     }
     case 'interrupted':
     case 'blocked':
-      if (outcome.kind === 'blocked') publisher.stopped?.(tx, job, now);
+      if (outcome.kind === 'blocked') publisher.stopped?.(tx, job, now, outcome.reason);
       return save(tx, { ...released, state: outcome.kind,
         ...(outcome.kind === 'blocked' && outcome.reason && { blockedReason: outcome.reason }) });
     case 'reject':

@@ -7,12 +7,14 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import sharp from 'sharp';
 import { artworkStore, getArtwork } from '../libs/artwork/index.ts';
-import { FrozenApproval, JobResult, OperationResult, type ImageOperations, type OperationInput, type Region } from '../libs/contracts/index.ts';
+import { buildDependencyUnavailable, FrozenApproval, JobResult, OperationResult, type ImageOperations, type OperationInput, type Region } from '../libs/contracts/index.ts';
 import { buildHandler, buildResolver, renderBuild } from '../apps/worker/build.ts';
+import { creativeWorker } from '../apps/worker/creative.ts';
 import { refinementHandler, refinementResolver } from '../apps/worker/refinements.ts';
 import { backupPoint, restorePoint, type PrivateStore } from '../apps/hosted/recovery.ts';
 import { runTurn, type Handler } from '../apps/worker/runner.ts';
 import { prepareLayer } from '../libs/provider/layers.ts';
+import { endpoint } from '../libs/provider/tests/endpoint.ts';
 import { claimNext, controlJob, getJob, reserveNext, runningClaim, settle } from '../libs/queue/index.ts';
 import { editScene, openScene } from '../libs/revisions/index.ts';
 import 'tsx/esm';
@@ -1035,6 +1037,38 @@ test('the first probe reports a missing dependency without dispatching', async t
   assert.equal(w.calls.length, 0);
   const last = f.state().chat.entries.at(-1)!.message;
   assert.ok(last.kind === 'summary' && /dependency/i.test(last.text));
+});
+
+test('losing a dependency at the build recheck reports recovery and preserves the plate preview', async t => {
+  const f = await confirmed(t);
+  const w = worker(f, currentApproval);
+  const result = () => f.state().jobs.find(job => job.id === f.id)!.result;
+  await w.until(() => result()?.kind === 'buildPreview');
+  const preview = result();
+  assert.ok(preview?.kind === 'buildPreview' && preview.previews.length === 1);
+
+  const { origin, fake, requests, uploads } = await endpoint(t, painting, 'flux1-dev-fp8.safetensors');
+  const creative = creativeWorker(f.db, f.root);
+  const provider = creative.provider(origin);
+  await runTurn(f.db, {
+    ...provider,
+    run(input, signal) {
+      // The first probe succeeded and the frame step now holds a running claim.
+      fake.weights = false;
+      return provider.run(input, signal);
+    },
+  }, creative.handler);
+
+  assert.equal(requests.filter(r => r.pathname === '/models/rmbg').length, 2);
+  assert.equal(uploads.length, 0);
+  assert.equal(requests.some(r => r.pathname === '/prompt'), false);
+  assert.equal(w.read().state, 'blocked');
+  assert.equal(w.read().blockedReason, 'missing_dependency');
+  assert.deepEqual(result(), preview);
+  const last = f.state().chat.entries.at(-1)!;
+  assert.equal(last.jobId, f.id);
+  assert.deepEqual(last.message, { kind: 'summary',
+    text: buildDependencyUnavailable + ' Build stopped. Completed previews are saved.' });
 });
 
 test('only an unexpired reservation for this exact frozen approval can explain a stop', async t => {
