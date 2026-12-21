@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   BadRequestException, ConflictException, Controller, Delete, ForbiddenException, Get,
-  HttpCode, HttpException, Module, NotFoundException, Param, Post, Req, UnauthorizedException,
+  HttpCode, HttpException, Module, NotFoundException, Param, Post, Req, ServiceUnavailableException, UnauthorizedException,
 } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter } from '@nestjs/platform-fastify';
@@ -22,6 +22,7 @@ import { revisionController } from './revisions.ts';
 import { jobController } from './jobs.ts';
 import { conceptController } from './concepts.ts';
 import { refinementController } from './refinements.ts';
+import { hostedSignInKey, privateDevWrites, servePrivateDev } from './private-dev.ts';
 
 declare module '@fastify/secure-session' {
   interface SessionData {
@@ -72,6 +73,7 @@ function validCsrf(req: FastifyRequest) {
 }
 
 interface ApiOptions {
+  privateDevRoot?: string;
   buildEnabled?: boolean;
   artworkRoot?: string;
   db: ReturnType<typeof openDatabase>;
@@ -79,7 +81,9 @@ interface ApiOptions {
   key: Buffer;
 }
 
-export async function createApi({ db, origin, key, artworkRoot, buildEnabled = false }: ApiOptions) {
+export async function createApi({ db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot }: ApiOptions) {
+  const privateDev = privateDevRoot !== undefined;
+  const capabilities = privateDev ? { generationDisabled: true } : {};
   const url = new URL(origin);
   if (url.origin !== origin || (url.protocol !== 'https:' && !origin.startsWith('http://127.0.0.1:'))) {
     throw new Error('Expected an HTTPS origin or a loopback test origin');
@@ -106,7 +110,9 @@ export async function createApi({ db, origin, key, artworkRoot, buildEnabled = f
     }
   });
   await server.register(rateLimit, { global: false });
-  const byIp = server.createRateLimit({ max: 30, timeWindow: '1 minute' });
+  const byIp = server.createRateLimit({
+    max: 30, timeWindow: '1 minute', ...(privateDev && { keyGenerator: hostedSignInKey }),
+  });
   const byName = server.createRateLimit({
     max: 6, timeWindow: '1 minute',
     keyGenerator: req => SignIn.parse(req.body).username,
@@ -119,13 +125,13 @@ export async function createApi({ db, origin, key, artworkRoot, buildEnabled = f
     @Get('session')
     current(@Req() req: FastifyRequest) {
       const current = db.read(tx => account(tx, req));
-      if (current) return { account: current, csrfToken: token(req.session) };
+      if (current) return { account: current, csrfToken: token(req.session), ...capabilities };
       const stale = req.session.get('sessionId');
       if (stale && req.guest.get('recoveredFrom') !== stale) {
         req.guest.regenerate();
         req.guest.set('recoveredFrom', stale);
       }
-      return { account: null, csrfToken: token(req.guest) };
+      return { account: null, csrfToken: token(req.guest), ...capabilities };
     }
 
     @Post('session')
@@ -148,7 +154,7 @@ export async function createApi({ db, origin, key, artworkRoot, buildEnabled = f
       });
       req.session.regenerate();
       req.session.set('sessionId', id);
-      return { account: { id: record.id, username }, csrfToken: token(req.session) };
+      return { account: { id: record.id, username }, csrfToken: token(req.session), ...capabilities };
     }
 
     @Delete('session')
@@ -197,22 +203,29 @@ export async function createApi({ db, origin, key, artworkRoot, buildEnabled = f
   @Module({ controllers: [
     SessionController, ProjectsController, revisionController(db, requireAccount),
     jobController(db, artworkRoot, requireAccount),
-    conceptController(db, buildEnabled, requireAccount),
+    conceptController(db, buildEnabled && !privateDev, requireAccount),
     refinementController(db, requireAccount),
   ] })
   class ApiModule {}
 
   const app = await NestFactory.create(ApiModule, adapter, { logger: false, abortOnError: false });
-  app.useSecurityHeaders();
+  app.useSecurityHeaders(privateDev ? {
+    contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'blob:'] } },
+  } : undefined);
   server.addHook('onRequest', async (_req, reply) => {
     reply.header('Cache-Control', 'no-store');
   });
+  if (privateDev) servePrivateDev(server, privateDevRoot);
   app.useGlobalGuards({
     canActivate(context) {
       const req = context.switchToHttp().getRequest<FastifyRequest>();
       if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return true;
       if (req.headers.origin !== origin || !validCsrf(req)) {
         throw new ForbiddenException();
+      }
+      if (privateDev && !privateDevWrites.has(req.method + ' ' + req.routeOptions.url)) {
+        db.read(tx => requireAccount(tx, req));
+        throw new ServiceUnavailableException('Generation is disabled.');
       }
       return true;
     },

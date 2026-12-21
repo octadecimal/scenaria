@@ -134,7 +134,7 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
       && !wasSubmitted(edit, plan);
   }
   const error = failure && <p role="alert">Could not verify the change. Check the latest project state before trying again.</p>;
-  const editPlan = current?.canEdit ? <>
+  const editPlan = current?.canEdit && !session.generationDisabled ? <>
     <Button disabled={busy} onClick={() => run(async () => {
       // Another tab may have approved this direction while we were editing it.
       // Let the refreshed revision expose any conflict with the local correction.
@@ -159,7 +159,7 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
       }}>Use saved plan</Button>
     </div>)}
     {snapshot.jobs.filter((job, index) => job.state !== 'completed' || index === snapshot.jobs.length - 1)
-      .map(job => <JobStatus key={job.id} job={job} busy={busy || offline}
+      .map(job => <JobStatus key={job.id} job={job} busy={busy || offline || !!session.generationDisabled}
         production={!!current?.job || snapshot.jobs.some(j => j.result?.kind === 'build')}
         control={(job, action) => run(() => controlJob(client, job, action))} />)}
   </div>;
@@ -188,7 +188,7 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
       {info}
       <div className="chat-content">{chat}</div>
       {['failed', 'blocked', 'cancelled'].includes(snapshot.jobs.at(-1)?.state ?? '') &&
-        <Button disabled={busy} onClick={() => explore('', '')}>Generate again</Button>}
+        <Button disabled={busy || session.generationDisabled} onClick={() => explore('', '')}>Generate again</Button>}
     </div>
   </Frame>;
 
@@ -231,7 +231,7 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
 
   return <ConceptReview key={current?.frozen.approval.approvalId ?? 'draft'}
     directions={[selected, ...choices.filter(choice => choice !== selected)]}
-    project={info} prompt={original} chat={chat} status={status} busy={busy} frozen={!!current}
+    project={info} prompt={original} chat={chat} status={status} busy={busy || !!session.generationDisabled} frozen={!!current}
     newBuild={!current || current.job === null} canReconfirm={current?.job === null}
     onExplore={explore} onChange={plan => {
       const saved = directions.find(item => item.plan.conceptId === plan.conceptId)!;
