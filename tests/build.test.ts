@@ -611,6 +611,8 @@ test('default layers keep settings and style mixed with reel, size and object in
   for (const { direction, keep, omit } of [
     { direction: 'An Egyptian temple slot with golden reels, torchlit sandstone and turquoise inlay.',
       keep: ['Egyptian temple', 'torchlit sandstone', 'turquoise inlay'], omit: /golden reels/i },
+    { direction: 'A 5-reel Egyptian temple slot at dusk.', keep: ['Egyptian temple at dusk'], omit: /5-reel|slot at dusk/i },
+    { direction: 'Egyptian reels in a torchlit tomb.', keep: ['Egyptian', 'torchlit tomb'], omit: /Egyptian reels/i },
     { direction: 'A 5x3 neon cyberpunk alley in heavy rain.', keep: ['neon cyberpunk alley in heavy rain'], omit: /5x3/i },
     { direction: 'A snowy timber lodge with a 7×4 grid, stippled clouds and warm reflected light.',
       keep: ['snowy timber lodge', 'stippled clouds', 'warm reflected light'], omit: /7×4/i },
@@ -644,6 +646,12 @@ test('default prop roles keep only their named object and disregard directional 
     'A rainy courtyard. Soft blue lighting on the left. A lacquered vase on the right.');
   assert.match(lighting.left, /choose one prominent thematic accent/i);
   assert.match(lighting.right, /lacquered vase/i);
+  const named = await defaultLayerPrompts(t, 'A sandstone court. Left: a scarab; Right: an ankh');
+  assert.match(named.left, /^Use this object as the isolated subject: a scarab\./);
+  assert.doesNotMatch(named.left, /ankh/i);
+  assert.match(named.right, /^Use this object as the isolated subject: an ankh\./);
+  assert.doesNotMatch(named.right, /scarab/i);
+  for (const prompt of [named.background, named.frame]) assert.doesNotMatch(prompt, /scarab|ankh/i);
   const layout = await defaultLayerPrompts(t, 'Use a 7 by 4 opening. Center an ivory gateway.');
   for (const prompt of Object.values(layout)) assert.doesNotMatch(prompt, /reference|7 by 4|ivory gateway/i);
 });

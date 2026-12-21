@@ -80,8 +80,12 @@ function contextNote(note: string) {
   if (placementCommand.test(note)) return '';
   return note.split(/,\s*/).map(part => {
     const details = part.split(detailBreak);
+    const lead = details[0]!;
+    const theme = lead.replace(/\b\d+-reels?\s+/gi, '')
+      .replace(/\s+reels?\s+(?=(?:in|at|under|amid)\b)/gi, ' style ');
+    if (theme !== lead) details[0] = theme.replace(/\s+slot\b/i, '');
     const conflict = details.findIndex(compositionDetail);
-    const appearance = conflict < 0 ? part : details.slice(0, conflict).join(' with ');
+    const appearance = conflict < 0 && theme === lead ? part : details.slice(0, conflict < 0 ? details.length : conflict).join(' with ');
     return appearance.replace(size, '').replace(/\s+slot(?=[.!?]?$)/i, '').replace(/\s{2,}/g, ' ').trim();
   }).filter(Boolean).join(', ');
 }
@@ -98,6 +102,12 @@ function conceptSubject(direction: string, side: string) {
   const sidePosition = /\b(?:on|at|to)\s+(?:the\s+)?(left|right)\b(?:\s+side\b)?/gi;
   const lighting = /\b(?:light|sunlight|moonlight|lighting|illumination|shadows?|glow|highlights?|lit)\b/i;
   for (const note of direction.split(noteBreak)) {
+    const assignment = /^(left|right)\s*:\s*(.+?)[.!?]?$/i.exec(note.trim());
+    if (assignment) {
+      const subject = assignment[2]!.trim();
+      if (assignment[1]!.toLowerCase() === side && subject && !lighting.test(subject) && !compositionDetail(subject)) return subject;
+      continue;
+    }
     let start = 0;
     for (const match of note.matchAll(sidePosition)) {
       const before = note.slice(start, match.index).trim();
