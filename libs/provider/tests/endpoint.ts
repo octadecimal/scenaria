@@ -15,6 +15,16 @@ export async function endpoint(t: TestContext, png: Buffer, model: string) {
   const requests: URL[] = [];
   const submitted = Promise.withResolvers<Submission>();
   const fake = {
+    menus: {
+      control_net_name: ['flux1-dev-controlnet-union-pro-2.0.safetensors'],
+      unet_name: ['flux1-dev-kontext_fp8_scaled.safetensors'], weight_dtype: ['default'],
+    },
+    files: new Map([
+      ['checkpoints', [model]],
+      ['controlnet', ['flux1-dev-controlnet-union-pro-2.0.safetensors']],
+      ['diffusion_models', ['flux1-dev-kontext_fp8_scaled.safetensors']],
+    ]),
+    notFound: '',
     models: [model], image: png, status: 'success', missing: '', drop: false, redirect: false,
     uploadStatus: 200, dropUpload: false, fileCount: 0,
     badUpload: false, weights: true, pending: false, output: {}, otherClient: false, otherGraph: false, otherId: false,
@@ -24,16 +34,23 @@ export async function endpoint(t: TestContext, png: Buffer, model: string) {
     const url = new URL(req.url!, 'http://localhost');
     requests.push(url);
     res.setHeader('Content-Type', 'application/json');
+    if (url.pathname === fake.notFound) return res.writeHead(404).end();
     if (url.pathname.startsWith('/object_info/')) {
       if (fake.offline) return req.socket.destroy();
       res.statusCode = fake.probeStatus;
       const name = url.pathname.split('/').at(-1)!;
       const image = name === 'LoadImage' ? [Array(fake.fileCount).fill('scenerra_' + 'a'.repeat(38) + '.png')] : [];
-      const required = { image, model: [['BiRefNet-general']], ckpt_name: [fake.models], sampler_name: [['euler']], scheduler: [['simple']] };
+      const required = { image, model: [['BiRefNet-general']], ckpt_name: [fake.models],
+        sampler_name: [['euler']], scheduler: [['simple']],
+        ...Object.fromEntries(Object.entries(fake.menus).map(([key, menu]) => [key, [menu]])) };
       res.end(JSON.stringify(name === fake.missing ? {} : { [name]: { input: { required } } }));
     } else if (url.pathname === '/models/rmbg') {
       res.end(JSON.stringify(fake.weights ? ['BiRefNet/BiRefNet-general.safetensors', 'BiRefNet/birefnet.py',
         'BiRefNet/BiRefNet_config.py', 'BiRefNet/config.json'] : []));
+    } else if (url.pathname.startsWith('/models/')) {
+      const files = fake.files.get(url.pathname.slice('/models/'.length));
+      if (!files) return res.writeHead(404).end();
+      res.end(JSON.stringify(files));
     } else if (url.pathname === '/upload/image') {
       const data = await new Response(await buffer(req), {
         headers: { 'Content-Type': req.headers['content-type']! },

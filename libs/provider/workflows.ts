@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { GenerationProvenance, OperationInput, Workflow } from '../contracts/index.ts';
 
 export class ProviderError extends Error {
-  readonly kind: 'unavailable' | 'failed' | 'interrupted';
+  readonly kind: 'unavailable' | 'missing_dependency' | 'failed' | 'interrupted';
 
   constructor(kind: ProviderError['kind'], message: string) {
     super(message);
@@ -59,6 +59,8 @@ const layerIds = { extract: 'biref-cut', refine: 'guided-mask', regenerate: 'flu
   inpaint: 'flux-empty', reconstruct: 'flux-plate' } as const;
 const sceneryId = 'flux-scenery';
 const artworkId = 'flux-artwork';
+const controlId = 'flux-control';
+const kontextId = 'flux-kontext';
 
 export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Workflow, choice?: 'latest'): Workflow {
   const parsed = Workflow.optional().safeParse(recorded);
@@ -68,12 +70,14 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
   const recordedId = parsed.data?.id;
   let id: string = layerIds[kind];
   if (kind === 'inpaint' && (recordedId === layerIds.reconstruct || recordedId === sceneryId)) id = recordedId;
-  if (kind === 'regenerate' && recordedId === artworkId) id = recordedId;
+  if (kind === 'regenerate' && (recordedId === artworkId || recordedId === controlId || recordedId === kontextId)) {
+    id = recordedId;
+  }
   if (parsed.data && parsed.data.id !== id) {
     throw new ProviderError('failed', 'Mismatched layer workflow');
   }
   if (parsed.data && choice !== 'latest') return parsed.data;
-  if (id === sceneryId) return { id, version: 'v1' };
+  if (id === sceneryId || id === controlId || id === kontextId) return { id, version: 'v1' };
   if (id === 'biref-cut' || id === 'flux-variant') return { id, version: 'v4' };
   const version = id === 'flux-plate' ? 'v6' : 'v2';
   return { id, version };
@@ -88,10 +92,12 @@ export function selectRepairWorkflow(choice?: 'latest') {
 type Entry = {
   model: string;
   settings: typeof settings;
+  localRedesign?: { checkpoints: string; controlnet?: string; diffusion_models?: string };
   nodes: string[];
   graph: (input: FluxInputs, prefix: string) => Graph;
 };
-export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v4' | 'cutout-v6' | 'design-v2' | 'artwork-v2';
+export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v4' | 'cutout-v6' | 'design-v2' | 'artwork-v2'
+  | 'design-control-v1' | 'design-kontext-v1';
 type LocalProcessing =
   | { processing: 'plate-v4' | 'plate-v8' | 'scenery-v1' }
   | { processing: CutoutProcessing; lighting: 'silhouette-v1' };
@@ -105,7 +111,7 @@ const refine: Entry = {
   model: 'mask-composite', settings, nodes: ['LoadImage', 'ImageToMask', 'MaskComposite', 'MaskToImage', 'SaveImage'],
   graph: (_, prefix) => maskGraph(prefix, true),
 };
-const concept = { model, settings, graph: fluxV1, nodes: [...fluxNodes, 'EmptySD3LatentImage'] };
+const concept: Entry = { model, settings, graph: fluxV1, nodes: [...fluxNodes, 'EmptySD3LatentImage'] };
 const empty: Entry = {
   model, settings: { ...settings, denoise: 0.78 }, nodes: [...fluxNodes, 'LoadImage', 'VAEEncode'],
   graph: (record, prefix) => referenceGraph(record, prefix, false),
@@ -124,6 +130,15 @@ const variant: Entry = {
   nodes: [...fluxNodes, 'LoadImage', 'VAEEncode', ...segmentNodes],
 };
 const guidedVariant = { ...variant, settings: { ...settings, guidance: 4, denoise: 0.74 } };
+
+const control = {
+  ...settings, guidance: 4, checkpoint: model, controlNet: 'flux1-dev-controlnet-union-pro-2.0.safetensors',
+  lowThreshold: 0.1, highThreshold: 0.3, strength: 0.7, startPercent: 0, endPercent: 0.8,
+};
+const kontext = {
+  ...settings, guidance: 2.5, checkpoint: model, unet: 'flux1-dev-kontext_fp8_scaled.safetensors', weightDtype: 'default',
+};
+const redesignNodes = [...isolatedArtwork.nodes, 'LoadImage'];
 
 const localFill: Entry = {
   ...reconstruct,
@@ -146,6 +161,16 @@ const layers = new Map<string, Entry & LocalProcessing>([
   ['flux-variant/v1', { ...variant, processing: 'cutout-v1', lighting: 'silhouette-v1' }],
   ['flux-variant/v2', { ...guidedVariant, processing: 'cutout-v4', lighting: 'silhouette-v1' }],
   ['flux-variant/v4', { ...guidedVariant, processing: 'design-v2', lighting: 'silhouette-v1' }],
+  [controlId + '/v1', {
+    model, settings: control, processing: 'design-control-v1', lighting: 'silhouette-v1', graph: controlGraph,
+    localRedesign: { checkpoints: model, controlnet: control.controlNet },
+    nodes: [...redesignNodes, 'Canny', 'ControlNetLoader', 'ControlNetApplyAdvanced'],
+  }],
+  [kontextId + '/v1', {
+    model: kontext.unet, settings: kontext, processing: 'design-kontext-v1', lighting: 'silhouette-v1', graph: kontextGraph,
+    localRedesign: { checkpoints: model, diffusion_models: kontext.unet },
+    nodes: [...redesignNodes, 'UNETLoader', 'VAEEncode', 'ReferenceLatent'],
+  }],
 ]);
 
 export function lookupLayer(workflow: Workflow) {
@@ -174,6 +199,34 @@ function maskGraph(prefix: string, refine: boolean): Graph {
 
 function variantGraph(record: FluxInputs, prefix: string) {
   return segmentOutput(referenceGraph(record, prefix, false));
+}
+
+function controlGraph(record: FluxInputs, prefix: string) {
+  const graph = fluxV1(record, prefix);
+  graph['9'] = { class_type: 'LoadImage', inputs: { image: prefix + '.png' } };
+  graph['13'] = { class_type: 'ControlNetLoader', inputs: { control_net_name: control.controlNet } };
+  graph['14'] = { class_type: 'Canny', inputs: {
+    image: ['9', 0], low_threshold: control.lowThreshold, high_threshold: control.highThreshold,
+  } };
+  graph['15'] = { class_type: 'ControlNetApplyAdvanced', inputs: {
+    positive: ['3', 0], negative: ['4', 0], control_net: ['13', 0], image: ['14', 0], vae: ['1', 2],
+    strength: control.strength, start_percent: control.startPercent, end_percent: control.endPercent,
+  } };
+  graph['6']!.inputs.positive = ['15', 0];
+  graph['6']!.inputs.negative = ['15', 1];
+  return segmentOutput(graph);
+}
+
+function kontextGraph(record: FluxInputs, prefix: string) {
+  // The trial checkpoint supplies CLIP and VAE only. Sample with the separate Kontext UNET.
+  const graph = fluxV1({ ...record, model: kontext.checkpoint }, prefix);
+  graph['9'] = { class_type: 'LoadImage', inputs: { image: prefix + '.png' } };
+  graph['13'] = { class_type: 'UNETLoader', inputs: { unet_name: kontext.unet, weight_dtype: kontext.weightDtype } };
+  graph['14'] = { class_type: 'VAEEncode', inputs: { pixels: ['9', 0], vae: ['1', 2] } };
+  graph['15'] = { class_type: 'ReferenceLatent', inputs: { conditioning: ['3', 0], latent: ['14', 0] } };
+  graph['6']!.inputs.model = ['13', 0];
+  graph['6']!.inputs.positive = ['15', 0];
+  return segmentOutput(graph);
 }
 
 function segmentOutput(graph: Graph) {

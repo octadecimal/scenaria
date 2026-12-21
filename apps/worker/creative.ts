@@ -32,7 +32,7 @@ export function creativeWorker(db: Database, root: string) {
     prepare: (job, result) => handlerFor(job).prepare(job, result),
     canPublish: (tx, job, step) => handlerFor(job).canPublish(tx, job, step),
     publish: (tx, job, step) => handlerFor(job).publish(tx, job, step),
-    stopped: (tx, job, now) => handlerFor(job).stopped?.(tx, job, now),
+    stopped: (tx, job, now, reason) => handlerFor(job).stopped?.(tx, job, now, reason),
     exhausted: job => handlerFor(job).exhausted?.(job),
   };
   const resolve: JobLayerResolver = (job, operation, signal) =>

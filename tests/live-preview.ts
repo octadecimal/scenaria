@@ -96,7 +96,7 @@ const handler: Handler = {
   canPublish: (tx, job, step) => route(job).canPublish(tx, job, step),
   publish: (tx, job, step) => route(job).publish(tx, job, step),
   exhausted: job => route(job).exhausted?.(job),
-  stopped: (tx, job, now) => route(job).stopped?.(tx, job, now),
+  stopped: (tx, job, now, reason) => route(job).stopped?.(tx, job, now, reason),
 };
 let work: Promise<unknown> | undefined;
 function finish() {

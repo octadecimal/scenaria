@@ -46,6 +46,10 @@ the current turn. A hard worker crash does not trigger automatic replay.
   The optional `probe(workflow, signal)` distinguishes offline providers
   from unknown workflows and missing dependencies, which block the job.
   Older adapters can still use `available`.
+- A provider can throw an error with kind `missing_dependency` if a required
+  dependency disappears at the pre-upload recheck. The job already holds a
+  running claim but no workflow has been dispatched for that step. Block
+  the job with the same reason as a failed dependency probe.
 - An offline probe or provider error with kind `unavailable` (confirmed
   no dispatch) waits with exponential backoff from one second to one
   minute. Repeated offline probes leave the journal unchanged.
@@ -61,8 +65,9 @@ the current turn. A hard worker crash does not trigger automatic replay.
 - On exhaustion, a handler may return an advance from `exhausted(job)`
   to skip an optional operation. The same publication guards apply and
   the job keeps its retry count. Otherwise the job fails unless
-  `stopped(tx, job, now)` returns `blocked`. A blocked probe also calls
-  `stopped` with the current reservation and settlement time.
+  `stopped(tx, job, now)` returns `blocked`. For a blocked outcome the
+  queue calls `stopped(tx, job, now, reason)` with the current reservation
+  or running claim and the optional reason supplied by the step.
 - In `canPublish`, read the current revision and locks through the supplied
   snapshot. Return false to block stale work. In synchronous `publish`,
   commit related references and revisions using the supplied transaction.

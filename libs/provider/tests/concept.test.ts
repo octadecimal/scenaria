@@ -40,6 +40,8 @@ test('probes the pinned graph and model without dispatching work', async t => {
   assert.equal(await provider.probe(workflow), 'missing_dependency');
   assert.equal(await provider.available(workflow), false);
   fake.probeStatus = 404;
+  assert.equal(await provider.probe(workflow), 'missing_dependency');
+  fake.probeStatus = 503;
   assert.equal(await provider.probe(workflow), 'offline');
   fake.probeStatus = 200;
   fake.offline = true;

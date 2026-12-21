@@ -1,7 +1,7 @@
 import { isDeepStrictEqual as equal } from 'node:util';
-import { Id, type Region, type Workflow } from '../contracts/index.ts';
+import { Id, Region, type Workflow } from '../contracts/index.ts';
 import type { PriorMask } from './masks.ts';
-import { lookupLayer, ProviderError } from './workflows.ts';
+import { lookupLayer, ProviderError, segmenter } from './workflows.ts';
 import { z } from 'zod';
 
 export const designReferenceSaturation = 1;
@@ -13,18 +13,32 @@ export function designPrompt(prompt: string) {
 }
 
 export function isDesignProcessing(processing: string | undefined) {
-  return processing === 'design-v2';
+  return processing === 'design-v2' || processing === 'design-control-v1' || processing === 'design-kontext-v1';
+}
+
+export function renderSize({ width, height }: { width: number; height: number }, longSide: number) {
+  const scale = longSide / Math.max(width, height);
+  const side = (pixels: number) => 16 * Math.max(1, Math.round(pixels * scale / 16));
+  return { width: side(width), height: side(height) };
 }
 
 export function matchesDesign(evidence: unknown, workflow: Workflow, prompt: string, maskId: string) {
-  const processing = lookupLayer(workflow)?.processing;
-  if (!isDesignProcessing(processing)) return false;
-  return z.object({
-    processing: z.literal(processing),
+  const entry = lookupLayer(workflow);
+  if (!entry || !isDesignProcessing(entry.processing)) return false;
+  const common = z.object({
+    processing: z.literal(entry.processing),
     settings: z.object({ referenceMaskId: z.literal(maskId), positivePrompt: z.literal(designPrompt(prompt)),
       referenceSaturation: z.literal(designReferenceSaturation), backdrop: z.union([z.literal(64), z.literal(192)]),
       restoredSupportPixels: z.int().nonnegative() }),
-  }).safeParse(evidence).success;
+  }).safeParse(evidence);
+  if (!common.success || !entry.localRedesign) return common.success;
+  const trial = z.object({
+    model: z.literal(entry.model).optional(), segmenter: z.literal(segmenter),
+    operation: z.object({ kind: z.literal('regenerate'), region: Region, prompt: z.literal(prompt) }),
+    render: z.unknown(), settings: z.unknown(),
+  }).safeParse(evidence);
+  return trial.success && equal(trial.data.render, renderSize(trial.data.operation.region, 768))
+    && equal(trial.data.settings, { ...entry.settings, ...common.data.settings });
 }
 
 // Composite at the registered coordinates before filtering. Even one resize

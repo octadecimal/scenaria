@@ -116,50 +116,25 @@ paths are available. Keep D15 plate-first assembly unchanged.
 
 ### Slice 1: Two versioned provider workflows
 
-- **Status:** in progress
+- **Status:** merged in #105
 - **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/103 (1b0a6ea54b3da2ca991637c2538871d5781e9683) on 2026-12-21.
+Added `flux-control/v1` and `flux-kontext/v1` for explicit local provider
+tests. Both use the registered v4 guide, prompt suffix, BiRefNet matte,
+support recovery and linked effects. Desktop discovery and synthetic
+checks verified the dependencies and graph contracts.
 
-**Outcome** The adapter can exercise both methods locally without changing
-normal workflow selection (Decisions 1 and 3).
+Rules:
 
-Pin the following proposed graphs in [the registry](../../libs/provider/workflows.ts).
-
-- Give `flux-control/v1` and `flux-kontext/v1` separate `regenerate`
-  families in `selectLayerWorkflow`, each with its own latest version.
-  Keep `flux-variant/v4` as the default and expose the new graphs only
-  to local tests until 2a adds the worker guard.
-- In `layers.ts` and `design.ts`, share v4's registered gray `designGuide`, `designPrompt` suffix,
-  768-pixel long side rounded to multiples of 16, 20 Euler steps, simple
-  scheduler and CFG 1. Require decoded dimensions to match the planned
-  render. Keep generated RGB under alpha, BiRefNet, `recoverSupport`
-  and linked effects. Record model files, processing version, settings and
-  reference mask. Validate family-specific evidence in `matchesDesign`.
-- For control use `CheckpointLoaderSimple` with FLUX.1 dev FP8, guidance
-  4 and an empty latent at denoise 1.00. Feed Canny edges (0.1/0.3)
-  through `ControlNetLoader` and `ControlNetApplyAdvanced` with
-  `flux1-dev-controlnet-union-pro-2.0.safetensors`, strength 0.7,
-  start 0 and end 0.8.
-- For Kontext propose `UNETLoader` with
-  `flux1-dev-kontext_fp8_scaled.safetensors`, `DualCLIPLoader`,
-  `VAELoader` and reference conditioning at the fixed render size,
-  guidance 2.5, full denoise, no regional mask or `FluxKontextImageScale`.
-  Verify the loader types and pin all installed filenames before freezing
-  either graph. Record any differences from the trial. Missing dependencies
-  block the method. No downloads or silent substitutions.
-- In [the adapter](../../libs/provider/index.ts) and
-  [runner](../../apps/worker/runner.ts), preserve `missing_dependency`
-  through both the initial probe and the pre-upload recheck. Check node
-  menus and file inventories. A missing required node, file or a 404 on
-  its discovery endpoint blocks the job. Transient outages wait. Uncertain
-  submissions stay interrupted.
-
-**Verify** Extend the [provider HTTP double](../../libs/provider/tests/endpoint.ts)
-to check graph inputs, non-square output, dimensions, mask and model
-evidence. Simulate a missing dependency at either probe, including removal
-between probes. Assert blocked state, zero uploads and zero submissions.
-Check offline recovery and unchanged v4, build and repair selection.
+- Keep `flux-variant/v4` as the default. Enable the two new families only
+  in trusted local tests and keep upgrades within the recorded family.
+- For the matched comparison, keep the trial checkpoint's CLIP and VAE
+  outputs with the separate Kontext UNET and use the registered 768-pixel
+  long side without `FluxKontextImageScale`. Report this sizing difference
+  when interpreting trial results.
+- Check each method's menus and files at both probes. Missing dependencies
+  block before upload, transient outages wait and uncertain submissions
+  stay interrupted.
 
 ### Slice 2: A repeatable baseline through Scenerra
 
