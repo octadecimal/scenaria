@@ -20,7 +20,7 @@ import { openDatabase } from '../libs/persistence/src/index.ts';
 import { createProject, insertAccount } from '../libs/projects/index.ts';
 import { claimNext, jobByRequest, settle } from '../libs/queue/index.ts';
 import { editScene, initialize, openScene } from '../libs/revisions/index.ts';
-import { seedArtwork } from './revision-fixture.ts';
+import { archivedBuild, seedArtwork } from './revision-fixture.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'live-preview-'));
 const db = openDatabase(join(dir, 'demo.sqlite'));
@@ -35,10 +35,12 @@ const { projectId, sceneId } = db.write(tx => createProject(tx, ownerId, {
 }).project);
 const scope = { ownerId, projectId };
 const images = lanternImages();
+const archive = process.argv.includes('--archive');
+if (archive) images.set('archived', images.get('left-1')!.map((value, i) => i % 4 === 3 ? value : 255 - value));
 const missingRail = process.argv.includes('--missing-rail');
 const plateWarning = process.argv.includes('--plate-warning');
 if (missingRail) images.get('frame-1')!.fill(0, 0, 8 * 216 * 4);
-const { plan, command, alternate } = await seedArtwork(db, dir, projectId, sceneId, 'left-2', images, record => {
+const { plan, command, alternate } = await seedArtwork(db, dir, projectId, sceneId, archive ? 'archived' : 'left-2', images, record => {
   const { crop, sourceId } = record.variant;
   if (plateWarning && record.variant.assetId === 'plate') {
     record.workflow = selectLayerWorkflow('reconstruct');
@@ -56,7 +58,8 @@ db.write(tx => {
   settle(tx, claimNext(tx, now)!, { kind: 'advance', progress: 1, checkpoint: null }, {
     canPublish: () => true,
     publish(tx) {
-      const { scene } = initialize(tx, scope, plan, command, 'Build');
+      const { scene } = archive ? archivedBuild(ownerId, { plan, command, alternate }).start(tx)
+        : initialize(tx, scope, plan, command, 'Build');
       publishResult(tx, projectId, job.id, { kind: 'build', revisionId: scene.revisionId,
         previews: scene.variants.map(variant => variant.id) });
       reportIssue(tx, projectId, job.id, { elementId: 'left', text: 'Check the left edge.' });
