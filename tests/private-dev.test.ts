@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import { hash } from '@node-rs/argon2';
+import { openDatabase } from '../libs/persistence/src/index.ts';
+import { insertAccount } from '../libs/projects/index.ts';
+import 'tsx/esm';
+
+const { createApi } = await import('../apps/api/http.ts');
+const origin = 'https://dev.example';
+const sha = '0123456789abcdef0123456789abcdef01234567';
+const html = '<script type="module" src="/assets/index-test.js"></script>';
+
+function fixture(t: TestContext) {
+  const privateDevRoot = mkdtempSync(join(tmpdir(), 'scenerra-dev-'));
+  const db = openDatabase(join(privateDevRoot, 'db.sqlite'));
+  t.after(() => {
+    db.close();
+    rmSync(privateDevRoot, { recursive: true, force: true });
+  });
+  const editor = join(privateDevRoot, 'dist/harness');
+  mkdirSync(join(editor, 'assets'), { recursive: true });
+  writeFileSync(join(privateDevRoot, 'REVISION'), sha + '\n');
+  writeFileSync(join(editor, 'index.html'), html);
+  writeFileSync(join(editor, 'assets/index-test.js'), 'export {}');
+  writeFileSync(join(editor, 'assets/style-test.css'), 'body {}');
+  writeFileSync(join(editor, 'assets/app-Bz57_P9-.js'), 'export {}');
+  writeFileSync(join(editor, 'assets/app-B9x2y5Ac.css'), 'body {}');
+  writeFileSync(join(editor, 'assets/index-test.js.map'), '{}');
+  writeFileSync(join(editor, 'scene.html'), 'fixture');
+  return { privateDevRoot, db, origin, key: randomBytes(32) };
+}
+
+test('private dev serves only the packaged editor and reports the running release', async t => {
+  const options = fixture(t);
+  const app = await createApi(options);
+  try {
+    writeFileSync(join(options.privateDevRoot, 'REVISION'), 'a'.repeat(40));
+    const health = await app.inject('/healthz');
+    assert.equal(health.statusCode, 200);
+    assert.deepEqual(health.json(), { sha });
+    assert.equal(health.headers['cache-control'], 'no-store');
+    for (const url of ['/', '/project/tea', '/project/tea/']) {
+      const response = await app.inject(url);
+      assert.equal(response.body, html);
+      assert.match(String(response.headers['content-type']), /^text\/html/);
+      assert.ok(response.headers['content-security-policy']);
+      assert.equal(response.headers['cache-control'], 'no-store');
+    }
+    const script = await app.inject('/assets/index-test.js');
+    assert.equal(script.body, 'export {}');
+    assert.equal(script.headers['cache-control'], 'no-store');
+    assert.match(String(script.headers['content-type']), /javascript/);
+    assert.match(String((await app.inject('/assets/style-test.css')).headers['content-type']), /^text\/css/);
+    for (const url of ['/assets/app-Bz57_P9-.js', '/assets/app-B9x2y5Ac.css']) {
+      const response = await app.inject(url);
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.headers['cache-control'], 'public, max-age=31536000, immutable');
+      assert.equal(response.headers['set-cookie'], undefined);
+    }
+    for (const url of ['/session', '/projects', '/assets/missing-aBCdEfGh.js']) {
+      assert.equal((await app.inject(url)).headers['cache-control'], 'no-store', url);
+    }
+    for (const url of ['/scene.html', '/contracts', '/assets/index-test.js.map', '/REVISION',
+      '/assets/..%2f..%2f..%2fREVISION', '/assets/missing.js', '/projects/tea/unknown']) {
+      assert.equal((await app.inject(url)).statusCode, 404, url);
+    }
+    assert.equal((await app.inject('/projects')).statusCode, 401);
+  } finally {
+    await app.close();
+  }
+});
+
+test('private dev rejects invalid release metadata and missing editor entry points', async t => {
+  const options = fixture(t);
+  const revision = join(options.privateDevRoot, 'REVISION');
+  writeFileSync(revision, 'invalid');
+  await assert.rejects(createApi(options), /REVISION/);
+  writeFileSync(revision, sha);
+  rmSync(join(options.privateDevRoot, 'dist/harness/assets/index-test.js'));
+  await assert.rejects(createApi(options), /editor/);
+});
+
+test('private dev keeps sessions, projects and SSE but never queues generation', async t => {
+  const options = fixture(t);
+  const app = await createApi(options);
+  try {
+    await app.listen(0, '127.0.0.1');
+    const guest = await app.inject('/session');
+    assert.equal(guest.json().generationDisabled, true);
+    const password = await hash('test');
+    options.db.write(tx => insertAccount(tx, 'ada', password));
+    function session(response: typeof guest) {
+      return { origin, cookie: String(response.headers['set-cookie']).split(';')[0]!,
+        'x-csrf-token': String(response.json().csrfToken) };
+    }
+    const login = await app.inject({ method: 'POST', url: '/session', headers: session(guest),
+      payload: { username: 'ada', password: 'test' } });
+    assert.equal(login.statusCode, 200);
+    assert.equal(login.json().generationDisabled, true);
+    const headers = session(login);
+    assert.equal((await app.inject({ url: '/session', headers })).json().generationDisabled, true);
+    const post = (url: string, payload: object) => app.inject({ method: 'POST', url, headers, payload });
+    const project = await post('/projects', { name: 'Synthetic', requestId: 'new' });
+    assert.equal(project.statusCode, 201);
+    const base = '/projects/' + project.json().projectId;
+    const command = { requestId: 'garden', payload: { kind: 'concept', prompt: 'A garden',
+      dimensions: { width: 1152, height: 672 }, references: [] } };
+    // A malformed body should reach each allowed command's own validator.
+    for (const suffix of ['/scene/commands', '/scene/history', '/scene/restore', '/candidates/apply']) {
+      assert.equal((await post(base + suffix, {})).statusCode, 400, suffix);
+    }
+    for (const url of ['/concepts', base + '/jobs', base + '/jobs/previous/control',
+      base + '/concepts/confirm', base + '/concepts/draft', base + '/concepts/edit', base + '/refinements']) {
+      const response = await post(url, command);
+      assert.equal(response.statusCode, 503, url);
+      assert.match(response.json().message, /Generation is disabled/);
+    }
+    assert.deepEqual((await app.inject({ url: '/projects', headers })).json(), [project.json()]);
+    assert.deepEqual((await app.inject({ url: base + '/jobs', headers })).json().jobs, []);
+    const stream = await fetch(await app.getUrl() + base + '/events', { headers, signal: AbortSignal.timeout(5000) });
+    assert.equal(stream.headers.get('x-accel-buffering'), 'no');
+    const reader = stream.body!.getReader();
+    try {
+      assert.match(new TextDecoder().decode((await reader.read()).value), /^: connected/);
+    } finally {
+      await reader.cancel();
+    }
+    assert.equal((await app.inject({ method: 'DELETE', url: '/session', headers })).statusCode, 204);
+    assert.equal((await app.inject({ url: '/projects', headers })).statusCode, 401);
+  } finally {
+    await app.close();
+  }
+});
+
+test('only hosted loopback sign-ins use one valid Cloudflare address, never X-Forwarded-For', async t => {
+  const { privateDevRoot, ...options } = fixture(t);
+  for (const hosted of [true, false]) {
+    const app = await createApi(hosted ? { ...options, privateDevRoot } : options);
+    try {
+      const guest = await app.inject('/session');
+      let count = 0;
+      async function attempt(username: string, address?: string, remoteAddress = '127.0.0.1') {
+        const response = await app.inject({
+          method: 'POST', url: '/session', remoteAddress, payload: { username, password: 'test' },
+          headers: {
+            origin, cookie: String(guest.headers['set-cookie']).split(';')[0]!,
+            'x-csrf-token': guest.json().csrfToken, 'x-forwarded-for': '192.0.2.' + ++count,
+            ...(address !== undefined && { 'cf-connecting-ip': address }),
+          },
+        });
+        return response.statusCode;
+      }
+      // The name limit still applies across visitors. Attempts denied by name
+      // also consume the IP budget, avoiding unnecessary password hashing here.
+      for (let i = 0; i < 6; ++i) assert.equal(await attempt('artist', '192.0.2.' + i), 401);
+      assert.equal(await attempt(' Artist ', '2001:db8::1'), 429);
+      for (let i = 0; i < 29; ++i) assert.equal(await attempt('artist', '2001:db8::1'), 429);
+      assert.equal(await attempt('other', '2001:0db8:0:0:0:0:0:1'), 429);
+      assert.equal(await attempt('other', '203.0.113.5'), hosted ? 401 : 429);
+      if (!hosted) continue;
+      for (let i = 0; i < 30; ++i) {
+        await attempt('artist');
+        await attempt('artist', '203.0.113.' + i, '198.51.100.1');
+      }
+      for (const address of [undefined, 'invalid', '203.0.113.5, 192.0.2.1', 'fe80::1%zone']) {
+        assert.equal(await attempt('other', address), 429);
+      }
+      assert.equal(await attempt('other', '203.0.113.20', '198.51.100.1'), 429);
+      assert.equal(await attempt('other', '2001:db8::2'), 401);
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+test('the private dev socket is the only host listener and the service has its own network', () => {
+  const unit = (suffix: string) =>
+    readFileSync('apps/hosted/dev/scenerra-dev-api.' + suffix, 'utf8').replaceAll('\r', '');
+  const socket = unit('socket');
+  assert.deepEqual(socket.match(/^Listen.*$/gm), ['ListenStream=127.0.0.1:3190']);
+  assert.match(socket, /^PartOf=scenerra-dev-api.service$/m);
+  const service = unit('service');
+  assert.match(service, /^PrivateNetwork=yes$/m);
+  assert.match(service, /^SystemCallArchitectures=native$/m);
+  assert.match(service, /^RestrictAddressFamilies=AF_INET$/m);
+  assert.match(service, /^SystemCallFilter=~connect$/m);
+  assert.match(service, /^User=scenerra-dev-api$/m);
+  assert.match(service, /^Requires=scenerra-dev-api.socket$/m);
+  assert.match(service, /^ExecStart=\/opt\/scenerra-dev\/node\/bin\/node dist\/node\/apps\/hosted\/dev\/server.js$/m);
+  assert.doesNotMatch(service, /policy\.js|iptables|worker|provider\.env/);
+});

@@ -7,7 +7,13 @@ import { conceptRequest, Created, denied, Project, read, request, Session } from
 import '../workspace.css';
 import './home.css';
 
-const Review = lazy(() => import('./Review.tsx'));
+const loadReview = () => import('./Review.tsx');
+const ProjectReview = lazy(loadReview);
+const PrivateDevReview = lazy(async () => {
+  // Pixi's CSP polyfill replaces shader code generation with static functions.
+  await import('pixi.js/unsafe-eval');
+  return loadReview();
+});
 export const OpenScene = createContext<RefObject<{ readonly dirty: boolean } | null> | null>(null);
 const route = Id.safeParse(/^\/project\/([^/]+)\/?$/.exec(location.pathname)?.[1]);
 const loading = <p className="panel-copy" role="status">Connecting to Scenerra…</p>;
@@ -67,7 +73,9 @@ function SignIn({ session, signal, updateSession, phase, setPhase }: {
 
   return <Frame><section className="workspace-home sign-in">
     <h1>Sign in to Scenerra</h1>
-    <p className="home-description">Open your projects or start a new scene.</p>
+    <p className="home-description">{session.generationDisabled
+      ? 'Open your saved projects. Generation is disabled.'
+      : 'Open your projects or start a new scene.'}</p>
     <form className="prompt-card" onSubmit={async event => {
       event.preventDefault();
       if (pending || limited) return;
@@ -148,7 +156,11 @@ function Home({ status, session, signal, expire }: {
   }, [session, signal, expire]);
 
   return <Frame status={status}><div className="workspace-home">
-    <section>
+    {session.generationDisabled ? <section>
+      <h1>Open a saved project</h1>
+      <p className="home-description">You can edit and save existing scenes.</p>
+      {error && <FieldError id="home-error">{error}</FieldError>}
+    </section> : <section>
       <h1>What scene should we build?</h1>
       <p className="home-description">Describe the setting, mood and elements of your scene.</p>
       <form className="prompt-card" onSubmit={async event => {
@@ -177,10 +189,11 @@ function Home({ status, session, signal, expire }: {
         </div>
         {error && <FieldError id="home-error">{error}</FieldError>}
       </form>
-    </section>
+    </section>}
     <section>
       <h2>Recent projects</h2>
-      {!projects ? loading : projects.length === 0 ? <p>Your first project will appear here.</p> :
+      {!projects ? loading : projects.length === 0 ? <p>{session.generationDisabled
+        ? 'No saved projects for this account.' : 'Your first project will appear here.'}</p> :
         projects.map(project => <Button key={project.projectId} className="project-row"
           onClick={() => location.assign('/project/' + project.projectId)}>
           <span className="project-details"><strong>{project.name}</strong><span>Landscape · 1 scene</span></span>
@@ -328,7 +341,10 @@ export function Editor() {
       setError('Could not verify sign-out. Reconnect and check your account.');
     }
   }
-  const status = <span className="user-menu">{session.account.username}
+  const Review = session.generationDisabled ? PrivateDevReview : ProjectReview;
+  const status = <span className="user-menu">
+    {session.generationDisabled && <span>Generation is disabled</span>}
+    {session.account.username}
     <Button tone="quiet" onClick={signOut}>Sign out</Button></span>;
   return <>
     {privacy && <Frame>{privacy.resume ? <div className="workspace-home">

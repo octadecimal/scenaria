@@ -130,7 +130,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   // A placement edit can advance the revision while a receipt is missing.
   // Match by intent, then replay the entire original command including its revision.
   async function send(path: string, body: object) {
-    if (!ready || signal.aborted) return;
+    if (account.generationDisabled || !ready || signal.aborted) return;
     const key = JSON.stringify([path, body], (field, value) => field === 'revisionId' ? undefined : value);
     const schema = path === '/refinements' ? SubmitRefinement : JobControl;
     const command = schema.safeParse(requests.current.get(key) ?? { requestId: crypto.randomUUID(), ...body });
@@ -252,7 +252,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     {(!inspection || mode?.kind !== 'mask') && variant && <>
       {flags.map(flag => <div key={flag.issueId} className="live-issue">
         <p>{flag.text}</p>
-        {element && 'variantId' in element &&
+        {!account.generationDisabled && element && 'variantId' in element &&
           <label>Retry method<select value={strategies.get(flag.issueId) ?? ''}
             onChange={e => setStrategies(new Map(strategies).set(flag.issueId, e.target.value))}>
             <option value="">Saved method</option>
@@ -263,11 +263,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
               <option value="reconstruct">Local fill</option><option value="inpaint">Regenerate entire background</option>
             </>}
           </select></label>}
-        <Button disabled={!ready} onClick={() => send('/jobs/' + flag.jobId + '/control', {
+        <Button disabled={!ready || account.generationDisabled} onClick={() => send('/jobs/' + flag.jobId + '/control', {
           kind: 'retryElement', issueId: flag.issueId, elementId: selected, strategy: strategies.get(flag.issueId) || undefined,
         })}>Retry element</Button>
       </div>)}
-      {element?.kind === 'prop' && variant.maskId && <Button disabled={pending} onClick={() =>
+      {!account.generationDisabled && element?.kind === 'prop' && variant.maskId && <Button disabled={pending} onClick={() =>
         show(selected, async () => {
           await document.image(variant.sourceId, variant.crop.source);
           return { kind: 'mask', id: variant.id, marks: [] };
@@ -292,10 +292,10 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       },
     }} chat={(_, canGenerate) => <>
       <GenerationReady value={ready && canGenerate}>{info}</GenerationReady>
-      {snapshot.jobs.filter(j => j.state === 'blocked').map(job =>
+      {!account.generationDisabled && snapshot.jobs.filter(j => j.state === 'blocked').map(job =>
         <Blocked key={job.id} path={document.path} jobId={job.id} jobs={snapshot.jobs}
           {...{ scene, signal, expire, send }} ready={ready && canGenerate} />)}
-      {element?.kind === 'prop' && variant && !inspection && <>
+      {!account.generationDisabled && element?.kind === 'prop' && variant && !inspection && <>
         <label>Refine {element.name}<textarea className="live-prompt" aria-label="Refinement prompt" rows={2}
           placeholder="Describe how the finished prop should look…"
           value={prompt} maxLength={8192} onChange={e => {

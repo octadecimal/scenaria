@@ -1,0 +1,7 @@
+[Unit]
+Description=Scenerra loopback ingress
+PartOf=scenerra-dev-api.service
+
+[Socket]
+ListenStream=127.0.0.1:3190
+Accept=no
