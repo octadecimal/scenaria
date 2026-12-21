@@ -50,6 +50,23 @@ if (phase === 'worker') {
     page.setDefaultTimeout(15_000);
     const button = name => page.getByRole('button', { name, exact: true });
     const canvas = page.locator('.scene-board canvas');
+    const editor = page.locator('.scene-editor');
+    const status = editor.locator('.app-status');
+    async function checkEditorConnection(stage) {
+      await expect(status).toBeVisible();
+      const online = await page.evaluate(() => navigator.onLine);
+      const editorStatus = await status.textContent();
+      console.log('Editor connection', JSON.stringify({ stage, online, editorStatus }));
+      // The isolated browser can report no connection while its loopback API
+      // remains reachable. Retry through the editor only in that case.
+      if (!online && editorStatus === 'Offline') {
+        const session = await page.request.get('/session');
+        expect(session.status(), stage + ' HTTPS session status').toBe(200);
+        expect((await session.json()).account?.username, stage + ' signed-in account').toBe('artist');
+        await editor.getByRole('button', { name: 'Retry', exact: true }).click();
+      }
+      await expect(status).toHaveText('Saved', { timeout: 15_000 });
+    }
     async function lanternPixel() {
       const { data, info } = await sharp(await canvas.screenshot()).removeAlpha().raw().toBuffer({
         resolveWithObject: true,
@@ -63,6 +80,7 @@ if (phase === 'worker') {
     await button('Sign in').click();
     await page.getByRole('button', { name: /Recovery Garden/ }).click();
     await expect.poll(lanternPixel, { timeout: 15_000 }).toEqual([116, 62, 40]);
+    await checkEditorConnection('open restored scene');
 
     const project = '/projects/' + projectId;
     const historyPath = project + '/scene/history';
@@ -111,6 +129,8 @@ if (phase === 'worker') {
         historyPanelVisible: await historyPanel.isVisible(),
         promptLabels: await historyPanel.locator('button').evaluateAll(buttons => buttons
           .map(node => node.firstChild?.textContent?.trim()).filter(text => text?.startsWith('Prompt · '))),
+        online: await page.evaluate(() => navigator.onLine),
+        editorStatus: await status.allTextContents(),
         historyReads,
         pageErrors,
       }));
@@ -129,6 +149,8 @@ if (phase === 'worker') {
     await button('Hide').click();
     assert.ok((await save).ok());
     await page.reload();
+    await expect(canvas).toBeVisible();
+    await checkEditorConnection('reload saved scene');
     await button('Left lantern').click();
     await expect(button('Show')).toBeVisible();
 
