@@ -9,19 +9,32 @@ const region = { x: 0, y: 0, ...size };
 const signal = new AbortController().signal;
 const pixel = (x: number, y: number) => y * size.width + x;
 
-function fixture(kind: 'wide' | 'tall' | 'detached' | 'floor' | 'shadow') {
+type Fixture = 'wide' | 'tall' | 'angled' | 'detached' | 'floor' | 'shadow' | 'hard-shadow' | 'hole' | 'thin-rim';
+
+function fixture(kind: Fixture) {
   const alpha = new Uint8Array(size.width * size.height);
   const rgb = Buffer.alloc(alpha.length * 4);
   for (let y = 0; y < size.height; y++) for (let x = 0; x < size.width; x++) {
     const i = pixel(x, y);
     const tall = kind === 'tall';
-    const body = y >= 36 && y < 78 && x >= 54 && x < (tall ? 110 : 140);
+    const angled = kind === 'angled';
+    const enclosed = kind === 'hole' || kind === 'thin-rim';
+    const insideHole = x >= (kind === 'thin-rim' ? 52 : 75) && x < (kind === 'thin-rim' ? 138 : 115)
+      && y >= 80 && y < 110;
+    const body = enclosed ? x >= 50 && x < 140 && y >= 20 && y < 125 && !insideHole
+      : y >= 36 && y < 78 && x >= 54 && x < (tall ? 110 : 140);
     const tail = tall && x >= (y < 78 ? 102 : 116) && x < 125 && y >= 68 && y < 109;
-    const bottom = tall ? 125 + Math.floor((x - 92) / 16) : 106;
+    const bottom = tall ? 125 + Math.floor((x - 92) / 16)
+      : angled ? 108 - Math.max(0, Math.floor((x - 92) / 8)) : 106;
     const base = x >= (tall ? 57 : 37) && x < (tall ? 116 : 155) && y >= (kind === 'detached' ? 84 : 78) && y < bottom;
-    const floor = y >= 106 ? 225 : 211;
+    const floor = !enclosed && y >= 106 ? 225 : 211;
     const color = body || tail ? [53, 63, 74]
+      : enclosed ? (kind === 'thin-rim' && insideHole ? [240, 181, 139] : [211, 208, 204])
+      : kind === 'hard-shadow' ? [floor, floor - 3, floor - 7].map(value =>
+        y >= 78 && y < 108 && x >= 37 && x < 155 ? value - 40 : value)
       : base && kind !== 'floor' && kind !== 'shadow' ? [x < 93 ? 166 : 143, 133, 105]
+      : angled && x >= 93 && x < 182 && y >= Math.min(bottom, 101) && y < 112
+        ? (x >= 145 && x <= 147 ? [92, 80, 70] : [82, 82, 82])
       : kind === 'shadow' && y >= 78 && y < 108 ? Array(3).fill(floor - Math.max(0, 23 - Math.abs(x - 95) / 3))
       : [floor, floor - 3, floor - 7];
     rgb.set([...color, 255], i * 4);
@@ -54,16 +67,24 @@ for (const kind of ['wide', 'tall'] as const) test('independent registration res
   assert.ok(variant.effects?.shadow[4 * pixel(75, kind === 'wide' ? 107 : 127) + 3]);
 });
 
-for (const kind of ['detached', 'floor', 'shadow'] as const) test('independent registration preserves transparency for ' + kind, async () => {
-  const { variant } = await register(fixture(kind));
-  assert.equal(variant.alpha[pixel(75, 100)], 0);
+test('independent registration stops at the angled material edge before the connected cast shadow', async () => {
+  const { variant } = await register(fixture('angled'));
+  assert.equal(variant.alpha[pixel(145, 100)], 255);
+  assert.equal(variant.alpha[pixel(145, 107)], 0);
+  assert.equal(variant.alpha[pixel(147, 107)], 0);
+  assert.equal(variant.alpha[pixel(75, 103)], 255);
 });
 
-async function guide(keep: { x: number; y: number }) {
-  const { rgb, alpha } = fixture('wide');
+for (const kind of ['detached', 'floor', 'shadow', 'hard-shadow', 'hole', 'thin-rim'] as const) test('independent registration preserves transparency for ' + kind, async () => {
+  const { variant } = await register(fixture(kind));
+  assert.equal(variant.alpha[pixel(90, 100)], 0);
+});
+
+async function guide(keep: { x: number; y: number }, radius = 2, kind: Fixture = 'wide', remove = { x: 51.5, y: 97.5 }) {
+  const { rgb, alpha } = fixture(kind);
   const job = await prepareUploadedLayer({ requestId: 'support-edit', workflow: { id: 'guided-mask', version: 'v2' },
     operation: { kind: 'refine', sourceId: 'generated', maskId: 'prior', dimensions: size,
-      marks: [{ mode: 'keep', points: [keep], radius: 2 }, { mode: 'remove', points: [{ x: 51.5, y: 97.5 }], radius: 2 }] } },
+      marks: [{ mode: 'keep', points: [keep], radius }, { mode: 'remove', points: [remove], radius: 2 }] } },
   'support-edit', async () => ({ source: rgb, prior: { sourceId: 'generated', maskId: 'prior', region, bounds: region, alpha } }), signal);
   return sharp(job.upload.bytes).removeAlpha().raw().toBuffer();
 }
@@ -79,4 +100,23 @@ test('a Keep seed outside the bounded support affects only the marked pixels', a
   const guidePixels = await guide({ x: 75.5, y: 110.5 });
   assert.equal(guidePixels[3 * pixel(75, 110) + 1], 255);
   assert.equal(guidePixels[3 * pixel(75, 100) + 1], 0);
+});
+
+test('a Keep stroke inside an enclosed opening affects only the marked pixels', async () => {
+  const guidePixels = await guide({ x: 92.5, y: 100.5 }, 2, 'hole');
+  assert.equal(guidePixels[3 * pixel(92, 100) + 1], 255);
+  assert.equal(guidePixels[3 * pixel(106, 100) + 1], 0);
+});
+
+test('the edge of a Keep brush can overlap a support without recovering it as a whole', async () => {
+  const guidePixels = await guide({ x: 75.5, y: 76.5 }, 4);
+  assert.equal(guidePixels[3 * pixel(75, 79) + 1], 255);
+  assert.equal(guidePixels[3 * pixel(75, 100) + 1], 0);
+});
+
+test('a later Remove can clear the Keep centerline that would recover the support', async () => {
+  const seed = { x: 75.5, y: 98.5 };
+  const guidePixels = await guide(seed, 2, 'wide', seed);
+  assert.deepEqual([...guidePixels.subarray(3 * pixel(75, 98), 3 * pixel(75, 98) + 3)], [0, 0, 255]);
+  assert.equal(guidePixels[3 * pixel(75, 104) + 1], 0);
 });

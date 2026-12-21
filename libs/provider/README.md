@@ -122,12 +122,16 @@ returns the whole generated plate without compositing or repair.
 
 Artwork segments the generated image and resizes its RGB and coverage
 separately. The output matches the approved source-space crop and retains
-unmasked generated RGB for later Keep strokes. An isolated prop's missing
-support can be recovered when its RGB shows sustained side edges, top and
-bottom contours, and contact with the existing matte. The provider records
-the number of added pixels. A Keep mark on a missing support in a bounded
-source can use the same contour evidence. Remove marks still take precedence
-where they overlap that recovery.
+unmasked generated RGB for later Keep strokes. The pre-release implementation
+uses revised local processing under the existing `flux-artwork/v2` and
+`guided-mask/v2` workflow IDs. Recovery of a missing prop support requires
+sustained side edges, top and bottom contours, contact with the existing matte,
+and surface color distinct from a darkening of the backdrop. Existing coverage
+on both flanks or below the gap protects openings. A neighboring cast shadow
+can also expose an earlier material edge along the bottom contour. The provider records how many
+pixels it restores during artwork registration. In a bounded source, the
+centerline of a Keep mark can select the missing support. The mask graph
+subtracts overlapping Remove marks from the result.
 
 Frames measure the generated silhouette and the four inner rail contours.
 Both RGB and matte use the same

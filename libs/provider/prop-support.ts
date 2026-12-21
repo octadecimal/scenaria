@@ -75,13 +75,65 @@ export function propSupport(alpha: Uint8Array, rgba: Uint8Array, { width, height
     return best;
   }
 
+  function materialContrast(i: number, a: number, b: number, t: number) {
+    const backdrop = (c: number) => rgba[a + c]! * (1 - t) + rgba[b + c]! * t;
+    const green = rgba[i + 1]!, bgGreen = backdrop(1);
+    const gain = green / Math.max(1, bgGreen);
+    const red = rgba[i]!, blue = rgba[i + 2]!;
+    const bgRed = backdrop(0), bgBlue = backdrop(2);
+    const offset = green - bgGreen;
+    // Cast shadows may shift the backdrop by an offset or attenuate it.
+    // Require a color change beyond both explanations.
+    return Math.min(
+      Math.max(Math.abs(red - bgRed - offset), Math.abs(blue - bgBlue - offset)),
+      Math.max(Math.abs(red - bgRed * gain), Math.abs(blue - bgBlue * gain)),
+    );
+  }
+
+  function shadowBoundary(column: Column, flank: number, radius: number) {
+    const { x, top, bottom } = column;
+    const floor = 4 * (Math.min(height - 1, bottom + 3) * width + flank);
+    const start = Math.max(top + minSide, bottom - radius);
+    let sample = -1;
+    for (let y = start; y < bottom - 1; y++) {
+      const i = y * width + flank;
+      if (alpha[i]! < 128 && (sample < 0 || rgba[4 * i + 1]! < rgba[sample + 1]!)) sample = 4 * i;
+    }
+    if (sample < 0 || rgba[floor + 1]! - rgba[sample + 1]! < 30) return bottom;
+    const stride = 4 * width;
+    let best = bottom, strength = 6;
+    for (let y = start; y < bottom - 1; y++) {
+      const lower = 4 * (y * width + x);
+      const upper = lower - 3 * stride;
+      const material = (materialContrast(upper, sample, sample, 0)
+        + materialContrast(upper - stride, sample, sample, 0)) / 2;
+      const shadow = (materialContrast(lower, sample, sample, 0)
+        + materialContrast(lower + stride, sample, sample, 0)) / 2;
+      if (material >= 9 && shadow <= 8 && material - shadow > strength) {
+        strength = material - shadow;
+        best = y;
+      }
+    }
+    return best;
+  }
+
   function trace(left: Side, right: Side): Candidate | undefined {
     const span = right.x - left.x;
-    const shared = Math.min(left.bottom, right.bottom) - Math.max(left.top, right.top);
+    const sharedTop = Math.max(left.top, right.top);
+    const sharedBottom = Math.min(left.bottom, right.bottom);
+    const shared = sharedBottom - sharedTop;
     const tolerance = Math.max(4, Math.round(Math.min(span, height) / 9));
     if (span < Math.max(12, width * 0.10) || span > width * 0.9
       || shared < Math.max(minSide, span * 0.06)
       || Math.abs(left.top - right.top) > tolerance || Math.abs(left.bottom - right.bottom) > tolerance) return;
+    const outerLeft = left.x - 4, outerRight = right.x + 3;
+    let leftCovered = 0, rightCovered = 0;
+    for (let y = sharedTop; y < sharedBottom; y++) {
+      leftCovered += Number(alpha[y * width + outerLeft]! >= 128);
+      rightCovered += Number(alpha[y * width + outerRight]! >= 128);
+    }
+    // A tail can cover one flank. A gap with matte on both flanks is an opening.
+    if (Math.min(leftCovered, rightCovered) > shared * 0.5) return;
     const topRadius = Math.max(4, Math.min(8, Math.floor(tolerance / 2)));
     const bottomRadius = Math.max(5, Math.min(12, tolerance));
     const edges: Column[] = [];
@@ -98,9 +150,10 @@ export function propSupport(alpha: Uint8Array, rgba: Uint8Array, { width, height
     });
     if (columns.length < span * 0.86) return;
 
-    let attached = 0, area = 0, missing = 0;
+    let attached = 0, coveredBelow = 0, area = 0, missing = 0, sampled = 0, material = 0;
     for (const column of columns) {
       const x = column.x;
+      coveredBelow += Number(alpha[(column.bottom + 2) * width + x]! >= 128);
       const t = (x - left.x) / span;
       const shoulder = Math.round(left.top + (right.top - left.top) * t);
       if (alpha[(column.top - 1) * width + x]! >= 128 || alpha[column.top * width + x]! >= 128) {
@@ -108,7 +161,7 @@ export function propSupport(alpha: Uint8Array, rgba: Uint8Array, { width, height
         for (let y = column.top; y < Math.max(column.top, shoulder) + 2; y++) {
           const row = y * width;
           if (alpha[row + x]! >= 128) continue;
-          const a = 4 * (row + left.x - 4), b = 4 * (row + right.x + 3), p = 4 * (row + x);
+          const a = 4 * (row + outerLeft), b = 4 * (row + outerRight), p = 4 * (row + x);
           let contrast = 0;
           for (let c = 0; c < 3; c++) {
             contrast = Math.max(contrast, Math.abs(rgba[p + c]! - (rgba[a + c]! * (1 - t) + rgba[b + c]! * t)));
@@ -119,11 +172,50 @@ export function propSupport(alpha: Uint8Array, rgba: Uint8Array, { width, height
       }
       for (let y = column.top; y < column.bottom; y++) {
         area++;
-        if (alpha[y * width + x]! < 128) missing++;
+        const row = y * width;
+        if (alpha[row + x]! >= 128) continue;
+        missing++;
+        if (y < column.top + 3 || y >= column.bottom - 3
+          || alpha[row + outerLeft]! >= 128 || alpha[row + outerRight]! >= 128) continue;
+        sampled++;
+        if (materialContrast(4 * (row + x), 4 * (row + outerLeft), 4 * (row + outerRight),
+          (x - outerLeft) / (outerRight - outerLeft)) >= 12) material++;
       }
     }
-    if (attached < Math.max(6, span * 0.16) || missing < area * 0.8) return;
-    return { columns, left: left.x, right: right.x, area };
+    if (coveredBelow > columns.length * 0.5 || attached < Math.max(6, span * 0.16) || missing < area * 0.8
+      || sampled < area * 0.2 || material < sampled * 0.28) return;
+    // A dark cast shadow can meet an angled support and end at a stronger
+    // edge farther down. Prefer an earlier color boundary only when the
+    // lower pixels match the adjoining shadow across neighboring columns.
+    const trimmed = columns.map(column => Math.min(
+      shadowBoundary(column, outerLeft, bottomRadius), shadowBoundary(column, outerRight, bottomRadius),
+    ));
+    const contour = columns.map((column, i) => {
+      const cut = trimmed[i]!;
+      const supportsCut = (j: number) => {
+        const neighbor = columns[j], other = trimmed[j];
+        return neighbor && other !== undefined && other < neighbor.bottom
+          && Math.abs(neighbor.x - column.x) === 1 && Math.abs(other - cut) <= 2;
+      };
+      return cut < column.bottom && (supportsCut(i - 1) || supportsCut(i + 1))
+        ? { ...column, bottom: cut } : column;
+    });
+    let previous = -1;
+    for (const [i, right] of contour.entries()) {
+      if (right.bottom === columns[i]!.bottom) continue;
+      const left = contour[previous];
+      if (left && i - previous <= 4 && right.x - left.x === i - previous
+        && Math.abs(right.bottom - left.bottom) <= 2) {
+        // Two measured ends bound a short break in the shadow edge.
+        const limit = Math.max(left.bottom, right.bottom);
+        for (let j = previous + 1; j < i; j++) {
+          const column = contour[j]!;
+          contour[j] = { ...column, bottom: Math.min(column.bottom, limit) };
+        }
+      }
+      previous = i;
+    }
+    return { columns: contour, left: left.x, right: right.x, area };
   }
 
   const candidates: Candidate[] = [];

@@ -48,7 +48,7 @@ export function withinBrushBudget(op: Refine, region: Region, processing: Proces
   return processing === 'cutout-v2' && brush(op, expandedRegion(op, region, bounds));
 }
 
-function brush(op: Refine, crop: Region, data?: Uint8Array) {
+function brush(op: Refine, crop: Region, data?: Uint8Array, keepPath?: Uint8Array) {
   // Shift the path to sample pixel centers.
   let budget = 32_000_000;
   for (const { mode, points, radius } of op.marks) {
@@ -67,10 +67,13 @@ function brush(op: Refine, crop: Region, data?: Uint8Array) {
         for (let x = left; x <= right; x++) {
           const dot = (x - a.x) * dx + (y - a.y) * dy;
           const t = Math.min(1, Math.max(0, dot / (dx * dx + dy * dy || 1)));
-          if ((x - a.x - t * dx) ** 2 + (y - a.y - t * dy) ** 2 > radius ** 2) continue;
+          const distance = (x - a.x - t * dx) ** 2 + (y - a.y - t * dy) ** 2;
+          if (distance > radius ** 2) continue;
           const index = ((y - crop.y) * crop.width + x - crop.x) * 3;
           data[index + 1] = mode === 'keep' ? 255 : 0;
           data[index + 2] = mode === 'remove' ? 255 : 0;
+          // Include any pixel whose center lies within half a pixel diagonal of the path.
+          if (keepPath && (mode === 'remove' || distance <= 0.5)) keepPath[index / 3] = Number(mode === 'keep');
         }
       }
       a = b;
@@ -88,17 +91,19 @@ export function guidance(op: Refine, prior: PriorMask, crop: Region, cropRgb?: U
     const x = r.x + i % r.width, y = r.y + Math.floor(i / r.width);
     data[((y - crop.y) * crop.width + x - crop.x) * 3] = prior.alpha[i]!;
   }
-  if (!brush(op, crop, data)) throw new ProviderError('failed', 'Brush coverage too large');
+  const keepPath = cropRgb && prior.bounds && op.marks.some(mark => mark.mode === 'keep')
+    ? new Uint8Array(crop.width * crop.height) : undefined;
+  if (!brush(op, crop, data, keepPath)) throw new ProviderError('failed', 'Brush coverage too large');
   // A final Keep mark can select a visible support that segmentation omitted.
   // Packed Remove marks are still subtracted by the mask graph.
-  if (cropRgb && prior.bounds && op.marks.some(mark => mark.mode === 'keep')) {
+  if (cropRgb && keepPath) {
     const coverage = data.filter((_, i) => i % 3 === 0);
     const support = propSupport(coverage, cropRgb, crop);
     if (!support) return data;
     const seeded = support.some(({ x, top, bottom }) => {
       for (let y = top; y < bottom; y++) {
         const i = y * crop.width + x;
-        if (coverage[i]! < 128 && data[3 * i + 1]) return true;
+        if (coverage[i]! < 128 && keepPath[i]) return true;
       }
       return false;
     });
