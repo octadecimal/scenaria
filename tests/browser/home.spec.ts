@@ -627,11 +627,50 @@ test('preassembly distinguishes a paused build from an unavailable workflow depe
     await expect(page.getByRole('heading', { name: 'Build blocked' })).toBeInViewport();
     await expect(page.getByText('The saved workflow or a required dependency is unavailable.', { exact: true })).toBeInViewport();
     await expect(button(page, 'Edit plan')).toBeInViewport();
+    await expect(page.getByText(/Restore the workflow or dependency.*Edit plan.*confirm/i)).toBeInViewport();
     await expect(page.getByText(/Stopped at/i)).toHaveCount(0);
   };
   await expectUnavailable();
   await page.reload();
   await expectUnavailable();
+});
+
+test('preassembly keeps an Edit plan error beside the action with Project tools collapsed', async ({ page }) => {
+  const row = await create(page, 'edit-error');
+  row.buildEnabled = true;
+  await confirmBuild(page);
+  await expect(page.getByRole('heading', { name: 'Building scene' })).toBeVisible();
+  const job = row.concepts.current!.job!;
+  job.state = 'interrupted';
+  demo.publish(row, job);
+  await expect(page.getByRole('heading', { name: 'Build interrupted' })).toBeInViewport();
+  await expect(button(page, 'Edit plan')).toHaveCount(0);
+  job.state = 'cancelled';
+  demo.publish(row, job);
+  await expect(page.getByRole('heading', { name: 'Build cancelled' })).toBeInViewport();
+  await page.getByRole('button', { name: /hide left panel/i }).click();
+  await page.route('**/concepts/edit', route => route.fulfill({ status: 500 }));
+  await button(page, 'Edit plan').click();
+  const error = page.getByRole('alert', { includeHidden: true }).filter({ hasText: /Could not verify the change/ });
+  await expect(error).toHaveCount(1);
+  await expect(error).toBeInViewport();
+});
+
+test('preassembly opens the saved scene when a build with an assembled result is paused or cancelled', async ({ page }) => {
+  const row = await create(page, 'assembled');
+  row.buildEnabled = true;
+  await confirmBuild(page);
+  await expect(page.getByRole('heading', { name: 'Building scene' })).toBeVisible();
+  const job = row.concepts.current!.job!;
+  job.state = 'paused';
+  job.result = { kind: 'build', revisionId: 'saved-revision', previews: ['asset-1'] };
+  demo.publish(row, job);
+  await expect(page.getByRole('heading', { name: 'Opening scene' })).toBeInViewport();
+  job.state = 'cancelled';
+  demo.publish(row, job);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Opening scene' })).toBeInViewport();
+  await expect(page.getByText(/Use Edit plan.*confirm/i)).toHaveCount(0);
 });
 
 test('lost draft response recognizes the exact saved correction and allows explicit confirmation', async ({ page }) => {

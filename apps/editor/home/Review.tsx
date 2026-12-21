@@ -44,7 +44,7 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
   const csrf = session.csrfToken;
   const [edits, setEdits] = useState(new Map<string, Edit>());
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [failure, setFailure] = useState<'edit plan' | 'project'>();
   const pending = useRef(false);
   const variation = useRef<{ key: string; requestId: string }>(undefined);
   const [confirmations, setConfirmations] = useState(new Map<string, Confirmation>());
@@ -83,17 +83,17 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
     });
   }, [state, confirmations]);
 
-  async function run(operation: () => Promise<void>) {
+  async function run(operation: () => Promise<void>, action: 'edit plan' | 'project' = 'project') {
     if (pending.current || signal.aborted) return false;
     pending.current = true;
     setBusy(true);
-    setError('');
+    setFailure(undefined);
     try {
       await operation();
       return true;
     } catch (error) {
       if (denied(error)) expire();
-      else setError('Could not verify the change. Check the latest project state before trying again.');
+      else setFailure(action);
       return false;
     } finally {
       if (!signal.aborted) await refresh();
@@ -133,15 +133,19 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
     return !!edit && edit.base !== plan.planRevision && !stillCurrent(plan, validated(edit.plan))
       && !wasSubmitted(edit, plan);
   }
-  const editPlan = current?.canEdit && <Button disabled={busy} onClick={() => run(async () => {
-    // Another tab may have approved this direction while we were editing it.
-    // Let the refreshed revision expose any conflict with the local correction.
-    await read(base + '/edit', Draft, signal, csrf, { approvalId: current.frozen.approval.approvalId });
-  })}>Edit plan</Button>;
+  const error = failure && <p role="alert">Could not verify the change. Check the latest project state before trying again.</p>;
+  const editPlan = current?.canEdit ? <>
+    <Button disabled={busy} onClick={() => run(async () => {
+      // Another tab may have approved this direction while we were editing it.
+      // Let the refreshed revision expose any conflict with the local correction.
+      await read(base + '/edit', Draft, signal, csrf, { approvalId: current.frozen.approval.approvalId });
+    }, 'edit plan')}>Edit plan</Button>
+    {failure === 'edit plan' && error}
+  </> : null;
   const projectInfo = (action: ReactNode) => <div className="project-info">
     <strong>{project.name}</strong>
     {offline && <p role="status">Reconnecting…</p>}
-    {error && <p role="alert">{error}</p>}
+    {(failure === 'project' || !editPlan) && error}
     {current && <p role="status">{current.job ? 'Scene approved' : 'Build unavailable · Approval saved. No job started.'}</p>}
     {action}
     {!current && directions.some(draft => draft.uncertain.length) &&

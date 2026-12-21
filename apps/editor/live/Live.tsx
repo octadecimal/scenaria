@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ApprovedBreakdown, JobSnapshot } from '../../../libs/contracts/index.ts';
+import { buildDependencyUnavailable, type ApprovedBreakdown, type JobSnapshot } from '../../../libs/contracts/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
 import { Workspace } from '../Workspace.tsx';
 import { Painting } from '../home/Artwork.tsx';
@@ -18,7 +18,6 @@ type Props = Access & {
 
 const layerOrder = { background: 0, frame: 1, prop: 2 };
 const layerLabels = { background: 'Background', frame: 'Frame', prop: 'Prop' };
-const dependencyUnavailable = 'The saved workflow or a required dependency is unavailable.';
 
 function nextLayer(plan: ApprovedBreakdown, staged: number) {
   // Staged previews are published in worker order, with props in approved order.
@@ -76,14 +75,16 @@ export function Live(props: Props) {
   const result = job?.result;
   const previews = result && 'previews' in result ? result.previews : [];
   const file = previews.includes(preview) ? preview : plan?.conceptId;
-  const stopped = job && ['blocked', 'failed', 'cancelled'].includes(job.state);
+  const assembled = result?.kind === 'build' || snapshot.jobs.some(job => job.result?.kind === 'build');
+  const stopped = !assembled && job && ['blocked', 'failed', 'cancelled'].includes(job.state);
   const summary = stopped ? snapshot.chat.entries.findLast(({ jobId, attempt, message }) =>
     jobId === job.id && attempt === job.attempt && message.kind === 'summary')?.message : undefined;
-  const unavailable = summary?.kind === 'summary' && summary.text.startsWith(dependencyUnavailable);
-  const layer = plan && job?.state === 'blocked' && !unavailable &&
+  const unavailable = summary?.kind === 'summary' && summary.text.startsWith(buildDependencyUnavailable);
+  const layer = !assembled && plan && job?.state === 'blocked' && !unavailable &&
     (result?.kind === 'buildPreview' || (result === null && job.progress > 0))
     ? nextLayer(plan, previews.length) : undefined;
   const heading = (() => {
+    if (assembled) return 'Opening scene';
     switch (job?.state) {
       case 'blocked': return 'Build blocked';
       case 'failed': return 'Build failed';
@@ -100,9 +101,11 @@ export function Live(props: Props) {
       toolbar={<div className="live-build-status">
         <div role="status">
           <h1>{heading}</h1>
-          {unavailable && <p>{dependencyUnavailable}</p>}
+          {unavailable && <p>{buildDependencyUnavailable}</p>}
           {layer && <p>Stopped at {layerLabels[layer.kind]} · {layer.name}</p>}
-          {stopped && editPlan && !unavailable && <p>Use Edit plan to review the plan, then confirm a new build.</p>}
+          {stopped && editPlan && <p>{unavailable
+            ? 'Restore the workflow or dependency, then use Edit plan to review and confirm a new build.'
+            : 'Use Edit plan to review the plan, then confirm a new build.'}</p>}
         </div>
         {stopped && editPlan}
       </div>}
