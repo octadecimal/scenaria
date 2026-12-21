@@ -439,3 +439,47 @@ anchor. CPU before-and-after comparisons found zero changed pixels outside
 the old and new prop and effect footprints. The build recovery and editing
 checks passed for the observed scenes. Temple's plinth and disk and Beach's
 leaf direction missed their visual checks. Owner acceptance remains open.
+
+### Integrated continuation · 20 December 2026
+
+Engineering repeated the original Home prompts on private tree `2a0d5d1`,
+combining master `b9b8662`, provider `a2c0f14` and Slice 22 `f11a82b`.
+Both projects completed the editing flow through saved variant switching,
+closing, reopening and another edit. The owner supplied the Beach theme.
+These results record engineering observations and leave owner acceptance open.
+
+| Check | Temple of the Sun | Beach |
+| --- | --- | --- |
+| Assembly and layout | All four rails and 15 cells were visible on a continuous courtyard plate. The initial sphinx cutout omitted its plinth. The moved and resized sphinx carried its linked effects, and hiding the falcon revealed continuous paving. | Both prop crops cleared the opening before approval, and the build completed on its first attempt. The independent beach plate stayed continuous after moving the apple and hiding the foliage. All 15 cells were visible, with a gap in the frame's lower rail. |
+| Guided cutout and appearance | Full-face Keep marks restored the plinth as one connected piece, with a pale scalloped fringe. Remove reduced coverage on 53 previously covered pixels. The first appearance request interrupted while waiting for Desktop history. One explicit UI retry after Desktop restarted preserved the plinth, but the requested turquoise disk was absent in the generated RGB and the cutout. | Keep reinforced the stem. Remove reduced coverage on 116 previously covered pixels and left small notches at the apple's base. The redesign smoothed its base and added an attached pale green leaf. It pointed left in the provider image and cutout despite the rightward request. |
+| Local color and persistence | Local cobalt retained the guided silhouette bounds and placement. The original, guided, redesigned and color variants survived reopening. | Local cobalt retained the guided silhouette bounds and placement. The four variants, hidden foliage and saved re-edit survived reopening and subsequent edits to Temple. |
+
+Each applied candidate retained its prop anchor. CPU comparisons found zero
+changed pixels outside the union of the old and new prop and effect
+footprints. The earlier Temple plinth and disk misses and Beach build
+recovery and direction miss remain part of the evidence.
+
+#### Beach lower rail diagnostic
+
+The generated RGB showed continuous molding along the bottom rail. Its
+native segmentation matte already had a 173-column run without alpha of
+128 or higher under the opening. Replaying the saved frame through
+registration reproduced the published matte byte-for-byte. Neither the
+opening clearance nor the backing fringe pass changed that native run.
+The registered rail had 185 such scene columns across its full 50-pixel
+depth and 206 in the 15-pixel warning band just below the aperture. A
+40-column run was fully transparent through the whole depth. The approved
+621 × 373 aperture itself remained clear. The worker kept the rail warning
+on the frame and completed the build.
+
+On the finished scene, select the flagged frame, choose **Retry method**
+→ **Extract again**, then choose **Retry element**. This queues a candidate
+using the retained registered RGB and the same crop and opening. **Saved
+method** and **Regenerate frame** both repeat independent artwork
+generation for this record. An offline replay supplied the old matte to
+the extraction postprocessor in place of a fresh segmentation reply.
+Its existing rail recovery restored 8,170 pixels and closed the measured
+gap with zero alpha across all 231,633 aperture pixels. The candidate still
+reported automatic rail restoration for review. A live extraction result
+remains unverified. Inspect the four rails and exact grid in the comparison
+before applying.
