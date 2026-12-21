@@ -117,19 +117,61 @@ export function drawScene(input: BuiltScene) {
   return { nodes, sprites };
 }
 
-// Bottom edge of the last qualifying scanline, centered between its extremes.
 function contactEdge({ width, height }: Dimensions, rgba: Uint8Array, minAlpha: number) {
-  for (let y = height - 1; y >= 0; y--) {
-    let left = width;
-    let right = -1;
-    for (let x = 0; x < width; x++) {
-      if (rgba[(y * width + x) * 4 + 3]! >= minAlpha) {
-        left = Math.min(left, x);
-        right = x;
+  const foreground = new Uint8Array(width * height);
+  for (let i = 0; i < foreground.length; i++) foreground[i] = Number(rgba[i * 4 + 3]! >= minAlpha);
+  const pixels = new Uint32Array(foreground.length);
+  const components: { start: number; end: number; top: number; bottom: number }[] = [];
+  let end = 0, largest = 0;
+  for (let i = 0; i < foreground.length; i++) {
+    if (!foreground[i]) continue;
+    const start = end;
+    let top = Math.floor(i / width), bottom = top;
+    pixels[end++] = i;
+    foreground[i] = 0;
+    // Include diagonally joined pixels so thin features count with their body.
+    for (let head = start; head < end; head++) {
+      const pixel = pixels[head]!;
+      const y = Math.floor(pixel / width), x = pixel % width;
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+      for (let row = Math.max(0, y - 1); row <= Math.min(height - 1, y + 1); row++) {
+        for (let col = Math.max(0, x - 1); col <= Math.min(width - 1, x + 1); col++) {
+          const neighbor = row * width + col;
+          if (!foreground[neighbor]) continue;
+          pixels[end++] = neighbor;
+          foreground[neighbor] = 0;
+        }
       }
     }
-    if (right >= 0) return { x: (left + right + 1) / 2, y: y + 1 };
+    largest = Math.max(largest, end - start);
+    components.push({ start, end, top, bottom });
   }
+  if (!largest) return;
+  // Discard only tiny detached islands relative to the silhouette. Multiple
+  // substantial components can all contribute to the same ground contact.
+  const minArea = Math.min(5, Math.ceil(largest / 32));
+  const support = components.filter(({ start, end }) => end - start >= minArea);
+  let top = height, bottom = -1;
+  for (const component of support) {
+    top = Math.min(top, component.top);
+    bottom = Math.max(bottom, component.bottom);
+  }
+  // Center on the low band so small variations along a flat edge do not
+  // choose one end of the base. Keep the lowest edge as the vertical contact.
+  const band = Math.min(4, Math.ceil((bottom - top + 1) / 8));
+  let left = width, right = -1;
+  for (const component of support) {
+    if (component.bottom <= bottom - band) continue;
+    for (let i = component.start; i < component.end; i++) {
+      const pixel = pixels[i]!;
+      if (Math.floor(pixel / width) <= bottom - band) continue;
+      const x = pixel % width;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+    }
+  }
+  return { x: (left + right + 1) / 2, y: bottom + 1 };
 }
 
 export function propPivot(size: Dimensions, rgba: Uint8Array): Point {

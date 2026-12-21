@@ -132,6 +132,34 @@ test('a translucent prop uses half its peak alpha and rejects an empty cutout', 
   assert.deepEqual(propPivot(size, rgba), { x: 0.5, y: 1 });
 });
 
+function contactMask(...rectangles: [x: number, y: number, width: number, height: number, alpha?: number][]) {
+  const size = { width: 80, height: 64 };
+  const rgba = new Uint8Array(size.width * size.height * 4);
+  for (const [left, top, width, height, alpha = 255] of rectangles) {
+    for (let y = top; y < top + height; y++) {
+      for (let x = left; x < left + width; x++) rgba[4 * (y * size.width + x) + 3] = alpha;
+    }
+  }
+  return propPivot(size, rgba);
+}
+
+test('a flat prop stays centered when either end has a lower edge pixel or detached fleck', () => {
+  const base = [9, 12, 54, 32] as const;
+  assert.deepEqual(contactMask([...base]), { x: 36, y: 44 });
+  assert.deepEqual(contactMask([...base], [10, 44, 1, 1]), { x: 36, y: 45 });
+  assert.deepEqual(contactMask([...base], [62, 44, 1, 1], [79, 60, 1, 3]), { x: 36, y: 45 });
+});
+
+test('prop contact keeps thin feet, including separate contacts at slightly different heights', () => {
+  assert.deepEqual(contactMask([20, 10, 40, 20], [53, 30, 2, 12]), { x: 54, y: 42 });
+  assert.deepEqual(contactMask([20, 10, 40, 20], [21, 30, 2, 12], [53, 31, 1, 10]), { x: 37.5, y: 42 });
+});
+
+test('a translucent base can use faint support and ignore detached noise', () => {
+  assert.deepEqual(contactMask([9, 12, 54, 26, 100], [9, 38, 54, 6, 52],
+    [62, 44, 1, 1, 52], [79, 60, 1, 3, 100], [30, 47, 30, 2, 45]), { x: 36, y: 45 });
+});
+
 test('a resampled frame maps the measured opening back to scene units around its output pivot', () => {
   const doc = scene();
   const frame = doc.variants.find(v => v.assetId === 'frame')!;
