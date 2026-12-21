@@ -480,6 +480,23 @@ generation for this record. An offline replay supplied the old matte to
 the extraction postprocessor in place of a fresh segmentation reply.
 Its existing rail recovery restored 8,170 pixels and closed the measured
 gap with zero alpha across all 231,633 aperture pixels. The candidate still
-reported automatic rail restoration for review. A live extraction result
-remains unverified. Inspect the four rails and exact grid in the comparison
-before applying.
+reported automatic rail restoration for review.
+
+#### Beach lower rail recovery · 20 December 2026
+
+Engineering returned to the same completed Beach project on `2a0d5d1` and
+chose **Retry method** → **Extract again** → **Retry element**. The single
+Desktop `biref-cut/v4` extraction resegmented the registered frame RGB.
+The live result reported 20,829 restored pixels. The 206-column gap in the
+saved frame's lower warning band dropped to zero in the candidate. All four
+rail bands were continuous at the review threshold, the 231,633-pixel
+aperture stayed transparent and all 15 symbols remained unobstructed.
+
+Engineering compared the four rails in Isolated and checked the exact grid
+in the full scene before applying. After closing and reopening from Home,
+the recovered frame remained selected and the original gapped variant was
+still available. The grid, layer order, placements and other selected
+artwork matched the preceding saved scene. The separate Temple project
+kept its revision. The original rail-gap report and the automatic
+restoration notice remain in the history. The Beach leaf direction and
+Temple disk remain open artistic checks.
