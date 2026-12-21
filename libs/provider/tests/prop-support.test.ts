@@ -9,7 +9,8 @@ const region = { x: 0, y: 0, ...size };
 const signal = new AbortController().signal;
 const pixel = (x: number, y: number) => y * size.width + x;
 
-type Fixture = 'wide' | 'tall' | 'angled' | 'detached' | 'floor' | 'shadow' | 'hard-shadow' | 'hole' | 'thin-rim';
+type Fixture = 'wide' | 'tall' | 'angled' | 'highlight' | 'slot'
+  | 'detached' | 'floor' | 'shadow' | 'hard-shadow' | 'hole' | 'thin-rim';
 
 function fixture(kind: Fixture) {
   const alpha = new Uint8Array(size.width * size.height);
@@ -25,18 +26,24 @@ function fixture(kind: Fixture) {
       : y >= 36 && y < 78 && x >= 54 && x < (tall ? 110 : 140);
     const tail = tall && x >= (y < 78 ? 102 : 116) && x < 125 && y >= 68 && y < 109;
     const bottom = tall ? 125 + Math.floor((x - 92) / 16)
-      : angled ? 108 - Math.max(0, Math.floor((x - 92) / 8)) : 106;
+      : angled ? 108 - Math.max(0, Math.floor((x - 92) / 8)) : kind === 'highlight' ? 126 : 106;
     const base = x >= (tall ? 57 : 37) && x < (tall ? 116 : 155) && y >= (kind === 'detached' ? 84 : 78) && y < bottom;
     const floor = !enclosed && y >= 106 ? 225 : 211;
+    const strip = x >= 109 && x < 119;
+    const background = [floor, floor - 3, floor - 7];
+    const fade = Math.max(0, (y - 106) / 20);
+    const stone = [x < 93 ? 166 : 143, 133, 105];
     const color = body || tail ? [53, 63, 74]
       : enclosed ? (kind === 'thin-rim' && insideHole ? [240, 181, 139] : [211, 208, 204])
       : kind === 'hard-shadow' ? [floor, floor - 3, floor - 7].map(value =>
         y >= 78 && y < 108 && x >= 37 && x < 155 ? value - 40 : value)
-      : base && kind !== 'floor' && kind !== 'shadow' ? [x < 93 ? 166 : 143, 133, 105]
+      : base && strip && kind === 'slot' ? background
+      : base && strip && kind === 'highlight' ? stone.map((v, c) => Math.round(v + (background[c]! - v) * fade))
+      : base && kind !== 'floor' && kind !== 'shadow' ? stone
       : angled && x >= 93 && x < 182 && y >= Math.min(bottom, 101) && y < 112
         ? (x >= 145 && x <= 147 ? [92, 80, 70] : [82, 82, 82])
       : kind === 'shadow' && y >= 78 && y < 108 ? Array(3).fill(floor - Math.max(0, 23 - Math.abs(x - 95) / 3))
-      : [floor, floor - 3, floor - 7];
+      : background;
     rgb.set([...color, 255], i * 4);
     alpha[i] = body || tail ? 255 : 0;
   }
@@ -73,6 +80,22 @@ test('independent registration stops at the angled material edge before the conn
   assert.equal(variant.alpha[pixel(145, 107)], 0);
   assert.equal(variant.alpha[pixel(147, 107)], 0);
   assert.equal(variant.alpha[pixel(75, 103)], 255);
+});
+
+test('a short pale stretch in the lower edge retains the corroborated RGB between measured columns', async () => {
+  const { result, variant } = await register(fixture('highlight'));
+  for (let x = 109; x < 119; x++) {
+    const inside = pixel(x, 123);
+    assert.equal(variant.alpha[inside], 255, `missing support at x=${x}`);
+    assert.deepEqual([...result.rgba.subarray(4 * inside, 4 * inside + 3)],
+      [...variant.unmasked.subarray(4 * inside, 4 * inside + 3)]);
+    assert.equal(variant.alpha[pixel(x, 129)], 0);
+  }
+});
+
+test('a gap without matching material remains transparent', async () => {
+  const { variant } = await register(fixture('slot'));
+  assert.equal(variant.alpha[pixel(114, 101)], 0);
 });
 
 for (const kind of ['detached', 'floor', 'shadow', 'hard-shadow', 'hole', 'thin-rim'] as const) test('independent registration preserves transparency for ' + kind, async () => {

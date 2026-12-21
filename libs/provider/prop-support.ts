@@ -117,6 +117,41 @@ export function propSupport(alpha: Uint8Array, rgba: Uint8Array, { width, height
     return best;
   }
 
+  function continueContour(l: Column, r: Column, gapLimit: number, outerLeft: number, outerRight: number) {
+    const gap = r.x - l.x - 1;
+    const tolerance = Math.max(2, Math.ceil(gap / 3));
+    if (gap > gapLimit || Math.abs(l.top - r.top) > tolerance || Math.abs(l.bottom - r.bottom) > tolerance) return;
+    const between: Column[] = [];
+    for (let x = l.x + 1; x < r.x; x++) {
+      const t = (x - l.x) / (gap + 1);
+      const top = Math.round(l.top + (r.top - l.top) * t);
+      const bottom = Math.round(l.bottom + (r.bottom - l.bottom) * t);
+      const depth = bottom - top;
+      const first = top + Math.ceil(depth / 4), last = top + Math.floor(depth * 0.75);
+      const backdropPosition = (x - outerLeft) / (outerRight - outerLeft);
+      let corroborated = 0;
+      // Compare the interior with the neighboring faces and with both
+      // flanks. An edge can fade into a highlight; an empty slot cannot
+      // supply the same material along its middle.
+      for (let y = first; y <= last; y++) {
+        const row = y * width;
+        if (alpha[row + outerLeft]! >= 128 || alpha[row + outerRight]! >= 128) continue;
+        const p = 4 * (row + x), a = 4 * (row + l.x), b = 4 * (row + r.x);
+        let distance = 0;
+        for (let c = 0; c < 3; c++) {
+          distance = Math.max(distance, Math.abs(rgba[p + c]! - (rgba[a + c]! * (1 - t) + rgba[b + c]! * t)));
+        }
+        if (distance <= 24
+          && materialContrast(p, 4 * (row + outerLeft), 4 * (row + outerRight), backdropPosition) >= 12) {
+          corroborated++;
+        }
+      }
+      if (corroborated < (last - first + 1) * 0.75) return;
+      between.push({ x, top, bottom });
+    }
+    return between;
+  }
+
   function trace(left: Side, right: Side): Candidate | undefined {
     const span = right.x - left.x;
     const sharedTop = Math.max(left.top, right.top);
@@ -143,12 +178,22 @@ export function propSupport(alpha: Uint8Array, rgba: Uint8Array, { width, height
       const lower = horizontalEdge(x, Math.round(left.bottom + (right.bottom - left.bottom) * t), bottomRadius);
       if (upper >= 0 && lower - upper >= minSide) edges.push({ x, top: upper, bottom: lower });
     }
-    const columns = edges.filter((column, i) => {
+    const measured = edges.filter((column, i) => {
       const adjacent = (other: Column | undefined) => other && Math.abs(other.x - column.x) === 1
         && Math.abs(other.bottom - column.bottom) <= 3;
       return adjacent(edges[i - 1]) || adjacent(edges[i + 1]);
     });
-    if (columns.length < span * 0.86) return;
+    if (measured.length < span * 0.86) return;
+    const columns: Column[] = [];
+    for (const column of measured) {
+      const previous = columns.at(-1);
+      if (previous && column.x > previous.x + 1) {
+        const gap = continueContour(previous, column, Math.min(12, Math.floor(span / 10)), outerLeft, outerRight);
+        if (!gap) return;
+        columns.push(...gap);
+      }
+      columns.push(column);
+    }
 
     let attached = 0, coveredBelow = 0, area = 0, missing = 0, sampled = 0, material = 0;
     for (const column of columns) {

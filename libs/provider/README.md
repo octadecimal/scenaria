@@ -127,9 +127,11 @@ uses revised local processing under the existing `flux-artwork/v2` and
 `guided-mask/v2` workflow IDs. Recovery of a missing prop support requires
 sustained side edges, top and bottom contours, contact with the existing matte,
 and surface color distinct from a darkening of the backdrop. Existing coverage
-on both flanks or below the gap protects openings. A neighboring cast shadow
-can also expose an earlier material edge along the bottom contour. The provider records how many
-pixels it restores during artwork registration. In a bounded source, the
+on both flanks or below the gap protects openings. The provider can continue a
+short interruption in the contour when the intervening RGB agrees with the
+adjoining surfaces. A neighboring cast shadow can also expose an earlier
+material edge along the bottom contour. The provider records how many pixels
+it restores during artwork registration. In a bounded source, the
 centerline of a Keep mark can select the missing support. The mask graph
 subtracts overlapping Remove marks from the result.
 
