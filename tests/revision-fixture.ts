@@ -3,7 +3,36 @@ import { join } from 'node:path';
 import { artworkStore, type Artwork } from '../libs/artwork/index.ts';
 import { approval, scene } from '../libs/testing/scenes.ts';
 import { syntheticImages } from '../libs/testing/images.ts';
-import type { openDatabase } from '../libs/persistence/src/index.ts';
+import { appendEvent, type openDatabase, type Transaction } from '../libs/persistence/src/index.ts';
+import { initialize } from '../libs/revisions/index.ts';
+
+// Model a retained prior catalog without rewriting any committed revision.
+// Initialization requires an empty scene, so record the earlier event first
+// and insert its document and receipt at seq 0 after initialization.
+export function archivedBuild(ownerId: string, { plan, command, alternate }: Awaited<ReturnType<typeof seedArtwork>>) {
+  const { projectId, sceneId } = plan;
+  const archived = structuredClone(command.document);
+  archived.revisionId = 'older';
+  archived.variants[0] = alternate;
+  const left = archived.hierarchy.elements.find(e => e.id === 'left')!;
+  if (!('variantId' in left)) throw new Error('Missing left lantern');
+  left.variantId = alternate.id;
+  const prior = { kind: 'prompt', commandId: 'older-build', revisionId: archived.revisionId,
+    actor: 'director', promptId: 'older-prompt', at: Date.now(), changes: [] };
+  const request = { approval: plan, command: { ...command, commandId: prior.commandId, document: archived },
+    promptId: prior.promptId };
+  function start(tx: Transaction) {
+    appendEvent(tx, projectId, JSON.stringify({ type: 'revision', sceneId, revisionId: prior.revisionId }));
+    const result = initialize(tx, { ownerId, projectId }, plan, command, 'prompt');
+    tx.run('INSERT INTO scene_revisions(seq,scene,id,document) VALUES(0,?,?,?)',
+      sceneId, archived.revisionId, JSON.stringify(archived));
+    tx.run(`INSERT INTO scene_receipts(seq,scene,command,revision,account,request,point)
+      VALUES(0,?,?,?,?,?,?)`, sceneId, prior.commandId, prior.revisionId, ownerId,
+    JSON.stringify(request), JSON.stringify(prior));
+    return result;
+  }
+  return { archived, start };
+}
 
 export async function seedArtwork(db: ReturnType<typeof openDatabase>, dir: string,
   projectId: string, sceneId: string, alternateId = 'left-2', images = syntheticImages(),

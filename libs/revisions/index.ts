@@ -345,7 +345,14 @@ export function compareRevision(tx: Snapshot, scope: Scope, revisionId: string) 
   const project = owned(tx, scope);
   const current = load(tx, project);
   const target = load(tx, project, Id.parse(revisionId));
-  return { current, target, changes: checked(current, () => changesBetween(current, target, isDeepStrictEqual)) };
+  try {
+    return { current, target, changes: changesBetween(current, target, isDeepStrictEqual) };
+  } catch (error) {
+    if (!(error instanceof SceneConflict)) throw error;
+    // Both documents are valid for viewing. Unlike an empty diff, null means
+    // the current edit commands cannot represent this restore.
+    return { current, target, changes: null };
+  }
 }
 
 export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof RestoreCommand>) {

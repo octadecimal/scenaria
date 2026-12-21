@@ -201,7 +201,7 @@ export class SceneController {
   }
 
   restore(review: Review) {
-    if (!this.ready || review.current.revisionId !== this.base.revisionId) return;
+    if (!this.ready || review.changes === null || review.current.revisionId !== this.base.revisionId) return;
     if (!this.confirm('Restore the whole scene and clear session undo and redo? Current locks stay in place.')) return;
     this.active = { request: { path: '/restore', body: {
       commandId: crypto.randomUUID(), expectedRevision: review.current.revisionId, revisionId: review.target.revisionId,

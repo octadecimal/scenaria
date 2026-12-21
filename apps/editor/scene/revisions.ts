@@ -8,7 +8,7 @@ const entry = z.object({
   commandId: Id, revisionId: Id, at: z.int(), changes: change.array(),
   kind: z.enum(['manual', 'prompt', 'named', 'restore']), name: z.string().optional(), promptId: Id.optional(),
 });
-const review = z.object({ current: BuiltScene, target: BuiltScene, changes: change.array() });
+const review = z.object({ current: BuiltScene, target: BuiltScene, changes: change.array().nullable() });
 export type Entry = z.infer<typeof entry>;
 export type Review = z.infer<typeof review>;
 export type Write =
