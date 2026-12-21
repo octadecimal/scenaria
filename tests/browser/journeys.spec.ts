@@ -118,6 +118,58 @@ async function withoutLeft(stack: Stack, scene: BuiltScene) {
   return (await renderBuild(stack.store, hidden)).rgba;
 }
 
+test('confirmation warns about named prop crops crossing the reel opening and stays enabled', async ({ page, context }) => {
+  const stack = await journeyPreview();
+  try {
+    await signIn(page, stack);
+    await page.getByLabel('Scene prompt').fill(themes[0].prompt);
+    await button(page, 'Generate concept').click();
+    await button(page, 'Edit').click();
+    const region = (label: string) => page.getByRole('spinbutton', { name: label, exact: true });
+    await button(page, 'Runtime reels reels').click();
+    for (const [label, value] of [['X', '256'], ['Y', '144'], ['Width', '640'], ['Height', '384']] as const) {
+      await region(label).fill(value);
+    }
+    await button(page, 'Left subject prop').click();
+    await page.getByLabel('Element name').fill('Copper lantern');
+    await region('Width').fill('200');
+    await region('X').fill('57');
+    await button(page, 'Right subject prop').click();
+    await page.getByLabel('Element name').fill('Ceramic jar');
+    await region('Width').fill('200');
+    await region('X').fill('896');
+
+    const build = button(page, 'Build Scene').first();
+    const dialog = page.getByRole('dialog');
+    const confirm = button(page, 'Confirm build');
+    const warning = dialog.getByText(/can stop the build/i);
+    await build.click();
+    await expect(warning).toContainText('Copper lantern');
+    await expect(warning).not.toContainText('Ceramic jar');
+    await expect(dialog).toHaveAccessibleDescription(/Copper lantern.*can stop the build/is);
+    await expect(confirm).toBeEnabled();
+    await button(page, 'Cancel').click();
+
+    await region('X').fill('895');
+    await build.click();
+    await expect(warning).toContainText('Copper lantern');
+    await expect(warning).toContainText('Ceramic jar');
+    await expect(confirm).toBeEnabled();
+    await button(page, 'Cancel').click();
+
+    await region('X').fill('897');
+    await button(page, 'Copper lantern prop').click();
+    await region('Height').fill('100');
+    await region('Y').fill('528');
+    await build.click();
+    await expect(warning).toHaveCount(0);
+    await expect(confirm).toBeEnabled();
+  } finally {
+    await context.close();
+    await stack.close();
+  }
+});
+
 test('all four descriptive artwork names survive approval and guide independent generation', async ({ page, context }) => {
   test.setTimeout(65_000);
   const stack = await journeyPreview();

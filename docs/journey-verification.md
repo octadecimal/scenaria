@@ -122,7 +122,8 @@ draft, so reloading before confirmation can discard the changes.
 | Independent background and redesign continuation | One independent background retry, one guided Keep and Remove correction, and one further prompted design per existing engineering project | Retained the Conservatory background and its separate finder. The Temple alternatives still fell short of the intended artwork. |
 | Named-background Temple rehearsal | A fresh engineering project with an explicitly named background and one independent retry | Retained a cleaner, thematically consistent courtyard alternative. The ramp redesign still missed the requested geometry. |
 | Independent-layer builds | Engineering used fresh isolated projects with an independent plate, frame and two props | The editable scenes and runtime grids reopened with saved moves and visibility. Background isolation and artwork fidelity remained open. |
-| Fresh owner theme | Owner supplies prompt at test time | Pending. |
+| Integrated Temple rehearsal | Engineering ran the complete live UI path on the integrated tree | Assembly, refinement controls and saved state worked. The guided cutout recovered only a fragment of the plinth, and the redesign omitted the requested turquoise disk. |
+| Owner-supplied Beach theme | Engineering ran the live UI on the owner-supplied theme | The initial build stopped on prop overlap. Editing the plan recovered the same project through reopen and another edit. The redesign added an attached leaf pointing left instead of right. Owner acceptance remains open. |
 
 ### Temple of the Sun baseline · 20 December 2026
 
@@ -419,3 +420,22 @@ left inner rail detection on each output, before fitting to the approved crop.
 These are engineering results. The default-name and directed runs used
 separately generated concepts, so the visual differences do not isolate the
 effect of naming. The two artist acceptance journeys remain open.
+
+### Integrated Temple and Beach UI rehearsals · 20 December 2026
+
+Engineering ran both themes through the Scenerra UI with the existing Desktop
+provider. The owner supplied the Beach theme. The workflows were
+`flux-concept/v1`, `flux-scenery/v1`, `flux-artwork/v2`, `guided-mask/v2`
+and `flux-variant/v4`, with local `guided-color/v1` for both recolors.
+
+| Check | Temple of the Sun | Beach |
+| --- | --- | --- |
+| Assembly and editing | All four rails and 15 cells were visible. Solo showed continuous scenery behind the separate props. The moved and resized prop carried its linked effects, though the shadow was faint. | The initial build staged the plate and frame, then stopped at the first prop after two automatic retries. All three generated cutouts overlapped the approved reel opening. In **Edit plan**, engineering moved both prop regions clear of the opening and kept the frame and exact grid aligned. The corrected build completed on its first attempt in the same project. The original staged files were retained. All four rails and 15 cells were visible. Moving and resizing one prop and hiding the other revealed continuous scenery. |
+| Guided cutout and redesign | Compared and applied the guided cutout, which recovered only a small fragment of the plinth. The redesign omitted the turquoise disk in the provider output. Its thin support was lost in the processed cutout. | Compared and applied a guided cutout that retained the stem. The redesign added a large green leaf attached to the scarlet apple's stem. The leaf pointed left in the provider output and the cutout. The requested direction was right. |
+| Local color, isolation and saved state | The cobalt variant retained the silhouette and placement. Reopened from Home and saved another edit. | The cobalt variant retained the silhouette and placement. Reopened from Home and saved another edit. Both projects retained their separate placements, visibility and selected variants. |
+
+For both projects, guided cutout, redesign and local color kept the saved prop
+anchor. CPU before-and-after comparisons found zero changed pixels outside
+the old and new prop and effect footprints. The build recovery and editing
+checks passed for the observed scenes. Temple's plinth and disk and Beach's
+leaf direction missed their visual checks. Owner acceptance remains open.
