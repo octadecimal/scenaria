@@ -89,6 +89,33 @@ async function withProject(page: Page, check: (server: ReturnType<typeof fork>, 
   }
 }
 
+test('History compares archive-only artwork without offering a restore', async ({ page }) => {
+  await withProject(page, async () => {
+    const canvas = page.locator('.scene-board canvas');
+    async function lanternPixel() {
+      const { data, info } = await sharp(await canvas.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      const index = (Math.floor(info.height * 142 / 180) * info.width + Math.floor(info.width * 26 / 320)) * 3;
+      return [...data.subarray(index, index + 3)];
+    }
+    await expect.poll(lanternPixel).toEqual([116, 62, 40]);
+    await button(page, 'History').click();
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/scene/history/older')),
+      page.getByRole('button', { name: /Prompt · older-prompt/ }).click(),
+    ]);
+    expect(response.status()).toBe(200);
+    await expect(page.getByText('Snapshot / Current')).toBeVisible();
+    await expect.poll(lanternPixel).toEqual([139, 193, 215]);
+    await expect(page.getByText(/cannot be restored/)).toBeVisible();
+    await expect(button(page, 'Restore scene')).toBeDisabled();
+    await expect(page.getByText('No restorable differences.')).toHaveCount(0);
+    await page.getByRole('separator', { name: 'Compare scenes' }).press('Home');
+    await expect.poll(lanternPixel).toEqual([116, 62, 40]);
+    await button(page, 'Back to history').click();
+    await expect(page.getByLabel('Snapshot name')).toBeEnabled();
+  }, ['0', '--archive']);
+});
+
 test('private files and SSE survive reopening, pending edits and artwork stay with their owner', async ({ page, context }) => {
   await withProject(page, async (server, url) => {
     await reloadAndRead(page, '/files/plate-1');

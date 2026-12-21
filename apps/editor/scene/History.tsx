@@ -88,11 +88,16 @@ export function History({ controller, api, review, compare }: {
     <h3>History</h3>
     {error && <FieldError id="history-error">{error}</FieldError>}
     {review ? <>
-      <strong>Whole scene restore</strong>
-      <p>The left side shows the snapshot. Restoring changes the following values and keeps your locks and available variants.</p>
-      {review.changes.map((change, i) => <div key={i}>{describe(review.current, change)}</div>)}
-      {!review.changes.length && <p>No restorable differences.</p>}
-      <Button tone="primary" disabled={!ready || !review.changes.length}
+      {review.changes === null ? <>
+        <strong>View only</strong>
+        <p>The snapshot on the left cannot be restored because its artwork or structure differs from the current scene.</p>
+      </> : <>
+        <strong>Whole scene restore</strong>
+        <p>The left side shows the snapshot. Restoring changes the following values and keeps your locks and available variants.</p>
+        {review.changes.map((change, i) => <div key={i}>{describe(review.current, change)}</div>)}
+        {!review.changes.length && <p>No restorable differences.</p>}
+      </>}
+      <Button tone="primary" disabled={!ready || !review.changes?.length}
         onClick={() => controller.restore(review)}>Restore scene</Button>
       <Button onClick={() => { select(undefined); compare(); }}>Back to history</Button>
     </> : <>

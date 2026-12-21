@@ -261,7 +261,7 @@ test('group manual saves after idle, keep prompt and named points, restore in bo
   const review = db.read(tx => compareRevision(tx, scope, first.revisionId));
   assert.deepEqual(review.current, c);
   assert.deepEqual(review.target, first);
-  assert.equal(review.changes.length, 3);
+  assert.equal(review.changes?.length, 3);
   const request = { commandId: 'restore', expectedRevision: c.revisionId, revisionId: first.revisionId };
   const restored = db.write(tx => restore(tx, scope, request));
   assert.notEqual(restored.scene.revisionId, first.revisionId);
