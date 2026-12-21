@@ -39,6 +39,9 @@ test('figure geometry uses only centered and uniformly scaled overlap', () => {
   assert.equal(smaller.contactPass, false);
   assert.equal(smaller.normalizedIoU, 1);
   assert.equal(smaller.geometryPass, true);
+  const stretched = scoreMask(rectangle(12, 25), rectangle(20, 25), 'figure');
+  assert.equal(stretched.normalizedIoU, .6);
+  assert.equal(stretched.geometryPass, false);
   const changed = rectangle(20, 20);
   for (let i = 0; i < 58; i++) changed.alpha[(5 + Math.floor(i / 10)) * changed.width + 5 + i % 10] = 127;
   const boundary = scoreMask(prior, changed, 'figure');

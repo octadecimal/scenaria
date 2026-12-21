@@ -44,7 +44,7 @@ function baselineImages() {
   return images;
 }
 
-export async function redesignPreview(port = 0, plannedSeeds: readonly number[] = []) {
+export async function redesignPreview(port = 0, plannedSeeds?: readonly number[]) {
   // Use the packaged API entry point so Playwright need not transpile decorators.
   const apiModule = new URL('../dist/node/apps/api/http.js', import.meta.url);
   const { createApi } = await import(apiModule.href) as { createApi: typeof CreateApi };
@@ -95,23 +95,31 @@ export async function redesignPreview(port = 0, plannedSeeds: readonly number[] 
     const fake = fixture = await redesignProvider();
     const worker = creativeWorker(database, artworkRoot);
     const adapter = worker.provider(fake.origin);
-    const manifest = new Map<string, { seed: number; attempts: OperationInput[] }>();
-    let expectedInput: OperationInput | undefined;
+    type ManifestEntry = { seed: number; inputs: OperationInput[]; runs: OperationInput[] };
+    const manifest = new Map<string, ManifestEntry>();
+    let expectedRun: { input: OperationInput; entry: ManifestEntry } | undefined;
     const handler: Handler = { ...worker.handler, input(job) {
-      expectedInput = undefined;
+      expectedRun = undefined;
       const step = worker.handler.input(job);
       if ('local' in step || step.operation.kind !== 'regenerate') return step;
       assert.deepEqual(step.workflow, { id: 'flux-variant', version: 'v4' });
-      const entry = manifest.get(job.id) ?? { seed: plannedSeeds[manifest.size] ?? baselineSeed, attempts: [] };
-      manifest.set(job.id, entry);
+      let entry = manifest.get(job.id);
+      if (!entry) {
+        const seed = plannedSeeds ? plannedSeeds[manifest.size] : baselineSeed;
+        assert.notEqual(seed, undefined, 'No seed planned for the next redesign job');
+        entry = { seed: seed!, inputs: [], runs: [] };
+        manifest.set(job.id, entry);
+      }
       const input = OperationInput.parse({ ...step, requestId: job.claim, seed: entry.seed });
-      entry.attempts.push(input);
-      expectedInput = input;
+      entry.inputs.push(input);
+      expectedRun = { input, entry };
       return { ...step, seed: entry.seed };
     } };
     const provider = { ...adapter, run(input: OperationInput, signal: AbortSignal) {
       if (input.operation.kind === 'regenerate') {
-        assert.deepEqual(input, expectedInput);
+        assert.ok(expectedRun);
+        assert.deepEqual(input, expectedRun.input);
+        expectedRun.entry.runs.push(input);
       }
       return adapter.run(input, signal);
     } };

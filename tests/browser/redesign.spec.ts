@@ -3,13 +3,16 @@ import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { renderBuild } from '../../apps/worker/build.ts';
 import type { BuiltScene, Point, VariantRef } from '../../libs/contracts/index.ts';
+import { projectJobs } from '../../libs/queue/index.ts';
 import type { candidate } from '../../libs/refinements/index.ts';
 import { openScene } from '../../libs/revisions/index.ts';
 import type { Edit } from '../../libs/scene/index.ts';
 import { composite } from '../../libs/scene/composite.ts';
 import { drawScene, transformPoint } from '../../libs/scene/drawing.ts';
 import { redesignPreview } from '../redesign-preview.ts';
-import { baselineSeed, changedShapeSeed, missedRequestSeed, redesignPrompt, stripe } from '../redesign-provider.ts';
+import {
+  baselineSeed, changedShapeSeed, missedRequestSeed, redesignPrompt, shiftedContactSeed, stripe,
+} from '../redesign-provider.ts';
 import { scoreDesign } from '../redesign-scoring.ts';
 
 type Stack = Awaited<ReturnType<typeof redesignPreview>>;
@@ -27,9 +30,11 @@ async function openProject(page: Page, stack: Stack) {
   await button(page, 'Left lantern').click();
 }
 
-async function generate(page: Page, number: number, prompt = redesignPrompt): Promise<Candidate> {
+async function generate(page: Page, number: number, prompt = redesignPrompt,
+  afterSubmit?: () => Promise<void>): Promise<Candidate> {
   await page.getByLabel('Refinement prompt').fill(prompt);
   await button(page, 'Generate variant').click();
+  await afterSubmit?.();
   const compare = button(page, 'Compare candidate ' + number);
   await expect(compare).toBeVisible({ timeout: 15_000 });
   const response = page.waitForResponse(r => r.url().includes('/candidates/') && r.request().method() === 'GET');
@@ -42,7 +47,7 @@ async function pixels(stack: Stack, id: string) {
   return sharp(bytes).ensureAlpha().raw().toBuffer();
 }
 
-async function score(stack: Stack, item: Candidate, reference: VariantRef) {
+async function score(stack: Stack, item: Candidate, reference: VariantRef, subject: 'prop' | 'figure' = 'prop') {
   const { variant, settings } = item.artwork;
   expect(variant.crop).toEqual(reference.crop);
   async function mask(ref: VariantRef) {
@@ -52,12 +57,12 @@ async function score(stack: Stack, item: Candidate, reference: VariantRef) {
     return { ...ref.crop.output, alpha };
   }
   const original = await stack.store.read(stack.scope.projectId, String(settings.originalId));
-  return scoreDesign(await mask(reference), await mask(variant), Buffer.from(original.bytes), 'prop');
+  return scoreDesign(await mask(reference), await mask(variant), Buffer.from(original.bytes), subject);
 }
 
-function requestedStripes(rgb: Uint8Array, width: number, displacement = 0) {
+function requestedStripes(rgb: Uint8Array, width: number) {
   return [13, 20, 27].every(x => {
-    const pixel = 4 * (35 * width + x + displacement);
+    const pixel = 4 * (35 * width + x);
     return rgb[pixel + 3]! >= 128 && stripe(x).every((value, channel) =>
       Math.abs(rgb[pixel + channel]! - value) <= 5);
   });
@@ -133,7 +138,8 @@ function assertIsolation(a: Uint8Array, b: Uint8Array, oldFootprint: Uint8Array,
 }
 
 test('v4 retries the same seed and publishes a scored redesign for Compare, Apply and reopen', async ({ page }) => {
-  const stack = await redesignPreview(0, [baselineSeed, missedRequestSeed, changedShapeSeed]);
+  const planned = [baselineSeed, missedRequestSeed, changedShapeSeed, shiftedContactSeed];
+  const stack = await redesignPreview(0, planned);
   try {
     await openProject(page, stack);
     const before = scene(stack);
@@ -141,12 +147,24 @@ test('v4 retries the same seed and publishes a scored redesign for Compare, Appl
     const oldCanvas = await canvasPixels(page, oldImage.rgba);
     const prior = before.variants.find(v => v.id === 'left-1')!;
     stack.fake.rejectedDesigns = 1;
-    const item = await generate(page, 1);
+    stack.fake.offline = true;
+    const item = await generate(page, 1, redesignPrompt, async () => {
+      await expect.poll(() => stack.db.read(tx => projectJobs(tx, stack.scope.projectId))
+        .some(job => job.state === 'waiting')).toBe(true);
+      const [reserved] = stack.manifest.values();
+      expect(reserved?.inputs.length).toBeGreaterThan(0);
+      expect(reserved?.inputs.every(input => input.seed === baselineSeed)).toBe(true);
+      expect(reserved?.runs).toEqual([]);
+      stack.fake.offline = false;
+    });
     expect(item.artwork.workflow).toEqual({ id: 'flux-variant', version: 'v4' });
     expect(item.artwork.settings.seed).toBe(baselineSeed);
     expect(item.artwork.settings.operation).toMatchObject({ prompt: redesignPrompt, region: prior.crop.region });
     expect(item.artwork.settings.settings).toMatchObject({ referenceMaskId: prior.maskId });
-    expect(stack.manifest.get(item.jobId)?.attempts.map(input => input.seed)).toEqual([baselineSeed, baselineSeed]);
+    const run = stack.manifest.get(item.jobId);
+    expect(run?.inputs.length).toBeGreaterThan(2);
+    expect(run?.inputs.every(input => input.seed === baselineSeed)).toBe(true);
+    expect(run?.runs.map(input => input.seed)).toEqual([baselineSeed, baselineSeed]);
     expect(stack.fake.seeds).toEqual([baselineSeed, baselineSeed]);
     const result = await score(stack, item, prior);
     expect(result.preRecovery.bottomDelta).toBe(-3);
@@ -191,17 +209,51 @@ test('v4 retries the same seed and publishes a scored redesign for Compare, Appl
     const changedScore = await score(stack, changed, prior);
     expect(changedScore.finished.shapePass).toBe(false);
     expect(changedScore.finished.contactPass).toBe(true);
-    expect(requestedStripes(changedScore.unmasked, prior.crop.output.width, 6)).toBe(true);
+    const changedFigureScore = await score(stack, changed, prior, 'figure');
+    expect(changedFigureScore.finished.normalizedIoU).toBeLessThan(.855);
+    expect(requestedStripes(changedScore.unmasked, prior.crop.output.width)).toBe(true);
     await button(page, 'Done reviewing').click();
+
+    const shifted = await generate(page, 4);
+    expect(shifted.artwork.settings.seed).toBe(shiftedContactSeed);
+    const shiftedScore = await score(stack, shifted, prior);
+    expect(shiftedScore.finished.shapePass).toBe(true);
+    expect(shiftedScore.finished.bottomDelta).toBe(3);
+    expect(shiftedScore.finished.contactPass).toBe(false);
+    expect(shiftedScore.finished.geometryPass).toBe(false);
+    expect(requestedStripes(shiftedScore.unmasked, prior.crop.output.width)).toBe(true);
+    await button(page, 'Apply candidate').click();
+    await expect(variant).toHaveValue(shifted.artwork.variant.id);
+    await saved(page);
+    const shiftedScene = scene(stack);
+    expect(shiftedScene.layouts).toEqual(before.layouts);
+    expect(shifted.pivot).toEqual({ x: 20, y: 76 });
+    await assertPose(stack, shiftedScene, shifted, { x: 20, y: 76 }, anchor, anchor);
+    const art = propSprites(shiftedScene).find(sprite => sprite.kind === 'artwork')!;
+    const { size } = shiftedScene.layouts.landscape;
+    const renderedArt = composite(size, [art], new Map([[art.imageId, await pixels(stack, art.imageId)]]));
+    const last = renderedArt.findLastIndex((alpha, i) => i % 4 === 3 && alpha >= 128);
+    expect(Math.floor(last / (4 * size.width)) + 1).toBe(anchor.y);
+    const shiftedImage = await renderBuild(stack.store, shiftedScene);
+    assertIsolation(oldCanvas, await canvasPixels(page, shiftedImage.rgba), oldFootprint, await footprint(stack, shiftedScene));
+    await variant.selectOption(prior.id);
+    await saved(page);
 
     stack.fake.offline = true;
     const traffic = stack.fake.requests;
-    const color = await generate(page, 4, 'Make this cobalt blue');
+    const color = await generate(page, 5, 'Make this cobalt blue');
     expect(color.artwork).toMatchObject({ provider: 'local', workflow: { id: 'guided-color', version: 'v1' } });
     expect(color.artwork.variant.maskId).toBe(prior.maskId);
     expect(color.artwork.variant.effects).toEqual(prior.effects);
+    const originalPixels = await pixels(stack, prior.id);
+    const colorPixels = await pixels(stack, color.artwork.variant.id);
+    expect(colorPixels.filter((_, i) => i % 4 === 3)).toEqual(originalPixels.filter((_, i) => i % 4 === 3));
+    const sample = 4 * (35 * prior.crop.output.width + 20);
+    expect([...originalPixels.subarray(sample, sample + 4)]).toEqual([116, 62, 40, 255]);
+    expect([...colorPixels.subarray(sample, sample + 4)]).toEqual([0, 71, 171, 255]);
     expect(stack.fake.requests).toBe(traffic);
-    expect(stack.manifest.size).toBe(3);
+    expect([...stack.manifest.values()].map(entry => entry.seed)).toEqual(planned);
+    expect(stack.fake.seeds).toEqual([baselineSeed, ...planned]);
     await button(page, 'Done reviewing').click();
     await variant.selectOption(item.artwork.variant.id);
     await saved(page);

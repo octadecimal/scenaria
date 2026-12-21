@@ -9,6 +9,7 @@ export const redesignPrompt = 'Give the left lantern alternating cobalt and ivor
 export const baselineSeed = 101;
 export const missedRequestSeed = 102;
 export const changedShapeSeed = 103;
+export const shiftedContactSeed = 104;
 export const cropSize = { width: 40, height: 80 };
 
 export function lanternCoverage(x: number, y: number, bottom: number) {
@@ -24,11 +25,13 @@ export const bronze = [116, 62, 40];
 async function design(seed: number, width: number, height: number) {
   const rgba = Buffer.alloc(width * height * 4);
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-    const u = x * cropSize.width / width, v = y * cropSize.height / height;
-    const shiftedX = seed === changedShapeSeed ? u - 6 : u;
-    const visible = lanternCoverage(shiftedX, v, 75);
+    const shifted = seed === shiftedContactSeed;
+    const u = x * cropSize.width / width;
+    const v = y * cropSize.height / height - (shifted ? 3 : 0);
+    const shoulder = seed === changedShapeSeed && v < 32;
+    const visible = lanternCoverage(u, v, shifted ? 73 : 75) && (!shoulder || (u >= 16 && u < 24));
     const rgb = !visible ? [150, 150, 150] : seed === missedRequestSeed ? bronze
-      : v >= 70 ? [238, 230, 205] : stripe(shiftedX);
+      : v >= 70 ? [238, 230, 205] : stripe(u);
     const alpha = visible && (seed !== baselineSeed || v < 70) ? 255 : 0;
     rgba.set([...rgb, alpha], 4 * (y * width + x));
   }
@@ -78,7 +81,8 @@ export async function redesignProvider() {
         let output: Buffer;
         if (sampled) {
           const seed = sampler.inputs.seed;
-          assert.ok(seed === baselineSeed || seed === missedRequestSeed || seed === changedShapeSeed);
+          assert.ok(seed === baselineSeed || seed === missedRequestSeed || seed === changedShapeSeed
+            || seed === shiftedContactSeed);
           seeds.push(seed);
           assert.equal(prompt['10']?.class_type, 'BiRefNetRMBG');
           assert.ok(String(prompt['2']?.inputs.text).startsWith(redesignPrompt));
