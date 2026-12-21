@@ -138,40 +138,26 @@ Rules:
 
 ### Slice 2: A repeatable baseline through Scenerra
 
-- **Status:** in progress
+- **Status:** merged in #106
 - **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/103 (1b0a6ea54b3da2ca991637c2538871d5781e9683) on 2026-12-21.
+A [synthetic baseline](../../tests/redesign-preview.ts) exercises v4 through
+Scenerra and keeps the same worker seed on retries. The [browser checks](../../tests/browser/redesign.spec.ts)
+cover generated appearance, segmentation, placement, lighting, isolated
+changes and persisted variants.
 
-**Outcome** A trusted test stack reproduces a v4 redesign and measures
-generation, segmentation and placement separately.
+Rules:
 
-Use the real submission, queue, worker and candidate publication.
-
-- In a private test harness, bind a fixed seed to each job in the run
-  manifest. Supply it at the worker handler's input boundary on every
-  attempt. Check it against `OperationInput` and saved layer evidence.
-  Use a v4 design request outside the direct-color grammar. This needs
-  neither a new public field nor a change to the stored refinement spec.
-- Score the finished registered cutout after `recoverSupport`, which may
-  restore prior coverage locally. Threshold both masks at alpha 128 in
-  crop coordinates. For props use raw IoU ≥ 0.90 and
-  absolute bottom-row delta ≤ 2 pixels. For the figure use only Study 4
-  normalized overlap ≥ 85.5% as its geometry gate. Record the pre-recovery
-  matte and whole prior mask on identical RGB as separate diagnostics.
-- Check the [documented pivot rules](../../apps/api/README.md#guided-correction-and-prompted-variants)
-  in [rendered coordinates](../../libs/scene/drawing.ts). A generated
-  design measures its own base and carries the automatic contact offset
-  from a correction. A manual pivot on the original stays there. A pivot
-  set on the candidate wins. Check the expected world anchor, visible
-  contact, shadow and glow separately.
-
-**Verify** Build a seed-sensitive synthetic double with known masks and
-a lost base. Exercise both sides of each threshold, a changed shape and
-an unexpected shift with unchanged placement fields. Check Compare, Apply,
-switching back and reopening. Require zero changed pixels outside the union
-of the two prop-and-effects footprints. Verify ordinary whole-prop color
-still runs locally.
+- Bind each comparison job's seed in the trusted worker harness. Confirm it
+  in the dispatched operation and saved layer evidence.
+- Score the finished mask at alpha 128 in the registered crop. Require raw
+  IoU of at least 0.90 and contact within two pixels for props. For the
+  figure, use centered, uniformly scaled overlap of at least 85.5%.
+  Treat pre-recovery coverage and prior-mask composites as diagnostics
+  alongside the same generated RGB.
+- Check the world anchor, visible contact, shadow, glow and appearance
+  independently. Require zero changes outside both variants' combined
+  prop-and-effects footprints.
 
 ### Slice 2a: Bind and validate the candidate methods
 
