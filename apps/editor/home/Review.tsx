@@ -133,16 +133,17 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
     return !!edit && edit.base !== plan.planRevision && !stillCurrent(plan, validated(edit.plan))
       && !wasSubmitted(edit, plan);
   }
-  const info = <div className="project-info">
+  const editPlan = current?.canEdit && <Button disabled={busy} onClick={() => run(async () => {
+    // Another tab may have approved this direction while we were editing it.
+    // Let the refreshed revision expose any conflict with the local correction.
+    await read(base + '/edit', Draft, signal, csrf, { approvalId: current.frozen.approval.approvalId });
+  })}>Edit plan</Button>;
+  const projectInfo = (action: ReactNode) => <div className="project-info">
     <strong>{project.name}</strong>
     {offline && <p role="status">Reconnecting…</p>}
     {error && <p role="alert">{error}</p>}
     {current && <p role="status">{current.job ? 'Scene approved' : 'Build unavailable · Approval saved. No job started.'}</p>}
-    {current?.canEdit && <Button disabled={busy} onClick={() => run(async () => {
-      // Another tab may have approved this direction while we were editing it.
-      // Let the refreshed revision expose any conflict with the local correction.
-      await read(base + '/edit', Draft, signal, csrf, { approvalId: current.frozen.approval.approvalId });
-    })}>Edit plan</Button>}
+    {action}
     {!current && directions.some(draft => draft.uncertain.length) &&
       <p>Check the proposed opening and subject positions before building.</p>}
     {directions.map(({ plan }, index) => !current && conflict(plan) && <div key={plan.conceptId}>
@@ -162,9 +163,10 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
   if (current?.job || snapshot.jobs.some(job => job.result?.kind === 'build') ||
     (!directions.length && !snapshot.jobs.length)) {
     return <Live account={session} {...{ project, snapshot, sceneUpdates, current, client, signal, expire,
-      status, info, chat, refresh, offline }} />;
+      status, projectInfo, editPlan, chat, refresh, offline }} />;
   }
 
+  const info = projectInfo(editPlan);
   const choices = directions.map(({ plan }, index): Direction => {
     const title = 'Concept ' + (index + 1);
     const { conceptId } = plan;

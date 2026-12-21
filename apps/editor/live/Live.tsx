@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { JobSnapshot } from '../../../libs/contracts/index.ts';
+import type { ApprovedBreakdown, JobSnapshot } from '../../../libs/contracts/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
 import { Workspace } from '../Workspace.tsx';
 import { Painting } from '../home/Artwork.tsx';
@@ -12,11 +12,22 @@ import './live.css';
 
 type Props = Access & {
   offline: boolean; refresh: () => Promise<void>; sceneUpdates: number;
-  snapshot: JobSnapshot; current: Concepts['current']; status: ReactNode; info: ReactNode; chat: ReactNode;
+  snapshot: JobSnapshot; current: Concepts['current']; status: ReactNode; chat: ReactNode;
+  projectInfo: (action: ReactNode) => ReactNode; editPlan: ReactNode;
 };
 
+const layerOrder = { background: 0, frame: 1, prop: 2 };
+const layerLabels = { background: 'Background', frame: 'Frame', prop: 'Prop' };
+const dependencyUnavailable = 'The saved workflow or a required dependency is unavailable.';
+
+function nextLayer(plan: ApprovedBreakdown, staged: number) {
+  // Staged previews are published in worker order, with props in approved order.
+  return plan.elements.filter(e => 'region' in e)
+    .sort((a, b) => layerOrder[a.kind] - layerOrder[b.kind])[staged];
+}
+
 export function Live(props: Props) {
-  const { project, account, client, signal, expire, snapshot, current, status, info, chat } = props;
+  const { project, account, client, signal, expire, snapshot, current, status, projectInfo, editPlan, chat } = props;
   const { projectId, sceneId } = project;
   const document = useMemo(() => openProject({ project: { projectId, sceneId, name: project.name },
     account, client, signal, expire }), [projectId, sceneId, project.name, account, client, signal, expire]);
@@ -58,16 +69,43 @@ export function Live(props: Props) {
   }, [document, controller, update, signal, expire, attempt]);
 
   if (controller) return <LiveScene {...props} controller={controller} document={document}
-    conceptId={current?.frozen.approval.conceptId} />;
+    info={projectInfo(editPlan)} conceptId={current?.frozen.approval.conceptId} />;
 
   const plan = current?.frozen.approval;
-  const result = current?.job?.result;
+  const job = current?.job;
+  const result = job?.result;
   const previews = result && 'previews' in result ? result.previews : [];
   const file = previews.includes(preview) ? preview : plan?.conceptId;
+  const stopped = job && ['blocked', 'failed', 'cancelled'].includes(job.state);
+  const summary = stopped ? snapshot.chat.entries.findLast(({ jobId, attempt, message }) =>
+    jobId === job.id && attempt === job.attempt && message.kind === 'summary')?.message : undefined;
+  const unavailable = summary?.kind === 'summary' && summary.text.startsWith(dependencyUnavailable);
+  const layer = plan && job?.state === 'blocked' && !unavailable &&
+    (result?.kind === 'buildPreview' || (result === null && job.progress > 0))
+    ? nextLayer(plan, previews.length) : undefined;
+  const heading = (() => {
+    switch (job?.state) {
+      case 'blocked': return 'Build blocked';
+      case 'failed': return 'Build failed';
+      case 'cancelled': return 'Build cancelled';
+      case 'interrupted': return 'Build interrupted';
+      case 'paused': return 'Build paused';
+      case 'waiting': return 'Waiting for ComfyUI';
+      default: return plan ? 'Building scene' : 'Opening scene';
+    }
+  })();
   return <Frame status={status}>
-    <Workspace project={info} hierarchy={<div className="panel-copy">{plan?.elements.map(e =>
+    <Workspace project={projectInfo(stopped ? null : editPlan)} hierarchy={<div className="panel-copy">{plan?.elements.map(e =>
       <p key={e.id}>{e.name}</p>)}</div>} chat={<div className="chat-content">{chat}</div>}
-      toolbar={<h1>{plan ? 'Building scene' : 'Opening scene'}</h1>}
+      toolbar={<div className="live-build-status">
+        <div role="status">
+          <h1>{heading}</h1>
+          {unavailable && <p>{dependencyUnavailable}</p>}
+          {layer && <p>Stopped at {layerLabels[layer.kind]} · {layer.name}</p>}
+          {stopped && editPlan && !unavailable && <p>Use Edit plan to review the plan, then confirm a new build.</p>}
+        </div>
+        {stopped && editPlan}
+      </div>}
       canvas={<div className="artboard live-board">
         {file && <Painting key={file} name={file === plan?.conceptId ? 'Approved concept' : 'Asset preview'}
           source={{ url: client.file(file), projectPath: document.path, signal, expire }} />}
