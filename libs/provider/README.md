@@ -132,8 +132,12 @@ short interruption in the contour when the intervening RGB agrees with the
 adjoining surfaces. A neighboring cast shadow can also expose an earlier
 material edge along the bottom contour. Recovery follows the visible surface
 from the existing matte, including over projecting feet. It leaves backdrop
-openings, darkened backdrop, and detached pieces clear. The provider records how many pixels
-it restores during artwork registration. In a bounded source, the
+openings, darkened backdrop, and detached pieces clear. A neutral darkening
+of 8–48 green-channel levels counts as backdrop when the other channels
+closely match the same dimming. Slight dimming requires a closer color match
+to preserve pale highlights. Dark grooves and inlays can still be material
+when connected. Very dark neutral shadows can be ambiguous. The provider
+records how many pixels it restores during artwork registration. In a bounded source, the
 centerline of a Keep mark can select the missing support. The mask graph
 subtracts overlapping Remove marks from the result.
 

@@ -11,9 +11,9 @@ const pixel = (x: number, y: number) => y * size.width + x;
 
 type Fixture = 'wide' | 'tall' | 'angled' | 'highlight' | 'slot'
   | 'detached' | 'floor' | 'shadow' | 'hard-shadow' | 'hole' | 'thin-rim' | 'open-base' | 'split-base'
-  | 'projecting-foot' | 'dark-opening' | 'dark-gap' | 'deep-opening';
+  | 'projecting-foot' | 'dark-opening' | 'dark-gap' | 'deep-opening' | 'groove' | 'inlay';
 
-function fixture(kind: Fixture) {
+function fixture(kind: Fixture, { shade = 20, inlay = [20, 20, 20] } = {}) {
   const alpha = new Uint8Array(size.width * size.height);
   const rgb = Buffer.alloc(alpha.length * 4);
   for (let y = 0; y < size.height; y++) for (let x = 0; x < size.width; x++) {
@@ -43,8 +43,10 @@ function fixture(kind: Fixture) {
       : kind === 'open-base' && x >= 57 && x < 135 && y >= 88 && y < 98 ? background
       : kind === 'split-base' && y === 93 ? background
       : (kind === 'dark-opening' && x >= 57 && x < 135 && y >= 88 && y < 98)
-        || (kind === 'dark-gap' && y === 93 && base) ? [191, 188, 184]
+        || (kind === 'dark-gap' && y === 93 && base) ? background.map(v => v - shade)
       : kind === 'deep-opening' && x >= 42 && x < 150 && y >= 114 && y < 120 ? background
+      : base && kind === 'groove' && y >= 88 && y <= 90 ? inlay
+      : base && kind === 'inlay' && x >= 75 && x < 115 && y >= 87 && y <= 90 ? inlay
       : kind === 'projecting-foot' && base ? [150, 133, 105]
       : base && strip && kind === 'slot' ? background
       : base && strip && kind === 'highlight' ? stone.map((v, c) => Math.round(v + (background[c]! - v) * fade))
@@ -170,17 +172,33 @@ for (const redesign of [false, true]) test(`a solid projecting foot stays attach
   assert.equal(variant.alpha[pixel(96, 108)], 0);
 });
 
-test('redesign keeps a darkened backdrop opening transparent while recovering the surrounding stone', async () => {
-  const { variant } = await register(fixture('dark-opening'), widePrior());
-  assert.equal(variant.alpha[pixel(95, 93)], 0);
+for (const shade of [10, 14, 20, 40]) {
+  test(`redesign leaves a backdrop opening dimmed by ${shade} levels transparent`, async () => {
+    const { variant } = await register(fixture('dark-opening', { shade }), widePrior());
+    assert.equal(variant.alpha[pixel(95, 93)], 0);
+    assert.equal(variant.alpha[pixel(95, 103)], 255);
+  });
+  test(`a backdrop row dimmed by ${shade} levels leaves the lower slab detached`, async () => {
+    const { variant } = await register(fixture('dark-gap', { shade }));
+    assert.equal(variant.alpha[pixel(95, 93)], 0);
+    assert.equal(variant.alpha[pixel(95, 103)], 0);
+  });
+}
+
+test('a dark groove across the plinth keeps the base attached', async () => {
+  const { variant } = await register(fixture('groove'));
+  assert.equal(variant.alpha[pixel(95, 89)], 255);
   assert.equal(variant.alpha[pixel(95, 103)], 255);
 });
 
-test('a darkened backdrop row does not connect a detached slab', async () => {
-  const { variant } = await register(fixture('dark-gap'));
-  assert.equal(variant.alpha[pixel(95, 93)], 0);
-  assert.equal(variant.alpha[pixel(95, 103)], 0);
-});
+for (const inlay of [[20, 20, 20], [150, 148, 145]]) {
+  test(`redesign retains the neutral inlay with RGB ${inlay.join(', ')}`, async () => {
+    const { result, variant } = await register(fixture('inlay', { inlay }), widePrior());
+    const i = pixel(95, 88);
+    assert.equal(variant.alpha[i], 255);
+    assert.deepEqual([...result.rgba.subarray(i * 4, i * 4 + 3)], [...variant.unmasked.subarray(i * 4, i * 4 + 3)]);
+  });
+}
 
 test('the prior must support the bottom of a column split by an opening', async () => {
   const { variant } = await register(fixture('deep-opening'), widePrior(114));

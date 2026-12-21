@@ -309,7 +309,11 @@ function materialLevel({ alpha, rgba, width }: SupportRaster, x: number, y: numb
   if (!clearLeft && !clearRight) return 0;
   const t = clearLeft && clearRight ? (x - left) / (right - left) : Number(clearRight);
   const green = rgba[4 * a + 1]! * (1 - t) + rgba[4 * b + 1]! * t;
-  if (rgba[4 * i + 1]! <= green - 16 && materialContrast(rgba, 4 * i, 4 * a, 4 * b, t) < 5) return 0;
+  const dimming = green - rgba[4 * i + 1]!;
+  // Within the calibrated backdrop range, slight dimming needs a closer
+  // color match so that a pale highlight can still connect the surface.
+  const tolerance = dimming < 16 ? 2 : 5;
+  if (dimming >= 8 && dimming <= 48 && materialContrast(rgba, 4 * i, 4 * a, 4 * b, t) < tolerance) return 0;
   let distance = 0;
   for (let c = 0; c < 3; c++) {
     const backdrop = rgba[4 * a + c]! * (1 - t) + rgba[4 * b + c]! * t;
