@@ -594,10 +594,11 @@ async function defaultLayerPrompts(t: TestContext, direction: string) {
 test('default roles use concept setting and style without carrying scene composition into individual layers', async t => {
   const prompts = await defaultLayerPrompts(t,
     `${artDirection} Use a 7 by 4 opening. Center an ivory gateway, a bronze astrolabe, and a sundial.`);
-  for (const prompt of Object.values(prompts)) {
+  for (const prompt of [prompts.background, prompts.left, prompts.right]) {
     assert.ok(prompt.includes(artDirection), prompt);
     assert.doesNotMatch(prompt, /ivory gateway|7 by 4|bronze astrolabe|sundial/i);
   }
+  assert.doesNotMatch(prompts.frame, /glazed ceramic courtyard|ivory gateway|7 by 4|bronze astrolabe|sundial/i);
   assert.notEqual(prompts.left, prompts.right);
   assert.match(prompts.left, /signature motif/i);
   assert.match(prompts.right, /complementary accessory.*distinct identity/i);
@@ -620,12 +621,12 @@ test('default layers keep settings and style mixed with reel, size and object in
       keep: ['ukiyo-e koi garden'], omit: /on the left|on the right/i },
   ]) {
     const prompts = await defaultLayerPrompts(t, direction);
-    for (const prompt of Object.values(prompts)) {
+    for (const prompt of [prompts.background, prompts.left, prompts.right]) {
       for (const detail of keep) assert.ok(prompt.includes(detail), prompt);
       assert.doesNotMatch(prompt, omit);
     }
     assert.doesNotMatch(prompts.background, /stone lantern|bonsai/i);
-    assert.doesNotMatch(prompts.frame, /stone lantern|bonsai/i);
+    assert.doesNotMatch(prompts.frame, /frame material and ornament reference|stone lantern|bonsai/i);
   }
 });
 
@@ -634,6 +635,7 @@ test('default prop roles keep only their named object and disregard directional 
     'A misty koi garden. A stone lantern stands on the left; a bonsai on the right.',
     'A ukiyo-e koi garden with a stone lantern on the left and a bonsai on the right.',
     'A misty koi garden, a stone lantern on the left, and a bonsai on the right.',
+    'A misty koi garden. On the lower left, a stone lantern, and on the lower right, a bonsai.',
   ]) {
     const prompts = await defaultLayerPrompts(t, direction);
     assert.match(prompts.left, /^Use this object as the isolated subject: a stone lantern\./i);
@@ -656,6 +658,102 @@ test('default prop roles keep only their named object and disregard directional 
   for (const prompt of Object.values(layout)) assert.doesNotMatch(prompt, /reference|7 by 4|ivory gateway/i);
 });
 
+test('default layers separate frame finish and comma-led corner subjects from the scenery', async t => {
+  const prompts = await defaultLayerPrompts(t,
+    'A glass conservatory with dusty violet light. '
+    + 'An ornate rectangular reel frame of verdigris bronze, engraved silver and pearl studs. '
+    + 'On the lower left, a glazed ceramic fox with a low base. '
+    + 'On the lower right, a cut-glass perfume bottle, with a faceted stopper.');
+
+  assert.match(prompts.background, /glass conservatory.*violet light/i);
+  assert.doesNotMatch(prompts.background, /verdigris bronze|ceramic fox|perfume bottle/i);
+  assert.match(prompts.frame, /single empty central opening/i);
+  assert.match(prompts.frame, /plain solid neutral backdrop, also visible through the opening/i);
+  assert.match(prompts.frame, /verdigris bronze.*engraved silver.*pearl studs/i);
+  assert.doesNotMatch(prompts.frame, /glass conservatory|ceramic fox|perfume bottle/i);
+  assert.match(prompts.left, /^Use this object as the isolated subject: a glazed ceramic fox with a low base\./i);
+  assert.match(prompts.right, /^Use this object as the isolated subject: a cut-glass perfume bottle, with a faceted stopper\./i);
+  assert.doesNotMatch(prompts.left, /perfume bottle|verdigris bronze|lower left/i);
+  assert.doesNotMatch(prompts.right, /ceramic fox|verdigris bronze|lower right/i);
+});
+
+test('a frame finish excludes neighboring subjects and leaves scenery and lighting with the background', async t => {
+  const placed = await defaultLayerPrompts(t,
+    'A misty koi garden, a bronze reel frame, a stone lantern on the left, and a bonsai on the right.');
+  assert.match(placed.frame, /bronze reel frame/i);
+  assert.doesNotMatch(placed.frame, /stone lantern|bonsai|misty koi garden/i);
+  assert.match(placed.background, /misty koi garden/i);
+  assert.doesNotMatch(placed.background, /bronze reel frame|stone lantern|bonsai/i);
+  assert.match(placed.left, /^Use this object as the isolated subject: a stone lantern\./i);
+  assert.match(placed.right, /^Use this object as the isolated subject: a bonsai\./i);
+
+  const mixed = await defaultLayerPrompts(t, 'A carved jade reel frame, misty mountain valley, soft dawn light.');
+  assert.match(mixed.frame, /carved jade reel frame/i);
+  assert.doesNotMatch(mixed.frame, /mountain valley|dawn light/i);
+  assert.match(mixed.background, /misty mountain valley, soft dawn light/i);
+  assert.doesNotMatch(mixed.background, /carved jade reel frame/i);
+});
+
+test('frame vocabulary in placement commands and scenery does not establish a finish', async t => {
+  const placed = await defaultLayerPrompts(t, 'Place a bronze fox to the left of the frame.');
+  assert.doesNotMatch(placed.frame, /frame material and ornament reference|bronze fox/i);
+  assert.doesNotMatch(placed.background, /bronze fox/i);
+
+  for (const scene of [
+    'Snowy peaks frame a quiet alpine lake at dawn.',
+    'A timber-frame cottage in a snowy forest.',
+  ]) {
+    const prompts = await defaultLayerPrompts(t, scene);
+    assert.ok(prompts.background.includes(scene), prompts.background);
+    assert.doesNotMatch(prompts.frame, /frame material and ornament reference/i);
+  }
+});
+
+test('frame noun phrases exclude companion subjects even inside a scenery sentence', async t => {
+  for (const { direction, setting, finish, companion } of [
+    { direction: 'A moonlit garden with a gilded frame and lanterns on each side.',
+      setting: 'moonlit garden', finish: 'gilded frame', companion: /lanterns/i },
+    { direction: 'A moonlit garden with a gilded frame and two lanterns.',
+      setting: 'moonlit garden', finish: 'gilded frame', companion: /lanterns/i },
+    { direction: 'A misty koi garden with a bronze reel frame and two stone lanterns.',
+      setting: 'misty koi garden', finish: 'bronze reel frame', companion: /stone lanterns/i },
+    { direction: 'A misty koi garden with a bronze reel frame and two lanterns with copper trim.',
+      setting: 'misty koi garden', finish: 'bronze reel frame', companion: /lanterns|copper trim/i },
+    { direction: 'A misty koi garden with a bronze reel frame and a jug of silver.',
+      setting: 'misty koi garden', finish: 'bronze reel frame', companion: /jug|silver/i },
+    { direction: 'A misty mountain valley behind a carved jade reel frame.',
+      setting: 'misty mountain valley', finish: 'carved jade reel frame', companion: /\bbehind\b/i },
+  ]) {
+    const prompts = await defaultLayerPrompts(t, direction);
+    assert.ok(prompts.background.includes(setting), prompts.background);
+    assert.ok(prompts.frame.includes(finish), prompts.frame);
+    assert.ok(!prompts.background.includes(finish), prompts.background);
+    assert.ok(!prompts.frame.includes(setting), prompts.frame);
+    assert.doesNotMatch(prompts.background, companion);
+    assert.doesNotMatch(prompts.frame, companion);
+  }
+});
+
+test('plain frame nouns and material lists keep their finish apart from scenery and incidental placement', async t => {
+  for (const { direction, finish } of [
+    { direction: 'The frame is carved jade with gold filigree.', finish: /carved jade with gold filigree/i },
+    { direction: 'Ornate gold frame with ruby inlay.', finish: /ornate gold frame with ruby inlay/i },
+    { direction: 'A reel frame of bronze, silver, and pearl.', finish: /bronze, silver, and pearl/i },
+  ]) {
+    const prompts = await defaultLayerPrompts(t, direction);
+    assert.match(prompts.frame, finish);
+    assert.doesNotMatch(prompts.background, finish);
+  }
+
+  const mixed = await defaultLayerPrompts(t, 'A jade reel frame, carved sandstone temple, soft dawn light.');
+  assert.match(mixed.background, /carved sandstone temple, soft dawn light/i);
+  assert.match(mixed.frame, /jade reel frame/i);
+  assert.doesNotMatch(mixed.frame, /sandstone temple|dawn light/i);
+  const placement = await defaultLayerPrompts(t, 'A bronze fox beside the reel frame.');
+  assert.doesNotMatch(placement.frame, /frame material and ornament reference|bronze fox/i);
+  assert.doesNotMatch(placement.background, /bronze fox/i);
+});
+
 test('detailed approved layer directions stand alone after confirmation', async t => {
   const directions = [
     'An open salt terrace under a cloudy apricot sky, with continuous alabaster paving',
@@ -676,14 +774,14 @@ test('detailed approved layer directions stand alone after confirmation', async 
       + 'Its single empty central opening has a 200:120 width-to-height ratio. '
       + 'In a 216 by 136 crop, place the opening 8 pixels from the left and 8 from the top. '
       + 'Fit the rail thicknesses to the approved margins of 8 top, 8 right, 8 bottom and 8 left pixels. '
-      + 'Align all four inner rails to the opening edges. Use a plain solid backdrop. '
-      + `Keep the opening clear of reels, symbols and text.\nApproved frame: ${directions[1]}.`,
+      + 'Align all four inner rails to the opening edges. Use a plain solid neutral backdrop, also visible through the opening. '
+      + `Omit scenery, props, reels, symbols and text.\nApproved frame: ${directions[1]}.`,
     `Approved subject: ${directions[2]}.\n${studio}`,
     `Approved subject: ${directions[3]}.\n${studio}`,
   ];
   const f = await confirmed(t, plan => {
     for (const [index, id] of ids.entries()) plan.elements.find(e => e.id === id)!.name = directions[index]!;
-  }, `${artDirection} Center an ivory gateway over a 7 by 4 grid. Put a bronze astrolabe on the left.`);
+  }, `${artDirection} A green wooden reel frame with red lacquer. Center an ivory gateway over a 7 by 4 grid. Put a bronze astrolabe on the left.`);
   const w = worker(f, currentApproval);
   await w.turn();
   const job = w.read();
@@ -826,7 +924,7 @@ test('current independent artwork keeps its exact grid, saved directions and rep
   for (const [index, input] of [frameFailure!, frame!, left!, right!].entries()) {
     assert.deepEqual(input.workflow, { id: 'flux-artwork', version: 'v2' });
     assert.equal(input.operation.kind, 'regenerate');
-    assert.ok(input.operation.prompt.includes(artDirection));
+    assert.equal(input.operation.prompt.includes(artDirection), index >= 2);
     assert.ok(Number.isInteger(input.seed));
     assert.match(input.operation.prompt, index < 2 ? /four complete rails.*200:120.*Gilded frame/si
       : index === 2 ? /Approved subject: Left lantern.*entire object and its base/si
