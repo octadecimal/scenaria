@@ -32,6 +32,14 @@ function Confirmation({ plan, title, newBuild, cancel, approve }: {
   plan: Plan; title: string; newBuild: boolean; cancel: () => void; approve: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const opening = plan.grid.opening;
+  const overlappingProps = newBuild ? plan.elements.filter(element => {
+    if (element.kind !== 'prop') return false;
+    const { x, y, width, height } = element.region;
+    return x < opening.x + opening.width && opening.x < x + width
+      && y < opening.y + opening.height && opening.y < y + height;
+  }).map(element => element.name) : [];
+  const buildDescription = overlappingProps.length ? 'cr-build-guide cr-prop-overlap' : 'cr-build-guide';
   useEffect(() => {
     const element = dialog.current!;
     element.showModal();
@@ -42,13 +50,17 @@ function Confirmation({ plan, title, newBuild, cancel, approve }: {
     cancel();
   }
   return <dialog className="cr-confirm" ref={dialog} aria-labelledby="cr-approve"
-    aria-describedby={newBuild ? 'cr-build-guide' : undefined} onCancel={dismiss}>
+    aria-describedby={newBuild ? buildDescription : undefined} onCancel={dismiss}>
     <h2 id="cr-approve">Build scene from {title}?</h2>
     <p>{plan.source.width} × {plan.source.height} px · {plan.grid.columns} × {plan.grid.rows} reels</p>
     <p>{plan.elements.length} elements · Revision {plan.planRevision}</p>
     {newBuild && <p id="cr-build-guide">
       New builds generate the background first, then generate the frame and props as separate layers.
       The concept sets the visual direction. Final layers may differ.
+    </p>}
+    {overlappingProps.length > 0 && <p id="cr-prop-overlap">
+      The reel opening overlaps the artwork region for {overlappingProps.join(', ')}.
+      Visible artwork over the reels can stop the build.
     </p>}
     <div className="cr-row">
       <Button onClick={dismiss}>Cancel</Button>

@@ -8,7 +8,7 @@ if (!path || !origin?.startsWith('https://') || !secret || !/^[0-9a-f]{64}$/i.te
 
 const db = await openApiDatabase(path);
 try {
-  const app = await createApi({ db, origin, key: Buffer.from(secret, 'hex'),
+  const app = await createApi({ db, origin, key: Buffer.from(secret, 'hex'), buildEnabled: true,
     artworkRoot: process.env.SCENERRA_ARTWORK_ROOT ?? path + '.artwork' });
   app.getHttpAdapter().getInstance().addHook('onClose', async () => db.close());
   app.enableShutdownHooks();
