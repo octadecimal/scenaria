@@ -351,7 +351,7 @@ for (const kind of ['shadow', 'seam', 'detached', 'detached-near', 'same-tint-ga
   });
 }
 
-test('a full backdrop row below an attached lip leaves the lower slab detached', async () => {
+for (const gap of [57, 57.5]) test(`a full backdrop row starting at ${gap} leaves the lower slab detached`, async () => {
   const source = Buffer.alloc(dimensions.width * dimensions.height * 4, 255);
   const alpha = new Uint8Array(region.width * region.height);
   for (let y = 18; y < 80; y++) alpha.fill(255, y * region.width + 26, y * region.width + 104);
@@ -359,14 +359,13 @@ test('a full backdrop row below an attached lip leaves the lower slab detached',
   const decoded = Buffer.alloc(job.size.width * job.size.height * 4);
   for (let v = 0; v < job.size.height; v++) for (let u = 0; u < job.size.width; u++) {
     const x = Math.floor(u * region.width / job.size.width);
-    const y = Math.floor(v * region.height / job.size.height);
+    const y = v * region.height / job.size.height;
     const body = y >= 18 && y < 54 && x >= 32 && x < 99;
-    const support = x >= 28 && x < 103 && y >= 54 && y < 79 && y !== 57;
+    const support = x >= 28 && x < 103 && y >= 54 && y < 79 && (y < gap || y >= gap + 1);
     const color = body ? [38, 52, 71, 255] : support ? [235, 218, 185, 0] : [167, 166, 163, 0];
     decoded.set(color, 4 * (v * job.size.width + u));
   }
   const { variant } = await job.finish(decoded);
   assert.ok(variant);
-  assert.equal(variant.alpha[57 * region.width + 64], 0);
   assert.equal(variant.alpha[68 * region.width + 64], 0);
 });

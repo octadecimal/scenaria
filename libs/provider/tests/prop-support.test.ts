@@ -10,7 +10,8 @@ const signal = new AbortController().signal;
 const pixel = (x: number, y: number) => y * size.width + x;
 
 type Fixture = 'wide' | 'tall' | 'angled' | 'highlight' | 'slot'
-  | 'detached' | 'floor' | 'shadow' | 'hard-shadow' | 'hole' | 'thin-rim' | 'open-base' | 'split-base';
+  | 'detached' | 'floor' | 'shadow' | 'hard-shadow' | 'hole' | 'thin-rim' | 'open-base' | 'split-base'
+  | 'projecting-foot' | 'dark-opening' | 'dark-gap' | 'deep-opening';
 
 function fixture(kind: Fixture) {
   const alpha = new Uint8Array(size.width * size.height);
@@ -19,6 +20,7 @@ function fixture(kind: Fixture) {
     const i = pixel(x, y);
     const tall = kind === 'tall';
     const angled = kind === 'angled';
+    const shaft = kind === 'projecting-foot' && y < 100;
     const enclosed = kind === 'hole' || kind === 'thin-rim';
     const insideHole = x >= (kind === 'thin-rim' ? 52 : 75) && x < (kind === 'thin-rim' ? 138 : 115)
       && y >= 80 && y < 110;
@@ -26,9 +28,10 @@ function fixture(kind: Fixture) {
       : y >= 36 && y < 78 && x >= 54 && x < (tall ? 110 : 140);
     const tail = tall && x >= (y < 78 ? 102 : 116) && x < 125 && y >= 68 && y < 109;
     const bottom = tall ? 125 + Math.floor((x - 92) / 16)
-      : angled ? 108 - Math.max(0, Math.floor((x - 92) / 8)) : kind === 'highlight' ? 126 : 106;
-    const base = x >= (tall ? 57 : 37) && x < (tall ? 116 : 155) && y >= (kind === 'detached' ? 84 : 78) && y < bottom;
-    const floor = !enclosed && y >= 106 ? 225 : 211;
+      : angled ? 108 - Math.max(0, Math.floor((x - 92) / 8)) : kind === 'highlight' || kind === 'deep-opening' ? 126 : 106;
+    const base = x >= (tall ? 57 : shaft ? 45 : 37) && x < (tall ? 116 : shaft ? 147 : 155)
+      && y >= (kind === 'detached' ? 84 : 78) && y < bottom;
+    const floor = !enclosed && y >= (kind === 'deep-opening' ? 126 : 106) ? 225 : 211;
     const strip = x >= 109 && x < 119;
     const background = [floor, floor - 3, floor - 7];
     const fade = Math.max(0, (y - 106) / 20);
@@ -39,6 +42,10 @@ function fixture(kind: Fixture) {
         y >= 78 && y < 108 && x >= 37 && x < 155 ? value - 40 : value)
       : kind === 'open-base' && x >= 57 && x < 135 && y >= 88 && y < 98 ? background
       : kind === 'split-base' && y === 93 ? background
+      : (kind === 'dark-opening' && x >= 57 && x < 135 && y >= 88 && y < 98)
+        || (kind === 'dark-gap' && y === 93 && base) ? [191, 188, 184]
+      : kind === 'deep-opening' && x >= 42 && x < 150 && y >= 114 && y < 120 ? background
+      : kind === 'projecting-foot' && base ? [150, 133, 105]
       : base && strip && kind === 'slot' ? background
       : base && strip && kind === 'highlight' ? stone.map((v, c) => Math.round(v + (background[c]! - v) * fade))
       : base && kind !== 'floor' && kind !== 'shadow' ? stone
@@ -155,6 +162,32 @@ for (const redesign of [false, true]) test(`a newly open support stays open afte
   assert.equal(variant.alpha[pixel(95, 103)], 255, 'attached lower rail is still recovered');
 });
 
+for (const redesign of [false, true]) test(`a solid projecting foot stays attached after ${redesign ? 'redesign' : 'registration'}`, async () => {
+  const { variant } = await register(fixture('projecting-foot'), redesign ? widePrior() : undefined);
+  for (let y = 100; y <= 105; y++) for (let x = 45; x <= 144; x++) {
+    assert.equal(variant.alpha[pixel(x, y)], 255, `missing foot at ${x},${y}`);
+  }
+  assert.equal(variant.alpha[pixel(96, 108)], 0);
+});
+
+test('redesign keeps a darkened backdrop opening transparent while recovering the surrounding stone', async () => {
+  const { variant } = await register(fixture('dark-opening'), widePrior());
+  assert.equal(variant.alpha[pixel(95, 93)], 0);
+  assert.equal(variant.alpha[pixel(95, 103)], 255);
+});
+
+test('a darkened backdrop row does not connect a detached slab', async () => {
+  const { variant } = await register(fixture('dark-gap'));
+  assert.equal(variant.alpha[pixel(95, 93)], 0);
+  assert.equal(variant.alpha[pixel(95, 103)], 0);
+});
+
+test('the prior must support the bottom of a column split by an opening', async () => {
+  const { variant } = await register(fixture('deep-opening'), widePrior(114));
+  assert.equal(variant.alpha[pixel(95, 103)], 0);
+  assert.equal(variant.alpha[pixel(95, 122)], 0);
+});
+
 test('prop registration does not cross a single full backdrop row above a detached slab', async () => {
   const { variant } = await register(fixture('split-base'));
   assert.equal(variant.alpha[pixel(95, 88)], 255);
@@ -219,6 +252,12 @@ test('a Keep seed on an open support extends the material around the opening', a
   const guidePixels = await guide({ x: 75.5, y: 102.5 }, 2, 'open-base');
   assert.equal(guidePixels[3 * pixel(95, 93) + 1], 0);
   assert.equal(guidePixels[3 * pixel(95, 103) + 1], 255);
+});
+
+test('a Keep seed on the shaft recovers the attached projecting foot', async () => {
+  const guidePixels = await guide({ x: 75.5, y: 90.5 }, 2, 'projecting-foot');
+  assert.equal(guidePixels[3 * pixel(95, 104) + 1], 255);
+  assert.equal(guidePixels[3 * pixel(95, 107) + 1], 0);
 });
 
 test('a Keep seed on a detached slab retains its brush area alone', async () => {

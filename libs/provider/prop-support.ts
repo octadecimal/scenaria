@@ -3,10 +3,26 @@ import type { Dimensions } from '../contracts/index.ts';
 type Side = { x: number; top: number; bottom: number; count: number };
 type Column = { x: number; top: number; bottom: number };
 type Candidate = { columns: Column[]; left: number; right: number; area: number };
+export type SupportRaster = Dimensions & { alpha: Uint8Array; rgba: Uint8Array };
+
+function materialContrast(rgba: Uint8Array, i: number, a: number, b: number, t: number) {
+  const backdrop = (c: number) => rgba[a + c]! * (1 - t) + rgba[b + c]! * t;
+  const green = rgba[i + 1]!, bgGreen = backdrop(1);
+  const gain = green / Math.max(1, bgGreen);
+  const red = rgba[i]!, blue = rgba[i + 2]!;
+  const bgRed = backdrop(0), bgBlue = backdrop(2);
+  const offset = green - bgGreen;
+  // Cast shadows may shift the backdrop by an offset or attenuate it.
+  // Require a color change beyond both explanations.
+  return Math.min(
+    Math.max(Math.abs(red - bgRed - offset), Math.abs(blue - bgBlue - offset)),
+    Math.max(Math.abs(red - bgRed * gain), Math.abs(blue - bgBlue * gain)),
+  );
+}
 
 // A support missing from the matte needs independent RGB evidence: two sustained
 // sides, visible top and bottom edges, and contact with the existing silhouette.
-export function propSupport(alpha: Uint8Array, rgba: Uint8Array, { width, height }: Dimensions) {
+export function propSupport(alpha: Uint8Array, rgba: Uint8Array, { width, height }: Dimensions, native?: SupportRaster) {
   if (Math.min(width, height) < 48) return;
   const first = alpha.findIndex(value => value >= 128);
   if (first < 0) return;
@@ -75,21 +91,6 @@ export function propSupport(alpha: Uint8Array, rgba: Uint8Array, { width, height
     return best;
   }
 
-  function materialContrast(i: number, a: number, b: number, t: number) {
-    const backdrop = (c: number) => rgba[a + c]! * (1 - t) + rgba[b + c]! * t;
-    const green = rgba[i + 1]!, bgGreen = backdrop(1);
-    const gain = green / Math.max(1, bgGreen);
-    const red = rgba[i]!, blue = rgba[i + 2]!;
-    const bgRed = backdrop(0), bgBlue = backdrop(2);
-    const offset = green - bgGreen;
-    // Cast shadows may shift the backdrop by an offset or attenuate it.
-    // Require a color change beyond both explanations.
-    return Math.min(
-      Math.max(Math.abs(red - bgRed - offset), Math.abs(blue - bgBlue - offset)),
-      Math.max(Math.abs(red - bgRed * gain), Math.abs(blue - bgBlue * gain)),
-    );
-  }
-
   function shadowBoundary(column: Column, flank: number, radius: number) {
     const { x, top, bottom } = column;
     const floor = 4 * (Math.min(height - 1, bottom + 3) * width + flank);
@@ -105,10 +106,10 @@ export function propSupport(alpha: Uint8Array, rgba: Uint8Array, { width, height
     for (let y = start; y < bottom - 1; y++) {
       const lower = 4 * (y * width + x);
       const upper = lower - 3 * stride;
-      const material = (materialContrast(upper, sample, sample, 0)
-        + materialContrast(upper - stride, sample, sample, 0)) / 2;
-      const shadow = (materialContrast(lower, sample, sample, 0)
-        + materialContrast(lower + stride, sample, sample, 0)) / 2;
+      const material = (materialContrast(rgba, upper, sample, sample, 0)
+        + materialContrast(rgba, upper - stride, sample, sample, 0)) / 2;
+      const shadow = (materialContrast(rgba, lower, sample, sample, 0)
+        + materialContrast(rgba, lower + stride, sample, sample, 0)) / 2;
       if (material >= 9 && shadow <= 8 && material - shadow > strength) {
         strength = material - shadow;
         best = y;
@@ -142,7 +143,7 @@ export function propSupport(alpha: Uint8Array, rgba: Uint8Array, { width, height
           distance = Math.max(distance, Math.abs(rgba[p + c]! - (rgba[a + c]! * (1 - t) + rgba[b + c]! * t)));
         }
         if (distance <= 24
-          && materialContrast(p, 4 * (row + outerLeft), 4 * (row + outerRight), backdropPosition) >= 12) {
+          && materialContrast(rgba, p, 4 * (row + outerLeft), 4 * (row + outerRight), backdropPosition) >= 12) {
           corroborated++;
         }
       }
@@ -223,7 +224,7 @@ export function propSupport(alpha: Uint8Array, rgba: Uint8Array, { width, height
         if (y < column.top + 3 || y >= column.bottom - 3
           || alpha[row + outerLeft]! >= 128 || alpha[row + outerRight]! >= 128) continue;
         sampled++;
-        if (materialContrast(4 * (row + x), 4 * (row + outerLeft), 4 * (row + outerRight),
+        if (materialContrast(rgba, 4 * (row + x), 4 * (row + outerLeft), 4 * (row + outerRight),
           (x - outerLeft) / (outerRight - outerLeft)) >= 12) material++;
       }
     }
@@ -274,31 +275,93 @@ export function propSupport(alpha: Uint8Array, rgba: Uint8Array, { width, height
   const best = candidates[0];
   if (!best || candidates.some(other => other.area >= best.area * 0.6
     && Math.min(best.right, other.right) - Math.max(best.left, other.left) < (other.right - other.left) * 0.8)) return;
-  return connectedMaterial(best, alpha, rgba, width);
+  const raster = { width, height, alpha, rgba };
+  return connectedMaterial(best, raster, native ? nativeGap(best, raster, native) : height);
 }
 
-function connectedMaterial(candidate: Candidate, alpha: Uint8Array, rgba: Uint8Array, width: number) {
+function colorDistance(rgba: Uint8Array, a: number, b: number) {
+  return Math.max(Math.abs(rgba[a]! - rgba[b]!), Math.abs(rgba[a + 1]! - rgba[b + 1]!),
+    Math.abs(rgba[a + 2]! - rgba[b + 2]!));
+}
+
+function backdropFlank({ alpha, rgba, width }: SupportRaster, y: number, near: number, outward: -1 | 1, reach: number) {
+  const row = y * width;
+  const margin = row + (outward < 0 ? 0 : width - 1);
+  const start = row + near;
+  if (alpha[margin]! >= 128 || colorDistance(rgba, 4 * margin, 4 * start) < 18) return near;
+  // A projecting foot can put a previously clear flank inside the prop.
+  // Look just outward for the return to the outside backdrop.
+  for (let d = 1; d <= reach; d++) {
+    const x = near + d * outward;
+    if (x <= 0 || x >= width - 1) break;
+    const i = row + x, next = i + outward;
+    if (alpha[i]! < 128 && alpha[next]! < 128 && colorDistance(rgba, 4 * i, 4 * margin) < 10
+      && colorDistance(rgba, 4 * next, 4 * margin) < 10) return x;
+  }
+  return near;
+}
+
+function materialLevel({ alpha, rgba, width }: SupportRaster, x: number, y: number, left: number, right: number) {
+  const row = y * width, i = row + x;
+  if (alpha[i]! >= 128) return 2;
+  const a = row + left, b = row + right;
+  const clearLeft = alpha[a]! < 128, clearRight = alpha[b]! < 128;
+  if (!clearLeft && !clearRight) return 0;
+  const t = clearLeft && clearRight ? (x - left) / (right - left) : Number(clearRight);
+  const green = rgba[4 * a + 1]! * (1 - t) + rgba[4 * b + 1]! * t;
+  if (rgba[4 * i + 1]! <= green - 16 && materialContrast(rgba, 4 * i, 4 * a, 4 * b, t) < 5) return 0;
+  let distance = 0;
+  for (let c = 0; c < 3; c++) {
+    const backdrop = rgba[4 * a + c]! * (1 - t) + rgba[4 * b + c]! * t;
+    distance = Math.max(distance, Math.abs(rgba[4 * i + c]! - backdrop));
+  }
+  return distance >= 12 ? 2 : distance >= 8 ? 1 : 0;
+}
+
+function nativeGap({ columns, left, right }: Candidate, size: Dimensions, native: SupportRaster) {
+  const sx = native.width / size.width, sy = native.height / size.height;
+  const outerLeft = Math.floor((left - 4) * sx), outerRight = Math.ceil((right + 3) * sx);
+  const reach = Math.ceil(Math.min(16, (right - left) * 0.12) * sx);
+  const first = Math.floor(Math.min(...columns.map(column => column.top)) * sy);
+  const last = Math.ceil(Math.max(...columns.map(column => column.bottom)) * sy);
+  for (let y = first; y < last; y++) {
+    const row = Math.floor(y / sy);
+    const a = backdropFlank(native, y, outerLeft, -1, reach);
+    const b = backdropFlank(native, y, outerRight, 1, reach);
+    let active = 0, observed = false;
+    for (const { x, top, bottom } of columns) {
+      if (row < top || row >= bottom) continue;
+      active++;
+      for (let u = Math.floor(x * sx); u < Math.ceil((x + 1) * sx); u++) {
+        if (materialLevel(native, u, y, a, b)) { observed = true; break; }
+      }
+      if (observed) break;
+    }
+    // A native backdrop row can disappear when its neighbors are resized.
+    // A full-width break terminates this support before it reaches the slab.
+    if (!observed && active >= columns.length * 0.85) return Math.ceil(y / sy);
+  }
+  return size.height;
+}
+
+function connectedMaterial(candidate: Candidate, raster: SupportRaster, limit: number) {
+  const { alpha, width, height } = raster;
   const { columns, left, right } = candidate;
   const states = new Uint8Array(alpha.length);
-  const distinctRow = new Uint8Array(alpha.length / width);
+  const distinctRow = new Uint8Array(height);
   const queue: number[] = [];
   const outerLeft = left - 4, outerRight = right + 3;
-  for (const { x, top, bottom } of columns) for (let y = top; y < bottom; y++) {
-    const row = y * width, i = row + x;
-    const a = row + outerLeft, b = row + outerRight;
-    const clearLeft = alpha[a]! < 128, clearRight = alpha[b]! < 128;
-    let distance = 0;
-    if (clearLeft || clearRight) {
-      const t = clearLeft && clearRight ? (x - outerLeft) / (outerRight - outerLeft) : Number(clearRight);
-      for (let c = 0; c < 3; c++) {
-        const backdrop = rgba[4 * a + c]! * (1 - t) + rgba[4 * b + c]! * t;
-        distance = Math.max(distance, Math.abs(rgba[4 * i + c]! - backdrop));
-      }
+  const reach = Math.ceil(Math.min(16, (right - left) * 0.12));
+  const flanks = new Map<number, [number, number]>();
+  for (const { x, top, bottom } of columns) for (let y = top; y < Math.min(bottom, limit); y++) {
+    let pair = flanks.get(y);
+    if (!pair) {
+      pair = [backdropFlank(raster, y, outerLeft, -1, reach), backdropFlank(raster, y, outerRight, 1, reach)];
+      flanks.set(y, pair);
     }
-    if (alpha[i]! >= 128 || distance >= 12) {
-      states[i] = 2;
-      distinctRow[y] = 1;
-    } else if (distance >= 8) states[i] = 1;
+    const level = materialLevel(raster, x, y, ...pair);
+    states[y * width + x] = level;
+    if (level === 2) distinctRow[y] = 1;
   }
   // A faint span can belong to a highlighted surface. A whole row with
   // only faint or matching pixels breaks the connection to a lower slab.
@@ -337,8 +400,14 @@ function priorConfirmsSupport(support: Column[], alpha: Uint8Array, prior: Uint8
   let missing = 0, shared = 0, base = 0, sharedBase = 0;
   const face = new Uint16Array(width);
   const priorFace = new Uint16Array(width);
+  const first = new Uint16Array(width);
+  const last = new Uint16Array(width);
   for (const { x, top, bottom } of support) {
-    const lowerThird = bottom - Math.ceil((bottom - top) / 3);
+    if (!last[x]) first[x] = top;
+    last[x] = bottom;
+  }
+  for (const { x, top, bottom } of support) {
+    const lowerThird = last[x]! - Math.ceil((last[x]! - first[x]!) / 3);
     for (let y = top; y < bottom; y++) {
       const i = y * width + x;
       if (alpha[i]! >= 128) continue;
@@ -364,8 +433,8 @@ function priorConfirmsSupport(support: Column[], alpha: Uint8Array, prior: Uint8
   return priorLeft >= 0 && priorLeft <= left + tolerance && face.findLastIndex(matchesSide) >= right - tolerance;
 }
 
-export function restorePropSupport(alpha: Uint8Array, rgba: Uint8Array, size: Dimensions, prior?: Uint8Array) {
-  const support = propSupport(alpha, rgba, size);
+export function restorePropSupport(alpha: Uint8Array, rgba: Uint8Array, size: Dimensions, prior?: Uint8Array, native?: SupportRaster) {
+  const support = propSupport(alpha, rgba, size, native);
   if (!support || (prior && !priorConfirmsSupport(support, alpha, prior, size.width))) return 0;
   let restored = 0;
   for (const { x, top, bottom } of support) for (let y = top; y < bottom; y++) {
