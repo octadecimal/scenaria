@@ -1,10 +1,10 @@
 # Prompted redesign
 
-**Status:** proposed
+**Status:** active
 
-The owner requested this plan on 20 December 2026 after the live redesign
-checks and local generation trials. No slice, production default change or
-deployment is authorized.
+Slices 1 through 3, including 2a, have merged. On 21 December 2026 the
+owner requested a local editor comparison (Decision 7). Artist verdicts,
+production defaults, hosted access and deployment remain separate.
 
 [Planning index](../plans.md)
 
@@ -108,13 +108,18 @@ normalized figure scores, so use the individual results for comparison.
    Require separate trusted local opt-in in the API and worker. Provider
    availability and restored jobs do not grant dispatch permission. Block
    unauthorized work before readiness probes or uploads.
+7. **Local comparison** (21 Dec 2026). The owner asked for one prompt
+   to run Structure Control and Kontext together so the artist can compare
+   them in the editor and choose what to keep. This settles the pair for
+   the experiment. It grants no image verdict or default change.
 
 ## Slices
 
-**Proposed sequence.** Start 1 and 2 together. Join the graphs and the
-baseline in 2a before running 3. After a positive verdict, 4 and 4a can
-start together once their respective gates clear. Only 5 switches the
-local default. A negative verdict leaves current behavior in place.
+**Proposed sequence.** After this amendment merges, 4a can start on the
+strength of Decision 7. Its saved pair feeds 5 after mockup approval.
+Neither needs a class verdict. Independently, 4 still awaits the evidence,
+owner verdicts and figure decision for production. Only 6 could change
+local defaults, under separate approval.
 
 Use dedicated synthetic fixtures for this plan. Leave the journey provider
 and wire doubles, [journey report](../journey-verification.md) and both
@@ -303,66 +308,118 @@ that v4 is still the default and D15 is intact.
 
 - **Status:** proposed
 - **Depends on:** Slice 3
-- **Gates:** The owner approves the supported classes, how artists identify the requested change, which candidates run and what to offer if all are blocked.
 
-**Outcome** One action creates the approved set of candidate jobs atomically
-and can be replayed or reopened without duplicating work.
+**Outcome** One explicit local surface comparison creates two independent
+jobs atomically. The artist can recover the same pair after a lost reply
+or reopen. Decision 7 fixes the methods for this trial only.
 
-Use 3's approved methods to test the contract in isolation. Keep production
-routing off until 5.
+**Proposed contract**
 
-- Give the [refinement API](../../apps/api/refinements.ts) one typed
-  submission with a project-scoped action ID and approved intent.
-  Resolve allowed methods and seeds on the server. In one transaction
-  validate ownership and revision, freeze one common input and persist
-  the group, ordered job IDs, per-job request IDs and seeds. Pass each
-  saved seed to the worker and publish each result independently. Reject
-  conflicting replay. Identical replay returns the original group even
-  after a scene edit.
-- Update contracts, jobs, refinement storage, client and recovery checks
-  together. Preserve an opening Chat event per job as required by
-  [recovery](../../apps/hosted/links.ts). Return persistent membership
-  on snapshot and reconnect so the editor can show one prompt.
-  Keep retries and cancellation tied to individual jobs. Preserve the
-  local-only guard from 2a. Update callers and tests together. If older
-  test builds need support, ask the owner before adding it (Decision 4).
+- Add one typed comparison action to the [refinement API](../../apps/api/refinements.ts).
+  Accept a project-scoped action ID, revision, element, original variant,
+  appearance intent and prompt. Keep method, model and seed selection
+  server-side. Keep the ordinary prompt action independent of trial
+  configuration, including offline `guided-color/v1` and normal v4.
+- Require separate trusted local API and worker opt-ins (Decision 6),
+  including after recovery. No hosted dispatch, upgrades or browser
+  overrides. Reject unauthorized work before probes or uploads. Require a
+  registered masked prop. The [scene schema](../../libs/contracts/scene.ts)
+  has no figure discriminator. Scope trial availability to locally identified
+  non-figure targets by project, element and asset, checked on the server.
+  Expose eligibility to the editor. Use explicit surface intent, with no
+  free-text classification, structural mode or automatic routing.
+- In one transaction check ownership and eligibility, resolve an existing
+  action before testing freshness and reject conflicting reuse. Identical
+  replay returns the saved group even after edits. For new work validate
+  revision and selection once. Freeze the same prompt, original, source,
+  mask, crop, registration, pivot and linked effects. Draw one server seed
+  per pair and bind it to both jobs for matched comparison. Equal seed
+  numbers do not imply identical noise across workflows.
+- Save the ordered `flux-control/v1` and `flux-kontext/v1` jobs, distinct
+  job and request IDs, method-specific model and processing evidence, and
+  group membership together. Keep an opening Chat event per job for
+  [recovery](../../apps/hosted/links.ts). Validate those links, inputs and
+  evidence on restore and publication. Update storage, contracts, client,
+  snapshots and reconnect together. Derive one visible prompt by action
+  ID even across Chat pages. Never infer membership from text or timing.
+- Publish independently in either order. Keep waiting, cancellation and
+  acknowledged interrupted retries per job. Preserve each frozen seed on
+  dispatch retry. For terminal blocks after repair, allow an explicit
+  idempotent replacement of that member alone, linked to its predecessor
+  with the same frozen inputs, family, version and seed. Recheck access
+  and original selection. Reject concurrent replacements of the same
+  member. Preserve the prior receipt, sibling and history. A replacement
+  is a new job, distinct from replay and D70 upgrades.
 
-**Verify** Test concurrent edits, lost replies, conflicting IDs, cross-project
-denial, event replay and recovery. For pairs, fail the second enqueue and
-prove rollback, then test independent settlement. Verify candidate count,
-seed policy, group membership on reopen and no duplicate dispatch.
+**Verify** Simulate a failed second enqueue and prove no partial rows or
+events. Race edits, replays and repairs. Test lost replies, conflicting
+IDs, cross-project access, bad references, missing masks, ineligible
+targets, spoofed workflows, either opt-in absent and restored work.
+Check ordered membership, one seed, two jobs, independent settlement,
+rejected inconsistent evidence and no duplicate dispatch after reconnect.
 
 ### Slice 5: Choose a redesign in place
 
 - **Status:** proposed
-- **Depends on:** Slice 4, Slice 4a
-- **Gates:** The owner approves a mockup of the chosen routing, comparison, partial results and all-blocked recovery.
+- **Depends on:** Slice 4a
+- **Gates:** The owner approves the local comparison mockup, including partial results and recovery when both methods are blocked.
 
-**Outcome** The local editor uses the approved defaults from 4 and the
-grouped submission from 4a. The artist controls which result to apply.
+**Outcome** The local editor uses 4a's paired receipt, readiness and
+saved membership for the experiment in Decision 7.
 
-**Changes for members** Artists can inspect alternatives in place, keep
-the original and return to saved choices after reopening.
+**Changes for members** Artists can ask both methods to change a prop's
+surface, inspect either result against Original and keep any of the three
+after reopening.
 
-Wire the approved flow into the live editor.
+**Proposed interaction**
 
-- Keep eligible precise whole-prop changes on `guided-color/v1`.
-  Leave structural and unclassified design requests on v4. Show the
-  approved number and kind of candidates for supported surface changes.
-- Show results as they arrive. Explain blocked methods individually.
-  If none can run, preserve the draft and original, offer the approved
-  recovery action and never silently switch. Keep the scene editable.
-- Reuse Compare and Apply. Recheck locks and revision, compare again after
-  edits and never auto-apply late results. Restore the original and compare
-  again before applying another result bound to it.
+- In [Chat](../../apps/editor/live/LiveScene.tsx), offer a separate
+  **Compare both** action beside the usual Generate variant path only
+  for eligible local props. Identify both methods, two jobs and the
+  appearance-only limit before submission. Keep one prompt per group.
+  Show progress and recovery by method. Leave the scene editable while
+  waiting. Never select a result when it arrives.
+- Let the artist inspect any ready result immediately. Use the existing
+  split canvas and Inspector with Original on the left and the named
+  method on the right. Preserve zoom, divider and In scene or Isolated
+  view while switching methods. A late response cannot replace the
+  artist's selection. Keep original exits review without an edit.
+- Show the reason and repair step for each blocked method. Preserve the
+  prompt, original and any usable sibling even when neither can run.
+  Offer explicit per-method retry after repair. Never substitute another
+  workflow. Keep interrupted-job warnings and cancellation available.
+- Apply only the displayed candidate through the existing endpoint.
+  Recheck ownership, locks, current revision, element and original
+  variant. After edits require Compare latest placement. If another
+  variant is active, restore Original explicitly and compare again before
+  applying a sibling. Preserve undo, the original and both published
+  candidates across reopen. Keep trial actions out of hosted sessions.
 
-**Verify** Use a dedicated synthetic HTTP double for the packaged worker
-with workflow-specific responses and missing files. Exercise the approved
-routes, both completion orders for pairs, partial and total failure,
-cancellation, reconnect, offline color, competing edits, undo and reopen.
-Check one visible prompt and 2's isolation rules. Confirm hosted routing
-stays unchanged. Show the owner supported cases privately in the Desktop
-editor for hands-on acceptance of appearance, contact and saved choices.
+**Verify** Use a dedicated synthetic HTTP double with the packaged worker.
+Exercise both arrival orders, either and both blocked, repair, cancellation,
+late preview responses, lost replies, reconnect, competing edits, locks,
+undo and reopen. Check one visible prompt, Slice 2 isolation, unchanged
+offline color and v4, and hosted denial. For hands-on review submit once,
+switch methods and drag the divider, inspect contact and effects, keep
+Original, then apply one result and reopen to find all three. Record any
+artist judgments separately.
+
+### Slice 6: Route approved surface changes by default
+
+- **Status:** proposed
+- **Depends on:** Slice 4, Slice 5
+- **Gates:** The owner separately authorizes a production switch for named classes and approves its routing, candidate count and recovery mockup.
+
+**Outcome** Only classes documented in 4 can use a new local default.
+Extend the verified editor flow from 5 under that decision.
+
+**Changes for members** Qualifying requests use the approved methods and
+show what will run. Other requests keep their existing behavior.
+
+**Verify** Check the approved routes with matched scenes and criteria
+from 3. Cover precise offline color, structural and unclassified v4
+requests, partial and total failure, saved choices and hosted exclusion.
+Obtain hands-on acceptance before merging.
 
 ## Considered and set aside
 
@@ -377,19 +434,17 @@ editor for hands-on acceptance of appearance, contact and saved choices.
 
 **Open choices and proposed defaults**
 
-- **Routing.** Before 4a, the owner chooses how to distinguish surface
-  changes from structure and whether to classify automatically, offer
-  both methods or let artists choose one. Prefer explicit surface intent
-  and class in the editor. Keep ambiguous free text on its existing path.
-  Propose one result per qualifying method, or two distinct seeds when
-  just one qualifies. Show the measured wait before deciding.
-- **All candidates blocked.** Before 4a, decide whether to offer a separate
-  v4 submission or wait for operator repair. Prefer a new, explicit v4
-  request after checking the current selection. This changes families
-  and cannot use D70's same-family upgrade.
-- **Interior changes.** In 3, ask the owner to judge changed plinth color,
-  flatter style and lost detail. Keep these pending until reviewed.
-  Rejection excludes that use from 4 and 4a.
+- **Production routing.** Before 6 settle how to identify supported
+  classes, which methods and seeds to use, and what wait and recovery
+  choices to show. Keep the explicit trial independent of those answers.
+- **Duplicate or misbound work.** A lost receipt or repair race can
+  regenerate both jobs. Test action and member identity separately in 4a.
+  A late preview can target the wrong artwork. Bind Apply to the displayed
+  job and compared revision in 5.
+- **Interior changes.** Changed plinth color, flatter style and lost detail
+  still await artist review. Rejection excludes that use from promotion.
+  Pattern and broad color still need matched second held-out props.
+
 - **Figure.** Before 4, decide with the owner whether to document the
   limitation or commission further tuning. Prefer documenting it and
   retaining direct color for whole props only.
