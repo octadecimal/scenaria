@@ -44,7 +44,7 @@ for (const x of [6, 274]) {
 }
 const painting = await sharp(concept, { raw: { ...source, channels: 4 } }).png().toBuffer();
 
-async function fixture(t: TestContext, change?: (plan: typeof approval) => void, artwork = painting) {
+async function fixture(t: TestContext, change?: (plan: typeof approval) => void, artwork = painting, direction = artDirection) {
   const directory = await mkdtemp(join(tmpdir(), 'build-'));
   const root = join(directory, 'art');
   const path = join(directory, 'scenerra.sqlite');
@@ -65,14 +65,14 @@ async function fixture(t: TestContext, change?: (plan: typeof approval) => void,
   const stage = await store.stagePublication(projectId, {
     variant: { id: conceptId, sourceId: conceptId, assetId: 'concept', crop: { source, region: full, output: source },
       pivot: { x: 160, y: 96 } },
-    workflow: { id: 'garden', version: 'v1' }, prompt: artDirection, model: 'fixture', provider: 'synthetic',
+    workflow: { id: 'garden', version: 'v1' }, prompt: direction, model: 'fixture', provider: 'synthetic',
     settings: {}, derivatives: [], references: [],
   }, [{ id: conceptId, bytes: artwork }]);
   assert.throws(() => db.read(tx => getArtwork(tx, projectId, conceptId)));
   const { id } = db.write(tx => {
     stage(tx);
     return submitJob(tx, projectId, 'build', payload, {
-      artDirection, workflows: { inpaint: { id: 'flux-scenery', version: 'v1' },
+      artDirection: direction, workflows: { inpaint: { id: 'flux-scenery', version: 'v1' },
         regenerate: { id: 'flux-artwork', version: 'v2' } }, previews: [], issues: [],
     });
   });
@@ -497,14 +497,14 @@ test('a corrected confirmation starts a distinct build after a blocked opening',
   assert.equal(first.read().state, 'blocked');
 });
 
-async function confirmed(t: TestContext, change?: Parameters<typeof fixture>[1]) {
-  const f = await fixture(t, change);
+async function confirmed(t: TestContext, change?: Parameters<typeof fixture>[1], prompt = artDirection) {
+  const f = await fixture(t, change, painting, prompt);
   const { db, scope: { projectId }, payload: { approval: plan } } = f;
   const project = { projectId, sceneId: plan.sceneId, name: 'Garden' };
   const first = db.write(tx => {
     controlJob(tx, projectId, f.id, { kind: 'cancel' });
     const direction = submitJob(tx, projectId, 'concept', {
-      kind: 'concept', prompt: artDirection, references: [], dimensions: source,
+      kind: 'concept', prompt, references: [], dimensions: source,
     });
     const now = Date.now();
     const claim = claimNext(tx, now)!;
@@ -567,26 +567,132 @@ test('new independent approvals direct named and generic props as centered studi
   }
 });
 
-test('generic prop roles request distinct identities and leave their positions to assembly', async t => {
+async function defaultLayerPrompts(t: TestContext, direction: string) {
   const f = await confirmed(t, plan => {
+    plan.elements.find(e => e.id === 'plate')!.name = 'Background';
+    plan.elements.find(e => e.id === 'frame')!.name = 'Reel frame';
     plan.elements.find(e => e.id === 'left')!.name = 'Left subject';
     plan.elements.find(e => e.id === 'right')!.name = 'Right subject';
-  });
+  }, direction);
   const w = worker(f, currentApproval);
   await w.turn();
   const job = w.read();
   const checkpoint = job.checkpoint;
   assert.ok(checkpoint && typeof checkpoint === 'object' && !Array.isArray(checkpoint));
+  const background = w.handler.input(job);
+  const frame = w.handler.input({ ...job, checkpoint: { ...checkpoint, previews: ['plate'] } });
   const left = w.handler.input({ ...job, checkpoint: { ...checkpoint, previews: ['plate', 'frame'] } });
   const right = w.handler.input({ ...job, checkpoint: { ...checkpoint, previews: ['plate', 'frame', 'left'] } });
+  assert.ok('operation' in background && background.operation.kind === 'inpaint');
+  assert.ok('operation' in frame && frame.operation.kind === 'regenerate');
   assert.ok('operation' in left && left.operation.kind === 'regenerate');
   assert.ok('operation' in right && right.operation.kind === 'regenerate');
-  assert.notEqual(left.operation.prompt, right.operation.prompt);
-  assert.match(left.operation.prompt, /object named for the left role.*signature motif/i);
-  assert.match(right.operation.prompt, /object named for the right role.*complementary accessory.*distinct identity/i);
-  for (const { prompt } of [left.operation, right.operation]) {
+  return { background: background.operation.prompt, frame: frame.operation.prompt,
+    left: left.operation.prompt, right: right.operation.prompt };
+}
+
+test('default roles use concept setting and style without carrying scene composition into individual layers', async t => {
+  const prompts = await defaultLayerPrompts(t,
+    `${artDirection} Use a 7 by 4 opening. Center an ivory gateway, a bronze astrolabe, and a sundial.`);
+  for (const prompt of Object.values(prompts)) {
+    assert.ok(prompt.includes(artDirection), prompt);
+    assert.doesNotMatch(prompt, /ivory gateway|7 by 4|bronze astrolabe|sundial/i);
+  }
+  assert.notEqual(prompts.left, prompts.right);
+  assert.match(prompts.left, /signature motif/i);
+  assert.match(prompts.right, /complementary accessory.*distinct identity/i);
+  for (const prompt of [prompts.left, prompts.right]) {
     assert.match(prompt, /one prominent, centered standalone object/i);
     assert.match(prompt, /leave scene placement to assembly/i);
+  }
+});
+
+test('default layers keep settings and style mixed with reel, size and object instructions', async t => {
+  for (const { direction, keep, omit } of [
+    { direction: 'An Egyptian temple slot with golden reels, torchlit sandstone and turquoise inlay.',
+      keep: ['Egyptian temple', 'torchlit sandstone', 'turquoise inlay'], omit: /golden reels/i },
+    { direction: 'A 5-reel Egyptian temple slot at dusk.', keep: ['Egyptian temple at dusk'], omit: /5-reel|slot at dusk/i },
+    { direction: 'Egyptian reels in a torchlit tomb.', keep: ['Egyptian', 'torchlit tomb'], omit: /Egyptian reels/i },
+    { direction: 'A 5x3 neon cyberpunk alley in heavy rain.', keep: ['neon cyberpunk alley in heavy rain'], omit: /5x3/i },
+    { direction: 'A snowy timber lodge with a 7×4 grid, stippled clouds and warm reflected light.',
+      keep: ['snowy timber lodge', 'stippled clouds', 'warm reflected light'], omit: /7×4/i },
+    { direction: 'A ukiyo-e koi garden with a stone lantern on the left and a bonsai on the right.',
+      keep: ['ukiyo-e koi garden'], omit: /on the left|on the right/i },
+  ]) {
+    const prompts = await defaultLayerPrompts(t, direction);
+    for (const prompt of Object.values(prompts)) {
+      for (const detail of keep) assert.ok(prompt.includes(detail), prompt);
+      assert.doesNotMatch(prompt, omit);
+    }
+    assert.doesNotMatch(prompts.background, /stone lantern|bonsai/i);
+    assert.doesNotMatch(prompts.frame, /stone lantern|bonsai/i);
+  }
+});
+
+test('default prop roles keep only their named object and disregard directional lighting', async t => {
+  for (const direction of [
+    'A misty koi garden. A stone lantern stands on the left; a bonsai on the right.',
+    'A ukiyo-e koi garden with a stone lantern on the left and a bonsai on the right.',
+    'A misty koi garden, a stone lantern on the left, and a bonsai on the right.',
+  ]) {
+    const prompts = await defaultLayerPrompts(t, direction);
+    assert.match(prompts.left, /^Use this object as the isolated subject: a stone lantern\./i);
+    assert.doesNotMatch(prompts.left, /bonsai|on the left|on the right/i);
+    assert.match(prompts.right, /^Use this object as the isolated subject: a bonsai\./i);
+    assert.doesNotMatch(prompts.right, /stone lantern|on the left|on the right/i);
+  }
+
+  const lighting = await defaultLayerPrompts(t,
+    'A rainy courtyard. Soft blue lighting on the left. A lacquered vase on the right.');
+  assert.match(lighting.left, /choose one prominent thematic accent/i);
+  assert.match(lighting.right, /lacquered vase/i);
+  const named = await defaultLayerPrompts(t, 'A sandstone court. Left: a scarab; Right: an ankh');
+  assert.match(named.left, /^Use this object as the isolated subject: a scarab\./);
+  assert.doesNotMatch(named.left, /ankh/i);
+  assert.match(named.right, /^Use this object as the isolated subject: an ankh\./);
+  assert.doesNotMatch(named.right, /scarab/i);
+  for (const prompt of [named.background, named.frame]) assert.doesNotMatch(prompt, /scarab|ankh/i);
+  const layout = await defaultLayerPrompts(t, 'Use a 7 by 4 opening. Center an ivory gateway.');
+  for (const prompt of Object.values(layout)) assert.doesNotMatch(prompt, /reference|7 by 4|ivory gateway/i);
+});
+
+test('detailed approved layer directions stand alone after confirmation', async t => {
+  const directions = [
+    'An open salt terrace under a cloudy apricot sky, with continuous alabaster paving',
+    'Brushed silver rails with inset blue enamel, etched wave patterns and rounded outer corners',
+    'A cobalt ceramic kettle with a braided handle and a low hammered brass foot',
+    'A small frosted lantern with a red glass globe and a dark patinated copper base',
+  ];
+  const ids = ['plate', 'frame', 'left', 'right'];
+  const studio = 'Paint one prominent, centered standalone object with a clean silhouette. '
+    + 'Frame it so its longest side fills 70–80% of the corresponding image dimension. '
+    + 'Show the entire object and its base or feet, with breathing room on all sides for glow and shadow. '
+    + 'Use a solid neutral studio background. Omit the landscape, horizon, other objects, cast shadows and text. '
+    + 'Leave scene placement to assembly.';
+  const expected = [
+    'Paint an empty, unobstructed scenic environment edge to edge, with continuous ground and open foreground. '
+      + `Omit foreground subjects, frames, reels, slot symbols, signage and text.\nApproved background: ${directions[0]}.`,
+    'Paint one isolated, straight-on rectangular reel frame with four complete rails and all outer edges in view. '
+      + 'Its single empty central opening has a 200:120 width-to-height ratio. '
+      + 'In a 216 by 136 crop, place the opening 8 pixels from the left and 8 from the top. '
+      + 'Fit the rail thicknesses to the approved margins of 8 top, 8 right, 8 bottom and 8 left pixels. '
+      + 'Align all four inner rails to the opening edges. Use a plain solid backdrop. '
+      + `Keep the opening clear of reels, symbols and text.\nApproved frame: ${directions[1]}.`,
+    `Approved subject: ${directions[2]}.\n${studio}`,
+    `Approved subject: ${directions[3]}.\n${studio}`,
+  ];
+  const f = await confirmed(t, plan => {
+    for (const [index, id] of ids.entries()) plan.elements.find(e => e.id === id)!.name = directions[index]!;
+  }, `${artDirection} Center an ivory gateway over a 7 by 4 grid. Put a bronze astrolabe on the left.`);
+  const w = worker(f, currentApproval);
+  await w.turn();
+  const job = w.read();
+  const checkpoint = job.checkpoint;
+  assert.ok(checkpoint && typeof checkpoint === 'object' && !Array.isArray(checkpoint));
+  for (const [index, prompt] of expected.entries()) {
+    const input = w.handler.input({ ...job, checkpoint: { ...checkpoint, previews: ids.slice(0, index) } });
+    assert.ok('operation' in input && (input.operation.kind === 'inpaint' || input.operation.kind === 'regenerate'));
+    assert.equal(input.operation.prompt, prompt);
   }
 });
 
@@ -724,7 +830,7 @@ test('current independent artwork keeps its exact grid, saved directions and rep
     assert.ok(Number.isInteger(input.seed));
     assert.match(input.operation.prompt, index < 2 ? /four complete rails.*200:120.*Gilded frame/si
       : index === 2 ? /Approved subject: Left lantern.*entire object and its base/si
-      : /object named for the right role.*complementary accessory/si);
+      : /choose one prominent thematic accent.*complementary accessory/si);
     if (index < 2) assert.match(input.operation.prompt, /8 pixels from the left and 8 from the top.*8 top, 8 right, 8 bottom and 8 left/s);
   }
   assert.notEqual(frameFailure!.seed, frame!.seed);
