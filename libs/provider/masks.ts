@@ -1,6 +1,8 @@
 import sharp from 'sharp';
 import { contains, Region, type Dimensions, type OperationInput } from '../contracts/index.ts';
+import { propContact } from '../scene/contact.ts';
 import { ProviderError, type CutoutProcessing as Processing } from './workflows.ts';
+import { propSupport } from './prop-support.ts';
 
 type Refine = Extract<OperationInput['operation'], { kind: 'refine' }>;
 export interface PriorMask {
@@ -46,7 +48,7 @@ export function withinBrushBudget(op: Refine, region: Region, processing: Proces
   return processing === 'cutout-v2' && brush(op, expandedRegion(op, region, bounds));
 }
 
-function brush(op: Refine, crop: Region, data?: Uint8Array) {
+function brush(op: Refine, crop: Region, data?: Uint8Array, keepPath?: Uint8Array) {
   // Shift the path to sample pixel centers.
   let budget = 32_000_000;
   for (const { mode, points, radius } of op.marks) {
@@ -65,10 +67,13 @@ function brush(op: Refine, crop: Region, data?: Uint8Array) {
         for (let x = left; x <= right; x++) {
           const dot = (x - a.x) * dx + (y - a.y) * dy;
           const t = Math.min(1, Math.max(0, dot / (dx * dx + dy * dy || 1)));
-          if ((x - a.x - t * dx) ** 2 + (y - a.y - t * dy) ** 2 > radius ** 2) continue;
+          const distance = (x - a.x - t * dx) ** 2 + (y - a.y - t * dy) ** 2;
+          if (distance > radius ** 2) continue;
           const index = ((y - crop.y) * crop.width + x - crop.x) * 3;
           data[index + 1] = mode === 'keep' ? 255 : 0;
           data[index + 2] = mode === 'remove' ? 255 : 0;
+          // Include any pixel whose center lies within half a pixel diagonal of the path.
+          if (keepPath && (mode === 'remove' || distance <= 0.5)) keepPath[index / 3] = Number(mode === 'keep');
         }
       }
       a = b;
@@ -79,14 +84,34 @@ function brush(op: Refine, crop: Region, data?: Uint8Array) {
 
 // RGB carries prior, Keep and Remove respectively. Painting in order makes
 // overlapping strokes deterministic. All coordinates are source pixels.
-export function guidance(op: Refine, prior: PriorMask, crop: Region) {
+export function guidance(op: Refine, prior: PriorMask, crop: Region, cropRgb?: Uint8Array) {
   const data = new Uint8Array(crop.width * crop.height * 3);
   const r = prior.region;
   for (let i = 0; i < prior.alpha.length; i++) {
     const x = r.x + i % r.width, y = r.y + Math.floor(i / r.width);
     data[((y - crop.y) * crop.width + x - crop.x) * 3] = prior.alpha[i]!;
   }
-  if (!brush(op, crop, data)) throw new ProviderError('failed', 'Brush coverage too large');
+  const keepPath = cropRgb && prior.bounds && op.marks.some(mark => mark.mode === 'keep')
+    ? new Uint8Array(crop.width * crop.height) : undefined;
+  if (!brush(op, crop, data, keepPath)) throw new ProviderError('failed', 'Brush coverage too large');
+  // A final Keep mark can select a visible support that segmentation omitted.
+  // Packed Remove marks are still subtracted by the mask graph.
+  if (cropRgb && keepPath) {
+    const coverage = data.filter((_, i) => i % 3 === 0);
+    const support = propSupport(coverage, cropRgb, crop);
+    if (!support) return data;
+    const seeded = support.some(({ x, top, bottom }) => {
+      for (let y = top; y < bottom; y++) {
+        const i = y * crop.width + x;
+        if (coverage[i]! < 128 && keepPath[i]) return true;
+      }
+      return false;
+    });
+    if (seeded) for (const { x, top, bottom } of support) for (let y = top; y < bottom; y++) {
+      const i = 3 * (y * crop.width + x);
+      if (!data[i + 2]) data[i + 1] = 255;
+    }
+  }
   return data;
 }
 
@@ -115,14 +140,14 @@ export function lightingClearance(alpha: Uint8Array, size: Dimensions) {
 export async function lighting(alpha: Uint8Array, size: Dimensions) {
   const { width, height } = size;
   const foot = new Uint8Array(alpha.length);
-  const lowest = alpha.findLastIndex(value => value >= 128);
-  const baseline = Math.floor(lowest / width);
+  const contact = alpha.some(value => value >= 128) ? propContact(size, alpha) : undefined;
   const radius = blurRadius(size);
-  for (let x = 0; x < width; x++) {
-    for (let y = baseline; y >= Math.max(0, baseline - radius * 4); y--) {
-      if (alpha[y * width + x]! < 128) continue;
+  if (contact) {
+    const top = Math.max(0, contact.pivot.y - 1 - radius * 4);
+    for (let x = 0; x < width; x++) {
+      const y = contact.columns[x]!;
+      if (y < top) continue;
       for (let j = y; j < Math.min(height, y + radius + 1); j++) foot[j * width + x] = 180;
-      break;
     }
   }
   async function sprite(mask: Uint8Array, sigma: number, outside: boolean) {

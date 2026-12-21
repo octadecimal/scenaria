@@ -1,3 +1,4 @@
+import { propContact } from './contact.ts';
 import { provisionalSymbols, symbolSize } from './symbols.ts';
 import {
   BuiltScene, Grid, type Element, type Placement, type Point, type Dimensions,
@@ -117,29 +118,12 @@ export function drawScene(input: BuiltScene) {
   return { nodes, sprites };
 }
 
-// Bottom edge of the last qualifying scanline, centered between its extremes.
-function contactEdge({ width, height }: Dimensions, rgba: Uint8Array, minAlpha: number) {
-  for (let y = height - 1; y >= 0; y--) {
-    let left = width;
-    let right = -1;
-    for (let x = 0; x < width; x++) {
-      if (rgba[(y * width + x) * 4 + 3]! >= minAlpha) {
-        left = Math.min(left, x);
-        right = x;
-      }
-    }
-    if (right >= 0) return { x: (left + right + 1) / 2, y: y + 1 };
-  }
-}
-
 export function propPivot(size: Dimensions, rgba: Uint8Array): Point {
   if (rgba.length !== size.width * size.height * 4) throw new RangeError('Expected an RGBA cutout');
-  // Match assessment and shadow placement when there is a solid silhouette.
-  // Otherwise measure coverage relative to the strongest translucent pixel.
-  let peak = 0;
-  for (let i = rgba.length - 1; i >= 0 && peak < 128; i -= 4) peak = Math.max(peak, rgba[i]!);
-  const pivot = peak && contactEdge(size, rgba, peak >= 128 ? 128 : Math.ceil(peak / 2));
-  if (pivot) return pivot;
+  const alpha = new Uint8Array(size.width * size.height);
+  for (let i = 0; i < alpha.length; i++) alpha[i] = rgba[i * 4 + 3]!;
+  const contact = propContact(size, alpha);
+  if (contact) return contact.pivot;
   throw new RangeError('No contact edge in a transparent cutout');
 }
 

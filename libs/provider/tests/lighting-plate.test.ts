@@ -6,6 +6,29 @@ import type { Region } from '../../contracts/index.ts';
 import { prepareUploadedLayer } from './upload.ts';
 import { boundaryGuide, boundaryPlate } from '../boundary-plate.ts';
 import { lightingGuide } from '../lighting-plate.ts';
+import { lighting } from '../masks.ts';
+
+test('a detached mask fleck casts no contact shadow and does not move the base shadow', async () => {
+  const size = { width: 80, height: 64 };
+  const clean = new Uint8Array(size.width * size.height);
+  for (let y = 12; y < 44; y++) clean.fill(255, y * size.width + 9, y * size.width + 63);
+  const marked = clean.slice();
+  for (let y = 53; y < 58; y++) marked.fill(255, y * size.width + 53, y * size.width + 56);
+  const before = await lighting(clean, size);
+  const after = await lighting(marked, size);
+  assert.ok(after.shadow[4 * (45 * size.width + 36) + 3]! > 0);
+  assert.deepEqual(after.shadow, before.shadow);
+});
+
+test('a fully translucent cutout gives off glow without casting a contact shadow', async () => {
+  const size = { width: 24, height: 24 };
+  for (const coverage of [1, 127]) {
+    const alpha = new Uint8Array(size.width * size.height).fill(coverage);
+    const { shadow, glow } = await lighting(alpha, size);
+    assert.equal(shadow.some((value, i) => i % 4 === 3 && value > 0), false, `Contact shadow at alpha ${coverage}`);
+    assert.ok(glow[3]! > 0, `Missing glow at alpha ${coverage}`);
+  }
+});
 
 const dimensions = { width: 576, height: 336 };
 const { width, height } = dimensions;

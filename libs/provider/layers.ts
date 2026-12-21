@@ -13,6 +13,7 @@ import { repairFlatRegions, sceneryGuide } from './scenery.ts';
 import { recoverSupport } from './support.ts';
 import { registerFrame } from './frame-registration.ts';
 import { validatePropSilhouette } from './prop-silhouette.ts';
+import { restorePropSupport } from './prop-support.ts';
 
 type Layer = Exclude<OperationInput['operation'], { kind: 'concept' }>;
 export type LayerResolver = (operation: Layer, signal: AbortSignal) => Promise<{
@@ -106,7 +107,8 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
         reference.modulate({ saturation: referenceSaturation });
       }
       const bytes = operation.kind === 'refine'
-        ? await sharp(guidance(operation, prior!, region), { raw: { ...output, channels: 3 } }).png().toBuffer()
+        ? await sharp(guidance(operation, prior!, region, opening ? undefined : original),
+          { raw: { ...output, channels: 3 } }).png().toBuffer()
         : await reference.resize({ ...render, fit: 'fill' }).png().toBuffer();
       upload = { image, bytes };
     }
@@ -148,7 +150,7 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
         }
         const restoredSupportPixels = processing === 'design-v2'
           ? recoverSupport(alpha, unmasked, prior!.alpha, output, { ...render, rgba: decoded, alpha: coverage })
-          : undefined;
+          : independent && !opening ? restorePropSupport(alpha, unmasked, output) || undefined : undefined;
         if (opening) punch(alpha, region, opening);
         const rgba = new Uint8Array(unmasked);
         for (let i = 0; i < alpha.length; i++) rgba[i * 4 + 3] = alpha[i]!;
