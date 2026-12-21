@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { getArtwork, hasFile } from '../artwork/index.ts';
+import { hasFile } from '../artwork/index.ts';
 import { BuiltScene } from '../contracts/scene.ts';
 import {
   ChatMessage, ChatPage, JobPayload, JobResult, JobSnapshot, JobView, ProjectEvent,
@@ -82,19 +82,6 @@ function projectRevision(tx: Snapshot, project: string, revision: string) {
   return BuiltScene.parse(JSON.parse(String(row.document)));
 }
 
-// Check the immutable first revision, even when the artist has since
-// changed the current selection. Recovery also uses this for result events.
-export function validateBuildResult(tx: Snapshot, project: string, result: Extract<JobResult, { kind: 'build' }>) {
-  const scene = projectRevision(tx, project, result.revisionId);
-  checkFiles(tx, project, result.previews);
-  for (const { elementId, variant } of result.alternatives ?? []) {
-    const prop = scene.hierarchy.elements.find(e => e.id === elementId);
-    const record = getArtwork(tx, project, variant.id);
-    if (prop?.kind !== 'prop' || prop.assetId !== variant.assetId || !record.references.includes(prop.variantId)
-      || !isDeepStrictEqual(record.variant, variant)) throw new MissingReference();
-  }
-}
-
 // Call in the worker's guarded publication transaction. A staged build may update previews.
 export function publishResult(tx: Transaction, project: string, jobId: string, input: JobResult) {
   requireJob(tx, project, jobId);
@@ -104,7 +91,10 @@ export function publishResult(tx: Transaction, project: string, jobId: string, i
       checkFiles(tx, project, [result.conceptId, ...result.thumbnailId ? [result.thumbnailId] : []]);
       break;
     case 'buildPreview': checkFiles(tx, project, result.previews); break;
-    case 'build': validateBuildResult(tx, project, result); break;
+    case 'build':
+      projectRevision(tx, project, result.revisionId);
+      checkFiles(tx, project, result.previews);
+      break;
     case 'candidate': checkFiles(tx, project, [result.variantId]); break;
   }
   tx.run(`INSERT INTO job_results(project, job, result) VALUES (?, ?, ?)

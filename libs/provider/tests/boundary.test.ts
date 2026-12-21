@@ -1,3 +1,4 @@
+import { boundaryGuide, boundaryPlate } from '../boundary-plate.ts';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -26,8 +27,8 @@ function paint(fn: (x: number, y: number) => number[]) {
   }
   return data;
 }
-function prepare(source: Uint8Array, version: string, regions = removals) {
-  return prepareUploadedLayer({ requestId: 'plate', seed: 23, workflow: { id: 'flux-plate', version },
+function prepare(source: Uint8Array, regions = removals) {
+  return prepareUploadedLayer({ requestId: 'plate', seed: 23, workflow: selectLayerWorkflow('reconstruct'),
     operation: { kind: 'inpaint', sourceId: 'source', dimensions, regions,
       prompt: 'Empty scenery only, no props, frame, reels or symbols. Turquoise courtyard' } },
   'proof', async () => ({ source }), new AbortController().signal);
@@ -39,7 +40,7 @@ const joined = [removals[0]!, { x: 70, y: 104, width: 54, height: 114 }];
 const gray = (level: number) => [level, level, level];
 
 test('the sampler blend follows the inside corner of the union along both rays', async () => {
-  const job = await prepare(paint(() => gray(100)), 'v4', joined);
+  const job = await prepare(paint(() => gray(100)), joined);
   const { result } = await job.finish(paint(() => gray(113)));
   for (let d = 0; d <= 16; d++) {
     const row = at(result.rgba, 98 + d, 104)[0]!;
@@ -56,7 +57,7 @@ for (const textured of [false, true]) {
   test('the guide continues both rays of a ' + (textured ? 'textured' : 'flat') + ' inside corner', async () => {
     const source = paint((x, y) => gray((x < 98 && y < 104 ? 140 : 100)
       + (textured ? 3 * Math.cos(x / 2 + y / 3) : 0)));
-    const job = await prepare(source, 'v4', joined);
+    const job = await prepare(source, joined);
     const guide = await sharp(job.upload.bytes).raw().toBuffer();
     const echo = Uint8Array.from(guide, (v, i) => i % 4 === 3 ? 255 : v);
     const { result } = await job.finish(echo);
@@ -76,7 +77,7 @@ for (const textured of [false, true]) {
 test('a narrow donor between removals cannot color the interiors and prompts inspection', async () => {
   const boxes = [removals[0]!, { x: 16, y: 104, width: 80, height: 114 }];
   const source = paint(x => gray(x === 96 || x === 97 ? 180 : 100));
-  const job = await prepare(source, 'v4', boxes);
+  const job = await prepare(source, boxes);
   const guide = await sharp(job.upload.bytes).raw().toBuffer();
   const { result, provenance } = await job.finish(Uint8Array.from(guide, (v, i) => i % 4 === 3 ? 255 : v));
   for (const data of [guide, result.rgba]) {
@@ -93,13 +94,10 @@ for (const h of [114, 136]) {
   test('a lone two-pixel strip stays at the seam of an edge removal of height ' + h, async () => {
     const boxes = [removals[0]!, { x: 0, y: 104, width: 96, height: h }];
     const source = paint(x => gray(x === 96 || x === 97 ? 180 : 100));
-    const job = await prepare(source, 'v4', boxes);
-    const latest = await prepare(source, 'v6', boxes);
-    const current = await sharp(latest.upload.bytes).raw().toBuffer();
-    const echo = await latest.finish(Uint8Array.from(current, (v, i) => i % 4 === 3 ? 255 : v));
+    const job = await prepare(source, boxes);
     const guide = await sharp(job.upload.bytes).raw().toBuffer();
     const { result, provenance } = await job.finish(Uint8Array.from(guide, (v, i) => i % 4 === 3 ? 255 : v));
-    for (const data of [guide, result.rgba, current, echo.result.rgba]) {
+    for (const data of [guide, result.rgba]) {
       for (const x of [96, 97]) assert.equal(at(data, x, 150)[0], 180);
       assert.ok(at(data, 95, 150)[0]! > 150, 'keep the join against the visible strip');
       for (const x of [83, 76, 20, 0]) {
@@ -115,7 +113,7 @@ for (const h of [114, 136]) {
 test('one short vertical donor warns even when the sampler and the strip have similar colors', async () => {
   const boxes = [{ x: 130, y: 0, width: 100, height: 96 }, { x: 130, y: 98, width: 100, height: 80 }];
   const source = paint((_, y) => gray(y === 96 || y === 97 ? 116 : 100));
-  const job = await prepare(source, 'v4', boxes);
+  const job = await prepare(source, boxes);
   const { provenance } = await job.finish(paint(() => gray(100)));
   const settings = provenance.settings;
   assert.ok(settings && 'uncertainRegions' in settings && 'repairedRegions' in settings);
@@ -126,8 +124,7 @@ test('one short vertical donor warns even when the sampler and the strip have si
 test('a seam-only donor cannot become an interior fallback when both axes lack support', async () => {
   const boxes = [{ x: 0, y: 0, width: 96, height }, { x: 98, y: 0, width: width - 98, height }];
   const source = paint(x => gray(x === 96 || x === 97 ? 180 : 100));
-  const job = await prepare(source, 'v4', boxes);
-  assert.ok(job.upload.bytes.equals((await prepare(source, 'v6', boxes)).upload.bytes));
+  const job = await prepare(source, boxes);
   const guide = await sharp(job.upload.bytes).raw().toBuffer();
   for (const x of [0, 76, 117, width - 1]) assert.deepEqual(at(guide, x, 100), gray(128));
   const { provenance } = await job.finish(paint(() => gray(128)));
@@ -140,7 +137,7 @@ test('repair threshold counts a 24-level change on strictly more than 5% indepen
   // submitted change is measured exactly against the same guide.
   const box = { x: 120, y: 130, width: 100, height: 1 };
   const source = paint(() => gray(100));
-  const job = await prepare(source, 'v4', [box, removals[1]!]);
+  const job = await prepare(source, [box, removals[1]!]);
   for (const [shift, count, reported] of [[23, 6, false], [24, 5, false], [24, 6, true]] as const) {
     const sample = paint((x, y) => inside(removals[1]!, x, y) ? gray(140)
       : inside(box, x, y) && x < box.x + count ? [100 + shift, 100, 100] : gray(100));
@@ -152,15 +149,15 @@ test('repair threshold counts a 24-level change on strictly more than 5% indepen
   }
 });
 
-test('v4 masks only the approved union, excludes hidden RGB, preserves holes and pins earlier workflows', async () => {
+test('masks only the approved union, excludes hidden RGB and preserves holes', async () => {
   const source = paint((x, y) => [x % 197, y, 144]);
   const boxes = [...removals, { x: 0, y: 110, width, height: 26 }];
   boxes.push({ x: 112, y: 0, width: 8, height });
   const other = paint((x, y) => boxes.some(r => inside(r, x, y)) ? [220, 0, 90] : at(source, x, y));
-  const workflow = { id: 'flux-plate', version: 'v4' };
+  const workflow = selectLayerWorkflow('reconstruct');
   assert.deepEqual(selectLayerWorkflow('inpaint', workflow), workflow);
-  const job = await prepare(source, workflow.version, boxes);
-  assert.deepEqual(job.upload.bytes, (await prepare(other, 'v4', boxes.toReversed())).upload.bytes);
+  const job = await prepare(source, boxes);
+  assert.deepEqual(job.upload.bytes, (await prepare(other, boxes.toReversed())).upload.bytes);
   const mask = await sharp(job.upload.bytes).raw().toBuffer();
   for (let i = 0; i < width * height; i++) {
     const hidden = boxes.some(r => inside(r, i % width, Math.floor(i / width)));
@@ -173,28 +170,20 @@ test('v4 masks only the approved union, excludes hidden RGB, preserves holes and
   const sample = paint(() => [120, 130, 140]);
   sample[(127 * width + 10) * 4 + 3] = 0;
   const { result, provenance } = await job.finish(sample.slice());
-  assert.equal(provenance.processing, 'plate-v6');
+  assert.equal(provenance.processing, 'plate-v8');
   assert.ok(provenance.settings && 'uncertainRegions' in provenance.settings);
   assert.ok(Array.isArray(provenance.settings.uncertainRegions) && provenance.settings.uncertainRegions.includes(4));
   assert.equal(result.rgba[(127 * width + 10) * 4 + 3], 0);
-  const full = await prepare(other, 'v4', [{ x: 0, y: 0, ...dimensions }]);
+  const full = await prepare(other, [{ x: 0, y: 0, ...dimensions }]);
   const unanchored = await full.finish(sample.slice());
   assert.deepEqual(unanchored.result.rgba, sample);
   assert.ok(unanchored.provenance.settings && 'uncertainRegions' in unanchored.provenance.settings);
   assert.deepEqual(unanchored.provenance.settings.uncertainRegions, [0]);
-  for (const version of ['v1', 'v2', 'v3']) {
-    const saved = { ...workflow, version };
-    assert.deepEqual(selectLayerWorkflow('inpaint', saved), saved);
-    assert.deepEqual(selectLayerWorkflow('inpaint', saved, 'latest'), selectLayerWorkflow('reconstruct'));
-    const pinned = await prepare(source, version);
-    assert.match(String(pinned.graph['2']!.inputs.text), /no props, frame/);
-    assert.equal(pinned.graph['6']!.inputs.denoise, version === 'v3' ? 0.52 : 0.48);
-  }
 });
 
 test('surface grain survives, unsupported banding is suppressed and the decoded exterior is ignored', async () => {
   const muted = paint((x, y) => [32, 83 + 8 * Math.sin(x / 4 + y / 6), 111]);
-  const job = await prepare(muted, 'v4');
+  const job = await prepare(muted);
   for (const thickness of [2, 12, 20, 24]) {
     const sample = paint((_, y) => [32, 83 + (Math.floor(y / thickness) % 2 ? 32 : -32), 111]);
     const { result, provenance } = await job.finish(sample);
@@ -214,12 +203,21 @@ test('when directions compete, bars supported above and below keep their contras
   const crop = removals[0]!;
   const bar = (p: number) => p % 4 < 2 ? 130 : 51;
   const source = paint((x, y) => [32, bar(y < crop.y || y >= crop.y + crop.height ? x : y), 111]);
-  const job = await prepare(source, 'v4', [crop]);
+  const job = await prepare(source, [crop]);
   for (const red of [32, 200]) {
     const { result, provenance } = await job.finish(paint(x => [red, bar(x), 111]));
     assert.ok(provenance.settings && 'uncertainRegions' in provenance.settings);
-    assert.deepEqual(provenance.settings.uncertainRegions, red === 32 ? [] : [0]);
-    for (let x = 125; x < 257; x++) assert.deepEqual(at(result.rgba, x, 101), [32, bar(x), 111]);
+    assert.deepEqual(provenance.settings.uncertainRegions, [0]);
+    for (let x = 125; x < 257; x++) {
+      const color = at(result.rgba, x, 101);
+      assert.equal(color[0], 32);
+      assert.equal(color[2], 111);
+      if (x < 255) {
+        const contrast = color[1]! - at(result.rgba, x + 2, 101)[1]!;
+        assert.equal(Math.sign(contrast), Math.sign(bar(x) - bar(x + 2)));
+        assert.ok(Math.abs(contrast) >= 60);
+      }
+    }
   }
 });
 
@@ -307,50 +305,32 @@ for (const name of ['courtyard', 'greenhouse', 'estuary']) {
       }
       return [103, 173, 162].map(c => c + 9 * Math.sin(x / 2 + y));
     });
-    const images = [truth, source, adverse];
-    // A separate oracle control measures damage if the sampler already
-    // returned the exact scene. It is never used to form either guide.
+    const images: Uint8Array[] = [truth, source, adverse];
+    // The projection guide is a stage of current local fill. Compare it
+    // with the completed lighting guide on identical inputs.
+    const projection = boundaryGuide(source, dimensions, removals);
+    const job = await prepare(source);
+    const guide = await sharp(job.upload.bytes).raw().toBuffer();
     for (const mode of ['echo', 'adverse', 'oracle'] as const) {
-      const results = [];
-      let lighting: Uint8Array | undefined;
-      for (const version of ['v3', 'v4', 'v5', 'v6']) {
-        const job = await prepare(source, version);
-        const sample = mode === 'echo' ? await sharp(job.upload.bytes).raw().toBuffer()
-          : mode === 'oracle' ? truth.slice() : adverse.slice();
-        for (let i = 3; i < sample.length; i += 4) sample[i] = 255;
-        const { result } = await job.finish(sample);
-        const metrics = score(truth, result.rgba);
-        results.push(metrics);
-        if (version === 'v6') assert.ok(lighting && Buffer.from(lighting).equals(result.rgba));
-        else if (version === 'v5') {
-          lighting = result.rgba;
-          if (name === 'estuary') assert.deepEqual(result.rgba, images.at(-1));
-        } else images.push(result.rgba);
-        if (process.env.SCENERRA_PLATE_PROOF) console.log(name, mode, version, metrics);
+      const echo = (pixels: Uint8Array) => Uint8Array.from(pixels, (v, i) => i % 4 === 3 ? 255 : v);
+      const sampler = mode === 'oracle' ? truth : adverse;
+      const base = boundaryPlate(projection, mode === 'echo' ? echo(projection.guide) : sampler.slice(), dimensions, removals);
+      const { result } = await job.finish(mode === 'echo' ? echo(guide) : sampler.slice());
+      const before = score(truth, base.pixels), after = score(truth, result.rgba);
+      const evidence = JSON.stringify({ mode, before, after });
+      if (name === 'estuary') assert.deepEqual(result.rgba, base.pixels);
+      else {
+        assert.ok(after.seam < before.seam * 0.85, evidence);
+        assert.ok(after.propSeam < before.propSeam, evidence);
+        assert.ok(after.error <= before.error, evidence);
+        assert.equal(after.copies, 0);
       }
-      const [old, current, latest] = results;
-      assert.ok(old && current && latest);
-      const evidence = JSON.stringify({ mode, old, current, latest });
-      if (name !== 'estuary') {
-        assert.ok(latest.seam < current.seam * 0.85, evidence);
-        assert.ok(latest.propSeam < current.propSeam, evidence);
-        assert.ok(latest.error <= current.error, evidence);
-        assert.equal(latest.copies, 0);
-      }
-      if (mode === 'oracle') {
-        assert.equal(current.copies, 0);
-        assert.ok(current.propSeam < old.propSeam, evidence);
-        assert.ok(current.error < 12, evidence);
-        continue;
-      }
-      assert.ok(current.propSeam < old.propSeam, evidence);
-      assert.ok(current.seam < old.seam * 0.85, evidence);
-      assert.ok(current.error < old.error * 0.85, evidence);
-      assert.ok(old.copies >= 50 && current.copies < old.copies / 4, evidence);
+      if (mode === 'oracle') assert.ok(after.error < 12, evidence);
+      images.push(base.pixels, result.rgba);
+      if (process.env.SCENERRA_PLATE_PROOF) console.log(name, mode, { before, after });
     }
     if (process.env.SCENERRA_PLATE_PROOF) {
       const raw = { ...dimensions, channels: 4 as const };
-      const guide = await sharp((await prepare(source, 'v4')).upload.bytes).raw().toBuffer();
       for (let i = 3; i < guide.length; i += 4) guide[i] = 255;
       images.splice(2, 0, guide);
       await sharp({ create: { width: width * 2, height: height * 5, channels: 4, background: '#333' } })

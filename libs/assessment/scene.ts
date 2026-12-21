@@ -1,5 +1,4 @@
-import { z } from 'zod';
-import { contains, Dimensions, Grid, Region } from '../contracts/index.ts';
+import { contains, Dimensions, Region } from '../contracts/index.ts';
 import { type Finding, prioritize, review } from './decision.ts';
 import { area, colorDelta, components, neighbors, registered, type Image } from './pixels.ts';
 
@@ -174,100 +173,5 @@ export function assessPlate(input: Pair & {
     if (gap && interior) interior.report(findings, gap, true);
   }
   if (!holeCount && regions.length) findings.push(...smoothPatches(plate, regions));
-  return prioritize(findings);
-}
-
-// Use the unchanged one-pixel ring as the local background. Unlike alpha
-// alone this also measures occupancy in flattened RGB compositions.
-function surroundings(pixels: Int32Array, mask: Uint8Array, source: Dimensions, rgba: Uint8Array) {
-  let r = 0, g = 0, b = 0, alpha = 0, samples = 0;
-  function sample(q: number) {
-    if (mask[q] !== 0) return;
-    const j = q * 4;
-    r += rgba[j]!;
-    g += rgba[j + 1]!;
-    b += rgba[j + 2]!;
-    alpha += rgba[j + 3]!;
-    samples++;
-  }
-  for (const p of pixels) neighbors(p, source, sample);
-  return samples ? Uint8Array.of(r / samples, g / samples, b / samples, alpha / samples) : null;
-}
-
-const footprint = Region.extend({ x: z.int(), y: z.int() });
-
-export function compareComposition(input: Pair & {
-  composition: Image | null; grid: Grid; artistChanges: Region[];
-}): Finding[] {
-  const source = Dimensions.parse(input.source);
-  const { concept, composition } = input;
-  const opening = Grid.parse(input.grid).opening;
-  if (!registered(concept, source) || !registered(composition, source)
-    || !contains(source, opening)) {
-    return prioritize([review('unavailable', area(source))]);
-  }
-  const { width, height } = source;
-  const mask = new Uint8Array(width * height);
-  for (const region of [opening, ...footprint.array().parse(input.artistChanges)]) {
-    const left = Math.max(0, region.x), right = Math.min(width, region.x + region.width);
-    if (left >= right) continue;
-    const bottom = Math.min(height, region.y + region.height);
-    for (let y = Math.max(0, region.y); y < bottom; y++) {
-      mask.fill(2, y * width + left, y * width + right);
-    }
-  }
-
-  // Global pass. Excluded pixels remain barriers during both flood and detail.
-  const a = concept.rgba, b = composition.rgba;
-  let comparable = 0;
-  for (let p = 0; p < mask.length; p++) {
-    if (mask[p] === 2) continue;
-    const i = p * 4;
-    if (a[i + 3] || b[i + 3]) comparable++;
-    if (colorDelta(a, i, b, i) > noise || Math.abs(a[i + 3]! - b[i + 3]!) > noise) mask[p] = 1;
-  }
-  if (comparable < Math.max(4, mask.length * 0.01)) {
-    return prioritize([review('unavailable', area(source), comparable)]);
-  }
-  const findings: Finding[] = [];
-  // Keep the largest differences even when scattered noise appears first.
-  let overflow = 0, smallest = 0;
-  components(mask, source, (region, pixels) => {
-    if (findings.length >= regionLimit - 1) {
-      const previous = findings[smallest]!.evidence.pixels;
-      if (pixels.length <= previous) {
-        overflow += pixels.length;
-        return;
-      }
-      overflow += previous;
-      findings.splice(smallest, 1);
-    }
-    const finding = review(pixels.length < 4 ? 'uncertain' : 'difference', region, pixels.length);
-    const background = surroundings(pixels, mask, source, a);
-    function occupied(image: Uint8Array, i: number) {
-      return image[i + 3]! >= 128 && (!background || background[3]! < 128
-        || colorDelta(image, i, background, 0) >= edge);
-    }
-    let total = 0, edges = 0, occupancy = 0;
-    for (const p of pixels) {
-      const i = p * 4;
-      total += colorDelta(a, i, b, i);
-      let oldEdge = false, newEdge = false;
-      neighbors(p, source, q => {
-        if (mask[q] === 2) return;
-        const j = q * 4;
-        oldEdge ||= colorDelta(a, i, a, j) >= edge || Math.abs(a[i + 3]! - a[j + 3]!) >= edge;
-        newEdge ||= colorDelta(b, i, b, j) >= edge || Math.abs(b[i + 3]! - b[j + 3]!) >= edge;
-      });
-      if (oldEdge !== newEdge) edges++;
-      occupancy += Number(occupied(b, i)) - Number(occupied(a, i));
-    }
-    finding.evidence = { pixels: pixels.length, edgePixels: edges,
-      occupancyDelta: occupancy / pixels.length, meanColorDelta: total / pixels.length };
-    findings.push(finding);
-    smallest = findings.reduce((min, f, i) =>
-      f.evidence.pixels < findings[min]!.evidence.pixels ? i : min, 0);
-  }, 8);
-  if (overflow) findings.push(review('uncertain', area(source), overflow));
   return prioritize(findings);
 }

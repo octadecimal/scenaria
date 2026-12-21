@@ -7,24 +7,18 @@ const evidence = z.strictObject({
   pixels: count,
   edgePixels: count.optional(),
   insideOpening: z.literal(true).optional(),
-  occupancyDelta: z.number().min(-1).max(1).optional(),
-  meanColorDelta: z.number().min(0).max(255).optional(),
 });
 const common = { region: Region, evidence };
 const high = { ...common, confidence: z.literal('high') };
 
 export const Finding = z.union([
-  z.strictObject({ ...high, category: z.literal('silhouette'), action: z.literal('extract') }),
-  z.strictObject({
-    ...high, category: z.literal('merged'), action: z.literal('tighter-crop'), suggestedCrop: Region,
-  }),
   z.strictObject({ ...high, category: z.literal('hole'), action: z.literal('inpaint') }),
   z.strictObject({
-    ...high, category: z.enum(['blocked-cell', 'missing', 'clipped']), action: z.literal('regenerate'),
+    ...high, category: z.literal('blocked-cell'), action: z.literal('regenerate'),
   }),
   z.strictObject({
     ...common, category: z.enum(['unavailable', 'uncertain', 'occluded', 'residual', 'seam',
-      'difference', 'hole', 'merged', 'rail-gap', 'smooth-patch']),
+      'hole', 'rail-gap', 'smooth-patch']),
     confidence: z.literal('low'), action: z.literal('review'),
     options: z.tuple([z.literal('compare'), z.literal('retry')]),
   }),

@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import type { Dimensions, Region } from '../libs/contracts/index.ts';
 import { approval, scene, syntheticImages } from '../libs/testing/index.ts';
 import {
-  assessCutout, assessFrame, assessPlate, compareComposition, Finding, prioritize,
+  assessFrame, assessPlate, Finding, prioritize,
 } from '../libs/assessment/index.ts';
 
 const { grid, source } = approval;
@@ -26,47 +26,7 @@ function paint(target: ReturnType<typeof image>, region: Region, color: number[]
 
 const clear = [0, 0, 0, 0];
 const gold = [255, 190, 35, 255];
-const reference = image('left-cutout', crop.output);
-const lantern = () => image('left-1', crop.output);
 const concept = image('painting');
-const pair = { source, grid, concept, artistChanges: [] };
-
-test('prefers an intact lantern and anchors its base in output coordinates', () => {
-  const result = assessCutout({ crop, cutout: lantern(), reference, grounded: true });
-  assert.equal(result.findings[0]?.action, 'extract');
-  assert.deepEqual(result.pivot, { x: 20.5, y: 80 });
-});
-
-test('keeps a detached speck out of the placement anchor and flags an ambiguous matte', () => {
-  const cutout = lantern();
-  paint(cutout, { x: 0, y: 76, width: 40, height: 4 }, clear);
-  const expected = image('left-cutout', crop.output);
-  paint(expected, { x: 0, y: 76, width: 40, height: 4 }, clear);
-  paint(cutout, { x: 2, y: 78, width: 1, height: 1 }, gold);
-  assert.deepEqual(assessCutout({ crop, cutout, reference: expected }).pivot, { x: 20.5, y: 76 });
-  paint(cutout, { x: 0, y: 0, ...crop.output }, [200, 120, 30, 100]);
-  assert.equal(assessCutout({ crop, cutout }).findings[0]?.action, 'review');
-});
-
-test('distinguishes clipped, incomplete and multiple subjects', () => {
-  const clipped = lantern();
-  paint(clipped, { x: 0, y: 19, width: 10, height: 6 }, gold);
-  const missing = lantern();
-  paint(missing, { x: 0, y: 0, width: 40, height: 18 }, clear);
-  const merged = lantern();
-  paint(merged, { x: 2, y: 52, width: 10, height: 18 }, gold);
-  for (const [cutout, category, action, region] of [
-    [clipped, 'clipped', 'regenerate', { x: 6, y: 103, width: 1, height: 6 }],
-    [missing, 'missing', 'regenerate', { x: 11, y: 85, width: 31, height: 16 }],
-    [merged, 'merged', 'review', { x: 8, y: 136, width: 10, height: 18 }],
-  ] as const) {
-    const result = assessCutout({ crop, cutout, reference, grounded: true });
-    assert.equal(result.findings[0]?.category, category);
-    assert.equal(result.findings[0]?.action, action);
-    assert.deepEqual(result.findings[0]?.region, region);
-  }
-});
-
 test('checks frame alpha against the registered opening and centers the pivot', () => {
   const frame = image('frame-1', frameCrop.output);
   const fit = assessFrame({ crop: frameCrop, frame, grid });
@@ -128,7 +88,7 @@ test('thin rails, short gaps and sparse decoration over a plain field stay usabl
 test('isolates an offset smooth fill within patterned scenery, including the opening', () => {
   const plate = image('plate-1');
   const frame = { region: frameCrop.region, opening: grid.opening };
-  const check = () => assessPlate({ source, concept, plate, frame, occluded: [] })
+  const check = (candidate = plate) => assessPlate({ source, concept, plate: candidate, frame, occluded: [] })
     .filter(f => f.category === 'smooth-patch');
   assert.deepEqual(check(), []); // gradients, stars and a horizon
   for (let y = 0; y < source.height; y++) {
@@ -150,6 +110,9 @@ test('isolates an offset smooth fill within patterned scenery, including the ope
   assert.ok(Math.abs(match.region.width - patch.width) <= 9 && Math.abs(match.region.height - patch.height) <= 9);
   assert.ok(match.evidence.pixels > 0);
   assert.ok(!assessPlate({ source, concept, plate, occluded: [crop.region] }).some(f => f.category === 'smooth-patch'));
+  const withSky = { ...plate, rgba: plate.rgba.slice() };
+  paint(withSky, { x: 0, y: 0, width: source.width, height: 40 }, [44, 87, 82, 255]);
+  assert.deepEqual(check(withSky), []); // the smooth sky above the patch offers no surrounding texture
   paint(plate, { x: 0, y: 0, width: source.width, height: 140 }, [44, 87, 82, 255]);
   assert.deepEqual(check(), []); // a smooth sky over textured ground
 });
@@ -247,51 +210,13 @@ test('a consistent gain and offset preserve contour direction even below the ori
   assert.deepEqual(findings.find(f => f.category === 'residual')?.evidence, { pixels: 40, edgePixels: 40 });
 });
 
-test('ignores the grid, known edits and small channel noise, including their boundaries', () => {
-  const composition = image('painting');
-  const edit = { x: 0, y: 0, width: 30, height: 80 };
-  paint(composition, edit, clear);
-  paint(composition, grid.opening, gold);
-  for (let i = 0; i < composition.rgba.length; i += 4) {
-    composition.rgba[i] = Math.min(255, composition.rgba[i]! + 3);
-  }
-  assert.deepEqual(compareComposition({ ...pair, composition: concept }), []);
-  assert.deepEqual(compareComposition({ ...pair, composition, artistChanges: [edit] }), []);
-});
-
-test('isolates an extra flame and a separate palette shift in an opaque composition', () => {
-  const original = image('painting');
-  const composition = image('painting');
-  const flame = { x: 23, y: 30, width: 7, height: 10 };
-  const shift = { x: 240, y: 162, width: 26, height: 15 };
-  for (let row = 0; row < flame.height; row++) {
-    const spread = Math.min(3, Math.floor(row / 2));
-    const band = { x: flame.x + 3 - spread, y: flame.y + row, width: 1 + 2 * spread, height: 1 };
-    const first = { ...band, x: band.x - 12 };
-    paint(original, first, gold);
-    paint(composition, first, gold);
-    paint(composition, band, gold);
-  }
-  paint(composition, shift, [110, 42, 62, 255]);
-  const changes = compareComposition({ ...pair, composition, concept: original });
-  assert.equal(changes.length, 2);
-  assert.deepEqual(changes[0]?.region, flame);
-  assert.ok(changes[0]!.evidence.edgePixels! > 0);
-  assert.ok(changes[0]!.evidence.occupancyDelta! > 0);
-  assert.deepEqual(changes[1]?.region, shift);
-  assert.equal(changes[1]?.evidence.meanColorDelta, 57);
-});
-
-test('unavailable, misregistered or sparse evidence requests Compare and Retry only', () => {
-  const composition = image('painting');
-  paint(composition, { x: 8, y: 8, width: 1, height: 1 }, gold);
+test('unavailable or misregistered evidence requests Compare and Retry', () => {
+  const frame = image('frame-1', frameCrop.output);
   for (const findings of [
-    compareComposition({ ...pair, composition: null }),
-    compareComposition({ ...pair, composition: lantern() }),
-    compareComposition({ ...pair, composition }),
-    assessCutout({ crop, cutout: { ...lantern(), rgba: new Uint8Array(8) } }).findings,
     assessPlate({ source, concept, plate: null, occluded: [] }),
+    assessPlate({ source, concept, plate: frame, occluded: [] }),
     assessFrame({ crop: frameCrop, frame: null, grid }).findings,
+    assessFrame({ crop: frameCrop, frame: concept, grid }).findings,
   ]) {
     assert.equal(findings[0]?.action, 'review');
     assert.deepEqual(findings[0]?.options, ['compare', 'retry']);
@@ -300,7 +225,10 @@ test('unavailable, misregistered or sparse evidence requests Compare and Retry o
 });
 
 test('rejects unsafe decision payloads and invalid action combinations', () => {
-  const decision = assessCutout({ crop, cutout: lantern(), reference, grounded: true }).findings[0]!;
+  const frame = image('frame-1', frameCrop.output);
+  paint(frame, { x: 20, y: 20, width: 4, height: 4 }, gold);
+  const [decision] = assessFrame({ crop: frameCrop, frame, grid }).findings;
+  assert.equal(decision?.category, 'blocked-cell');
   assert.ok(Finding.safeParse(decision).success);
   for (const patch of [{ action: 'execute' }, { action: 'inpaint' }, { confidence: 'low' },
     { region: { ...crop.region, x: -1 } }, { evidence: { pixels: -1 } }, { url: 'untrusted' }]) {
@@ -319,18 +247,6 @@ test('maps a scaled, off-center opening and refuses an absent frame', () => {
   const result = assessFrame({ crop: scaled, frame, grid });
   assert.deepEqual(result.pivot, { x: 62, y: 40 });
   assert.deepEqual(result.findings.map(f => f.region), [{ x: 220, y: 70, width: 40, height: 40 }]);
-});
-
-test('does not overwhelm review with scattered noise or hide an unsupported comparison', () => {
-  const composition = image('painting');
-  for (let x = 0; x < 300; x += 2) paint(composition, { x, y: 5, width: 1, height: 1 }, gold);
-  paint(composition, { x: 10, y: 10, width: 20, height: 20 }, gold);
-  const noisy = compareComposition({ ...pair, composition });
-  assert.ok(noisy.length > 0 && noisy.length <= 32);
-  assert.ok(noisy.every(f => f.action === 'review'));
-  assert.ok(noisy.some(f => f.region.x === 10 && f.evidence.pixels === 400));
-  const invalid = compareComposition({ ...pair, composition, artistChanges: [{ x: 1, y: 0, ...source }] });
-  assert.equal(invalid[0]?.category, 'unavailable');
 });
 
 test('fragmented plate damage blocks assembly without recommending a whole-image repaint', () => {
@@ -381,136 +297,6 @@ test('preserves straddling interior cell pixels and defers undersampled openings
   assert.equal(small.findings[0]?.action, 'review');
 });
 
-test('clips off-canvas artist footprints, ignores disjoint ones and retains visible defects', () => {
-  const composition = image('painting');
-  paint(composition, { x: 0, y: 0, width: 10, height: 10 }, gold);
-  const visible = { x: 10, y: 0, width: 4, height: 10 };
-  paint(composition, visible, gold);
-  const artistChanges = [
-    { x: -5, y: -17, width: 15, height: 27 }, { x: 320, y: 0, width: 42, height: 30 },
-    { x: 300, y: 160, width: 200, height: 200 },
-  ];
-  assert.deepEqual(compareComposition({ ...pair, composition, artistChanges }).map(f => f.region), [visible]);
-});
-
-test('requires enough comparable pixels after all exclusions', () => {
-  for (const width of [320, 319]) {
-    const artistChanges = [{ x: 0, y: 0, width, height: 180 }];
-    const changes = compareComposition({ ...pair, composition: concept, artistChanges });
-    assert.equal(changes[0]?.category, 'unavailable');
-    assert.deepEqual(changes[0]?.options, ['compare', 'retry']);
-  }
-});
-
-test('groups checkerboard palette differences locally, keeping artist exclusions as barriers', () => {
-  const composition = image('painting');
-  const shift = { x: 240, y: 162, width: 26, height: 15 };
-  for (let y = 162; y < 177; y++) {
-    for (let x = 240; x < 266; x++) {
-      if ((x + y) % 2 === 0) paint(composition, { x, y, width: 1, height: 1 }, gold);
-    }
-  }
-  const changes = compareComposition({ ...pair, composition });
-  assert.deepEqual(changes.map(f => f.region), [shift]);
-  assert.equal(changes[0]?.evidence.pixels, 195);
-  const artistChanges = [{ x: 252, y: 162, width: 1, height: 15 }];
-  const split = compareComposition({ ...pair, composition, artistChanges });
-  assert.deepEqual(split.map(f => f.region), [
-    { ...shift, width: 12 }, { ...shift, x: 253, width: 13 },
-  ]);
-});
-
-test('defers edge contact, erased glass and featureless extractions without independent evidence', () => {
-  const erased = lantern();
-  paint(erased, { x: 7, y: 23, width: 27, height: 22 }, clear);
-  const solid = lantern();
-  paint(solid, { x: 0, y: 0, ...crop.output }, clear);
-  paint(solid, { x: 5, y: 5, width: 24, height: 60 }, gold);
-  for (const cutout of [lantern(), erased, solid]) {
-    const result = assessCutout({ crop, cutout });
-    assert.equal(result.findings[0]?.action, 'review');
-    assert.deepEqual(result.findings[0]?.options, ['compare', 'retry']);
-    assert.equal(result.pivot, null);
-  }
-});
-
-test('expected disconnected parts use the grounded component for placement', () => {
-  const cutout = lantern(), expected = image('left-cutout', crop.output);
-  for (const target of [cutout, expected]) paint(target, { x: 0, y: 49, width: 40, height: 4 }, clear);
-  const result = assessCutout({ crop, cutout, reference: expected, grounded: true });
-  assert.equal(result.findings[0]?.action, 'extract');
-  assert.deepEqual(result.pivot, { x: 20.5, y: 80 });
-});
-
-test('matching cropped top and side edges still need inspection', () => {
-  for (const offset of [12 * 40, 5]) {
-    const cutout = lantern(), expected = image('left-cutout', crop.output);
-    for (const target of [cutout, expected]) {
-      target.rgba.copyWithin(0, offset * 4);
-      target.rgba.fill(0, -offset * 4);
-    }
-    const [finding] = assessCutout({ crop, cutout, reference: expected }).findings;
-    assert.equal(finding?.action, 'review');
-    assert.equal(finding.confidence, 'low');
-  }
-});
-
-function paddedLantern() {
-  const { width, height } = crop.output;
-  const output = { width: width + 8, height: height + 8 };
-  const expected = { dimensions: output, rgba: new Uint8Array(output.width * output.height * 4) };
-  for (let y = 0; y < height; y++) {
-    const row = reference.rgba.subarray(y * width * 4, (y + 1) * width * 4);
-    expected.rgba.set(row, ((y + 4) * output.width + 4) * 4);
-  }
-  const region = { x: crop.region.x - 4, y: crop.region.y - 4, ...output };
-  return { crop: { ...crop, region, output }, reference: expected, cutout: structuredClone(expected) };
-}
-
-test('tolerates a one-pixel matte fringe in either direction but detects loss of the glass', () => {
-  const { crop: padded, reference: expected } = paddedLantern();
-  for (const grow of [true, false]) {
-    const cutout = structuredClone(expected);
-    for (let y = 1; y < 87; y++) {
-      for (let x = 1; x < 47; x++) {
-        const i = (y * 48 + x) * 4 + 3;
-        const local = [-49, -48, -47, -1, 0, 1, 47, 48, 49].map(d => expected.rgba[i + d * 4]!);
-        cutout.rgba[i] = grow ? Math.max(...local) : Math.min(...local);
-      }
-    }
-    assert.equal(assessCutout({ crop: padded, cutout, reference: expected }).findings[0]?.action, 'extract');
-    paint(cutout, { x: 11, y: 27, width: 27, height: 22 }, clear);
-    assert.equal(assessCutout({ crop: padded, cutout, reference: expected }).findings[0]?.category, 'missing');
-  }
-});
-
-test('a separable extra subject yields a padded crop distinct from its localized defect', () => {
-  const scaled = { source, region: { x: 60, y: 10, width: 80, height: 160 }, output: crop.output };
-  const expected = image('left-cutout', crop.output);
-  paint(expected, { x: 0, y: 0, ...crop.output }, clear);
-  paint(expected, { x: 4, y: 12, width: 16, height: 35 }, gold);
-  const cutout = structuredClone(expected);
-  paint(cutout, { x: 26, y: 20, width: 10, height: 20 }, gold);
-  const [finding] = assessCutout({ crop: scaled, cutout, reference: expected }).findings;
-  assert.equal(finding?.action, 'tighter-crop');
-  assert.deepEqual(finding.region, { x: 112, y: 50, width: 20, height: 40 });
-  assert.deepEqual(finding.suggestedCrop, { x: 66, y: 32, width: 36, height: 74 });
-  assert.equal(Finding.safeParse({ ...finding, suggestedCrop: undefined }).success, false);
-});
-
-test('an absent mask or the candidate itself cannot certify a cutout', () => {
-  const cutout = lantern();
-  for (const mask of [cutout, null]) {
-    const [finding] = assessCutout({ crop, cutout, reference: mask }).findings;
-    assert.equal(finding?.action, 'review');
-  }
-});
-
-test('unmarked but entirely transparent image pairs have no comparable scene', () => {
-  const empty = { dimensions: source, rgba: new Uint8Array(concept.rgba.length) };
-  assert.equal(compareComposition({ ...pair, concept: empty, composition: empty })[0]?.category, 'unavailable');
-});
-
 test('uses fractional source cell boundaries when the opening is not evenly divisible', () => {
   const frame = image('frame-1', frameCrop.output);
   const uneven = { ...grid, opening: { ...grid.opening, width: 199 } };
@@ -538,99 +324,6 @@ for (const [width, height] of [[100, 63], [432, 272], [512, 322], [1024, 645]] a
     assert.deepEqual(issue.region, { x: 140, y: 70, width: 40, height: 40 });
   });
 }
-
-function expectInspection(input: Parameters<typeof assessCutout>[0]) {
-  const result = assessCutout(input);
-  assert.equal(result.pivot, null);
-  const [issue] = result.findings;
-  assert.equal(issue?.action, 'review');
-  assert.deepEqual(issue.options, ['compare', 'retry']);
-  return issue;
-}
-
-test('one fringe pixel cannot move the pivot off the reference base', () => {
-  const input = paddedLantern();
-  paint(input.cutout, { x: 35, y: 84, width: 1, height: 1 }, gold);
-  assert.deepEqual(assessCutout(input).pivot, { x: 24.5, y: 84 });
-});
-
-test('a lost contact row requires inspection even below the overall area threshold', () => {
-  const input = paddedLantern();
-  paint(input.cutout, { x: 0, y: 80, width: 48, height: 4 }, clear);
-  expectInspection(input);
-});
-
-test('both feet must support the reference pivot', () => {
-  const input = paddedLantern();
-  paint(input.reference, { x: 0, y: 0, ...input.crop.output }, clear);
-  paint(input.reference, { x: 6, y: 10, width: 34, height: 60 }, gold);
-  for (const x of [10, 33]) paint(input.reference, { x, y: 70, width: 3, height: 10 }, gold);
-  input.cutout = structuredClone(input.reference);
-  assert.deepEqual(assessCutout(input).pivot, { x: 23, y: 80 });
-  for (const x of [33, 10]) {
-    paint(input.cutout, { x, y: 70, width: 3, height: 10 }, clear);
-    expectInspection(input);
-  }
-});
-
-test('a missing or subthreshold first row cannot hide reference edge contact', () => {
-  for (const alpha of [0, 127]) {
-    const input = paddedLantern();
-    const stride = input.crop.output.width * 4;
-    for (const target of [input.cutout, input.reference]) {
-      target.rgba.copyWithin(0, 16 * stride);
-      target.rgba.fill(0, -16 * stride);
-    }
-    paint(input.cutout, { x: 0, y: 0, width: input.crop.output.width, height: 1 }, [0, 0, 0, alpha]);
-    expectInspection(input);
-  }
-});
-
-test('matching bottom contact needs independent confirmation of grounding', () => {
-  const input = paddedLantern();
-  const offset = 16 * input.crop.output.width * 4;
-  for (const target of [input.cutout, input.reference]) {
-    target.rgba.copyWithin(offset, 0);
-    target.rgba.fill(0, 0, offset);
-  }
-  expectInspection(input);
-  expectInspection({ crop, cutout: lantern(), reference });
-});
-
-for (const target of ['reference', 'cutout'] as const) {
-  test(`localizes a small detached flame present only in the ${target}`, () => {
-    const input = paddedLantern();
-    const flame = { x: 6, y: 60, width: 5, height: 8 };
-    paint(input[target], flame, gold);
-    paint(input[target], { x: 42, y: 67, width: 1, height: 1 }, gold);
-    const issue = expectInspection(input);
-    assert.deepEqual(issue.region, { ...flame, x: 8, y: 140 });
-    assert.equal(issue.evidence.pixels, 40);
-  });
-}
-
-test('a single unsupported corner speck is not clipping', () => {
-  const input = paddedLantern();
-  paint(input.cutout, { x: 0, y: 0, width: 1, height: 1 }, gold);
-  const result = assessCutout(input);
-  assert.equal(result.findings[0]?.action, 'extract');
-  assert.deepEqual(result.pivot, { x: 24.5, y: 84 });
-});
-
-test('a separable neighbour on the crop edge can be excluded without regeneration', () => {
-  const input = paddedLantern();
-  paint(input.cutout, { x: 44, y: 30, width: 4, height: 40 }, gold);
-  const [issue] = assessCutout(input).findings;
-  assert.equal(issue?.action, 'tighter-crop');
-  assert.ok(issue.suggestedCrop.x + issue.suggestedCrop.width <= issue.region.x);
-});
-
-test('a small detached neighbour at the margin requires review, not a new prop', () => {
-  const input = paddedLantern();
-  paint(input.cutout, { x: 44, y: 30, width: 4, height: 10 }, gold);
-  const issue = expectInspection(input);
-  assert.equal(issue.evidence.pixels, 40);
-});
 
 test('ambiguous rim evidence counts an interpolated pixel shared by two cells once', () => {
   const frame = resizedFrame(100, 63);

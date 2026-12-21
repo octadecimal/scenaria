@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import sharp from 'sharp';
-import { designGuide } from '../design.ts';
+import { designGuide, matchesDesign } from '../design.ts';
 import { prepareLayer } from '../layers.ts';
 import { prepareUploadedLayer } from './upload.ts';
 import { lighting } from '../masks.ts';
@@ -84,6 +84,26 @@ test('soft edges blend once against a contrasting neutral without modifying the 
   assert.equal(source[8], 0);
 });
 
+test('prop redesign uploads the masked subject in full color and verifies that setting', async () => {
+  const color = [212, 61, 34];
+  const source = Buffer.alloc(dimensions.width * dimensions.height * 4);
+  for (let i = 0; i < source.length; i += 4) source.set([...color, 255], i);
+  const alpha = Buffer.alloc(region.width * region.height);
+  for (let y = 24; y < 72; y++) alpha.fill(255, y * region.width + 32, y * region.width + 96);
+  const job = await prepare(source, undefined, { ...reference, alpha });
+  const rgb = await sharp(job.upload.bytes).removeAlpha().raw().toBuffer();
+  const middle = 3 * (288 * job.size.width + 384);
+  assert.deepEqual([...rgb.subarray(middle, middle + 3)], color);
+  assert.deepEqual([...rgb.subarray(0, 3)], [192, 192, 192]);
+
+  const { provenance } = await job.finish(Buffer.alloc(job.size.width * job.size.height * 4, 255));
+  assert.ok(provenance.settings && 'referenceSaturation' in provenance.settings);
+  assert.equal(provenance.settings.referenceSaturation, 1);
+  assert.ok(matchesDesign(provenance, job.workflow, prompt, reference.maskId));
+  const stale = { ...provenance, settings: { ...provenance.settings, referenceSaturation: 0.25 } };
+  assert.equal(matchesDesign(stale, job.workflow, prompt, reference.maskId), false);
+});
+
 test('prop redesign requires matching nonempty registered coverage', async () => {
   const source = scene(100);
   for (const bad of [{ sourceId: 'other' }, { region: { ...region, x: 4 } },
@@ -103,7 +123,7 @@ type SupportFixture = 'steps' | 'soft' | 'sloped' | 'fractional' | 'contact-shad
   | 'shadow' | 'seam' | 'detached' | 'detached-near' | 'detached-lower' | 'fractional-gap'
   | 'tripod' | 'removed' | 'faint';
 
-async function supportFixture(kind: SupportFixture, workflow = selectLayerWorkflow('regenerate')) {
+async function supportFixture(kind: SupportFixture) {
   const source = Buffer.alloc(dimensions.width * dimensions.height * 4);
   for (let i = 0; i < source.length; i += 4) source.set([88, 49, 26, 255], i);
   const oldMask = new Uint8Array(region.width * region.height);
@@ -111,7 +131,7 @@ async function supportFixture(kind: SupportFixture, workflow = selectLayerWorkfl
     // A broad old foot with holes and scallops along its lower edge.
     if (y < 67 || y < 83 - x % 13 || x < 29) oldMask[y * region.width + x] = 255;
   }
-  const job = await prepare(source, workflow, { ...reference, alpha: oldMask });
+  const job = await prepare(source, undefined, { ...reference, alpha: oldMask });
   const decoded = Buffer.alloc(job.size.width * job.size.height * 4);
   const attached = ['steps', 'soft', 'sloped', 'fractional', 'contact-shadow', 'crease', 'rounded',
     'iron', 'midtone', 'same-tint', 'same-tint-gap', 'off-grid', 'fractional-shadow', 'fractional-crease',
@@ -187,35 +207,39 @@ async function supportFixture(kind: SupportFixture, workflow = selectLayerWorkfl
     }
     decoded.set(pixel, (j * job.size.width + i) * 4);
   }
-  return { ...(await job.finish(decoded)), oldMask };
+  const render = { raw: { ...job.size, channels: 1 as const } };
+  const coverage = decoded.filter((_, i) => i % 4 === 3);
+  const output = { width: region.width, height: region.height, fit: 'fill' as const };
+  const sampledAlpha = await sharp(coverage, render).resize(output).greyscale().raw().toBuffer();
+  const rgb = Buffer.from(decoded);
+  for (let i = 3; i < rgb.length; i += 4) rgb[i] = 255;
+  const sampledRgb = await sharp(rgb, { raw: { ...job.size, channels: 4 } }).resize(output).raw().toBuffer();
+  return { ...(await job.finish(decoded)), oldMask, sampledAlpha, sampledRgb };
 }
 
 test('generated steps extend coverage and move the lighting contact to the new foot', async () => {
   const current = await supportFixture('steps');
-  const historical = await supportFixture('steps', { id: 'flux-variant', version: 'v3' });
-  const { variant, provenance, result, oldMask } = current;
-  assert.ok(variant && historical.variant);
+  const { variant, provenance, result, oldMask, sampledAlpha, sampledRgb } = current;
+  assert.ok(variant);
   const at = (x: number, y: number) => y * region.width + x;
   assert.equal(oldMask[at(64, 74)], 0, 'the new support crosses a scallop in the old foot');
   assert.equal(variant.alpha[at(64, 74)], 255, 'generated lower step is visible');
-  assert.equal(historical.variant.alpha[at(64, 74)], 0);
+  assert.equal(sampledAlpha[at(64, 74)], 0);
   assert.equal(variant.alpha[at(30, 58)], 255, 'generated upper step is wider than the lower step');
   assert.equal(variant.alpha[at(30, 74)], 0, 'old support does not leak beside the new contour');
   assert.equal(variant.alpha[at(60, 82)], 0, 'old support does not extend the new foot');
-  assert.equal(variant.alpha[at(60, 51)], historical.variant.alpha[at(60, 51)], 'body coverage is preserved');
+  assert.equal(variant.alpha[at(60, 51)], sampledAlpha[at(60, 51)], 'body coverage is preserved');
   assert.deepEqual([...result.rgba.subarray(4 * at(64, 72), 4 * at(64, 72) + 4)], [221, 211, 186, 255]);
-  assert.deepEqual(variant.unmasked, historical.variant.unmasked, 'generated RGB is preserved everywhere for Keep');
-  assert.ok(variant.effects && historical.variant.effects);
+  assert.deepEqual(variant.unmasked, sampledRgb, 'generated RGB is preserved everywhere for Keep');
+  assert.ok(variant.effects);
   assert.ok(variant.effects.shadow[4 * at(64, 79) + 3]! > 0);
-  assert.equal(historical.variant.effects.shadow[4 * at(64, 79) + 3], 0);
   assert.deepEqual(variant.effects, await lighting(variant.alpha, region));
   assert.equal(provenance.processing, 'design-v2');
-  assert.equal(historical.provenance.processing, 'design-v1');
   assert.deepEqual(provenance.workflow, { id: 'flux-variant', version: 'v4' });
   assert.deepEqual(provenance.settings && 'referenceMaskId' in provenance.settings && provenance.settings.referenceMaskId,
     reference.maskId);
   assert.equal(provenance.settings && 'restoredSupportPixels' in provenance.settings && provenance.settings.restoredSupportPixels,
-    variant.alpha.reduce((n, alpha, i) => n + Number(alpha > historical.variant!.alpha[i]!), 0));
+    variant.alpha.reduce((n, alpha, i) => n + Number(alpha > sampledAlpha[i]!), 0));
 });
 
 for (const kind of ['soft', 'sloped', 'fractional', 'contact-shadow', 'iron', 'midtone', 'same-tint', 'off-grid',
@@ -319,9 +343,10 @@ for (const kind of ['diagonal-gap', 'steep-gap', 'thick-steep-gap'] as const) te
 for (const kind of ['shadow', 'seam', 'detached', 'detached-near', 'same-tint-gap', 'native-gap', 'matte-gap',
   'tripod', 'removed', 'faint'] as const) {
   test(`weak or absent support (${kind}) retains the segmentation and lighting`, async () => {
-    const current = await supportFixture(kind);
-    const historical = await supportFixture(kind, { id: 'flux-variant', version: 'v3' });
-    assert.deepEqual(current.result.rgba, historical.result.rgba);
-    assert.deepEqual(current.variant, historical.variant);
+    const { variant, sampledAlpha, sampledRgb } = await supportFixture(kind);
+    assert.ok(variant);
+    assert.deepEqual(variant.alpha, sampledAlpha);
+    assert.deepEqual(variant.unmasked, sampledRgb);
+    assert.deepEqual(variant.effects, await lighting(sampledAlpha, region));
   });
 }

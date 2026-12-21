@@ -13,7 +13,6 @@ import { refinementHandler, refinementResolver } from '../apps/worker/refinement
 import { selectLayerWorkflow } from '../libs/provider/index.ts';
 import { liveProvider } from './live-provider.ts';
 import { lanternImages } from '../apps/editor/scene/fixture.ts';
-import { artworkStore, getArtwork } from '../libs/artwork/index.ts';
 import { currentApproval } from '../libs/concepts/index.ts';
 import { JobPayload } from '../libs/contracts/index.ts';
 import { appendChat, publishResult, reportIssue, submitJob } from '../libs/jobs/index.ts';
@@ -50,17 +49,7 @@ const { plan, command, alternate } = await seedArtwork(db, dir, projectId, scene
   record.workflow = selectLayerWorkflow('extract');
   record.settings.operation = { kind: 'extract', sourceId, dimensions: crop.source, region: crop.region };
 });
-// Publish a saved build alternative with its own private cutout and effect
-// files. Keep the initial selection separate from the automatic edit below.
 const root = join(dir, 'art');
-const store = artworkStore(db, root);
-const original = db.read(tx => getArtwork(tx, projectId, alternate.id));
-const variant = { ...alternate, id: 'other-lantern', effects: { shadow: 'other-shadow', glow: 'other-glow' } };
-const copies = [
-  [variant.id, alternate.id], [variant.effects.shadow, 'left-shadow-1'], [variant.effects.glow, 'left-glow-1'],
-] as const;
-const files = await Promise.all(copies.map(async ([id, source]) => ({ id, bytes: (await store.read(projectId, source)).bytes })));
-await store.publish(projectId, { ...original, variant, references: ['left-1'] }, files);
 db.write(tx => {
   const job = submitJob(tx, projectId, 'build', { kind: 'build', approval: plan, references: [] });
   const now = Date.now();
@@ -68,8 +57,8 @@ db.write(tx => {
     canPublish: () => true,
     publish(tx) {
       const { scene } = initialize(tx, scope, plan, command, 'Build');
-      publishResult(tx, projectId, job.id, { kind: 'build', revisionId: scene.revisionId, previews: ['painting', variant.id],
-        alternatives: [{ elementId: 'left', variant }] });
+      publishResult(tx, projectId, job.id, { kind: 'build', revisionId: scene.revisionId,
+        previews: scene.variants.map(variant => variant.id) });
       reportIssue(tx, projectId, job.id, { elementId: 'left', text: 'Check the left edge.' });
       if (missingRail) reportIssue(tx, projectId, job.id, { elementId: 'frame',
         text: 'Check the missing top rail.', region: { x: 60, y: 22, width: 200, height: 8 } });

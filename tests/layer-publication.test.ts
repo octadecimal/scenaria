@@ -24,7 +24,7 @@ async function fixture(t: TestContext) {
 const dimensions = { width: 32, height: 16 };
 const region = { x: 0, y: 0, ...dimensions };
 const png = await sharp({ create: { ...dimensions, channels: 4, background: 'white' } }).png().toBuffer();
-const workflow = { id: 'biref-cut', version: 'v1' };
+const workflow = { id: 'biref-cut', version: 'v4' };
 
 test('only the running claim resolves the source, even across cancellation during a read', async t => {
   const { db, reserved } = await fixture(t);

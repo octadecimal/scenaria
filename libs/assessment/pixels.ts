@@ -30,13 +30,12 @@ export function neighbors(index: number, { width, height }: Dimensions, visit: (
 }
 
 // Flood only marked pixels. Reuse a single queue and consume the scratch mask.
-export function components(mask: Uint8Array, size: Dimensions, visit: (box: Region, pixels: Int32Array) => void,
-  connectivity: 4 | 8 = 4) {
+export function components(mask: Uint8Array, size: Dimensions, visit: (box: Region, pixels: Int32Array) => void) {
   const queue = new Int32Array(mask.length);
   let length = 0;
   function enqueue(p: number) {
     if (mask[p] !== 1) return;
-    mask[p] = 3; // visited, distinct from unchanged and excluded pixels
+    mask[p] = 3; // Keep visited marks distinct from unmarked pixels during boundary checks.
     queue[length++] = p;
   }
   for (let start = 0; start < mask.length; start++) {
@@ -52,16 +51,6 @@ export function components(mask: Uint8Array, size: Dimensions, visit: (box: Regi
       right = Math.max(right, x);
       bottom = Math.max(bottom, y);
       neighbors(p, size, enqueue);
-      if (connectivity === 8) {
-        // Connect textured changes diagonally, without cutting excluded corners.
-        for (const dy of [-1, 1]) {
-          if (y + dy < 0 || y + dy >= size.height) continue;
-          const q = p + dy * size.width;
-          if (mask[q] === 2) continue;
-          if (x > 0 && mask[p - 1] !== 2) enqueue(q - 1);
-          if (x + 1 < size.width && mask[p + 1] !== 2) enqueue(q + 1);
-        }
-      }
     }
     visit({ x: left, y: top, width: right - left + 1, height: bottom - top + 1 }, queue.subarray(0, length));
   }

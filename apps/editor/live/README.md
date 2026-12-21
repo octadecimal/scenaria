@@ -27,8 +27,8 @@ revision events. Fetch private artwork through the current project session.
 Clear the decoded images when that session ends.
 
 Use the shared Chat history for issue links, including earlier pages.
-Use source coordinates for corrections and compare registered effects
-together with their artwork. Build alternatives are for inspection.
+Use Compare concept to review the assembly. Use source coordinates for
+corrections and compare each candidate with its registered effects.
 For a refinement, [the candidate endpoint](../../api/README.md#guided-correction-and-prompted-variants)
 provides the current revision, variant and effective pivot for comparison.
 Require another comparison after a revision change. Retry uncertain Apply
