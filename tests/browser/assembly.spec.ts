@@ -25,8 +25,13 @@ test('return to a waiting build, ignore late events and recover a blocked assemb
     const project = row.project;
     const posts: string[] = [];
     page.on('request', r => { if (r.method() === 'POST') posts.push(r.postDataJSON().kind); });
+    const projectStatus = page.getByRole('complementary', { name: 'Project tools' }).getByRole('status');
+    async function expectWaiting() {
+      await expect(page.getByRole('heading', { name: 'Waiting for ComfyUI', exact: true })).toBeVisible();
+      await expect(projectStatus.filter({ hasText: /^Waiting for ComfyUI$/ })).toBeVisible();
+    }
     await page.reload();
-    await expect(page.getByText('Waiting for ComfyUI')).toBeVisible();
+    await expectWaiting();
     await expect(page.getByRole('img', { name: 'Approved concept' })).toBeVisible();
     await button(page, 'Preview asset 1').click();
     await expect(page.getByRole('img', { name: 'Asset preview' })).toBeVisible();
@@ -46,15 +51,15 @@ test('return to a waiting build, ignore late events and recover a blocked assemb
     await button(page, 'Pause').click();
     await button(page, 'Resume').click();
     await expect(page.getByText(/Could not verify/)).toHaveCount(0);
-    await expect(page.getByText('Waiting for ComfyUI')).toBeVisible();
+    await expectWaiting();
     await button(page, 'Cancel job').click();
-    await expect(page.getByText('Cancelled')).toBeVisible();
+    await expect(projectStatus.filter({ hasText: /^Cancelled$/ })).toBeVisible();
     Object.assign(job, { state: 'interrupted', warning: demo.retryWarning });
     demo.publish(row, job);
     await expect(page.getByText(demo.retryWarning)).toBeVisible();
     expect(posts).toEqual(['pause', 'resume', 'cancel']);
     await button(page, 'Retry anyway').click();
-    await expect(page.getByText('Waiting for ComfyUI')).toBeVisible();
+    await expectWaiting();
     Object.assign(job, { state: 'blocked' });
     current.canEdit = true;
     demo.publish(row, job);

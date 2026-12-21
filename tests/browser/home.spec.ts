@@ -234,10 +234,10 @@ test('private Home signs in with the guest token and rotates it before creating 
   await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
 });
 
-async function create(page: Page, user: string) {
+async function create(page: Page, user: string, prompt = 'Paint the sky for ' + user) {
   await page.goto(url);
   await signIn(page, user);
-  await page.getByLabel('Scene prompt').fill('Paint the sky for ' + user);
+  await page.getByLabel('Scene prompt').fill(prompt);
   await button(page, 'Generate concept').click();
   await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
   const project = demo.examples.get(page.url().split('/').at(-1)!)!;
@@ -560,6 +560,118 @@ async function confirmBuild(page: Page) {
   await button(page, 'Build Scene').first().click();
   await button(page, 'Confirm build').click();
 }
+
+for (const { previews, progress, layer } of [
+  { previews: ['asset-1'], progress: 0.2, layer: /Frame.*Gilded frame/i },
+  { previews: ['asset-1', 'asset-2', 'asset-0'], progress: 0.6, layer: /Prop.*Right lantern/i },
+]) {
+  test(`preassembly shows the blocked stage after ${previews.length} saved previews, including after reload`, async ({ page }) => {
+    const row = await create(page, 'blocked', 'Paint the garden. '.repeat(400));
+    row.buildEnabled = true;
+    await confirmBuild(page);
+    await expect(page.getByRole('heading', { name: 'Building scene' })).toBeVisible();
+    const job = row.concepts.current!.job!;
+    job.result = { kind: 'buildPreview', previews };
+    job.progress = progress;
+    job.state = 'running';
+    demo.publish(row, job);
+    await button(page, 'Preview asset 1').click();
+    await expect(page.getByRole('img', { name: 'Asset preview' })).toBeVisible();
+
+    job.state = 'blocked';
+    row.snapshot.chat.entries.push({
+      sequence: ++row.snapshot.cursor, jobId: job.id, requestId: job.requestId, attempt: job.attempt,
+      message: { kind: 'summary', text: 'Build stopped. Inspect the region and opening, then confirm a corrected plan. Completed previews are saved.' },
+    });
+    demo.publish(row, job);
+
+    const expectBlocked = async () => {
+      await expect(page.getByRole('heading', { name: 'Build blocked' })).toBeInViewport();
+      await expect(page.getByText(layer)).toBeInViewport();
+      await expect(page.getByText(/Use Edit plan.*confirm/i)).toBeInViewport();
+      await expect(button(page, 'Edit plan')).toBeInViewport();
+    };
+    await expectBlocked();
+    await expect(page.getByRole('img', { name: 'Asset preview' })).toBeVisible();
+    await page.reload();
+    await expectBlocked();
+    await expect(page.getByRole('img', { name: 'Approved concept' })).toBeVisible();
+    await button(page, 'Preview asset ' + previews.length).click();
+    await expect(page.getByRole('img', { name: 'Asset preview' })).toBeVisible();
+    await button(page, 'Edit plan').click();
+    await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
+  });
+}
+
+test('preassembly distinguishes a paused build from an unavailable workflow dependency', async ({ page }) => {
+  const row = await create(page, 'dependency');
+  row.buildEnabled = true;
+  await confirmBuild(page);
+  await expect(page.getByRole('heading', { name: 'Building scene' })).toBeVisible();
+  const job = row.concepts.current!.job!;
+  job.state = 'waiting';
+  demo.publish(row, job);
+  await expect(page.getByRole('heading', { name: 'Waiting for ComfyUI' })).toBeInViewport();
+  job.state = 'paused';
+  demo.publish(row, job);
+  await expect(page.getByRole('heading', { name: 'Build paused' })).toBeInViewport();
+  await expect(button(page, 'Resume')).toBeVisible();
+  await expect(button(page, 'Edit plan')).toHaveCount(0);
+  job.state = 'blocked';
+  row.snapshot.chat.entries.push({
+    sequence: ++row.snapshot.cursor, jobId: job.id, requestId: job.requestId, attempt: job.attempt,
+    message: { kind: 'summary', text: 'The saved workflow or a required dependency is unavailable. Build stopped. Completed previews are saved.' },
+  });
+  demo.publish(row, job);
+  const expectUnavailable = async () => {
+    await expect(page.getByRole('heading', { name: 'Build blocked' })).toBeInViewport();
+    await expect(page.getByText('The saved workflow or a required dependency is unavailable.', { exact: true })).toBeInViewport();
+    await expect(button(page, 'Edit plan')).toBeInViewport();
+    await expect(page.getByText(/Restore the workflow or dependency.*Edit plan.*confirm/i)).toBeInViewport();
+    await expect(page.getByText(/Stopped at/i)).toHaveCount(0);
+  };
+  await expectUnavailable();
+  await page.reload();
+  await expectUnavailable();
+});
+
+test('preassembly keeps an Edit plan error beside the action with Project tools collapsed', async ({ page }) => {
+  const row = await create(page, 'edit-error');
+  row.buildEnabled = true;
+  await confirmBuild(page);
+  await expect(page.getByRole('heading', { name: 'Building scene' })).toBeVisible();
+  const job = row.concepts.current!.job!;
+  job.state = 'interrupted';
+  demo.publish(row, job);
+  await expect(page.getByRole('heading', { name: 'Build interrupted' })).toBeInViewport();
+  await expect(button(page, 'Edit plan')).toHaveCount(0);
+  job.state = 'cancelled';
+  demo.publish(row, job);
+  await expect(page.getByRole('heading', { name: 'Build cancelled' })).toBeInViewport();
+  await page.getByRole('button', { name: /hide left panel/i }).click();
+  await page.route('**/concepts/edit', route => route.fulfill({ status: 500 }));
+  await button(page, 'Edit plan').click();
+  const error = page.getByRole('alert', { includeHidden: true }).filter({ hasText: /Could not verify the change/ });
+  await expect(error).toHaveCount(1);
+  await expect(error).toBeInViewport();
+});
+
+test('preassembly opens the saved scene when a build with an assembled result is paused or cancelled', async ({ page }) => {
+  const row = await create(page, 'assembled');
+  row.buildEnabled = true;
+  await confirmBuild(page);
+  await expect(page.getByRole('heading', { name: 'Building scene' })).toBeVisible();
+  const job = row.concepts.current!.job!;
+  job.state = 'paused';
+  job.result = { kind: 'build', revisionId: 'saved-revision', previews: ['asset-1'] };
+  demo.publish(row, job);
+  await expect(page.getByRole('heading', { name: 'Opening scene' })).toBeInViewport();
+  job.state = 'cancelled';
+  demo.publish(row, job);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Opening scene' })).toBeInViewport();
+  await expect(page.getByText(/Use Edit plan.*confirm/i)).toHaveCount(0);
+});
 
 test('lost draft response recognizes the exact saved correction and allows explicit confirmation', async ({ page }) => {
   const row = await create(page, 'draft');

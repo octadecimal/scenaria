@@ -3,7 +3,7 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { z } from 'zod';
 import { artworkStore, getArtwork } from '../../libs/artwork/index.ts';
 import { reservedApproval } from '../../libs/concepts/index.ts';
-import { frameOpeningFits, FrozenApproval, Id, Region, type ApprovedBreakdown, type OperationInput } from '../../libs/contracts/index.ts';
+import { buildDependencyUnavailable, frameOpeningFits, FrozenApproval, Id, Region, type ApprovedBreakdown, type OperationInput } from '../../libs/contracts/index.ts';
 import { appendChat, publishResult, readJob, reportIssue } from '../../libs/jobs/index.ts';
 import type { openDatabase, Snapshot, Transaction } from '../../libs/persistence/src/index.ts';
 import { ProviderError } from '../../libs/provider/index.ts';
@@ -284,8 +284,8 @@ export function buildHandler(db: Database, root: string, guard: Guard): Handler 
         if (!reservedApproval(tx, job, now)) return;
         const built = readJob(tx, job.projectId, job.id).result?.kind === 'build';
         const issues = built ? State.safeParse(job.checkpoint).data?.issues ?? [] : [];
-        report(tx, job, issues, 'The saved workflow or a required dependency is unavailable. '
-          + (built ? 'Review stopped. Keep editing and compare flagged regions.' : 'Build stopped. Completed previews are saved.'));
+        report(tx, job, issues, buildDependencyUnavailable + (built
+          ? ' Review stopped. Keep editing and compare flagged regions.' : ' Build stopped. Completed previews are saved.'));
         return;
       }
       if (!authorized(tx, job, guard)) return;

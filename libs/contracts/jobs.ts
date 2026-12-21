@@ -3,6 +3,8 @@ import { Dimensions, Id, Point, Region } from './geometry.ts';
 import { ApprovedBreakdown } from './scene.ts';
 import { EventEnvelope, JobState } from './operations.ts';
 
+export const buildDependencyUnavailable = 'The saved workflow or a required dependency is unavailable.';
+
 const text = z.string().max(8192).regex(/\S/);
 const requestId = Id.max(128);
 const attempt = z.int().positive();
