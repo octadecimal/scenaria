@@ -8,7 +8,7 @@ import { recoverMolding } from './molding.ts';
 import { boundaryPlate } from './boundary-plate.ts';
 import { lightingGuide } from './lighting-plate.ts';
 import { clearInterior } from './plate-opening.ts';
-import { designGuide, designPrompt, designReferenceSaturation, isDesignProcessing } from './design.ts';
+import { designGuide, designPrompt, designReferenceSaturation, isDesignProcessing, renderSize } from './design.ts';
 import { repairFlatRegions, sceneryGuide } from './scenery.ts';
 import { recoverSupport } from './support.ts';
 import { registerFrame } from './frame-registration.ts';
@@ -93,11 +93,7 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
     const original = independent ? undefined : await sharp(source, { raw: { ...size, channels: 4 } })
       .extract({ ...output, left: region.x, top: region.y }).raw().toBuffer();
     const guide = design ? designGuide(original!, operation.sourceId, region, prior) : undefined;
-    const scale = (design || independent ? 768 : 512) / Math.max(output.width, output.height);
-    const render = sampling ? {
-      width: 16 * Math.max(1, Math.round(output.width * scale / 16)),
-      height: 16 * Math.max(1, Math.round(output.height * scale / 16)),
-    } : output;
+    const render = sampling ? renderSize(output, design || independent ? 768 : 512) : output;
     const referenceSaturation = design ? designReferenceSaturation
       : processing === 'cutout-v4' ? 0.25 : undefined;
     let upload: { image: string; bytes: Buffer } | undefined;
@@ -148,7 +144,7 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
           restoredRailPixels = recoverRails(alpha, source, size, region, opening)
             + recoverMolding(alpha, source, size, region, opening);
         }
-        const restoredSupportPixels = processing === 'design-v2'
+        const restoredSupportPixels = design
           ? recoverSupport(alpha, unmasked, prior!.alpha, output, { ...render, rgba: decoded, alpha: coverage })
           : independent && !opening ? restorePropSupport(alpha, unmasked, output) || undefined : undefined;
         if (opening) punch(alpha, region, opening);

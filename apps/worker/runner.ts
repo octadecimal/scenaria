@@ -141,6 +141,7 @@ async function perform(
     if (received) return { kind: 'reject' };
     if (error instanceof InvalidLayerArtwork) return { kind: 'blocked', reason: 'invalid_artwork' };
     if (error && typeof error === 'object' && 'kind' in error) {
+      if (error.kind === 'missing_dependency') return { kind: 'blocked', reason: 'missing_dependency' };
       if (error.kind === 'unavailable') return { kind: 'offline' };
       if (error.kind === 'failed') return { kind: 'reject' };
     }

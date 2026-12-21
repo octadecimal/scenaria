@@ -237,7 +237,7 @@ test('never sends a crop to a segmenter without local weights', async t => {
   const { origin, requests, fake } = await endpoint(t, matte, model);
   fake.weights = false;
   const provider = createComfyProvider(origin, { resolve: async () => ({ source }) });
-  await assert.rejects(provider.runLayer(extract, signal), { kind: 'unavailable' });
+  await assert.rejects(provider.runLayer(extract, signal), { kind: 'missing_dependency' });
   assert.ok(requests.every(r => r.pathname !== '/upload/image' && r.pathname !== '/prompt'));
 });
 

@@ -55,6 +55,10 @@ async function readJson(url: URL, signal: AbortSignal, body?: unknown, maxJson =
     signal, redirect: 'error',
     ...(body ? { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } } : {}),
   });
+  if (response.status === 404 && (url.pathname.startsWith('/object_info/') || url.pathname.startsWith('/models/'))) {
+    await response.body?.cancel();
+    throw new ProviderError('missing_dependency', 'Workflow discovery endpoint missing');
+  }
   if (body && response.status === 400) {
     await response.body?.cancel();
     throw new ProviderError('failed', 'ComfyUI rejected the workflow');
@@ -104,7 +108,9 @@ async function waitForOutput(origin: URL, id: string, client: string, concept: S
 }
 
 /** Worker configuration only. Never accept a service address from an operation. */
-export function createComfyProvider(endpoint: string, { timeoutMs = 300_000, resolve }: { timeoutMs?: number; resolve?: LayerResolver } = {}) {
+export function createComfyProvider(endpoint: string, {
+  timeoutMs = 300_000, resolve, localRedesign = false,
+}: { timeoutMs?: number; resolve?: LayerResolver; localRedesign?: boolean } = {}) {
   const origin = new URL(endpoint);
   if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password
     || origin.pathname !== '/' || origin.search || origin.hash) throw new Error('Expected a ComfyUI origin');
@@ -114,7 +120,7 @@ export function createComfyProvider(endpoint: string, { timeoutMs = 300_000, res
     cancellation?.throwIfAborted();
     const parsed = Workflow.safeParse(workflow);
     const entry = parsed.success && lookup(parsed.data);
-    if (!entry) return 'unknown_workflow';
+    if (!entry || (entry.localRedesign && !localRedesign)) return 'unknown_workflow';
     const deadline = AbortSignal.timeout(Math.min(timeoutMs, 5000));
     const signal = cancellation ? AbortSignal.any([deadline, cancellation]) : deadline;
     try {
@@ -127,7 +133,16 @@ export function createComfyProvider(endpoint: string, { timeoutMs = 300_000, res
         if (!info.success) return 'missing_dependency';
         const { required } = info.data.input;
         const supports = (key: string, value: string) => choices.safeParse(required[key]).data?.[0].includes(value);
-        if (name === 'CheckpointLoaderSimple' && !supports('ckpt_name', entry.model)) return 'missing_dependency';
+        const files = entry.localRedesign;
+        if (name === 'CheckpointLoaderSimple' && !supports('ckpt_name', files?.checkpoints ?? entry.model)) {
+          return 'missing_dependency';
+        }
+        if (name === 'ControlNetLoader' && (!files?.controlnet || !supports('control_net_name', files.controlnet))) {
+          return 'missing_dependency';
+        }
+        if (name === 'UNETLoader' && (!supports('unet_name', entry.model) || !supports('weight_dtype', 'default'))) {
+          return 'missing_dependency';
+        }
         if (name === 'KSampler' && (!supports('sampler_name', entry.settings.sampler)
           || !supports('scheduler', entry.settings.scheduler))) return 'missing_dependency';
         if (name === 'BiRefNetRMBG') {
@@ -139,9 +154,14 @@ export function createComfyProvider(endpoint: string, { timeoutMs = 300_000, res
             .every(file => files.includes('BiRefNet/' + file))) return 'missing_dependency';
         }
       }
+      for (const [folder, file] of Object.entries(entry.localRedesign ?? {})) {
+        const files = z.array(z.string()).parse(await readJson(new URL('/models/' + folder, origin), signal));
+        if (!files.includes(file)) return 'missing_dependency';
+      }
       return 'ready';
-    } catch {
+    } catch (error) {
       cancellation?.throwIfAborted();
+      if (error instanceof ProviderError && error.kind === 'missing_dependency') return 'missing_dependency';
       return 'offline';
     }
   }
@@ -218,9 +238,10 @@ export function createComfyProvider(endpoint: string, { timeoutMs = 300_000, res
       if (error instanceof ProviderError && error.kind !== 'interrupted') throw error;
       throw new ProviderError('failed', 'Cannot prepare layer source');
     });
-    if (await probe(job.workflow, signal) !== 'ready') {
+    const status = await probe(job.workflow, signal);
+    if (status !== 'ready') {
       signal.throwIfAborted();
-      throw new ProviderError('unavailable', 'Layer workflow dependencies unavailable');
+      throw new ProviderError(status === 'missing_dependency' ? status : 'unavailable', 'Layer workflow dependencies unavailable');
     }
     const { rgba, png } = await execute(client, job, job.size, signal, job.upload);
     try {
