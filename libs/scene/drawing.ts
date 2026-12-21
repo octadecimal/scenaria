@@ -1,3 +1,4 @@
+import { propContact } from './contact.ts';
 import { provisionalSymbols, symbolSize } from './symbols.ts';
 import {
   BuiltScene, Grid, type Element, type Placement, type Point, type Dimensions,
@@ -117,71 +118,12 @@ export function drawScene(input: BuiltScene) {
   return { nodes, sprites };
 }
 
-function contactEdge({ width, height }: Dimensions, rgba: Uint8Array, minAlpha: number) {
-  const foreground = new Uint8Array(width * height);
-  for (let i = 0; i < foreground.length; i++) foreground[i] = Number(rgba[i * 4 + 3]! >= minAlpha);
-  const pixels = new Uint32Array(foreground.length);
-  const components: { start: number; end: number; top: number; bottom: number }[] = [];
-  let end = 0, largest = 0;
-  for (let i = 0; i < foreground.length; i++) {
-    if (!foreground[i]) continue;
-    const start = end;
-    let top = Math.floor(i / width), bottom = top;
-    pixels[end++] = i;
-    foreground[i] = 0;
-    // Include diagonally joined pixels so thin features count with their body.
-    for (let head = start; head < end; head++) {
-      const pixel = pixels[head]!;
-      const y = Math.floor(pixel / width), x = pixel % width;
-      top = Math.min(top, y);
-      bottom = Math.max(bottom, y);
-      for (let row = Math.max(0, y - 1); row <= Math.min(height - 1, y + 1); row++) {
-        for (let col = Math.max(0, x - 1); col <= Math.min(width - 1, x + 1); col++) {
-          const neighbor = row * width + col;
-          if (!foreground[neighbor]) continue;
-          pixels[end++] = neighbor;
-          foreground[neighbor] = 0;
-        }
-      }
-    }
-    largest = Math.max(largest, end - start);
-    components.push({ start, end, top, bottom });
-  }
-  if (!largest) return;
-  // Discard only tiny detached islands relative to the silhouette. Multiple
-  // substantial components can all contribute to the same ground contact.
-  const minArea = Math.min(5, Math.ceil(largest / 32));
-  const support = components.filter(({ start, end }) => end - start >= minArea);
-  let top = height, bottom = -1;
-  for (const component of support) {
-    top = Math.min(top, component.top);
-    bottom = Math.max(bottom, component.bottom);
-  }
-  // Center on the low band so small variations along a flat edge do not
-  // choose one end of the base. Keep the lowest edge as the vertical contact.
-  const band = Math.min(4, Math.ceil((bottom - top + 1) / 8));
-  let left = width, right = -1;
-  for (const component of support) {
-    if (component.bottom <= bottom - band) continue;
-    for (let i = component.start; i < component.end; i++) {
-      const pixel = pixels[i]!;
-      if (Math.floor(pixel / width) <= bottom - band) continue;
-      const x = pixel % width;
-      left = Math.min(left, x);
-      right = Math.max(right, x);
-    }
-  }
-  return { x: (left + right + 1) / 2, y: bottom + 1 };
-}
-
 export function propPivot(size: Dimensions, rgba: Uint8Array): Point {
   if (rgba.length !== size.width * size.height * 4) throw new RangeError('Expected an RGBA cutout');
-  // Match assessment and shadow placement when there is a solid silhouette.
-  // Otherwise measure coverage relative to the strongest translucent pixel.
-  let peak = 0;
-  for (let i = rgba.length - 1; i >= 0 && peak < 128; i -= 4) peak = Math.max(peak, rgba[i]!);
-  const pivot = peak && contactEdge(size, rgba, peak >= 128 ? 128 : Math.ceil(peak / 2));
-  if (pivot) return pivot;
+  const alpha = new Uint8Array(size.width * size.height);
+  for (let i = 0; i < alpha.length; i++) alpha[i] = rgba[i * 4 + 3]!;
+  const contact = propContact(size, alpha);
+  if (contact) return contact.pivot;
   throw new RangeError('No contact edge in a transparent cutout');
 }
 

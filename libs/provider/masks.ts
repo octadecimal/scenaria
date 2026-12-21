@@ -1,5 +1,6 @@
 import sharp from 'sharp';
 import { contains, Region, type Dimensions, type OperationInput } from '../contracts/index.ts';
+import { propContact } from '../scene/contact.ts';
 import { ProviderError, type CutoutProcessing as Processing } from './workflows.ts';
 
 type Refine = Extract<OperationInput['operation'], { kind: 'refine' }>;
@@ -115,14 +116,14 @@ export function lightingClearance(alpha: Uint8Array, size: Dimensions) {
 export async function lighting(alpha: Uint8Array, size: Dimensions) {
   const { width, height } = size;
   const foot = new Uint8Array(alpha.length);
-  const lowest = alpha.findLastIndex(value => value >= 128);
-  const baseline = Math.floor(lowest / width);
+  const contact = propContact(size, alpha);
   const radius = blurRadius(size);
-  for (let x = 0; x < width; x++) {
-    for (let y = baseline; y >= Math.max(0, baseline - radius * 4); y--) {
-      if (alpha[y * width + x]! < 128) continue;
+  if (contact) {
+    const top = Math.max(0, contact.pivot.y - 1 - radius * 4);
+    for (let x = 0; x < width; x++) {
+      const y = contact.columns[x]!;
+      if (y < top) continue;
       for (let j = y; j < Math.min(height, y + radius + 1); j++) foot[j * width + x] = 180;
-      break;
     }
   }
   async function sprite(mask: Uint8Array, sigma: number, outside: boolean) {
