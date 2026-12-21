@@ -287,7 +287,8 @@ export function refinementHandler(db: Database, artworkRoot: string, localRedesi
       const spec = db.read(tx => frozen(tx, job.projectId, job.id));
       // A restored job has no authority to opt this process into a trial.
       const trial = isTrialDesign(spec.workflow.id);
-      if (trial && (!localRedesign || !lookupLayer(spec.workflow))) {
+      const harnessDesign = trial || (spec.designRun && spec.workflow.id === 'flux-variant');
+      if ((trial && !localRedesign) || (harnessDesign && !lookupLayer(spec.workflow))) {
         return { async local() { return { kind: 'blocked', reason: 'unknown_workflow' }; } };
       }
       if (trial || spec.designRun) {
@@ -295,7 +296,7 @@ export function refinementHandler(db: Database, artworkRoot: string, localRedesi
           db.read(tx => validateFrozenInputs(tx, job, spec));
         } catch (error) {
           if (!(error instanceof MissingReference || error instanceof RevisionConflict || error instanceof RevisionMissing
-            || error instanceof InvalidTransition || error instanceof ZodError)) throw error;
+            || error instanceof InvalidTransition || error instanceof ZodError || error instanceof ProviderError)) throw error;
           return { async local() { return { kind: 'blocked', reason: 'invalid_artwork' }; } };
         }
       }

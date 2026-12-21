@@ -2225,3 +2225,100 @@ test('changed reference or processing blocks before dispatch, including a cross-
     assert.equal(db.read(tx => getJob(tx, scope.projectId, job.id))?.blockedReason, 'invalid_artwork');
   }
 });
+
+async function queuedDesignRepeat(t: TestContext, family: LocalDesign['family']) {
+  const f = await fixture(t, {}, { family, seed: () => 71 });
+  const { db, target, scope: { projectId }, post, artworkRoot } = f;
+  const payload = { kind: 'refine', ...target, change: { kind: 'prompt', prompt: 'Make this red' } };
+  const original = (await post('/refinements', { requestId: 'source', payload })).json();
+  const worker = creativeWorker(db, artworkRoot, { localRedesign: true });
+  const render = async (job: string) => {
+    const server = await endpoint(t, await designPng(), 'flux1-dev-fp8.safetensors');
+    assert.ok(await runTurn(db, worker.provider(server.origin), worker.handler));
+    const result = db.read(tx => getJob(tx, projectId, job))!;
+    assert.equal(result.state, 'completed');
+    return db.read(tx => getArtwork(tx, projectId, (result.checkpoint as { candidate: string }).candidate));
+  };
+  const art = await render(original.id);
+  const issueId = db.write(tx => reportIssue(tx, projectId, original.id, { elementId: 'left', text: 'Check detail' }));
+  const path = '/jobs/' + original.id + '/control';
+  const action = { kind: 'retryElement', elementId: 'left', issueId };
+  const repeat = (await post(path, { ...action, requestId: 'repeat' })).json();
+  const blockedTurn = async (reason: string) => {
+    let calls = 0;
+    const probe = async () => { calls++; throw new Error('Unexpected traffic'); };
+    assert.ok(await runTurn(db, { probe, available: probe, run: probe }, worker.handler));
+    assert.equal(calls, 0);
+    const job = db.read(tx => getJob(tx, projectId, repeat.id))!;
+    assert.equal(job.state, 'blocked');
+    assert.equal(job.blockedReason, reason);
+  };
+  return { ...f, art, original, repeat, path, action, render, blockedTurn };
+}
+
+for (const family of ['flux-control', 'flux-kontext'] as const) {
+  test(family + ' explicitly upgrades a retired trial issue repeat only with intact evidence', async t => {
+    const { art, db, original, repeat, get, post, path, action, render, blockedTurn, scope, hosted } =
+      await queuedDesignRepeat(t, family);
+    const saved = (id: string) => db.read(tx => frozen(tx, scope.projectId, id));
+    const old = saved(original.id);
+    const retire = (job: string) => db.write(tx => tx.run(
+      "UPDATE refinements SET spec=json_set(spec,'$.workflow.version','retired') WHERE job=?", job));
+    retire(original.id);
+    retire(repeat.id);
+    const retired = { ...art, workflow: { id: family, version: 'retired' } };
+    const store = (record: Artwork) => db.write(tx => tx.run('UPDATE artwork_variants SET record=? WHERE id=?',
+      JSON.stringify(record), art.variant.id));
+    store(retired);
+    await blockedTurn('unknown_workflow');
+    const details = async () => (await get('/refinements/' + repeat.id)).json();
+    const latest = { ...action, requestId: 'upgrade', workflow: 'latest', upgradeOf: repeat.id };
+    assert.equal((await details()).canUpgrade, true);
+    assert.equal((await post(path, { ...action, requestId: 'implicit' })).statusCode, 404);
+    const attempt = await post(path, { ...latest, requestId: 'first-upgrade' });
+    assert.equal(attempt.statusCode, 200);
+    db.write(tx => controlJob(tx, scope.projectId, attempt.json().id, { kind: 'cancel' }));
+    const deny = await hosted();
+    assert.equal((await deny(path, latest)).statusCode, 409);
+    const settings = retired.settings.settings as Record<string, string>;
+    for (const change of [{ model: 'other' }, { prompt: 'other' },
+      { references: art.references.filter(id => id !== 'left-cutout') },
+      ...[{ seed: 0 }, { processing: 'design-v2' }, { originalId: 'other' }, { designVariantId: 'left-2' }, { inputVariantId: 'left-2' },
+        { render: { width: 16, height: 16 } }, { segmenter: 'other' },
+        { settings: { ...settings, referenceMaskId: 'right-cutout' } },
+        { settings: { ...settings, positivePrompt: 'other' } },
+        { settings: { ...settings, [family === 'flux-control' ? 'checkpoint' : 'unet']: 'other' } },
+      ].map(delta => ({ settings: { ...retired.settings, ...delta } }))]) {
+      store({ ...retired, ...change });
+      assert.equal((await details()).canUpgrade, false);
+      assert.equal((await post(path, latest)).statusCode, 404);
+    }
+    store(retired);
+    db.write(tx => tx.run("UPDATE refinements SET spec=json_remove(spec,'$.designRun') WHERE job=?", original.id));
+    assert.equal((await details()).canUpgrade, false);
+    assert.equal((await post(path, latest)).statusCode, 404);
+    db.write(tx => tx.run('UPDATE refinements SET spec=? WHERE job=?',
+      JSON.stringify({ ...old, workflow: retired.workflow }), original.id));
+    const upgraded = await post(path, latest);
+    assert.equal(upgraded.statusCode, 200);
+    const next = saved(upgraded.json().id);
+    assert.deepEqual(next.workflow, old.workflow);
+    assert.deepEqual(next.designInput, old.designInput);
+    assert.deepEqual(next.operation, old.operation);
+    assert.equal((await details()).canUpgrade, false);
+    assert.equal((await render(upgraded.json().id)).settings.designVariantId, old.parent.id);
+  });
+}
+
+test('a frozen issue with an incompatible source workflow blocks without probing', async t => {
+  const { db, art, blockedTurn } = await queuedDesignRepeat(t, 'flux-variant');
+  db.write(tx => tx.run("UPDATE artwork_variants SET record=json_set(record,'$.workflow.id','biref-cut') WHERE id=?",
+    art.variant.id));
+  await blockedTurn('invalid_artwork');
+});
+
+test('an unregistered harness v4 workflow blocks as unknown before probing', async t => {
+  const { db, repeat, blockedTurn } = await queuedDesignRepeat(t, 'flux-variant');
+  db.write(tx => tx.run("UPDATE refinements SET spec=json_set(spec,'$.workflow.version','retired') WHERE job=?", repeat.id));
+  await blockedTurn('unknown_workflow');
+});
