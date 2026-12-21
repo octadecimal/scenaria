@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { constants } from 'node:fs';
+import { access, readFile } from 'node:fs/promises';
+import { chromium, expect, request } from '@playwright/test';
+import sharp from 'sharp';
+
+const [phase, metadata] = process.argv.slice(2);
+const origin = 'https://127.0.0.1:3443';
+const options = { baseURL: origin, ignoreHTTPSErrors: true };
+const { projectId, revisionId } = JSON.parse(await readFile(metadata, 'utf8'));
+
+async function session(client, username) {
+  const guest = await client.get('/session');
+  expect(guest.ok()).toBe(true);
+  const response = await client.post('/session', {
+    headers: { origin, 'x-csrf-token': (await guest.json()).csrfToken },
+    data: { username, password: 'test' },
+  });
+  expect(response.ok()).toBe(true);
+  return { origin, 'x-csrf-token': (await response.json()).csrfToken };
+}
+
+if (phase === 'worker') {
+  const client = await request.newContext(options);
+  try {
+    const headers = await session(client, 'artist');
+    const response = await client.post('/concepts', { headers, data: {
+      requestId: 'provider-rehearsal',
+      payload: { kind: 'concept', prompt: 'A garden at sunset',
+        dimensions: { width: 320, height: 192 }, references: [] },
+    } });
+    expect(response.ok()).toBe(true);
+    const { project, job } = await response.json();
+    await expect.poll(async () => {
+      const result = await client.get('/projects/' + project.projectId + '/jobs/' + job.id);
+      expect(result.ok()).toBe(true);
+      return (await result.json()).state;
+    }, { timeout: 45_000 }).toBe('completed');
+  } finally {
+    await client.dispose();
+  }
+} else if (phase === 'browser') {
+  const executablePath = chromium.executablePath();
+  await access(executablePath, constants.X_OK);
+  const browser = await chromium.launch({
+    executablePath, timeout: 30_000, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+  });
+  try {
+    const page = await browser.newPage({ ...options, viewport: { width: 1440, height: 1000 } });
+    page.setDefaultTimeout(15_000);
+    const button = name => page.getByRole('button', { name, exact: true });
+    const canvas = page.locator('.scene-board canvas');
+    async function lanternPixel() {
+      const { data, info } = await sharp(await canvas.screenshot()).removeAlpha().raw().toBuffer({
+        resolveWithObject: true,
+      });
+      const index = (Math.floor(info.height * 142 / 180) * info.width + Math.floor(info.width * 26 / 320)) * 3;
+      return [...data.subarray(index, index + 3)];
+    }
+    await page.goto('/');
+    await page.getByLabel('Username').fill('artist');
+    await page.getByLabel('Password').fill('test');
+    await button('Sign in').click();
+    await page.getByRole('button', { name: /Recovery Garden/ }).click();
+    await expect.poll(lanternPixel, { timeout: 15_000 }).toEqual([116, 62, 40]);
+    await button('History').click();
+    await page.getByRole('button', { name: /Prompt · older-prompt/ }).click();
+    await expect(page.getByText('Snapshot / Current', { exact: true })).toBeVisible();
+    await expect.poll(lanternPixel, { timeout: 15_000 }).toEqual([139, 193, 215]);
+    await button('History').click();
+    await button('Left lantern').click();
+    const save = page.waitForResponse(res => res.url().endsWith('/scene/commands') && res.request().method() === 'POST');
+    await button('Hide').click();
+    assert.ok((await save).ok());
+    await page.reload();
+    await button('Left lantern').click();
+    await expect(button('Show')).toBeVisible();
+
+    const other = await browser.newContext(options);
+    await session(other.request, 'other');
+    const project = '/projects/' + projectId;
+    for (const path of ['', '/scene', '/scene/history/' + revisionId, '/files/left-1', '/files/archived']) {
+      expect((await other.request.get(project + path)).status(), project + path).toBe(404);
+    }
+  } finally {
+    await browser.close();
+  }
+} else {
+  throw new Error('Expected worker or browser');
+}
