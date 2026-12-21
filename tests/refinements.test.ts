@@ -16,6 +16,7 @@ import sharp from 'sharp';
 import { BuiltScene, RetryElement, type ImageOperations, type OperationResult } from '../libs/contracts/index.ts';
 import { drawScene, transformPoint } from '../libs/scene/index.ts';
 import { endpoint } from '../libs/provider/tests/endpoint.ts';
+import { creativeWorker } from '../apps/worker/creative.ts';
 import { runTurn } from '../apps/worker/runner.ts';
 import { syntheticImages } from '../libs/testing/images.ts';
 import { appendChat, chatHistory, publishResult, reportIssue, submitJob } from '../libs/jobs/index.ts';
@@ -27,7 +28,7 @@ import { designPrompt } from '../libs/provider/design.ts';
 import { lighting } from '../libs/provider/masks.ts';
 import { layerProvider } from '../apps/worker/layer-provider.ts';
 import { backupPoint, restorePoint, type PrivateStore } from '../apps/hosted/recovery.ts';
-import { applyCandidate, candidate, frozen, requestRefinement, upgradedBy } from '../libs/refinements/index.ts';
+import { applyCandidate, bindDesign, candidate, frozen, requestRefinement, upgradedBy, type LocalDesign } from '../libs/refinements/index.ts';
 import { artworkStore, getArtwork, type Artwork } from '../libs/artwork/index.ts';
 import { steppedBasePixels, steppedBasePrompt } from './live-provider.ts';
 import 'tsx/esm';
@@ -47,12 +48,12 @@ function legacyAlpha(pad = 0) {
   return alpha;
 }
 
-async function fixture(t: TestContext, { nested = false, legacy = false, gray = false } = {}) {
+async function fixture(t: TestContext, { nested = false, legacy = false, gray = false } = {}, localDesign?: LocalDesign) {
   const dir = mkdtempSync(join(tmpdir(), 'refine-'));
   const artworkRoot = join(dir, 'art');
   const db = openDatabase(join(dir, 'scenerra.sqlite'));
-  const origin = 'https://studio.example';
-  const app = await createApi({ db, origin, key: randomBytes(32), artworkRoot });
+  const origin = localDesign ? 'http://127.0.0.1:4200' : 'https://studio.example';
+  const app = await createApi({ db, origin, key: randomBytes(32), artworkRoot, ...(localDesign && { localDesign }) });
   t.after(async () => {
     await app.close();
     db.close();
@@ -65,13 +66,13 @@ async function fixture(t: TestContext, { nested = false, legacy = false, gray = 
   const { projectId, sceneId } = db.write(tx => createProject(tx, ownerId, {
     name: 'Garden', requestId: 'garden',
   }).project);
-  async function login(username: string) {
-    const guest = await app.inject('/session');
+  async function login(username: string, appInstance = app, apiOrigin = origin) {
+    const guest = await appInstance.inject('/session');
     function headers(response: typeof guest) {
-      return { origin, cookie: String(response.headers['set-cookie']).split(';')[0]!,
+      return { origin: apiOrigin, cookie: String(response.headers['set-cookie']).split(';')[0]!,
         'x-csrf-token': String(response.json().csrfToken) };
     }
-    const response = await app.inject({ method: 'POST', url: '/session', headers: headers(guest),
+    const response = await appInstance.inject({ method: 'POST', url: '/session', headers: headers(guest),
       payload: { username, password } });
     assert.equal(response.statusCode, 200);
     return headers(response);
@@ -153,7 +154,14 @@ async function fixture(t: TestContext, { nested = false, legacy = false, gray = 
     return (options: object = {}) => post('/jobs/' + job.id + '/control',
       { kind: 'retryElement', elementId, issueId, requestId: randomUUID(), ...options });
   }
-  return { dir, db, artworkRoot, scope, first, mask, target, post, get, stranger, turn, flag };
+  async function hosted() {
+    const origin = 'https://hosted.example';
+    const api = await createApi({ db, origin, key: randomBytes(32), artworkRoot });
+    t.after(() => api.close());
+    const headers = await login('artist', api, origin);
+    return (path: string, payload: object) => api.inject({ method: 'POST', url: url + path, payload, headers });
+  }
+  return { dir, db, artworkRoot, scope, first, mask, target, post, get, stranger, turn, flag, hosted };
 }
 
 test('only the owner can submit marks against the matching full source and mask', async t => {
@@ -2028,4 +2036,289 @@ test('retry targets the art seen at submission, using the original report inputs
   const chosen = await post('/candidates/apply', { requestId: 'accept', elementId: 'left',
     candidateId: replacement, revisionId: item.currentRevision, variantId: item.current });
   assert.equal(chosen.statusCode, 201, chosen.body);
+});
+
+const methods = [
+  ['flux-variant', 'v4', 'design-v2', 'flux1-dev-fp8.safetensors'],
+  ['flux-control', 'v1', 'design-control-v1', 'flux1-dev-fp8.safetensors'],
+  ['flux-kontext', 'v1', 'design-kontext-v1', 'flux1-dev-kontext_fp8_scaled.safetensors'],
+] as const;
+
+for (const [family, version, processing, model] of methods) {
+  test(family + ' binds before direct color, repeats the reference and survives restore', async t => {
+    let seed = 37;
+    const { post, get, target, db, dir, artworkRoot, scope, hosted } = await fixture(t, {}, { family, seed: () => seed++ });
+    const { projectId } = scope;
+    const request = { requestId: 'color', payload: { kind: 'refine', ...target,
+      change: { kind: 'prompt', prompt: 'Make this red' } } };
+    const submit = () => post('/refinements', request);
+    const job = (await submit()).json();
+    const saved = (id: string) => db.read(tx => frozen(tx, projectId, id));
+    const spec = saved(job.id);
+    assert.deepEqual(spec.workflow, { id: family, version });
+    assert.deepEqual(spec.designInput, spec.parent);
+    assert.deepEqual(spec.designRun, { model, processing, seed: 37 });
+    assert.equal((await submit()).json().id, job.id);
+    const worker = creativeWorker(db, artworkRoot, { localRedesign: true });
+    const turn = async (id: string, expectedSeed: number) => {
+      const server = await endpoint(t, await designPng(), 'flux1-dev-fp8.safetensors');
+      await runTurn(db, worker.provider(server.origin), {
+        ...worker.handler,
+        async prepare(job, result) {
+          const layer = result.layer!;
+          const corrupt: OperationResult[] = [
+            { ...result, model: 'other' }, { ...result, workflow: { ...result.workflow, version: 'other' } },
+            { ...result, workflow: { id: 'other', version } },
+            ...[{ processing: 'other' }, { seed: expectedSeed + 1 }, { render: result.dimensions },
+              { settings: { ...layer.settings, guidance: 0 } },
+              { settings: { ...layer.settings, referenceMaskId: 'other' } },
+            ].map(change => ({ ...result, layer: { ...layer, ...change } })),
+          ];
+          for (const bad of corrupt) {
+            assert.deepEqual(await worker.handler.prepare(job, bad), { kind: 'blocked', reason: 'rejected_output' });
+          }
+          return worker.handler.prepare(job, result);
+        },
+      });
+      const result = db.read(tx => getJob(tx, projectId, id))!;
+      assert.equal(result.state, 'completed');
+      assert.equal((await server.submitted).prompt['6']!.inputs.seed, expectedSeed);
+      const art = db.read(tx => getArtwork(tx, projectId, (result.checkpoint as { candidate: string }).candidate));
+      assert.deepEqual(art.workflow, spec.workflow);
+      assert.equal(art.model, model);
+      assert.equal(art.settings.processing, processing);
+      assert.equal(art.settings.seed, expectedSeed);
+      const visible = (await get('/candidates/' + art.variant.id)).json();
+      assert.equal(visible.artwork.settings.seed, undefined);
+      assert.deepEqual(art.settings.operation, spec.operation);
+      assert.ok(art.references.includes('left-cutout'));
+      return art;
+    };
+    const art = await turn(job.id, 37);
+    const issueId = db.write(tx => reportIssue(tx, projectId, job.id, { elementId: 'left', text: 'Check detail' }));
+    const retry = { kind: 'retryElement', elementId: 'left', issueId, requestId: 'repeat' };
+    const path = '/jobs/' + job.id + '/control';
+    if (family !== 'flux-variant') {
+      const deny = await hosted();
+      assert.equal((await deny('/refinements', request)).statusCode, 409);
+      assert.equal((await deny(path, retry)).statusCode, 409);
+    }
+    const repeat = (await post(path, retry)).json();
+    assert.deepEqual(saved(repeat.id).workflow, spec.workflow);
+    assert.deepEqual(saved(repeat.id).designInput, spec.designInput);
+    assert.deepEqual(saved(repeat.id).operation, spec.operation);
+    await turn(repeat.id, 38);
+    await checkRestoredDesign(dir, projectId, saved, [job.id, repeat.id]);
+    for (const [key, value] of [['model', 'other'], ['settings.processing', 'other'], ['settings.seed', 12],
+      ['settings.render.width', 32], ['settings.settings.guidance', 0], ['settings.settings.referenceMaskId', 'other'],
+      ['workflow.id', 'other']] as const) {
+      db.write(tx => tx.run("UPDATE artwork_variants SET record=json_set(record,?,?) WHERE id=?",
+        '$.' + key, value, art.variant.id));
+      await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
+      db.write(tx => tx.run('UPDATE artwork_variants SET record=? WHERE id=?', JSON.stringify(art), art.variant.id));
+    }
+  });
+}
+
+test('trial designs never fall back to an unmasked graph or probe an unconfigured worker', async t => {
+  const { db, scope, artworkRoot, post, target } = await fixture(t, {}, { family: 'flux-control', seed: () => 42 });
+  const payload = { kind: 'refine', ...target, change: { kind: 'prompt', prompt: 'Add stripes' } };
+  const job = (await post('/refinements', { requestId: 'test', payload })).json();
+  const spec = db.read(tx => frozen(tx, scope.projectId, job.id));
+  for (const id of ['flux-control', 'flux-kontext']) {
+    const unregistered = { ...spec, workflow: { id, version: 'v1' }, parent: { ...spec.parent, maskId: undefined } };
+    assert.throws(() => db.read(tx => bindDesign(tx, scope.projectId, unregistered)));
+  }
+  const worker = creativeWorker(db, artworkRoot);
+  let traffic = 0;
+  await runTurn(db, { async available() { traffic++; return true; }, async run() { traffic++; throw new Error(); } },
+    worker.handler);
+  assert.equal(traffic, 0);
+  assert.equal(db.read(tx => getJob(tx, scope.projectId, job.id))?.blockedReason, 'unknown_workflow');
+});
+
+test('hosted API rejects client routing fields and worker rejects a substituted v4 model', async t => {
+  const { db, scope, post, target, turn } = await fixture(t);
+  const request = { requestId: 'model', payload: { kind: 'refine', ...target,
+    change: { kind: 'prompt', prompt: 'Add stripes' } } };
+  for (const field of [{ family: 'flux-control' }, { localRedesign: true }, { seed: 37 }, { graph: {} },
+    { workflow: { id: 'flux-kontext', version: 'v1' } }]) {
+    assert.equal((await post('/refinements', { ...request, ...field })).statusCode, 400);
+  }
+  const success = (await post('/refinements', { ...request, requestId: 'ordinary' })).json();
+  await turn(await designPng());
+  assert.equal(db.read(tx => getJob(tx, scope.projectId, success.id))?.state, 'completed');
+  const job = (await post('/refinements', request)).json();
+  await turn(await designPng(), undefined, result => { result.model = 'unexpected'; });
+  assert.equal(db.read(tx => getJob(tx, scope.projectId, job.id))?.blockedReason, 'rejected_output');
+});
+
+for (const family of ['flux-control', 'flux-kontext'] as const) {
+  test(family + ' denies hosted retry and upgrade and requires explicit same-family upgrade locally', async t => {
+    const local: LocalDesign = { family, seed: () => 97 };
+    const { db, artworkRoot, scope, target, post, get, hosted, dir } = await fixture(t, {}, local);
+    const { projectId } = scope;
+    const payload = { kind: 'refine', ...target, change: { kind: 'prompt', prompt: 'Make this red' } };
+    const job = (await post('/refinements', { requestId: 'old', payload })).json();
+    const saved = (id: string) => db.read(tx => frozen(tx, projectId, id));
+    const spec = saved(job.id);
+    const deny = await hosted();
+    const path = '/jobs/' + job.id + '/control';
+    await post(path, { kind: 'pause' });
+    assert.equal((await deny(path, { kind: 'resume' })).statusCode, 409);
+    await post(path, { kind: 'resume' });
+    db.write(tx => {
+      const now = Date.now();
+      settle(tx, claimNext(tx, now)!, { kind: 'interrupted' }, {
+        canPublish: () => false, publish: () => undefined,
+      }, now);
+    });
+    const retry = { kind: 'retry', acknowledged: true, attempt: 1 };
+    assert.equal((await deny(path, retry)).statusCode, 409);
+    assert.equal((await post(path, retry)).statusCode, 200);
+    assert.deepEqual(saved(job.id), spec);
+
+    const store = memoryStore();
+    const point = await backupPoint(dir, store);
+    const destination = join(dir, 'restored');
+    await mkdir(destination);
+    await restorePoint(point, destination, store);
+    const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+    try {
+      assert.equal(restored.read(tx => getJob(tx, projectId, job.id))?.state, 'paused');
+      // Simulate requeue outside the API after restore. The worker still has its own boundary.
+      restored.write(tx => controlJob(tx, projectId, job.id, { kind: 'resume' }));
+      const worker = creativeWorker(restored, join(destination, 'art'));
+      const probe = async () => { throw new Error('Probe should never run'); };
+      await runTurn(restored, { probe, available: probe, run: probe }, worker.handler);
+      assert.equal(restored.read(tx => getJob(tx, projectId, job.id))?.blockedReason, 'unknown_workflow');
+    } finally { restored.close(); }
+
+    db.write(tx => tx.run("UPDATE refinements SET spec=json_set(spec,'$.workflow.version','retired') WHERE job=?", job.id));
+    const worker = creativeWorker(db, artworkRoot, { localRedesign: true });
+    await runTurn(db, undefined, worker.handler);
+    const details = (await get('/refinements/' + job.id)).json();
+    assert.equal(details.blockedReason, 'unknown_workflow');
+    assert.equal(details.canUpgrade, true);
+    local.family = 'flux-variant';
+    const upgrade = { requestId: 'upgrade', upgradeOf: job.id, payload };
+    assert.equal((await post('/refinements', upgrade)).statusCode, 409);
+    const explicit = { ...upgrade, workflow: 'latest' };
+    assert.equal((await deny('/refinements', explicit)).statusCode, 409);
+    const replacement = (await post('/refinements', explicit)).json();
+    assert.deepEqual(saved(replacement.id), spec);
+  });
+}
+
+test('changed reference or processing blocks before dispatch, including a cross-family substitution', async t => {
+  const { db, scope, artworkRoot, post, target } = await fixture(t, {}, { family: 'flux-control', seed: () => 42 });
+  const worker = creativeWorker(db, artworkRoot, { localRedesign: true });
+  for (const [key, value] of [['designInput.maskId', 'right-cutout'], ['workflow.id', 'flux-kontext'],
+    ['designRun.processing', 'design-v2'], ['designRun.model', 'other'], ['operation.prompt', 'other']]) {
+    const payload = { kind: 'refine', ...target, change: { kind: 'prompt', prompt: 'Add stripes' } };
+    const job = (await post('/refinements', { requestId: randomUUID(), payload })).json();
+    db.write(tx => tx.run('UPDATE refinements SET spec=json_set(spec,?,?) WHERE job=?', '$.' + key, value!, job.id));
+    let traffic = 0;
+    const probe = async () => { traffic++; throw new Error('Unexpected traffic'); };
+    await runTurn(db, { probe, available: probe, run: probe }, worker.handler);
+    assert.equal(traffic, 0, key);
+    assert.equal(db.read(tx => getJob(tx, scope.projectId, job.id))?.blockedReason, 'invalid_artwork');
+  }
+});
+
+async function queuedDesignRepeat(t: TestContext, family: LocalDesign['family']) {
+  const f = await fixture(t, {}, { family, seed: () => 71 });
+  const { db, target, scope: { projectId }, post, artworkRoot } = f;
+  const payload = { kind: 'refine', ...target, change: { kind: 'prompt', prompt: 'Make this red' } };
+  const original = (await post('/refinements', { requestId: 'source', payload })).json();
+  const worker = creativeWorker(db, artworkRoot, { localRedesign: true });
+  const render = async (job: string) => {
+    const server = await endpoint(t, await designPng(), 'flux1-dev-fp8.safetensors');
+    assert.ok(await runTurn(db, worker.provider(server.origin), worker.handler));
+    const result = db.read(tx => getJob(tx, projectId, job))!;
+    assert.equal(result.state, 'completed');
+    return db.read(tx => getArtwork(tx, projectId, (result.checkpoint as { candidate: string }).candidate));
+  };
+  const art = await render(original.id);
+  const issueId = db.write(tx => reportIssue(tx, projectId, original.id, { elementId: 'left', text: 'Check detail' }));
+  const path = '/jobs/' + original.id + '/control';
+  const action = { kind: 'retryElement', elementId: 'left', issueId };
+  const repeat = (await post(path, { ...action, requestId: 'repeat' })).json();
+  const blockedTurn = async (reason: string) => {
+    let calls = 0;
+    const probe = async () => { calls++; throw new Error('Unexpected traffic'); };
+    assert.ok(await runTurn(db, { probe, available: probe, run: probe }, worker.handler));
+    assert.equal(calls, 0);
+    const job = db.read(tx => getJob(tx, projectId, repeat.id))!;
+    assert.equal(job.state, 'blocked');
+    assert.equal(job.blockedReason, reason);
+  };
+  return { ...f, art, original, repeat, path, action, render, blockedTurn };
+}
+
+for (const family of ['flux-control', 'flux-kontext'] as const) {
+  test(family + ' explicitly upgrades a retired trial issue repeat only with intact evidence', async t => {
+    const { art, db, original, repeat, get, post, path, action, render, blockedTurn, scope, hosted } =
+      await queuedDesignRepeat(t, family);
+    const saved = (id: string) => db.read(tx => frozen(tx, scope.projectId, id));
+    const old = saved(original.id);
+    const retire = (job: string) => db.write(tx => tx.run(
+      "UPDATE refinements SET spec=json_set(spec,'$.workflow.version','retired') WHERE job=?", job));
+    retire(original.id);
+    retire(repeat.id);
+    const retired = { ...art, workflow: { id: family, version: 'retired' } };
+    const store = (record: Artwork) => db.write(tx => tx.run('UPDATE artwork_variants SET record=? WHERE id=?',
+      JSON.stringify(record), art.variant.id));
+    store(retired);
+    await blockedTurn('unknown_workflow');
+    const details = async () => (await get('/refinements/' + repeat.id)).json();
+    const latest = { ...action, requestId: 'upgrade', workflow: 'latest', upgradeOf: repeat.id };
+    assert.equal((await details()).canUpgrade, true);
+    assert.equal((await post(path, { ...action, requestId: 'implicit' })).statusCode, 404);
+    const attempt = await post(path, { ...latest, requestId: 'first-upgrade' });
+    assert.equal(attempt.statusCode, 200);
+    db.write(tx => controlJob(tx, scope.projectId, attempt.json().id, { kind: 'cancel' }));
+    const deny = await hosted();
+    assert.equal((await deny(path, latest)).statusCode, 409);
+    const settings = retired.settings.settings as Record<string, string>;
+    for (const change of [{ model: 'other' }, { prompt: 'other' },
+      { references: art.references.filter(id => id !== 'left-cutout') },
+      ...[{ seed: 0 }, { processing: 'design-v2' }, { originalId: 'other' }, { designVariantId: 'left-2' }, { inputVariantId: 'left-2' },
+        { render: { width: 16, height: 16 } }, { segmenter: 'other' },
+        { settings: { ...settings, referenceMaskId: 'right-cutout' } },
+        { settings: { ...settings, positivePrompt: 'other' } },
+        { settings: { ...settings, [family === 'flux-control' ? 'checkpoint' : 'unet']: 'other' } },
+      ].map(delta => ({ settings: { ...retired.settings, ...delta } }))]) {
+      store({ ...retired, ...change });
+      assert.equal((await details()).canUpgrade, false);
+      assert.equal((await post(path, latest)).statusCode, 404);
+    }
+    store(retired);
+    db.write(tx => tx.run("UPDATE refinements SET spec=json_remove(spec,'$.designRun') WHERE job=?", original.id));
+    assert.equal((await details()).canUpgrade, false);
+    assert.equal((await post(path, latest)).statusCode, 404);
+    db.write(tx => tx.run('UPDATE refinements SET spec=? WHERE job=?',
+      JSON.stringify({ ...old, workflow: retired.workflow }), original.id));
+    const upgraded = await post(path, latest);
+    assert.equal(upgraded.statusCode, 200);
+    const next = saved(upgraded.json().id);
+    assert.deepEqual(next.workflow, old.workflow);
+    assert.deepEqual(next.designInput, old.designInput);
+    assert.deepEqual(next.operation, old.operation);
+    assert.equal((await details()).canUpgrade, false);
+    assert.equal((await render(upgraded.json().id)).settings.designVariantId, old.parent.id);
+  });
+}
+
+test('a frozen issue with an incompatible source workflow blocks without probing', async t => {
+  const { db, art, blockedTurn } = await queuedDesignRepeat(t, 'flux-variant');
+  db.write(tx => tx.run("UPDATE artwork_variants SET record=json_set(record,'$.workflow.id','biref-cut') WHERE id=?",
+    art.variant.id));
+  await blockedTurn('invalid_artwork');
+});
+
+test('an unregistered harness v4 workflow blocks as unknown before probing', async t => {
+  const { db, repeat, blockedTurn } = await queuedDesignRepeat(t, 'flux-variant');
+  db.write(tx => tx.run("UPDATE refinements SET spec=json_set(spec,'$.workflow.version','retired') WHERE job=?", repeat.id));
+  await blockedTurn('unknown_workflow');
 });

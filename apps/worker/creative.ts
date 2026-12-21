@@ -11,10 +11,10 @@ import type { Handler } from './runner.ts';
 
 type Database = ReturnType<typeof openDatabase>;
 
-export function creativeWorker(db: Database, root: string) {
+export function creativeWorker(db: Database, root: string, { localRedesign = false } = {}) {
   const concept = conceptHandler(db, root);
   const build = buildHandler(db, root, currentApproval);
-  const refine = refinementHandler(db, root);
+  const refine = refinementHandler(db, root, localRedesign);
   const resolveBuild = buildResolver(db, root, currentApproval);
   const resolveRefinement = refinementResolver(db, root);
 
@@ -41,8 +41,8 @@ export function creativeWorker(db: Database, root: string) {
   return {
     handler, resolve,
     provider(endpoint: string): ImageOperations & Pick<ReturnType<typeof createComfyProvider>, 'probe'> {
-      const concept = createComfyProvider(endpoint);
-      const layers = layerProvider(db, endpoint, resolve);
+      const concept = createComfyProvider(endpoint, { localRedesign });
+      const layers = layerProvider(db, endpoint, resolve, localRedesign);
       return {
         available: concept.available,
         probe: concept.probe,

@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { renderBuild } from '../../apps/worker/build.ts';
 import type { BuiltScene, Point, VariantRef } from '../../libs/contracts/index.ts';
+import { getArtwork } from '../../libs/artwork/index.ts';
 import { projectJobs } from '../../libs/queue/index.ts';
 import type { candidate } from '../../libs/refinements/index.ts';
 import { openScene } from '../../libs/revisions/index.ts';
@@ -11,7 +12,7 @@ import { composite } from '../../libs/scene/composite.ts';
 import { drawScene, transformPoint } from '../../libs/scene/drawing.ts';
 import { redesignPreview } from '../redesign-preview.ts';
 import {
-  baselineSeed, changedShapeSeed, missedRequestSeed, redesignPrompt, shiftedContactSeed, stripe,
+  baselineSeed, changedShapeSeed, colorPrompt, missedRequestSeed, redesignPrompt, shiftedContactSeed, stripe,
 } from '../redesign-provider.ts';
 import { scoreDesign } from '../redesign-scoring.ts';
 
@@ -135,6 +136,32 @@ function assertIsolation(a: Uint8Array, b: Uint8Array, oldFootprint: Uint8Array,
   }
   expect(changed).toBeGreaterThan(0);
   expect(outside).toBe(0);
+}
+
+for (const [family, graph] of [['flux-variant', 'VAEEncode'], ['flux-control', 'ControlNetApplyAdvanced'],
+  ['flux-kontext', 'ReferenceLatent']] as const) {
+  test(family + ' sends the planned design even for a direct color prompt', async ({ page }) => {
+    const stack = await redesignPreview(0, [baselineSeed], family);
+    try {
+      await openProject(page, stack);
+      const before = scene(stack);
+      const prior = before.variants.find(v => v.id === 'left-1')!;
+      stack.fake.rejectedDesigns = 1;
+      const item = await generate(page, 1, colorPrompt);
+      expect(item.artwork.workflow.id).toBe(family);
+      expect(item.artwork.settings.seed).toBeUndefined();
+      const stored = stack.db.read(tx => getArtwork(tx, stack.scope.projectId, item.artwork.variant.id));
+      expect(stored.settings).toMatchObject({ seed: baselineSeed, designVariantId: prior.id,
+        operation: { prompt: colorPrompt, region: prior.crop.region, sourceId: prior.sourceId },
+        settings: { referenceMaskId: prior.maskId } });
+      expect(stack.fake.seeds).toEqual([baselineSeed, baselineSeed]);
+      expect(stack.fake.methods).toEqual([graph, graph]);
+      expect(scene(stack)).toEqual(before);
+    } finally {
+      await page.close();
+      await stack.close();
+    }
+  });
 }
 
 test('v4 retries the same seed and publishes a scored redesign for Compare, Apply and reopen', async ({ page }) => {

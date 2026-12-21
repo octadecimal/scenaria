@@ -161,39 +161,26 @@ Rules:
 
 ### Slice 2a: Bind and validate the candidate methods
 
-- **Status:** in progress
+- **Status:** merged in #107
 - **Merge:** on green
 - **Depends on:** Slice 1, Slice 2
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/103 (1b0a6ea54b3da2ca991637c2538871d5781e9683) on 2026-12-21.
+The [synthetic harness](../../tests/redesign-preview.ts) runs all three
+design families on the registered prop, including prompts that normally
+select direct color. The worker and recovery checks validate the saved
+inputs and the returned evidence.
 
-**Outcome** The trusted stack runs all three families on the same frozen
-prop. A hosted worker cannot dispatch either trial method.
+Rules:
 
-Join 1's registered workflows to 2's repeatable path before collecting evidence.
-
-- In [refinements](../../libs/refinements/index.ts), allow an injected
-  test policy at submission to select one of the three design families
-  before `colorTarget`. Freeze the chosen workflow with the original
-  revision, prop, source, crop, mask and prompt. Reject unregistered inputs
-  for the new families in `bindDesign`. Limit its v2 fallback to the
-  `flux-variant` family. Expose no graph, seed or test switch to clients.
-- Update `refinementInputs`, `retryInputs`, API upgrade checks,
-  [worker staging](../../apps/worker/refinements.ts) and
-  [recovery validation](../../apps/hosted/refinements.ts) together.
-  Preserve the recorded family and input on repeat. Upgrade only by
-  explicit choice within that family (D70). Reject mismatched workflow,
-  processing, model, seed or reference evidence before publication.
-- Require explicit trusted local configuration in both API and worker.
-  Deny the two new methods by default, including restored jobs and retries.
-  Enforce the worker check before probing or uploading. Keep hosted
-  entry points disabled for both even when Desktop advertises every file.
-
-**Verify** Use synthetic jobs for all three methods, including a prompt
-that would normally select direct color. Check the actual seed, mask,
-evidence, replay, retry, upgrade and restore. Reject tampering. With a
-ready provider double, prove a hosted submission is denied and a queued
-trial job blocks without provider traffic. Ordinary hosted v4 still works.
+- Require separate trusted local opt-in in the API and worker for trial
+  designs. Provider availability and restored jobs never grant permission.
+  Reject unauthorized work before readiness probes or uploads.
+- Bind each test job's workflow, model, processing, seed and reference at
+  submission. Keep the seed on dispatch retries. Repeat the original mask
+  and workflow unless explicitly upgrading within the same family.
+- Reject inconsistent model, render, settings, processing, seed or mask
+  evidence before publication. Only `flux-variant` can fall back to v2
+  for unmasked references.
 
 ### Slice 3: Same-scene comparison and artist verdict
 

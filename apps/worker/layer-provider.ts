@@ -10,8 +10,8 @@ export type JobLayerResolver = (job: Job, ...args: Parameters<LayerResolver>) =>
 // Bind the resolver to one dispatch. The domain resolver still authorizes
 // the requested inputs against this job and project before reading pixels.
 export function layerProvider(db: ReturnType<typeof openDatabase>, endpoint: string,
-  resolve: JobLayerResolver): ImageOperations {
-  const { available, probe } = createComfyProvider(endpoint);
+  resolve: JobLayerResolver, localRedesign = false): ImageOperations {
+  const { available, probe } = createComfyProvider(endpoint, { localRedesign });
   return {
     available, probe,
     async run(input, signal) {
@@ -23,6 +23,7 @@ export function layerProvider(db: ReturnType<typeof openDatabase>, endpoint: str
         return job;
       };
       const provider = createComfyProvider(endpoint, {
+        localRedesign,
         async resolve(operation, abort) {
           let result;
           try {
