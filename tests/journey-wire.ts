@@ -9,7 +9,7 @@ import { paintSample, png, themes } from './journey-provider.ts';
 
 // Local HTTP double for the packaged worker. Exercise its real HTTP client,
 // workflow paths, uploads, correlated history replies and PNG decoding.
-export async function journeyWire() {
+export async function journeyWire(host = '127.0.0.1', port = 0) {
   const model = 'flux1-dev-fp8.safetensors';
   const uploads = new Map<string, Buffer>();
   const results = new Map<string, object>();
@@ -86,11 +86,11 @@ export async function journeyWire() {
       res.writeHead(400).end(JSON.stringify({ error: String(error) }));
     }
   });
-  server.listen(0, '127.0.0.1');
+  server.listen(port, host);
   await once(server, 'listening');
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Expected a loopback port');
-  return { origin: 'http://127.0.0.1:' + address.port, sampled, get uploads() { return uploads.size; },
+  return { origin: 'http://' + host + ':' + address.port, sampled, get uploads() { return uploads.size; },
     get plateRequested() { return plateRequested; },
     releasePlate: plate.resolve,
     async [Symbol.asyncDispose]() {
