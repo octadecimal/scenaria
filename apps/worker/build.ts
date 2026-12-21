@@ -65,20 +65,37 @@ const genericProp = /^(?:(left|right)\s+)?(?:subject|prop)$/i;
 const noteBreak = /(?<=[.!?])\s+|[;\r\n]+/;
 const detailBreak = /\s+(?:with|featuring)\s+/i;
 const placementCommand = /^(?:arrange|cent(?:er|re)|place|position|put)\b/i;
-const placement = /\b(?:centered|centred|flanks?|flanked|(?:on|at|to) (?:the )?(?:left|right|either side|each side)|in the cent(?:er|re))\b/i;
+const sidePosition = /\b(?:on|at|to)\s+(?:the\s+)?(?:(?:upper|lower)\s+)?(left|right)\b(?:\s+side\b)?/gi;
+const sideLead = /(?:^|,\s*|\s+and\s+)(?:and\s+)?(?:(left|right)\s*:\s*|(?:on|at|to)\s+(?:the\s+)?(?:(?:upper|lower)\s+)?(left|right)\b(?:\s+side\b)?\s*,\s*)/gi;
+const placement = /\b(?:centered|centred|flanks?|flanked|(?:on|at|to) (?:the )?(?:either side|each side)|in the cent(?:er|re))\b/i;
 const sceneRoles = /\b(?:reels?|slot symbols?|foreground (?:objects?|props?|subjects?))\b|\b(?:left|right|frame|props?)\s*:/i;
 const size = /\b\d+\s*(?:[×x:]|by)\s*\d+\b/gi;
 const frameGeometry = /\b(?:opening|aperture|grid|rails?)\b/i;
+const frameRole = /\b(?:frame|rails?)\b/i;
 
 function compositionDetail(text: string) {
-  return placementCommand.test(text) || placement.test(text) || sceneRoles.test(text)
+  return placementCommand.test(text) || text.search(sidePosition) >= 0 || placement.test(text) || sceneRoles.test(text)
     || (frameGeometry.test(text) && text.search(size) >= 0);
 }
 
+function layerNotes(raw: string) {
+  const trimmed = raw.trim();
+  // A leading side marker owns the object description, including its commas.
+  const lead = trimmed.search(sideLead);
+  const note = lead < 0 ? trimmed : trimmed.slice(0, lead);
+  const role = note.search(frameRole);
+  if (role < 0) return { setting: note, finish: '' };
+  const leadIn = [...note.slice(0, role).matchAll(/,\s*|\s+(?:with|featuring)\s+/gi)].at(-1);
+  // Once a note names the frame, trailing comma clauses describe that finish.
+  const start = leadIn ? leadIn.index + leadIn[0].length : 0;
+  return { setting: note.slice(0, leadIn?.index ?? 0), finish: note.slice(start) };
+}
+
 function contextNote(note: string) {
+  const { setting } = layerNotes(note);
   // A placement command can govern a whole comma-separated list.
-  if (placementCommand.test(note)) return '';
-  return note.split(/,\s*/).map(part => {
+  if (placementCommand.test(setting)) return '';
+  return setting.split(/,\s*/).map(part => {
     const details = part.split(detailBreak);
     const lead = details[0]!;
     const theme = lead.replace(/\b\d+-reels?\s+/gi, '')
@@ -90,26 +107,38 @@ function contextNote(note: string) {
   }).filter(Boolean).join(', ');
 }
 
+function borrowsContext(label: string) {
+  return label.split(/\s+/).length <= 4 && !/[,;\r\n]|[.!?]\s+/.test(label);
+}
+
 // Only short labels borrow context. Keep descriptive directions self-contained
 // and discard concept clauses that specify objects by role, layout or geometry.
 function conceptContext(label: string, direction: string, reference: string) {
-  if (label.split(/\s+/).length > 4 || /[,;\r\n]|[.!?]\s+/.test(label)) return '';
-  const context = direction.split(noteBreak).map(note => contextNote(note.trim())).filter(Boolean).join(' ');
+  if (!borrowsContext(label)) return '';
+  const context = direction.split(noteBreak).map(contextNote).filter(Boolean).join(' ');
   return context ? `\n${reference} (use only details compatible with this layer): ${context}` : '';
 }
 
+function frameContext(direction: string) {
+  const finishes = direction.split(noteBreak).map(layerNotes)
+    .map(({ finish }) => finish.replace(size, '').replace(/\s{2,}/g, ' ').trim()).filter(Boolean).join(' ');
+  return finishes ? `\nFrame material and ornament reference: ${finishes}` : '';
+}
+
 function conceptSubject(direction: string, side: string) {
-  const sidePosition = /\b(?:on|at|to)\s+(?:the\s+)?(left|right)\b(?:\s+side\b)?/gi;
   const lighting = /\b(?:light|sunlight|moonlight|lighting|illumination|shadows?|glow|highlights?|lit)\b/i;
-  for (const note of direction.split(noteBreak)) {
-    const assignment = /^(left|right)\s*:\s*(.+?)[.!?]?$/i.exec(note.trim());
-    if (assignment) {
-      const subject = assignment[2]!.trim();
-      if (assignment[1]!.toLowerCase() === side && subject && !lighting.test(subject) && !compositionDetail(subject)) return subject;
-      continue;
+  const isSubject = (subject: string) => subject && !lighting.test(subject.split(detailBreak)[0]!) && !compositionDetail(subject);
+  for (const raw of direction.split(noteBreak)) {
+    const note = raw.trim();
+    const leads = [...note.matchAll(sideLead)];
+    for (const [index, match] of leads.entries()) {
+      if ((match[1] ?? match[2])?.toLowerCase() !== side) continue;
+      const subject = note.slice(match.index + match[0].length, leads[index + 1]?.index)
+        .replace(/[.!?]$/, '').trim();
+      if (isSubject(subject)) return subject;
     }
     let start = 0;
-    for (const match of note.matchAll(sidePosition)) {
+    for (const match of note.slice(0, leads[0]?.index).matchAll(sidePosition)) {
       const before = note.slice(start, match.index).trim();
       start = match.index + match[0].length;
       if (match[1]?.toLowerCase() !== side) continue;
@@ -118,7 +147,7 @@ function conceptSubject(direction: string, side: string) {
         .replace(/^[,\s]*(?:and\s+)?(?:(?:add|place|position|put)\s+)?/i, '')
         .replace(/\s+(?:stands?|standing|sits?|sitting|rests?|resting|is|lies)\s*$/i, '')
         .trim();
-      if (subject && !lighting.test(subject) && !compositionDetail(subject)) return subject;
+      if (isSubject(subject)) return subject;
     }
   }
   return undefined;
@@ -140,11 +169,13 @@ function sceneryOrFrameDirection(subject: Subject, plan: ApprovedBreakdown, artD
       + `In a ${region.width} by ${region.height} crop, place the opening ${left} pixels from the left and ${top} from the top. `
       + `Fit the rail thicknesses to the approved margins of ${top} top, ${right} right, ${bottom} bottom and ${left} left pixels. `
       + 'Align all four inner rails to the opening edges. '
-      + 'Use a plain solid backdrop. Keep the opening clear of reels, symbols and text.';
+      + 'Use a plain solid neutral backdrop, also visible through the opening. '
+      + 'Omit scenery, props, reels, symbols and text.';
   const subjectDirection = named ? `\nApproved ${kind}: ${label}.` : '';
-  const reference = kind === 'background' ? 'Setting, palette, lighting and style reference'
-    : 'Theme, palette, materials and style reference for the frame finish';
-  return instruction + subjectDirection + conceptContext(label, artDirection, reference);
+  const reference = kind === 'background'
+    ? conceptContext(label, artDirection, 'Setting, palette, lighting and style reference')
+    : named ? '' : frameContext(artDirection);
+  return instruction + subjectDirection + reference;
 }
 
 function studioPropDirection(name: string, artDirection: string, primary: boolean) {
