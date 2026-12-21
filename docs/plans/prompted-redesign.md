@@ -116,7 +116,10 @@ paths are available. Keep D15 plate-first assembly unchanged.
 
 ### Slice 1: Two versioned provider workflows
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/103 (1b0a6ea54b3da2ca991637c2538871d5781e9683) on 2026-12-21.
 
 **Outcome** The adapter can exercise both methods locally without changing
 normal workflow selection (Decisions 1 and 3).
@@ -160,7 +163,10 @@ Check offline recovery and unchanged v4, build and repair selection.
 
 ### Slice 2: A repeatable baseline through Scenerra
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/103 (1b0a6ea54b3da2ca991637c2538871d5781e9683) on 2026-12-21.
 
 **Outcome** A trusted test stack reproduces a v4 redesign and measures
 generation, segmentation and placement separately.
@@ -194,8 +200,11 @@ still runs locally.
 
 ### Slice 2a: Bind and validate the candidate methods
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 1, Slice 2
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/103 (1b0a6ea54b3da2ca991637c2538871d5781e9683) on 2026-12-21.
 
 **Outcome** The trusted stack runs all three families on the same frozen
 prop. A hosted worker cannot dispatch either trial method.
@@ -227,8 +236,11 @@ trial job blocks without provider traffic. Ordinary hosted v4 still works.
 
 ### Slice 3: Same-scene comparison and artist verdict
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 2a
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/103 (1b0a6ea54b3da2ca991637c2538871d5781e9683) on 2026-12-21.
 
 **Outcome** This plan records the matched engineering results and the
 owner's separate verdict. Use the tested paths from 2a without code changes.
