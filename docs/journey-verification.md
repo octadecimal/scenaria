@@ -500,3 +500,28 @@ artwork matched the preceding saved scene. The separate Temple project
 kept its revision. The original rail-gap report and the automatic
 restoration notice remain in the history. The Beach leaf direction and
 Temple disk remain open artistic checks.
+
+#### Supplemental material and pattern redesigns · 20 December 2026
+
+Engineering used the saved Temple and repaired Beach projects on
+`2a0d5d1` for one additional `flux-variant/v4` UI request each at the
+current default denoise of 0.74. Both provider calls completed on the first
+attempt. These requests tested conspicuous appearance changes distinct
+from the earlier Temple disk and Beach leaf direction.
+
+| Check | Temple of the Sun | Beach |
+| --- | --- | --- |
+| Requested change | Polished ivory marble on the sphinx body, with subtle gray veining and the existing pose and sandstone plinth preserved. | Golden-yellow apple skin with broad red stripes, preserving the fruit shape and brown stem. |
+| Observed in both views | The requested ivory and veining were absent in the provider RGB and the cutout. The sphinx remained dark blue-green. The pose and plinth remained recognizable. | The apple stayed predominantly scarlet with fine yellow flecks and a yellow crown. The broad red stripes across yellow skin were absent. The rounded body and stem remained, while the leaf from the previous variant disappeared. |
+| Decision | Inspected both views and switched between current and candidate. Kept the previously selected variant. | Inspected both views and switched between current and candidate. Kept the previously selected variant and recovered frame. |
+
+The preview comparisons changed 37,839 Temple pixels and 31,130 Beach
+pixels. Both kept the saved anchor and changed zero pixels outside the
+union of the old and new prop-and-effects footprints. After closing and
+reopening, both candidates were available for comparison and the earlier
+artwork remained selected. Engineering saved another position edit in each
+project and verified that the Beach frame recovery persisted.
+
+The supplemental material and pattern requests missed their visual checks.
+The earlier disk and leaf direction failures remain recorded. Artist
+acceptance remains open.
