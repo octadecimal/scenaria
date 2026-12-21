@@ -80,7 +80,8 @@ export function liveProvider(db: ReturnType<typeof openDatabase>, resolve: JobLa
       const { result, provenance, variant } = await layer.finish(decoded);
       const { operation, processing, seed, settings } = provenance;
       return OperationResult.parse({ ...result, layer: { operation, processing, original, variant, seed, settings,
-        ...('crop' in provenance ? { opening: provenance.opening, lighting: provenance.lighting,
+        ...('crop' in provenance ? { render: provenance.render, segmenter: provenance.segmenter,
+          opening: provenance.opening, lighting: provenance.lighting,
           lightingClearance: provenance.lightingClearance } : {}) } });
     },
   };

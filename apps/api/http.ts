@@ -21,6 +21,7 @@ import { migrateApiDatabase } from './database.ts';
 import { revisionController } from './revisions.ts';
 import { jobController } from './jobs.ts';
 import { conceptController } from './concepts.ts';
+import type { LocalDesign } from '../../libs/refinements/index.ts';
 import { refinementController } from './refinements.ts';
 import { hostedSignInKey, privateDevWrites, servePrivateDev } from './private-dev.ts';
 
@@ -73,6 +74,7 @@ function validCsrf(req: FastifyRequest) {
 }
 
 interface ApiOptions {
+  localDesign?: LocalDesign;
   privateDevRoot?: string;
   buildEnabled?: boolean;
   artworkRoot?: string;
@@ -81,12 +83,15 @@ interface ApiOptions {
   key: Buffer;
 }
 
-export async function createApi({ db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot }: ApiOptions) {
+export async function createApi({ db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, localDesign }: ApiOptions) {
   const privateDev = privateDevRoot !== undefined;
   const capabilities = privateDev ? { generationDisabled: true } : {};
   const url = new URL(origin);
   if (url.origin !== origin || (url.protocol !== 'https:' && !origin.startsWith('http://127.0.0.1:'))) {
     throw new Error('Expected an HTTPS origin or a loopback test origin');
+  }
+  if (localDesign && (privateDev || url.hostname !== '127.0.0.1')) {
+    throw new Error('Design tests require a local API');
   }
   await migrateApiDatabase(db);
   const adapter = new FastifyAdapter({ bodyLimit: 16 * 1024 });
@@ -202,9 +207,9 @@ export async function createApi({ db, origin, key, artworkRoot, buildEnabled = f
 
   @Module({ controllers: [
     SessionController, ProjectsController, revisionController(db, requireAccount),
-    jobController(db, artworkRoot, requireAccount),
+    jobController(db, artworkRoot, requireAccount, localDesign),
     conceptController(db, buildEnabled && !privateDev, requireAccount),
-    refinementController(db, requireAccount),
+    refinementController(db, requireAccount, localDesign),
   ] })
   class ApiModule {}
 

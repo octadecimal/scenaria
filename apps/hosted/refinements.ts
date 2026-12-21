@@ -1,14 +1,10 @@
 import { isDeepStrictEqual as equal } from 'node:util';
 import { getArtwork, hasFile } from '../../libs/artwork/index.ts';
-import { JobPayload, OperationInput, RetryElement, SubmitRefinement } from '../../libs/contracts/index.ts';
+import { JobPayload, OperationInput } from '../../libs/contracts/index.ts';
 import { readJob } from '../../libs/jobs/index.ts';
 import type { Snapshot } from '../../libs/persistence/src/index.ts';
-import { lookupLayer } from '../../libs/provider/workflows.ts';
-import { isDesignProcessing, matchesDesign } from '../../libs/provider/design.ts';
-import { colorWorkflow } from '../../libs/refinements/color.ts';
 import { getJob, type Job } from '../../libs/queue/index.ts';
-import { bindDesign, frozen, refinementInputs, retryInputs, validateUpgrade } from '../../libs/refinements/index.ts';
-import { openRevision } from '../../libs/revisions/index.ts';
+import { frozen, matchesDesignResult, validateFrozenInputs } from '../../libs/refinements/index.ts';
 import { RecoveryError } from './links.ts';
 
 function invalid(): never {
@@ -47,35 +43,7 @@ export function validateRefinements(tx: Snapshot) {
       }
       if (row.owner !== projectId || !row.version) invalid();
       const spec = frozen(tx, projectId, job.id);
-      const scope = { ownerId: String(row.owner_id), projectId };
-      const scene = openRevision(tx, scope, spec.revisionId);
-      const raw = JSON.parse(String(row.request));
-      const request = payload.kind === 'refine' ? SubmitRefinement.parse(raw) : RetryElement.parse(raw);
-      validateUpgrade(tx, projectId, job.id, request, spec);
-      if ('payload' in request ? request.requestId !== job.requestId || !equal(request.payload, payload)
-        : !equal(request, payload)) invalid();
-      const expected = 'payload' in request ? refinementInputs(tx, scene, request, spec.workflow)
-        : retryInputs(tx, scope, request, scene);
-      if (!expected || spec.workflow.id !== expected.workflow.id) invalid();
-      // The default version may have advanced since submission. A saved
-      // workflow of the same kind stays pinned unless explicitly upgraded.
-      const source = getArtwork(tx, projectId, (expected.prior ?? expected.parent).id);
-      // Direct designs can either inherit the previous graph (old writer)
-      // or start a registered design. Unupgraded retries still inherit.
-      const freshDesign = 'payload' in request && expected.operation.kind === 'regenerate'
-        && isDesignProcessing(lookupLayer(spec.workflow)?.processing);
-      const inherited = !freshDesign && !request.workflow && source.workflow.id === spec.workflow.id;
-      if (inherited ? !equal(source.workflow, spec.workflow)
-        : spec.color ? !equal(spec.workflow, colorWorkflow) : !lookupLayer(spec.workflow)) invalid();
-      const inputId = (expected.prior ?? expected.parent).id;
-      const maskInputId = expected.maskInput?.id;
-      expected.workflow = spec.workflow;
-      if (row.version === 1900) {
-        // Original retry records used prior only for the input mask.
-        expected.prior = expected.maskInput;
-        delete expected.maskInput;
-      }
-      if (!equal(spec, JSON.parse(JSON.stringify(bindDesign(tx, projectId, expected))))) invalid();
+      const { inputId, maskInputId } = validateFrozenInputs(tx, job, spec, row);
       const { operation, workflow, parent, elementId } = spec;
       OperationInput.parse({ requestId: job.id, operation, workflow });
       if (operation.kind === 'concept' || !hasFile(tx, projectId, operation.sourceId)
@@ -93,8 +61,8 @@ export function validateRefinements(tx: Snapshot) {
       if (spec.designInput) {
         const { id, maskId } = spec.designInput;
         if (!maskId || operation.kind !== 'regenerate' || art.prompt !== operation.prompt
-          || art.settings.designVariantId !== id || !matchesDesign(art.settings, spec.workflow, operation.prompt, maskId)
-          || !art.references.includes(id) || !art.references.includes(maskId)) invalid();
+          || art.settings.designVariantId !== id || !matchesDesignResult(spec, art.model, art.settings)
+          || !art.references.includes(id) || !art.references.includes(maskId) || !art.references.includes(operation.sourceId)) invalid();
       }
       if (spec.color) {
         const original = getArtwork(tx, projectId, spec.color.variantId);

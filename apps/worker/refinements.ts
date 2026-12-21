@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import sharp from 'sharp';
+import { ZodError } from 'zod';
 import { artworkStore, DamagedFile, getArtwork, UnknownFile, type Artwork } from '../../libs/artwork/index.ts';
 import { assessPlate } from '../../libs/assessment/index.ts';
 import { ApprovedBreakdown, type CropTransform, type Dimensions, type OperationResult, type Region,
@@ -9,11 +10,12 @@ import { MissingReference, publishResult, reportIssue } from '../../libs/jobs/in
 import type { openDatabase, Transaction } from '../../libs/persistence/src/index.ts';
 import { expandCrop, lightingClearance } from '../../libs/provider/masks.ts';
 import { InvalidLayerArtwork } from '../../libs/provider/layers.ts';
-import { matchesDesign } from '../../libs/provider/design.ts';
-import { ProviderError } from '../../libs/provider/workflows.ts';
-import { type Advance, type Decision, type Job } from '../../libs/queue/index.ts';
+import { isDesignProcessing } from '../../libs/provider/design.ts';
+import { isTrialDesign, lookupLayer, ProviderError } from '../../libs/provider/workflows.ts';
+import { InvalidTransition, type Advance, type Decision, type Job } from '../../libs/queue/index.ts';
 import { colorWorkflow, recolor } from '../../libs/refinements/color.ts';
-import { brushFits, frozen, publicationInputs, toneSource, type Spec } from '../../libs/refinements/index.ts';
+import { brushFits, frozen, matchesDesignResult, publicationInputs, toneSource, validateFrozenInputs, type Spec } from '../../libs/refinements/index.ts';
+import { RevisionConflict, RevisionMissing } from '../../libs/revisions/index.ts';
 import { framePivot, propPivot } from '../../libs/scene/index.ts';
 import { inspectFrame, layerSeed, plateWarnings, readImage, registeredSource, subjects } from './build-art.ts';
 import type { Handler } from './runner.ts';
@@ -107,8 +109,8 @@ async function stage(store: Store, project: string, spec: Publication, record: A
   const { variant: cut, original, ...evidence } = layer;
   const independentArtwork = workflow.id === 'flux-artwork';
   const design = spec.designInput;
-  if (design && (operation.kind !== 'regenerate' || !design.maskId
-    || !matchesDesign(evidence, workflow, operation.prompt, design.maskId))) return;
+  if ((design || isDesignProcessing(lookupLayer(workflow)?.processing))
+    && !matchesDesignResult(spec, model, evidence)) return;
   const warnings: { region: Region; text: string }[] = [];
   if (role === 'frame') {
     if (!cut || !equal(layer.opening, spec.grid.opening)) return;
@@ -245,7 +247,7 @@ async function stageColor(store: Store, project: string, spec: Publication, inpu
   return { insert, variant, originalId, warnings: [], tight: clearance === 'tight' };
 }
 
-export function refinementHandler(db: Database, artworkRoot: string): Handler {
+export function refinementHandler(db: Database, artworkRoot: string, localRedesign = false): Handler {
   const store = artworkStore(db, artworkRoot);
   const prepared = new WeakMap<Advance, { claim: Job['claim']; insert(tx: Transaction): void }>();
   async function prepare(job: Job, result?: OperationResult): Promise<Decision> {
@@ -283,6 +285,20 @@ export function refinementHandler(db: Database, artworkRoot: string): Handler {
   return {
     input(job) {
       const spec = db.read(tx => frozen(tx, job.projectId, job.id));
+      // A restored job has no authority to opt this process into a trial.
+      const trial = isTrialDesign(spec.workflow.id);
+      if (trial && (!localRedesign || !lookupLayer(spec.workflow))) {
+        return { async local() { return { kind: 'blocked', reason: 'unknown_workflow' }; } };
+      }
+      if (trial || spec.designRun) {
+        try {
+          db.read(tx => validateFrozenInputs(tx, job, spec));
+        } catch (error) {
+          if (!(error instanceof MissingReference || error instanceof RevisionConflict || error instanceof RevisionMissing
+            || error instanceof InvalidTransition || error instanceof ZodError)) throw error;
+          return { async local() { return { kind: 'blocked', reason: 'invalid_artwork' }; } };
+        }
+      }
       if (spec.color || spec.workflow.id === colorWorkflow.id) {
         if (!equal(spec.workflow, colorWorkflow)) {
           return { async local() { return { kind: 'blocked', reason: 'unknown_workflow' }; } };
@@ -292,6 +308,7 @@ export function refinementHandler(db: Database, artworkRoot: string): Handler {
       // The old API could accept a valid stroke count with excessive area.
       if (!brushFits(spec)) return { async local() { return { kind: 'blocked', reason: 'invalid_artwork' }; } };
       const { operation, workflow, elementId } = spec;
+      if (spec.designRun) return { operation, workflow, seed: spec.designRun.seed };
       const independent = workflow.id === 'flux-scenery' || workflow.id === 'flux-artwork';
       return { operation, workflow, ...(independent && { seed: layerSeed(job, elementId) }) };
     },

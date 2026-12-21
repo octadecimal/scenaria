@@ -6,6 +6,7 @@ import sharp from 'sharp';
 import type { Graph } from '../libs/provider/workflows.ts';
 
 export const redesignPrompt = 'Give the left lantern alternating cobalt and ivory enamel stripes';
+export const colorPrompt = 'Make this cobalt blue';
 export const baselineSeed = 101;
 export const missedRequestSeed = 102;
 export const changedShapeSeed = 103;
@@ -43,7 +44,11 @@ export async function redesignProvider() {
   const histories = new Map<string, object>();
   const outputs = new Map<string, Buffer>();
   const seeds: number[] = [];
-  const fixture = { seeds, offline: false, rejectedDesigns: 0, requests: 0 };
+  const checkpoint = 'flux1-dev-fp8.safetensors';
+  const controlNet = 'flux1-dev-controlnet-union-pro-2.0.safetensors';
+  const unet = 'flux1-dev-kontext_fp8_scaled.safetensors';
+  const methods: string[] = [];
+  const fixture = { seeds, methods, offline: false, rejectedDesigns: 0, requests: 0 };
   const server = createServer(async (req, res) => {
     try {
       fixture.requests++;
@@ -53,9 +58,13 @@ export async function redesignProvider() {
       if (fixture.offline) return res.writeHead(503).end();
       if (pathname.startsWith('/object_info/')) {
         const node = pathname.slice('/object_info/'.length);
-        return reply({ [node]: { input: { required: { ckpt_name: [['flux1-dev-fp8.safetensors']],
+        return reply({ [node]: { input: { required: { ckpt_name: [[checkpoint]],
+          control_net_name: [[controlNet]], unet_name: [[unet]], weight_dtype: [['default']],
           sampler_name: [['euler']], scheduler: [['simple']], model: [['BiRefNet-general']] } } } });
       }
+      if (pathname === '/models/checkpoints') return reply([checkpoint]);
+      if (pathname === '/models/controlnet') return reply([controlNet]);
+      if (pathname === '/models/diffusion_models') return reply([unet]);
       if (pathname === '/models/rmbg') {
         return reply(['BiRefNet-general.safetensors', 'birefnet.py', 'BiRefNet_config.py', 'config.json']
           .map(name => 'BiRefNet/' + name));
@@ -85,7 +94,9 @@ export async function redesignProvider() {
             || seed === shiftedContactSeed);
           seeds.push(seed);
           assert.equal(prompt['10']?.class_type, 'BiRefNetRMBG');
-          assert.ok(String(prompt['2']?.inputs.text).startsWith(redesignPrompt));
+          const text = String(prompt['2']?.inputs.text);
+          assert.ok(text.startsWith(redesignPrompt) || text.startsWith(colorPrompt));
+          methods.push(prompt['15']?.class_type ?? prompt['5']!.class_type);
           // A decoded image with the wrong dimensions is rejected and retried by the real queue.
           const rejected = fixture.rejectedDesigns > 0;
           if (rejected) fixture.rejectedDesigns--;

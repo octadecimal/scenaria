@@ -240,6 +240,14 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   `settings.settings.positivePrompt`. Version 4 also records
   `settings.settings.restoredSupportPixels`. Inspect the candidate's details,
   angle and contact before applying it.
+- The [synthetic redesign harness](../../tests/redesign-preview.ts) can
+  inject a fixed family and seed plan into a loopback API. For example,
+  after building, run `node tests/redesign-preview.ts 4393 flux-control`
+  and use the synthetic artist account. The harness also opts its worker
+  into the trial methods. The API selects the family before checking for
+  direct color and freezes the workflow, model, processing, seed and
+  registered input. Neither server entry point opts in. A restored job
+  grants no permission to run a trial.
 - Both routes keep the exact prompt and use the same queued `regenerate`
   request format. Read `workflow` to distinguish them. Local color works
   while the provider is offline. Its artwork records provider `local`, model

@@ -8,9 +8,9 @@ import { MissingReference, readJob } from '../../libs/jobs/index.ts';
 import type { openDatabase, Snapshot } from '../../libs/persistence/src/index.ts';
 import { ownedProject } from '../../libs/projects/index.ts';
 import { getJob, InvalidTransition } from '../../libs/queue/index.ts';
-import { selectLayerWorkflow } from '../../libs/provider/workflows.ts';
+import { isTrialDesign, selectLayerWorkflow } from '../../libs/provider/workflows.ts';
 import { colorWorkflow } from '../../libs/refinements/color.ts';
-import { applyCandidate, bindDesign, brushFits, candidate, frozen, requestRefinement, upgradedBy } from '../../libs/refinements/index.ts';
+import { applyCandidate, bindDesign, brushFits, candidate, frozen, requestRefinement, upgradedBy, type LocalDesign } from '../../libs/refinements/index.ts';
 import { RevisionConflict, RevisionMissing } from '../../libs/revisions/index.ts';
 import { LockError } from '../../libs/scene/index.ts';
 
@@ -26,7 +26,7 @@ function respond<T>(work: () => T) {
 }
 
 export function refinementController(db: ReturnType<typeof openDatabase>,
-  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }) {
+  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, local?: LocalDesign) {
   function scope(tx: Snapshot, req: FastifyRequest, projectId: string) {
     const ownerId = requireAccount(tx, req).id;
     if (!Id.safeParse(projectId).success || !ownedProject(tx, ownerId, projectId)) throw new NotFoundException();
@@ -39,7 +39,7 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
     submit(@Req() req: FastifyRequest, @Param('project') project: string) {
       db.read(tx => scope(tx, req, project));
       const input = respond(() => SubmitRefinement.parse(req.body));
-      return respond(() => db.write(tx => requestRefinement(tx, scope(tx, req, project), input)));
+      return respond(() => db.write(tx => requestRefinement(tx, scope(tx, req, project), input, local)));
     }
 
     @Get('refinements/:id')
@@ -53,7 +53,7 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
         const blockedReason = saved?.blockedReason ?? null;
         const retry = RetryElement.safeParse(saved?.payload);
         const replacement = job.state === 'blocked' ? upgradedBy(tx, project, id) : null;
-        const canUpgrade = !replacement && operation.kind !== 'concept'
+        const canUpgrade = (!!local || !isTrialDesign(workflow.id)) && !replacement && operation.kind !== 'concept'
           && (spec.color ? colorWorkflow : bindDesign(tx, project, {
             ...spec, workflow: selectLayerWorkflow(operation.kind, workflow, 'latest'),
           }).workflow).version !== workflow.version;
@@ -75,7 +75,12 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
 
     @Get('candidates/:id')
     inspect(@Req() req: FastifyRequest, @Param('project') project: string, @Param('id') id: string) {
-      return respond(() => db.read(tx => candidate(tx, scope(tx, req, project), id)));
+      return respond(() => db.read(tx => {
+        const item = candidate(tx, scope(tx, req, project), id);
+        // Keep harness seeds in the saved evidence, outside the client response.
+        if (frozen(tx, project, item.jobId).designRun) delete item.artwork.settings.seed;
+        return item;
+      }));
     }
 
     @Post('candidates/apply')

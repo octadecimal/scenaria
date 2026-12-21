@@ -62,6 +62,10 @@ const artworkId = 'flux-artwork';
 const controlId = 'flux-control';
 const kontextId = 'flux-kontext';
 
+export function isTrialDesign(id: unknown): id is typeof controlId | typeof kontextId {
+  return id === controlId || id === kontextId;
+}
+
 export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Workflow, choice?: 'latest'): Workflow {
   const parsed = Workflow.optional().safeParse(recorded);
   if (!Object.hasOwn(layerIds, kind) || !parsed.success || (choice !== undefined && choice !== 'latest')) {
@@ -70,7 +74,7 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
   const recordedId = parsed.data?.id;
   let id: string = layerIds[kind];
   if (kind === 'inpaint' && (recordedId === layerIds.reconstruct || recordedId === sceneryId)) id = recordedId;
-  if (kind === 'regenerate' && (recordedId === artworkId || recordedId === controlId || recordedId === kontextId)) {
+  if (kind === 'regenerate' && (recordedId === artworkId || isTrialDesign(recordedId))) {
     id = recordedId;
   }
   if (parsed.data && parsed.data.id !== id) {

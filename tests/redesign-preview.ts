@@ -16,6 +16,7 @@ import { OperationInput } from '../libs/contracts/index.ts';
 import { publishResult, submitJob } from '../libs/jobs/index.ts';
 import { createProject, insertAccount } from '../libs/projects/index.ts';
 import { claimNext, settle } from '../libs/queue/index.ts';
+import type { LocalDesign } from '../libs/refinements/index.ts';
 import { initialize } from '../libs/revisions/index.ts';
 import { syntheticImages } from '../libs/testing/images.ts';
 import { seedArtwork } from './revision-fixture.ts';
@@ -44,7 +45,7 @@ function baselineImages() {
   return images;
 }
 
-export async function redesignPreview(port = 0, plannedSeeds?: readonly number[]) {
+export async function redesignPreview(port = 0, plannedSeeds?: readonly number[], family?: LocalDesign['family']) {
   // Use the packaged API entry point so Playwright need not transpile decorators.
   const apiModule = new URL('../dist/node/apps/api/http.js', import.meta.url);
   const { createApi } = await import(apiModule.href) as { createApi: typeof CreateApi };
@@ -68,7 +69,17 @@ export async function redesignPreview(port = 0, plannedSeeds?: readonly number[]
   };
   try {
     const database = db = await openApiDatabase(join(path, 'fixture.sqlite'));
-    api = await createApi({ db, origin, key: randomBytes(32), artworkRoot });
+    type ManifestEntry = { seed: number; inputs: OperationInput[]; runs: OperationInput[] };
+    const manifest = new Map<string, ManifestEntry>();
+    function planSeed(job: string) {
+      const seed = plannedSeeds ? plannedSeeds[manifest.size] : baselineSeed;
+      assert.notEqual(seed, undefined, 'No seed planned for the next redesign job');
+      const entry: ManifestEntry = { seed: seed!, inputs: [], runs: [] };
+      manifest.set(job, entry);
+      return entry;
+    }
+    api = await createApi({ db, origin, key: randomBytes(32), artworkRoot,
+      ...(family && { localDesign: { family, seed: job => planSeed(job).seed } }) });
     const digest = await hash('test');
     const ownerId = database.write(tx => insertAccount(tx, 'artist', digest));
     const { projectId, sceneId } = database.write(tx => createProject(tx, ownerId, {
@@ -93,23 +104,17 @@ export async function redesignPreview(port = 0, plannedSeeds?: readonly number[]
       }, now);
     });
     const fake = fixture = await redesignProvider();
-    const worker = creativeWorker(database, artworkRoot);
+    const worker = creativeWorker(database, artworkRoot, { localRedesign: !!family });
     const adapter = worker.provider(fake.origin);
-    type ManifestEntry = { seed: number; inputs: OperationInput[]; runs: OperationInput[] };
-    const manifest = new Map<string, ManifestEntry>();
     let expectedRun: { input: OperationInput; entry: ManifestEntry } | undefined;
     const handler: Handler = { ...worker.handler, input(job) {
       expectedRun = undefined;
       const step = worker.handler.input(job);
       if ('local' in step || step.operation.kind !== 'regenerate') return step;
-      assert.deepEqual(step.workflow, { id: 'flux-variant', version: 'v4' });
-      let entry = manifest.get(job.id);
-      if (!entry) {
-        const seed = plannedSeeds ? plannedSeeds[manifest.size] : baselineSeed;
-        assert.notEqual(seed, undefined, 'No seed planned for the next redesign job');
-        entry = { seed: seed!, inputs: [], runs: [] };
-        manifest.set(job.id, entry);
-      }
+      const id = family ?? 'flux-variant';
+      assert.deepEqual(step.workflow, { id, version: id === 'flux-variant' ? 'v4' : 'v1' });
+      const entry = manifest.get(job.id) ?? planSeed(job.id);
+      if (family) assert.equal(step.seed, entry.seed);
       const input = OperationInput.parse({ ...step, requestId: job.claim, seed: entry.seed });
       entry.inputs.push(input);
       expectedRun = { input, entry };
@@ -139,7 +144,9 @@ export async function redesignPreview(port = 0, plannedSeeds?: readonly number[]
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const stack = await redesignPreview(Number(process.argv[2] ?? 0));
+  const family = process.argv[3];
+  assert.ok(family === undefined || family === 'flux-variant' || family === 'flux-control' || family === 'flux-kontext');
+  const stack = await redesignPreview(Number(process.argv[2] ?? 0), undefined, family);
   console.log({ origin: stack.origin, pid: process.pid, path: stack.path });
   let closing = false;
   async function close() {

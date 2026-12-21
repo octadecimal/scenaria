@@ -31,14 +31,15 @@ export function matchesDesign(evidence: unknown, workflow: Workflow, prompt: str
       referenceSaturation: z.literal(designReferenceSaturation), backdrop: z.union([z.literal(64), z.literal(192)]),
       restoredSupportPixels: z.int().nonnegative() }),
   }).safeParse(evidence);
-  if (!common.success || !entry.localRedesign) return common.success;
-  const trial = z.object({
+  if (!common.success) return false;
+  const design = z.object({
+    seed: z.int().nonnegative(),
     model: z.literal(entry.model).optional(), segmenter: z.literal(segmenter),
     operation: z.object({ kind: z.literal('regenerate'), region: Region, prompt: z.literal(prompt) }),
     render: z.unknown(), settings: z.unknown(),
   }).safeParse(evidence);
-  return trial.success && equal(trial.data.render, renderSize(trial.data.operation.region, 768))
-    && equal(trial.data.settings, { ...entry.settings, ...common.data.settings });
+  return design.success && equal(design.data.render, renderSize(design.data.operation.region, 768))
+    && equal(design.data.settings, { ...entry.settings, ...common.data.settings });
 }
 
 // Composite at the registered coordinates before filtering. Even one resize
