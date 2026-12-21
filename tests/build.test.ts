@@ -10,14 +10,13 @@ import { artworkStore, getArtwork } from '../libs/artwork/index.ts';
 import { FrozenApproval, JobResult, OperationResult, type ImageOperations, type OperationInput, type Region } from '../libs/contracts/index.ts';
 import { buildHandler, buildResolver, renderBuild } from '../apps/worker/build.ts';
 import { refinementHandler, refinementResolver } from '../apps/worker/refinements.ts';
-import { RecoveryError, validateResult } from '../apps/hosted/links.ts';
 import { backupPoint, restorePoint, type PrivateStore } from '../apps/hosted/recovery.ts';
 import { runTurn, type Handler } from '../apps/worker/runner.ts';
 import { prepareLayer } from '../libs/provider/layers.ts';
 import { claimNext, controlJob, getJob, reserveNext, runningClaim, settle } from '../libs/queue/index.ts';
 import { editScene, openScene } from '../libs/revisions/index.ts';
 import 'tsx/esm';
-import { changeJob, publishResult, replay, reportIssue, submitJob, snapshot } from '../libs/jobs/index.ts';
+import { changeJob, reportIssue, submitJob, snapshot } from '../libs/jobs/index.ts';
 import { applyCandidate, freezeRetry, frozen, requestRefinement } from '../libs/refinements/index.ts';
 import { concepts, confirm, currentApproval, editPlan, publishDirection, reservedApproval } from '../libs/concepts/index.ts';
 import { appMigrations } from '../libs/migrations/index.ts';
@@ -45,7 +44,7 @@ for (const x of [6, 274]) {
 }
 const painting = await sharp(concept, { raw: { ...source, channels: 4 } }).png().toBuffer();
 
-async function fixture(t: TestContext, change?: (plan: typeof approval) => void, artwork = painting) {
+async function fixture(t: TestContext, change?: (plan: typeof approval) => void, artwork = painting, direction = artDirection) {
   const directory = await mkdtemp(join(tmpdir(), 'build-'));
   const root = join(directory, 'art');
   const path = join(directory, 'scenerra.sqlite');
@@ -66,13 +65,16 @@ async function fixture(t: TestContext, change?: (plan: typeof approval) => void,
   const stage = await store.stagePublication(projectId, {
     variant: { id: conceptId, sourceId: conceptId, assetId: 'concept', crop: { source, region: full, output: source },
       pivot: { x: 160, y: 96 } },
-    workflow: { id: 'garden', version: 'v1' }, prompt: artDirection, model: 'fixture', provider: 'synthetic',
+    workflow: { id: 'garden', version: 'v1' }, prompt: direction, model: 'fixture', provider: 'synthetic',
     settings: {}, derivatives: [], references: [],
   }, [{ id: conceptId, bytes: artwork }]);
   assert.throws(() => db.read(tx => getArtwork(tx, projectId, conceptId)));
   const { id } = db.write(tx => {
     stage(tx);
-    return submitJob(tx, projectId, 'build', payload);
+    return submitJob(tx, projectId, 'build', payload, {
+      artDirection: direction, workflows: { inpaint: { id: 'flux-scenery', version: 'v1' },
+        regenerate: { id: 'flux-artwork', version: 'v2' } }, previews: [], issues: [],
+    });
   });
   const state = () => db.read(tx => snapshot(tx, projectId));
   return { db, store, root, directory, scope, payload, id, state, path };
@@ -83,6 +85,35 @@ test('previews are valid before there is a revision, with a separately committed
   const { state } = await fixture(t);
   assert.equal(state().jobs[0]!.result, null);
 });
+
+test('a build without a current checkpoint blocks before sampling and allows plan correction', async t => {
+  const f = await confirmed(t);
+  f.db.write(tx => tx.run("UPDATE worker_jobs SET job=json_set(job,'$.checkpoint',NULL) WHERE id=?", f.id));
+  const w = worker(f, currentApproval);
+  await w.turn();
+  assert.equal(w.read().state, 'blocked');
+  assert.equal(w.scene().state, 'unbuilt');
+  assert.equal(w.calls.length, 0);
+  assert.match(JSON.stringify(f.state().chat), /confirm a corrected plan/i);
+  assert.equal(f.db.read(tx => concepts(tx, f.scope.projectId).current?.canEdit), true);
+});
+
+for (const { name, progress, previews } of [
+  { name: 'a build has previews before its first step', progress: 0, previews: ['plate'] },
+  { name: 'a build has more previews than approved layers', progress: 0.5, previews: ['plate', 'frame', 'left', 'right', 'extra'] },
+]) {
+  test('blocks without dispatch when ' + name, async t => {
+    const f = await confirmed(t);
+    f.db.write(tx => tx.run(`UPDATE worker_jobs SET job=json_set(job,
+      '$.progress',?, '$.checkpoint.previews',json(?)) WHERE id=?`, progress, JSON.stringify(previews), f.id));
+    const w = worker(f, currentApproval);
+    await w.turn();
+    assert.equal(w.read().state, 'blocked');
+    assert.equal(w.calls.length, 0);
+    assert.equal(w.scene().state, 'unbuilt');
+    assert.equal(f.state().jobs.find(job => job.id === f.id)?.result, null);
+  });
+}
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 async function recovered(f: Fixture) {
@@ -163,7 +194,7 @@ test('registered assembly publishes grouped artwork and exact reels before revie
   const w = worker(f);
   await w.until(() => w.calls.length === 3);
   assert.equal(w.scene().state, 'unbuilt');
-  assert.equal(w.calls[0]!.workflow.id, 'flux-plate');
+  assert.equal(w.calls[0]!.workflow.id, 'flux-scenery');
   const result = f.state().jobs[0]!.result;
   assert.ok(result?.kind === 'buildPreview');
   assert.equal(result.previews.length, 3);
@@ -182,7 +213,7 @@ test('registered assembly publishes grouped artwork and exact reels before revie
   assert.deepEqual(pixel(26, 110), [200, 100, 50, 255]);
   assert.deepEqual(pixel(294, 110), [200, 100, 50, 255]);
   assert.deepEqual(pixel(80, 50), [255, 172, 60, 255]);
-  assert.deepEqual(pixel(53, 25), [202, 157, 78, 255]);
+  assert.deepEqual(pixel(53, 25), [255, 255, 255, 255]);
   for (const prop of scene.hierarchy.elements.filter(e => e.kind === 'prop')) {
     assert.deepEqual(prop.children.map((id): string | undefined => scene.hierarchy.elements.find(e => e.id === id)?.kind),
       ['artwork', 'glow', 'shadow']);
@@ -201,9 +232,7 @@ test('registered assembly publishes grouped artwork and exact reels before revie
   const issues = messages.filter(m => m.kind === 'issue');
   assert.ok(!issues.some(i => i.elementId === 'frame' || i.text.includes('smooth')));
   assert.equal(new Set(issues.map(i => i.issueId)).size, issues.length);
-  assert.deepEqual(issues.filter(i => i.text.includes('Visible difference')).map(i => i.region), [
-    { x: 14, y: 92, width: 24, height: 64 }, { x: 282, y: 92, width: 24, height: 64 },
-  ]);
+  assert.ok(!issues.some(i => i.text.includes('Visible difference')));
   const proof = process.env.SCENERRA_BUILD_PROOF;
   if (proof) {
     await writeFile(join(proof, 'concept.png'), painting);
@@ -214,73 +243,10 @@ test('registered assembly publishes grouped artwork and exact reels before revie
   }
 });
 
-// Replay saved v1 jobs so newer provider-side repairs cannot erase the
-// original defects before they reach the build and retry checks.
-async function resumeOriginalBuild(w: ReturnType<typeof worker>) {
-  const workflows = {
-    inpaint: { id: 'flux-empty', version: 'v1' }, extract: { id: 'biref-cut', version: 'v1' },
-    regenerate: { id: 'flux-variant', version: 'v1' },
-  };
-  await w.turn({ ...w.handler, input: () => ({ local: async () => ({ kind: 'advance', progress: 0.01,
-    checkpoint: { workflows, issues: [], previews: [], repairs: [] } }) }) });
-}
-
-test('texture repairs flag all recorded removal regions on build and retry even after the seams disappear', async t => {
+test('explicit Local fill and its repeat flag uncertain and repaired regions separately', async t => {
   const f = await fixture(t);
-  const w = worker(f);
-  damage(w, result => {
-    const layer = result.layer!;
-    if (layer.operation.kind !== 'inpaint') return;
-    layer.processing = 'plate-v4';
-    layer.settings = { ...layer.settings, repairedRegions: [0, 2] };
-  });
-  await w.until(() => w.read().state === 'completed');
-  const op = w.calls[0]!.operation;
-  assert.ok(op.kind === 'inpaint');
-  function reports(id: string) {
-    return f.state().chat.entries.filter(e => e.jobId === id).map(e => e.message)
-      .filter(m => m.kind === 'issue').filter(m => m.elementId === 'plate' && /texture/i.test(m.text));
-  }
-  const first = reports(f.id);
-  assert.deepEqual(first.map(m => m.region), [op.regions[0], op.regions[2]]);
-  const id = f.db.write(tx => {
-    const retry = { kind: 'retryElement', elementId: 'plate', issueId: first[0]!.issueId } as const;
-    const job = changeJob(tx, f.scope.projectId, f.id, { ...retry, requestId: 'repair' });
-    freezeRetry(tx, f.scope, job.id, { ...retry, jobId: f.id });
-    return job.id;
-  });
-  await w.turn(refinementHandler(f.db, f.root));
-  assert.deepEqual(reports(id).map(m => m.region), [op.regions[0], op.regions[2]]);
-  assert.equal(w.calls.length, 5);
-});
-
-test('masked builds report texture fallback even when it removes every trace of the gray panel', async t => {
-  const f = await fixture(t);
-  const w = worker(f, undefined, (rgba, width) => {
-    if (width === source.width) rgba.fill(Buffer.from([128, 128, 128, 255]));
-  });
-  await w.until(() => w.read().state === 'completed');
-  assert.deepEqual(w.calls[0]!.workflow, { id: 'flux-plate', version: 'v6' });
-  const operation = w.calls[0]!.operation;
-  assert.ok(operation.kind === 'inpaint');
-  const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
-  const flags = issues.filter(i => i.elementId === 'plate' && /texture/i.test(i.text));
-  assert.deepEqual(flags.map(i => i.region), operation.regions);
-  const next = f.db.write(tx => {
-    const action = { kind: 'retryElement', elementId: 'plate', issueId: flags[0]!.issueId, strategy: 'inpaint' } as const;
-    const job = changeJob(tx, f.scope.projectId, f.id, { ...action, requestId: 'independent' });
-    freezeRetry(tx, f.scope, job.id, { ...action, jobId: f.id });
-    return frozen(tx, f.scope.projectId, job.id);
-  });
-  assert.deepEqual(next.workflow, { id: 'flux-empty', version: 'v2' });
-  assert.deepEqual(next.operation, operation);
-  assert.equal(w.calls.length, 4);
-});
-
-test('uncertain and repaired local fills prompt separate inspections on build and retry', async t => {
-  const f = await fixture(t);
-  const w = worker(f, undefined, (rgba, width) => {
-    if (width !== source.width) return;
+  const w = worker(f, undefined, (rgba, width, input) => {
+    if (width !== source.width || input.workflow.id !== 'flux-plate') return;
     // Grainy gray on the left. A 40-level red shift on the right
     // triggers repair alone, below the 48-level uncertainty threshold.
     for (let y = 84; y < 164; y++) {
@@ -292,41 +258,50 @@ test('uncertain and repaired local fills prompt separate inspections on build an
     }
   });
   await w.until(() => w.read().state === 'completed');
-  const op = w.calls[0]!.operation;
+  const repair = localFill(f);
+  const handler = refinementHandler(f.db, f.root);
+  await w.turn(handler);
+  const op = w.calls[4]!.operation;
   assert.ok(op.kind === 'inpaint');
   function reports(id: string, pattern: RegExp) {
     return f.state().chat.entries.filter(e => e.jobId === id).map(e => e.message)
       .filter(m => m.kind === 'issue').filter(m => m.elementId === 'plate' && pattern.test(m.text));
   }
-  const warnings = reports(f.id, /texture and color/);
+  const warnings = reports(repair, /texture and color/);
   assert.deepEqual(warnings.map(w => w.region), [op.regions[1]]);
-  assert.deepEqual(reports(f.id, /repaired background texture/).map(w => w.region), [op.regions[2]]);
+  assert.deepEqual(reports(repair, /repaired background texture/).map(w => w.region), [op.regions[2]]);
   const id = f.db.write(tx => {
     const retry = { kind: 'retryElement', elementId: 'plate', issueId: warnings[0]!.issueId } as const;
-    const job = changeJob(tx, f.scope.projectId, f.id, { ...retry, requestId: 'uncertain' });
-    freezeRetry(tx, f.scope, job.id, { ...retry, jobId: f.id });
+    const job = changeJob(tx, f.scope.projectId, repair, { ...retry, requestId: 'uncertain' });
+    freezeRetry(tx, f.scope, job.id, { ...retry, jobId: repair });
     return job.id;
   });
-  await w.turn(refinementHandler(f.db, f.root));
+  await w.turn(handler);
   assert.deepEqual(reports(id, /texture and color/).map(w => w.region), [op.regions[1]]);
   assert.deepEqual(reports(id, /repaired background texture/).map(w => w.region), [op.regions[2]]);
-  assert.equal(w.calls.length, 5);
-  assert.deepEqual(w.calls[4]!.workflow, { id: 'flux-plate', version: 'v6' });
-  assert.deepEqual(w.plateOpenings, [approval.grid.opening, approval.grid.opening]);
+  assert.equal(w.calls.length, 6);
+  for (const call of w.calls.slice(4)) assert.deepEqual(call.workflow, { id: 'flux-plate', version: 'v6' });
+  assert.deepEqual(w.plateOpenings, [approval.grid.opening, approval.grid.opening, approval.grid.opening]);
 });
+
+function localFill(f: Fixture) {
+  return f.db.write(tx => {
+    const { projectId } = f.scope;
+    const issueId = reportIssue(tx, projectId, f.id, { elementId: 'plate', text: 'Inspect this background.' });
+    const action = { kind: 'retryElement', elementId: 'plate', issueId, strategy: 'reconstruct' } as const;
+    const job = changeJob(tx, projectId, f.id, { ...action, requestId: 'local-fill' });
+    freezeRetry(tx, f.scope, job.id, { ...action, jobId: f.id });
+    return job.id;
+  });
+}
 
 test('Local fill retry ignores a mismatched or malformed initialization approval', async t => {
   const f = await fixture(t);
   const w = worker(f);
   await w.until(() => w.read().state === 'completed');
-  const issue = f.state().chat.entries.map(e => e.message).find(m => m.kind === 'issue' && m.elementId === 'plate');
-  assert.ok(issue?.kind === 'issue');
-  const job = f.db.write(tx => {
-    const retry = { kind: 'retryElement', elementId: 'plate', issueId: issue.issueId } as const;
-    const next = changeJob(tx, f.scope.projectId, f.id, { ...retry, requestId: 'retry-opening' });
-    freezeRetry(tx, f.scope, next.id, { ...retry, jobId: f.id });
-    return claimNext(tx, Date.now())!;
-  });
+  const id = localFill(f);
+  const job = f.db.write(tx => claimNext(tx, Date.now())!);
+  assert.equal(job.id, id);
   const { operation } = f.db.read(tx => frozen(tx, job.projectId, job.id));
   assert.ok(operation.kind === 'inpaint');
   const resolve = refinementResolver(f.db, f.root);
@@ -346,191 +321,17 @@ test('Local fill retry ignores a mismatched or malformed initialization approval
   }
 });
 
-test('a painted symbol keeps the opening masked and prompts a specific inspection', async t => {
+test('explicit Local fill masks a painted symbol and prompts a specific inspection', async t => {
   const painted = Buffer.from(concept);
   for (let y = 65; y < 98; y++) painted.fill(Buffer.from([200, 55, 70, 255]), (y * 320 + 143) * 4, (y * 320 + 177) * 4);
   const f = await fixture(t, undefined, await sharp(painted, { raw: { ...source, channels: 4 } }).png().toBuffer());
   const w = worker(f);
   await w.until(() => w.read().state === 'completed');
-  const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
+  const id = localFill(f);
+  await w.turn(refinementHandler(f.db, f.root));
+  const issues = f.state().chat.entries.filter(e => e.jobId === id).map(e => e.message).filter(m => m.kind === 'issue');
   assert.ok(issues.some(m => m.elementId === 'plate' && /entire reel opening was filled/i.test(m.text)));
 });
-
-test('partial rail restoration prompts inspection on the build and its retry without automatic regeneration', async t => {
-  const wide = Buffer.from(concept);
-  const region = { x: 42, y: 22, width: 236, height: 136 };
-  for (let y = 22; y < 158; y++) {
-    for (const x of [42, 268]) wide.fill(Buffer.from([202, 157, 78, 255]), (y * 320 + x) * 4, (y * 320 + x + 10) * 4);
-  }
-  const f = await fixture(t, plan => {
-    for (const e of plan.elements) if (e.kind === 'frame') e.region = region;
-  }, await sharp(wide, { raw: { ...source, channels: 4 } }).png().toBuffer());
-  const w = worker(f, undefined, (rgba, width) => {
-    if (width !== region.width) return;
-    rgba.fill(0);
-    for (const y of [1, 2]) rgba.fill(255, (y * width + 96) * 4, (y * width + 123) * 4);
-  });
-  await w.until(() => w.calls.length === 2);
-  // A general caution cannot attribute every visible change in the crop
-  // to a missing rail, including changes to transparent scenery.
-  const checkpoint = w.read().checkpoint as { issues: { text: string; origin: string }[] };
-  assert.equal(checkpoint.issues.find(i => /restored/i.test(i.text))?.origin, 'layer');
-  await w.until(() => w.read().state === 'completed');
-  assert.equal(w.calls.length, 4);
-  assert.equal(w.read().retries, 0);
-  function retry(jobId: string, strategy?: 'regenerate') {
-    const issues = f.state().chat.entries.filter(e => e.jobId === jobId).map(e => e.message)
-      .filter(m => m.kind === 'issue').filter(m => m.elementId === 'frame' && /restored/i.test(m.text));
-    assert.equal(issues.length, 1);
-    assert.match(issues[0]!.text, /Regenerate frame/);
-    assert.deepEqual(issues[0]!.region, region);
-    const action = { kind: 'retryElement', elementId: 'frame', issueId: issues[0]!.issueId, ...(strategy && { strategy }) } as const;
-    return f.db.write(tx => {
-      const job = changeJob(tx, f.scope.projectId, jobId, { ...action, requestId: 'again-' + jobId });
-      freezeRetry(tx, f.scope, job.id, { ...action, jobId });
-      return job.id;
-    });
-  }
-  const candidate = retry(f.id);
-  await w.turn(refinementHandler(f.db, f.root));
-  assert.equal(w.calls.length, 5);
-  assert.equal(f.state().jobs.find(j => j.id === candidate)?.result?.kind, 'candidate');
-  const repair = retry(candidate, 'regenerate');
-  assert.deepEqual(f.db.read(tx => frozen(tx, f.scope.projectId, repair)).workflow, { id: 'flux-variant', version: 'v1' });
-});
-
-test('two missing rails leave a background change through an intact side on the plate', async t => {
-  const f = await fixture(t);
-  const w = worker(f, undefined, (rgba, width) => {
-    if (width === 216) {
-      for (const y of [0, 128]) rgba.fill(0, 4 * width * y, 4 * width * (y + 8));
-      for (let y = 50; y < 56; y++) rgba.fill(0, 4 * width * y, 4 * (width * y + 4));
-    }
-    if (width === 320) for (let y = 72; y < 78; y++) rgba.fill(255, 4 * (width * y + 52), 4 * (width * y + 56));
-  });
-  await resumeOriginalBuild(w);
-  await w.until(() => w.read().state === 'completed');
-  const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
-  const notch = issues.find(i => i.region?.x === 52 && i.region.y === 72);
-  assert.equal(notch?.elementId, 'plate');
-  assert.deepEqual(issues.filter(i => i.elementId === 'frame' && /rail/i.test(i.text)).map(i => i.region), [
-    { x: 60, y: 22, width: 200, height: 8 }, { x: 60, y: 150, width: 200, height: 8 },
-  ]);
-});
-
-for (const patterned of [false, true]) {
-  test('missing frame rails remain retriable over ' + (patterned ? 'a smooth patch' : 'a clean plate'), async t => {
-    const f = await fixture(t);
-    const w = worker(f, undefined, (rgba, width) => {
-      if (width === 512) {
-        // The generated source has no rail contrast. Only the frozen
-        // concept still shows the rails when this candidate is re-extracted.
-        for (let i = 0; i < rgba.length; i += 4) rgba.set([30, 60, 90, i < width * 32 ? 255 : 0], i);
-      }
-      if (width === 216) {
-        // Segmentation kept only a short upper fragment and two corners.
-        rgba.fill(0);
-        for (let y = 0; y < 8; y++) {
-          for (const x of [0, 96, 104, 112, 208]) rgba.fill(255, 4 * (y * width + x), 4 * (y * width + x + 8));
-        }
-      }
-      if (patterned && width === source.width) {
-        for (let y = 0; y < source.height; y++) {
-          for (let x = 0; x < width; x++) {
-            const patch = x >= 79 && x < 238 && y >= 25 && y < 162;
-            const light = patch ? Math.max(0, 84 - Math.abs(x - 128) * 3) : 0;
-            const tone = patch ? 0 : (x + 3 * y) % 11 < 5 ? 31 : 60;
-            rgba.set([28 + light, 76 + tone, 67 + tone, 255], (y * width + x) * 4);
-          }
-        }
-      }
-    });
-    await resumeOriginalBuild(w);
-    await w.until(() => w.read().state === 'completed');
-    assert.equal(w.calls.length, 4);
-    assert.equal(w.read().retries, 0);
-    const scene = w.scene();
-    assert.ok(scene.state === 'built');
-    const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
-    const rail = issues.find(i => i.elementId === 'frame' && /rail/i.test(i.text));
-    assert.ok(rail?.issueId && /retry/i.test(rail.text));
-    const patch = issues.find(i => i.elementId === 'plate' && /smooth/i.test(i.text));
-    assert.equal(Boolean(patch), patterned);
-    assert.ok(issues.some(i => i.elementId === 'plate' && i.text.includes('newly generated')));
-    if (!patterned) {
-      const difference = issues.find(i => i.text.includes('Visible difference') && i.region?.x === 52);
-      assert.equal(difference?.elementId, 'frame');
-    } else {
-      assert.ok(patch?.region && patch.region.x > 70 && patch.region.y < 35);
-      const proof = process.env.SCENERRA_BUILD_PROOF;
-      if (proof) {
-        const pixels = await renderBuild(f.store, scene);
-        await sharp(pixels.rgba, { raw: { ...source, channels: 4 } }).png().toFile(join(proof, 'fragment.png'));
-        for (const id of ['frame', 'plate']) {
-          const variant = scene.variants.find(v => v.assetId === id)!;
-          await writeFile(join(proof, id + '.png'), (await f.store.read(scene.projectId, variant.id)).bytes);
-        }
-        const rails = issues.filter(i => i.elementId === 'frame' && /rail/i.test(i.text));
-        await writeFile(join(proof, 'warnings.json'), JSON.stringify({ rails, patch, retries: w.read().retries }, null, 2));
-      }
-    }
-    const handler = refinementHandler(f.db, f.root);
-    async function repeat(jobId: string, { elementId, issueId }: typeof issues[number],
-      strategy?: 'regenerate' | 'extract', workflow?: 'latest') {
-      const retry = { kind: 'retryElement', elementId, issueId,
-        ...(strategy && { strategy }), ...(workflow && { workflow }) } as const;
-      const id = f.db.write(tx => {
-        const job = changeJob(tx, f.scope.projectId, jobId, { ...retry, requestId: 'repeat-' + elementId + w.calls.length });
-        freezeRetry(tx, f.scope, job.id, { ...retry, jobId });
-        return job.id;
-      });
-      const spec = f.db.read(tx => frozen(tx, f.scope.projectId, id));
-      assert.ok(await w.turn(handler));
-      const job = f.state().jobs.find(j => j.id === id)!;
-      assert.equal(job.state, 'completed');
-      assert.ok(job.result?.kind === 'candidate');
-      const report = f.state().chat.entries.find(e => e.jobId === id && e.message.kind === 'issue')?.message;
-      assert.ok(report?.kind === 'issue' && report.issueId !== issueId);
-      assert.equal(report.elementId, elementId);
-      assert.deepEqual(w.scene(), scene);
-      const { variantId } = job.result;
-      return { id, spec, report, artwork: f.db.read(tx => getArtwork(tx, f.scope.projectId, variantId)) };
-    }
-    if (patch) {
-      const background = await repeat(f.id, patch);
-      assert.deepEqual(background.spec.operation, w.calls[0]!.operation);
-      assert.match(background.report.text, /smooth/i);
-      assert.deepEqual(background.report.region, patch.region);
-    }
-    const next = await repeat(f.id, rail, patterned ? 'regenerate' : undefined);
-    assert.deepEqual(next.spec.prior, scene.variants.find(v => v.assetId === 'frame'));
-    assert.match(next.report.text, /rail/i);
-    assert.deepEqual(next.artwork.variant.crop, next.spec.prior!.crop);
-    assert.deepEqual(next.artwork.variant.pivot, { x: 108, y: 68 });
-    assert.deepEqual(next.artwork.settings.opening, scene.grid.opening);
-    if (patterned) {
-      const op = next.spec.operation;
-      assert.ok(op.kind === 'regenerate' && op.sourceId === conceptId);
-      assert.match(op.prompt, /frame.*rail.*opening/i);
-      assert.deepEqual(next.spec.workflow, { id: 'flux-variant', version: 'v1' });
-      assert.notEqual(next.artwork.variant.sourceId, conceptId);
-      const again = await repeat(next.id, next.report);
-      assert.deepEqual(again.spec.workflow, next.spec.workflow);
-      assert.deepEqual(again.spec.operation, op);
-      const upgrade = await repeat(again.id, again.report, 'regenerate', 'latest');
-      assert.deepEqual(upgrade.spec.workflow, { id: 'flux-variant', version: 'v2' });
-      const replayed = await repeat(upgrade.id, upgrade.report, 'regenerate');
-      assert.deepEqual(replayed.spec.workflow, upgrade.spec.workflow);
-      assert.deepEqual(replayed.spec.operation, op);
-      const extracted = await repeat(next.id, next.report, 'extract');
-      assert.match(extracted.report.text, /rail/i);
-      assert.deepEqual(extracted.spec.prior, next.artwork.variant);
-    } else {
-      assert.deepEqual(next.spec.operation, w.calls[1]!.operation);
-      assert.deepEqual(next.spec.workflow, w.calls[1]!.workflow);
-    }
-  });
-}
 
 function damage(w: ReturnType<typeof worker>, transform: (r: OperationResult) => void) {
   const run = w.provider.run;
@@ -608,15 +409,13 @@ test('rejects holes, blocked cells and opaque props, stopping at six retries acr
       for (let p = 3; p < r.rgba.length; p += 4) r.rgba[p] = 255;
     }
   });
-  // Regenerated frames have a 512-wide provider raster. Supply a solid
-  // reference for the frame so the adapter can punch the approved opening.
   await w.until(() => w.read().state === 'blocked');
   assert.equal(w.read().retries, 6);
   assert.equal(w.calls.length, 10);
   assert.equal(w.scene().state, 'unbuilt');
-  assert.deepEqual(w.calls.slice(3, 6).map(c => c.operation.kind), ['extract', 'regenerate', 'regenerate']);
-  for (const call of w.calls.filter(c => c.operation.kind === 'regenerate')) {
-    assert.deepEqual(call.workflow, { id: 'flux-variant', version: 'v1' });
+  for (const call of w.calls.slice(3)) {
+    assert.equal(call.operation.kind, 'regenerate');
+    assert.deepEqual(call.workflow, { id: 'flux-artwork', version: 'v2' });
   }
 });
 
@@ -668,165 +467,12 @@ test('the API can restart between previews, pause, resume and read the same fini
   }
 });
 
-function reference() {
-  const rgba = Buffer.alloc(40 * 80 * 4);
-  for (let y = 10; y < 70; y++) {
-    for (let x = 10; x < 30; x++) rgba.set([200, 100, 50, 255], (y * 40 + x) * 4);
-  }
-  return { dimensions: { width: 40, height: 80 }, rgba };
-}
-
-for (const edit of ['move', 'plate changes', 'plate detail', 'neighbor detail', 'lock', 'pivot conflict', 'unreliable', 'cancel']) {
-  test('targeted review keeps the initial revision and respects ' + edit, async t => {
-    const f = await fixture(t, plan => {
-      if (edit === 'neighbor detail') {
-        const right = plan.elements.find(e => e.id === 'right')!;
-        assert.ok(right.kind === 'prop');
-        right.region.x = 26;
-      }
-    });
-    const w = worker(f);
-    const handler = buildHandler(f.db, f.root, w.guard, async (_plan, e) => e.id === 'left' ? reference() : null);
-    damage(w, result => {
-      const layer = result.layer!;
-      if (edit === 'plate detail' && layer.operation.kind === 'inpaint') {
-        for (let y = 86; y < 90; y++) result.rgba.fill(255, (y * 320 + 41) * 4, (y * 320 + 45) * 4);
-      }
-      if (edit === 'neighbor detail' && layer.operation.kind === 'extract' && layer.operation.region.x === 26) {
-        const variant = layer.variant!;
-        variant.effects!.glow.fill(0);
-        variant.effects!.shadow.fill(0);
-        result.rgba.fill(0);
-        for (let y = 2; y < 6; y++) result.rgba.fill(255, (y * 40 + 15) * 4, (y * 40 + 19) * 4);
-        variant.alpha.set(result.rgba.filter((_, i) => i % 4 === 3));
-      }
-      if (layer.operation.kind === 'inpaint' && edit === 'plate changes') {
-        // Cross both prop crops with a band, then overflow the comparison
-        // budget with disconnected marks in the sky.
-        result.rgba.fill(255, 160 * 320 * 4, 190 * 320 * 4);
-        for (let i = 0; i < 60; i++) {
-          const start = ((2 + 4 * Math.floor(i / 30)) * 320 + 5 + i % 30 * 10) * 4;
-          result.rgba.fill(255, start, start + 16);
-        }
-      }
-      if (layer.operation.kind === 'extract' && layer.operation.region.x === 6) {
-        for (let p = 0; p < 30 * 40; p++) layer.variant!.alpha[p] = result.rgba[p * 4 + 3] = 0;
-      }
-      if ((edit === 'move' || edit === 'lock') && layer.operation.kind === 'extract' && layer.variant?.effects) {
-        layer.lightingClearance = 'tight';
-      }
-      if (layer.operation.kind === 'regenerate' && edit !== 'unreliable') {
-        // A known-good synthetic registration. Natural resampling is tested
-        // separately and must remain an alternative when coverage differs.
-        result.rgba.set(reference().rgba);
-        layer.variant!.alpha.set(result.rgba.filter((_, i) => i % 4 === 3));
-        layer.variant!.unmasked.set(result.rgba);
-        for (let p = 3; p < result.rgba.length; p += 4) layer.variant!.unmasked[p] = 255;
-        layer.lightingClearance = 'clear';
-      }
-    });
-    await w.until(() => w.read().progress === 0.9, handler);
-    const first = w.scene();
-    assert.ok(first.state === 'built');
-    const left = first.hierarchy.elements.find(e => e.id === 'left')!;
-    assert.ok(left.kind === 'prop');
-    assert.equal(w.calls.length, 4);
-    if (edit === 'pivot conflict') {
-      f.db.write(tx => editScene(tx, f.scope, { commandId: 'pivot', expectedRevision: first.revisionId,
-        target: left.id, edit: { type: 'SetPivot', variantId: left.variantId, pivot: { x: 9, y: 14 } } }));
-    }
-    if (edit === 'move' || edit === 'lock') {
-      f.db.write(tx => editScene(tx, f.scope, { commandId: 'manual', expectedRevision: first.revisionId,
-        target: left.id, edit: edit === 'move' ? { type: 'MoveElement', position: { x: 107, y: 82 } }
-          : { type: 'SetLock', lock: 'artwork' } }));
-    }
-    await w.turn({ ...handler, async prepare(job, result) {
-      const decision = await handler.prepare(job, result);
-      if (edit === 'cancel') f.db.write(tx => controlJob(tx, job.projectId, job.id, { kind: 'cancel' }));
-      return decision;
-    } });
-    const live = w.scene();
-    assert.ok(live.state === 'built');
-    const latest = live.hierarchy.elements.find(e => e.id === 'left')!;
-    assert.ok(latest.kind === 'prop');
-    const result = f.state().jobs[0]!.result;
-    assert.ok(result?.kind === 'build');
-    assert.equal(result.revisionId, first.revisionId);
-    assert.equal(w.calls[4]!.operation.kind, 'regenerate');
-    assert.deepEqual(w.calls[4]!.workflow, { id: 'flux-variant', version: 'v1' });
-    assert.equal(result.previews.length, edit === 'cancel' ? 4 : 5);
-    if (edit === 'move' || edit === 'lock') {
-      const clipped = f.state().chat.entries.map(e => e.message)
-        .flatMap(m => m.kind === 'issue' && m.text.includes('clip the glow') ? [m.elementId] : []);
-      assert.deepEqual(clipped, edit === 'move' ? ['right'] : ['left', 'right']);
-      if (process.env.SCENERRA_BUILD_PROOF) {
-        await writeFile(join(process.env.SCENERRA_BUILD_PROOF, edit + '-lighting.json'), JSON.stringify({ clipped }));
-      }
-    }
-    if (edit === 'move' || edit === 'plate changes' || edit.endsWith('detail')) {
-      assert.equal(latest.variantId, result.previews[4]);
-      assert.equal(live.variants.length, 5);
-      if (edit === 'move') assert.equal(live.layouts.landscape.placements.left!.position.x, 107);
-      const messages = f.state().chat.entries.map(e => e.message);
-      if (edit.endsWith('detail')) {
-        const pixels = await renderBuild(f.store, live);
-        assert.equal(pixels.rgba[(86 * 320 + 41) * 4], 255);
-        const owner = edit === 'plate detail' ? 'plate' : 'right';
-        const mark = messages.find(m => m.kind === 'issue' && m.region?.x === 41 && m.region.y === 86);
-        assert.ok(mark?.kind === 'issue');
-        assert.equal(mark.elementId, owner);
-        assert.deepEqual(mark.region, { x: 41, y: 86, width: 4, height: 4 });
-        if (process.env.SCENERRA_BUILD_PROOF) {
-          await writeFile(join(process.env.SCENERRA_BUILD_PROOF, owner + '-detail.json'), JSON.stringify(mark, null, 2));
-        }
-      }
-      if (edit === 'plate changes') {
-        if (process.env.SCENERRA_BUILD_PROOF) {
-          await writeFile(join(process.env.SCENERRA_BUILD_PROOF, 'corrected.json'), JSON.stringify(messages, null, 2));
-        }
-        const regions = messages.filter(m => m.kind === 'issue' && m.elementId === 'plate')
-          .map(m => m.kind === 'issue' && m.region);
-        for (const area of [full, { x: 0, y: 160, width: 320, height: 30 }]) {
-          assert.ok(regions.some(r => r && r.x === area.x && r.y === area.y
-            && r.width === area.width && r.height === area.height));
-        }
-      }
-      assert.ok(!messages.some(m => m.kind === 'issue' && m.elementId === 'left'));
-      assert.ok(!messages.some(m => m.kind === 'summary' && m.text.includes(left.name)));
-      assert.ok(messages.some(m => m.kind === 'issue' && m.elementId === 'right'));
-    } else assert.equal(latest.variantId, left.variantId);
-    if (edit === 'lock' || edit === 'pivot conflict' || edit === 'unreliable') {
-      const project = f.scope.projectId;
-      const { variant } = f.db.read(tx => getArtwork(tx, project, result.previews[4]!));
-      assert.deepEqual(result.alternatives, [{ elementId: left.id, variant }]);
-      if (edit === 'lock' && process.env.SCENERRA_BUILD_PROOF) {
-        await writeFile(join(process.env.SCENERRA_BUILD_PROOF, 'locked.json'),
-          JSON.stringify({ selected: latest.variantId, result }, null, 2));
-      }
-      assert.notDeepEqual(variant.effects, first.variants.find(v => v.id === left.variantId)!.effects);
-      const events = f.db.read(tx => replay(tx, project, 0));
-      assert.ok(events);
-      const event = events.map(e => e.event).filter(e => e.type === 'result').at(-1);
-      assert.deepEqual(event?.result, result);
-      const revisions = new Map([[result.revisionId, project]]);
-      f.db.read(tx => validateResult(tx, project, result, revisions));
-      assert.equal(JobResult.safeParse({ ...result, previews: result.previews.slice(0, 4) }).success, false);
-      const forged = { ...variant, effects: { ...variant.effects!, shadow: variant.effects!.glow } };
-      for (const alternative of [{ elementId: 'right', variant }, { elementId: left.id, variant: forged }]) {
-        const invalid = { ...result, alternatives: [alternative] };
-        assert.throws(() => f.db.write(tx => publishResult(tx, project, f.id, invalid)));
-        assert.throws(() => f.db.read(tx => validateResult(tx, project, invalid, revisions)), RecoveryError);
-      }
-    } else assert.equal(result.alternatives, undefined);
-    assert.equal(w.read().state, edit === 'cancel' ? 'cancelled' : 'completed');
-  });
-}
 test('tight lighting is flagged without a speculative regeneration', async t => {
   const f = await fixture(t);
   const w = worker(f);
   damage(w, result => {
     const layer = result.layer!;
-    if (layer.operation.kind === 'extract' && layer.operation.region.x === 274) layer.lightingClearance = 'tight';
+    if (layer.operation.kind === 'regenerate' && layer.operation.region.x === 274) layer.lightingClearance = 'tight';
   });
   await w.until(() => w.read().state === 'completed');
   const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
@@ -843,21 +489,22 @@ test('a corrected confirmation starts a distinct build after a blocked opening',
   payload.approval.approvalId = 'corrected';
   payload.approval.planRevision++;
   payload.approval.grid.opening.x = 60;
-  const { id } = f.db.write(tx => submitJob(tx, f.scope.projectId, 'corrected', payload));
+  const { checkpoint } = first.read();
+  const { id } = f.db.write(tx => submitJob(tx, f.scope.projectId, 'corrected', payload, checkpoint));
   const next = worker({ ...f, payload, id });
   await next.until(() => next.read().state === 'completed');
   assert.equal(next.scene().state, 'built');
   assert.equal(first.read().state, 'blocked');
 });
 
-async function confirmed(t: TestContext, change?: Parameters<typeof fixture>[1]) {
-  const f = await fixture(t, change);
+async function confirmed(t: TestContext, change?: Parameters<typeof fixture>[1], prompt = artDirection) {
+  const f = await fixture(t, change, painting, prompt);
   const { db, scope: { projectId }, payload: { approval: plan } } = f;
   const project = { projectId, sceneId: plan.sceneId, name: 'Garden' };
   const first = db.write(tx => {
     controlJob(tx, projectId, f.id, { kind: 'cancel' });
     const direction = submitJob(tx, projectId, 'concept', {
-      kind: 'concept', prompt: artDirection, references: [], dimensions: source,
+      kind: 'concept', prompt, references: [], dimensions: source,
     });
     const now = Date.now();
     const claim = claimNext(tx, now)!;
@@ -920,36 +567,138 @@ test('new independent approvals direct named and generic props as centered studi
   }
 });
 
-test('generic prop roles request distinct identities and leave their positions to assembly', async t => {
+async function defaultLayerPrompts(t: TestContext, direction: string) {
   const f = await confirmed(t, plan => {
+    plan.elements.find(e => e.id === 'plate')!.name = 'Background';
+    plan.elements.find(e => e.id === 'frame')!.name = 'Reel frame';
     plan.elements.find(e => e.id === 'left')!.name = 'Left subject';
     plan.elements.find(e => e.id === 'right')!.name = 'Right subject';
-  });
+  }, direction);
   const w = worker(f, currentApproval);
   await w.turn();
   const job = w.read();
   const checkpoint = job.checkpoint;
   assert.ok(checkpoint && typeof checkpoint === 'object' && !Array.isArray(checkpoint));
+  const background = w.handler.input(job);
+  const frame = w.handler.input({ ...job, checkpoint: { ...checkpoint, previews: ['plate'] } });
   const left = w.handler.input({ ...job, checkpoint: { ...checkpoint, previews: ['plate', 'frame'] } });
   const right = w.handler.input({ ...job, checkpoint: { ...checkpoint, previews: ['plate', 'frame', 'left'] } });
+  assert.ok('operation' in background && background.operation.kind === 'inpaint');
+  assert.ok('operation' in frame && frame.operation.kind === 'regenerate');
   assert.ok('operation' in left && left.operation.kind === 'regenerate');
   assert.ok('operation' in right && right.operation.kind === 'regenerate');
-  assert.notEqual(left.operation.prompt, right.operation.prompt);
-  assert.match(left.operation.prompt, /object named for the left role.*signature motif/i);
-  assert.match(right.operation.prompt, /object named for the right role.*complementary accessory.*distinct identity/i);
-  for (const { prompt } of [left.operation, right.operation]) {
+  return { background: background.operation.prompt, frame: frame.operation.prompt,
+    left: left.operation.prompt, right: right.operation.prompt };
+}
+
+test('default roles use concept setting and style without carrying scene composition into individual layers', async t => {
+  const prompts = await defaultLayerPrompts(t,
+    `${artDirection} Use a 7 by 4 opening. Center an ivory gateway, a bronze astrolabe, and a sundial.`);
+  for (const prompt of Object.values(prompts)) {
+    assert.ok(prompt.includes(artDirection), prompt);
+    assert.doesNotMatch(prompt, /ivory gateway|7 by 4|bronze astrolabe|sundial/i);
+  }
+  assert.notEqual(prompts.left, prompts.right);
+  assert.match(prompts.left, /signature motif/i);
+  assert.match(prompts.right, /complementary accessory.*distinct identity/i);
+  for (const prompt of [prompts.left, prompts.right]) {
     assert.match(prompt, /one prominent, centered standalone object/i);
     assert.match(prompt, /leave scene placement to assembly/i);
+  }
+});
+
+test('default layers keep settings and style mixed with reel, size and object instructions', async t => {
+  for (const { direction, keep, omit } of [
+    { direction: 'An Egyptian temple slot with golden reels, torchlit sandstone and turquoise inlay.',
+      keep: ['Egyptian temple', 'torchlit sandstone', 'turquoise inlay'], omit: /golden reels/i },
+    { direction: 'A 5-reel Egyptian temple slot at dusk.', keep: ['Egyptian temple at dusk'], omit: /5-reel|slot at dusk/i },
+    { direction: 'Egyptian reels in a torchlit tomb.', keep: ['Egyptian', 'torchlit tomb'], omit: /Egyptian reels/i },
+    { direction: 'A 5x3 neon cyberpunk alley in heavy rain.', keep: ['neon cyberpunk alley in heavy rain'], omit: /5x3/i },
+    { direction: 'A snowy timber lodge with a 7×4 grid, stippled clouds and warm reflected light.',
+      keep: ['snowy timber lodge', 'stippled clouds', 'warm reflected light'], omit: /7×4/i },
+    { direction: 'A ukiyo-e koi garden with a stone lantern on the left and a bonsai on the right.',
+      keep: ['ukiyo-e koi garden'], omit: /on the left|on the right/i },
+  ]) {
+    const prompts = await defaultLayerPrompts(t, direction);
+    for (const prompt of Object.values(prompts)) {
+      for (const detail of keep) assert.ok(prompt.includes(detail), prompt);
+      assert.doesNotMatch(prompt, omit);
+    }
+    assert.doesNotMatch(prompts.background, /stone lantern|bonsai/i);
+    assert.doesNotMatch(prompts.frame, /stone lantern|bonsai/i);
+  }
+});
+
+test('default prop roles keep only their named object and disregard directional lighting', async t => {
+  for (const direction of [
+    'A misty koi garden. A stone lantern stands on the left; a bonsai on the right.',
+    'A ukiyo-e koi garden with a stone lantern on the left and a bonsai on the right.',
+    'A misty koi garden, a stone lantern on the left, and a bonsai on the right.',
+  ]) {
+    const prompts = await defaultLayerPrompts(t, direction);
+    assert.match(prompts.left, /^Use this object as the isolated subject: a stone lantern\./i);
+    assert.doesNotMatch(prompts.left, /bonsai|on the left|on the right/i);
+    assert.match(prompts.right, /^Use this object as the isolated subject: a bonsai\./i);
+    assert.doesNotMatch(prompts.right, /stone lantern|on the left|on the right/i);
+  }
+
+  const lighting = await defaultLayerPrompts(t,
+    'A rainy courtyard. Soft blue lighting on the left. A lacquered vase on the right.');
+  assert.match(lighting.left, /choose one prominent thematic accent/i);
+  assert.match(lighting.right, /lacquered vase/i);
+  const named = await defaultLayerPrompts(t, 'A sandstone court. Left: a scarab; Right: an ankh');
+  assert.match(named.left, /^Use this object as the isolated subject: a scarab\./);
+  assert.doesNotMatch(named.left, /ankh/i);
+  assert.match(named.right, /^Use this object as the isolated subject: an ankh\./);
+  assert.doesNotMatch(named.right, /scarab/i);
+  for (const prompt of [named.background, named.frame]) assert.doesNotMatch(prompt, /scarab|ankh/i);
+  const layout = await defaultLayerPrompts(t, 'Use a 7 by 4 opening. Center an ivory gateway.');
+  for (const prompt of Object.values(layout)) assert.doesNotMatch(prompt, /reference|7 by 4|ivory gateway/i);
+});
+
+test('detailed approved layer directions stand alone after confirmation', async t => {
+  const directions = [
+    'An open salt terrace under a cloudy apricot sky, with continuous alabaster paving',
+    'Brushed silver rails with inset blue enamel, etched wave patterns and rounded outer corners',
+    'A cobalt ceramic kettle with a braided handle and a low hammered brass foot',
+    'A small frosted lantern with a red glass globe and a dark patinated copper base',
+  ];
+  const ids = ['plate', 'frame', 'left', 'right'];
+  const studio = 'Paint one prominent, centered standalone object with a clean silhouette. '
+    + 'Frame it so its longest side fills 70–80% of the corresponding image dimension. '
+    + 'Show the entire object and its base or feet, with breathing room on all sides for glow and shadow. '
+    + 'Use a solid neutral studio background. Omit the landscape, horizon, other objects, cast shadows and text. '
+    + 'Leave scene placement to assembly.';
+  const expected = [
+    'Paint an empty, unobstructed scenic environment edge to edge, with continuous ground and open foreground. '
+      + `Omit foreground subjects, frames, reels, slot symbols, signage and text.\nApproved background: ${directions[0]}.`,
+    'Paint one isolated, straight-on rectangular reel frame with four complete rails and all outer edges in view. '
+      + 'Its single empty central opening has a 200:120 width-to-height ratio. '
+      + 'In a 216 by 136 crop, place the opening 8 pixels from the left and 8 from the top. '
+      + 'Fit the rail thicknesses to the approved margins of 8 top, 8 right, 8 bottom and 8 left pixels. '
+      + 'Align all four inner rails to the opening edges. Use a plain solid backdrop. '
+      + `Keep the opening clear of reels, symbols and text.\nApproved frame: ${directions[1]}.`,
+    `Approved subject: ${directions[2]}.\n${studio}`,
+    `Approved subject: ${directions[3]}.\n${studio}`,
+  ];
+  const f = await confirmed(t, plan => {
+    for (const [index, id] of ids.entries()) plan.elements.find(e => e.id === id)!.name = directions[index]!;
+  }, `${artDirection} Center an ivory gateway over a 7 by 4 grid. Put a bronze astrolabe on the left.`);
+  const w = worker(f, currentApproval);
+  await w.turn();
+  const job = w.read();
+  const checkpoint = job.checkpoint;
+  assert.ok(checkpoint && typeof checkpoint === 'object' && !Array.isArray(checkpoint));
+  for (const [index, prompt] of expected.entries()) {
+    const input = w.handler.input({ ...job, checkpoint: { ...checkpoint, previews: ids.slice(0, index) } });
+    assert.ok('operation' in input && (input.operation.kind === 'inpaint' || input.operation.kind === 'regenerate'));
+    assert.equal(input.operation.prompt, prompt);
   }
 });
 
 test('a new build with an opening touching the frame edge stops before sampling', async t => {
   const f = await fixture(t, plan => { plan.grid.opening.x = 52; });
   const w = worker(f);
-  f.db.write(tx => tx.run("UPDATE worker_jobs SET job=json_set(job,'$.checkpoint',json(?)) WHERE id=?", JSON.stringify({
-    artDirection, workflows: { inpaint: { id: 'flux-scenery', version: 'v1' }, regenerate: { id: 'flux-artwork', version: 'v1' } },
-    previews: [], issues: [], repairs: [],
-  }), f.id));
   await w.until(() => w.read().state === 'blocked');
   assert.equal(w.calls.length, 0);
   assert.equal(f.state().jobs.find(j => j.id === f.id)!.result, null);
@@ -1066,7 +815,7 @@ test('current independent artwork keeps its exact grid, saved directions and rep
   assert.equal(w.scene().state, 'unbuilt');
 
   const beforeFrame = w.read();
-  const freshHandler = buildHandler(db, root, currentApproval, async () => { throw new Error('Unexpected extraction review'); });
+  const freshHandler = buildHandler(db, root, currentApproval);
   assert.deepEqual(freshHandler.input(beforeFrame), w.handler.input(beforeFrame));
   await w.turn(freshHandler);
   assert.equal(w.read().state, 'queued');
@@ -1081,7 +830,7 @@ test('current independent artwork keeps its exact grid, saved directions and rep
     assert.ok(Number.isInteger(input.seed));
     assert.match(input.operation.prompt, index < 2 ? /four complete rails.*200:120.*Gilded frame/si
       : index === 2 ? /Approved subject: Left lantern.*entire object and its base/si
-      : /object named for the right role.*complementary accessory/si);
+      : /choose one prominent thematic accent.*complementary accessory/si);
     if (index < 2) assert.match(input.operation.prompt, /8 pixels from the left and 8 from the top.*8 top, 8 right, 8 bottom and 8 left/s);
   }
   assert.notEqual(frameFailure!.seed, frame!.seed);
@@ -1180,112 +929,6 @@ test('exhausted artwork retries unlock Edit Plan and a new confirmation', async 
   assert.equal(db.read(tx => concepts(tx, projectId).current?.canEdit), false);
 });
 
-test('a near-copy of the concept cannot stand in for an empty plate', async t => {
-  const f = await fixture(t);
-  const w = worker(f);
-  damage(w, result => {
-    if (result.layer?.operation.kind !== 'inpaint') return;
-    result.rgba.set(concept);
-    result.rgba[0] = result.rgba[0]! ^ 1;
-    if (w.calls.length > 1) {
-      // Change the sky and introduce small colour drift across the copied subjects.
-      result.rgba.fill(255, 0, 320 * 18 * 4);
-      for (let i = 320 * 18 * 4; i < result.rgba.length; i += 4) result.rgba[i]! += 3;
-    }
-  });
-  await w.turn();
-  await w.turn();
-  assert.equal(w.read().retries, 1);
-  await w.until(() => w.read().state === 'blocked');
-  assert.equal(w.read().retries, 2);
-  assert.equal(w.scene().state, 'unbuilt');
-  assert.equal(f.state().jobs[0]!.result, null);
-});
-
-for (const subject of ['whole painting', 'all subjects', 'only the frame', 'only the left prop', 'darkened', 'recolored backdrop']) {
-  test('blocks retained contours with a color offset on ' + subject, async t => {
-    const f = await fixture(t);
-    const w = worker(f);
-    damage(w, result => {
-      if (result.layer?.operation.kind !== 'inpaint') return;
-      for (let i = 0; i < concept.length; i += 4) {
-        const x = i / 4 % source.width;
-        if (subject === 'only the frame' && (x < 52 || x >= 268)) continue;
-        if (subject === 'only the left prop' && x >= 46) continue;
-        const offset = subject === 'recolored backdrop' ? 44 : 17;
-        const shift = subject === 'whole painting' || concept[i] === 30 ? offset : 0;
-        for (let c = i; c < i + 3; c++) {
-          result.rgba[c] = subject === 'darkened' ? Math.round(concept[c]! * 0.7) : concept[c]! + shift;
-        }
-      }
-    });
-    await w.until(() => ['completed', 'blocked'].includes(w.read().state));
-    assert.equal(w.read().state, 'blocked');
-    assert.equal(w.read().retries, 2);
-    assert.equal(w.scene().state, 'unbuilt');
-    if (['whole painting', 'darkened', 'recolored backdrop'].includes(subject) && process.env.SCENERRA_BUILD_PROOF) {
-      const name = subject === 'whole painting' ? 'shifted' : subject.split(' ')[0]!;
-      await writeFile(join(process.env.SCENERRA_BUILD_PROOF, name + '.json'),
-        JSON.stringify({ state: w.read().state, retries: w.read().retries, scene: w.scene().state }, null, 2));
-    }
-  });
-}
-
-for (const keepFrame of [true, false]) {
-  test('detailed opening with ' + (keepFrame ? 'copied frame' : 'removed frame'), async t => {
-    const detailed = Buffer.from(concept);
-    for (let i = 0; i < 15; i++) {
-      const x = 65 + (i % 5) * 40, y = 35 + Math.floor(i / 5) * 40;
-      for (let j = y; j < y + 30; j++) detailed.fill(255, (j * 320 + x) * 4, (j * 320 + x + 30) * 4);
-    }
-    const art = await sharp(detailed, { raw: { ...source, channels: 4 } }).png().toBuffer();
-    const f = await fixture(t, undefined, art);
-    const w = worker(f);
-    damage(w, result => {
-      if (result.layer?.operation.kind !== 'inpaint') return;
-      // Either keep just the rails or just the scenery visible through them.
-      for (let y = 22; y < 158; y++) {
-        for (let x = 52; x < 268; x++) {
-          const i = (y * 320 + x) * 4;
-          if ((concept[i] === 202) === keepFrame) result.rgba.set(detailed.subarray(i, i + 4), i);
-        }
-      }
-    });
-    await w.until(() => ['completed', 'blocked'].includes(w.read().state));
-    assert.equal(w.read().state, keepFrame ? 'blocked' : 'completed');
-    assert.equal(w.read().retries, keepFrame ? 2 : 0);
-    if (!keepFrame) {
-      const warnings = f.state().chat.entries.map(e => e.message)
-        .filter(m => m.kind === 'issue' && m.text.includes('residual'));
-      assert.equal(warnings.length, 1);
-      const warning = warnings[0]!;
-      assert.ok(warning.kind === 'issue');
-      assert.equal(warning.elementId, 'plate');
-      assert.deepEqual(warning.region, f.payload.approval.grid.opening);
-      assert.match(warning.text, /possible.*painted symbols/i);
-      assert.match(warning.text, /scenery/i);
-      if (process.env.SCENERRA_BUILD_PROOF) {
-        await writeFile(join(process.env.SCENERRA_BUILD_PROOF, 'opening.json'),
-          JSON.stringify({ state: w.read().state, retries: w.read().retries, warning }, null, 2));
-      }
-    }
-  });
-}
-
-test('partial contour matches leave a specific plate warning', async t => {
-  const f = await fixture(t);
-  const w = worker(f);
-  damage(w, result => {
-    if (result.layer?.operation.kind !== 'inpaint') return;
-    for (let y = 94; y < 134; y++) {
-      for (let x = 16; x < 36; x++) result.rgba.set([217, 117, 67, 255], (y * 320 + x) * 4);
-    }
-  });
-  await w.until(() => w.read().state === 'completed');
-  assert.ok(f.state().chat.entries.some(({ message: m }) => m.kind === 'issue' && m.elementId === 'plate'
-    && m.region?.x === 6 && m.text.includes('residual')));
-});
-
 test('the first probe reports a missing dependency without dispatching', async t => {
   const f = await confirmed(t);
   const w = worker(f, currentApproval);
@@ -1334,93 +977,6 @@ for (const reason of ['expired', 'cancelled', 'superseded']) {
     assert.equal(w.scene().state, 'unbuilt');
   });
 }
-
-async function damagedPair(t: TestContext) {
-  const f = await confirmed(t);
-  // Replay a job enqueued by the legacy writer before its first dispatch.
-  f.db.write(tx => tx.run("UPDATE worker_jobs SET job=json_set(job,'$.checkpoint',NULL) WHERE id=?", f.id));
-  const w = worker(f, currentApproval);
-  const handler = buildHandler(f.db, f.root, currentApproval, async () => reference());
-  damage(w, result => {
-    const layer = result.layer!;
-    if (layer.operation.kind === 'extract' && layer.variant?.effects) {
-      for (let p = 0; p < 30 * 40; p++) layer.variant.alpha[p] = result.rgba[p * 4 + 3] = 0;
-    }
-  });
-  await w.until(() => w.read().progress === 0.9, handler);
-  return { f, w, handler };
-}
-
-test('successive saved alternatives stay registered to their own prop', async t => {
-  const { f, w, handler } = await damagedPair(t);
-  const paused = w.read();
-  const checkpoint = structuredClone(paused.checkpoint);
-  assert.ok(checkpoint && typeof checkpoint === 'object' && 'workflows' in checkpoint);
-  const workflows = checkpoint.workflows;
-  assert.ok(workflows && typeof workflows === 'object');
-  const saved = { id: 'flux-variant', version: 'v2' };
-  const replay = handler.input({ ...paused, checkpoint: { ...checkpoint, workflows: { ...workflows, regenerate: saved } } });
-  assert.ok('workflow' in replay);
-  assert.deepEqual(replay.workflow, saved);
-  await w.until(() => w.read().state === 'completed', handler);
-  const result = f.state().jobs.find(j => j.id === f.id)!.result;
-  assert.ok(result?.kind === 'build');
-  assert.deepEqual(result.alternatives?.map(a => [a.elementId, a.variant.id]),
-    [['left', result.previews[4]], ['right', result.previews[5]]]);
-  const live = w.scene();
-  assert.ok(live.state === 'built');
-  assert.equal(live.revisionId, result.revisionId);
-});
-
-test('a blocked repair probe retains the comparison and both findings', async t => {
-  const { f, w, handler } = await damagedPair(t);
-  w.provider.probe = async () => 'unknown_workflow';
-  await w.turn(handler);
-  assert.equal(w.read().state, 'blocked');
-  const messages = f.state().chat.entries.map(e => e.message);
-  assert.ok(messages.some(m => m.kind === 'summary' && /workflow/i.test(m.text)));
-  for (const id of ['left', 'right']) {
-    assert.ok(messages.some(m => m.kind === 'issue' && m.elementId === id && m.text.includes('missing')));
-  }
-});
-
-test('one exhausted repair does not abandon the other prop or lose the usable scene', async t => {
-  const { f, w, handler } = await damagedPair(t);
-  const run = w.provider.run;
-  const regions: number[] = [];
-  w.provider.run = async (input, signal) => {
-    assert.ok(input.operation.kind === 'regenerate');
-    regions.push(input.operation.region.x);
-    if (input.operation.region.x === 6) throw Object.assign(new Error('failed repair'), { kind: 'failed' });
-    return run(input, signal);
-  };
-  await w.until(() => ['completed', 'failed'].includes(w.read().state), handler);
-  assert.deepEqual(regions, [6, 6, 6, 274]);
-  assert.equal(w.read().retries, 2);
-  assert.equal(w.read().state, 'completed');
-  assert.equal(w.scene().state, 'built');
-  const issues = f.state().chat.entries.map(e => e.message).filter(m => m.kind === 'issue');
-  assert.ok(issues.some(m => m.elementId === 'left' && /retry/i.test(m.text)));
-});
-
-test('exhausting all optional corrections completes review with both props flagged', async t => {
-  const { f, w, handler } = await damagedPair(t);
-  const attempts: number[] = [];
-  w.provider.run = async input => {
-    assert.ok(input.operation.kind === 'regenerate');
-    attempts.push(input.operation.region.x);
-    throw Object.assign(new Error('failed repair'), { kind: 'failed' });
-  };
-  await w.until(() => w.read().state === 'completed', handler);
-  assert.deepEqual(attempts, [6, 6, 6, 274, 274, 274]);
-  assert.equal(w.read().retries, 4);
-  assert.equal(w.read().progress, 1);
-  assert.equal(w.scene().state, 'built');
-  const messages = f.state().chat.entries.map(e => e.message);
-  assert.deepEqual(messages.filter(m => m.kind === 'issue' && m.text.includes('exhausted'))
-    .map(m => m.kind === 'issue' && m.elementId), ['left', 'right']);
-  assert.equal(messages.at(-1)?.kind, 'summary');
-});
 
 test('losing a commit response never quarantines a committed plate', async t => {
   const f = await fixture(t);

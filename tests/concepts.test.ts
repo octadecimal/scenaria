@@ -212,7 +212,7 @@ test('a build that exhausts provider retries can be corrected before initializat
   const first = ConceptApproval.parse((await f.request(route + '/confirm', body)).json());
   const { conceptId, source, grid } = first.frozen.approval;
   const build: Handler = {
-    ...handler, input: () => ({ workflow: { id: 'biref-cut', version: 'v1' },
+    ...handler, input: () => ({ workflow: { id: 'biref-cut', version: 'v4' },
       operation: { kind: 'extract', sourceId: conceptId, dimensions: source, region: grid.opening } }),
   };
   const broken = { async available() { return true; }, async run() { throw { kind: 'failed' }; } };

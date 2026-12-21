@@ -17,10 +17,9 @@ const scenery = OperationInput.parse({
   operation: { ...scene, kind: 'inpaint', regions: [region], prompt: 'Empty cove, unobstructed dock, teal moonlight' },
 });
 const artwork = OperationInput.parse({
-  requestId: 'new-artwork', seed: 32, workflow: { id: 'flux-artwork', version: 'v1' },
+  requestId: 'new-artwork', seed: 32, workflow: { id: 'flux-artwork', version: 'v2' },
   operation: { ...scene, kind: 'regenerate', region, prompt: 'One isolated brass lantern on plain gray' },
 });
-const artworkFit = { ...artwork, workflow: { id: 'flux-artwork', version: 'v2' } };
 
 function pixels(size: typeof dimensions, rgb: number, alpha = 255) {
   const rgba = new Uint8Array(size.width * size.height * 4);
@@ -31,10 +30,10 @@ function pixels(size: typeof dimensions, rgb: number, alpha = 255) {
 const encode = (rgba: Uint8Array, size: typeof dimensions) => sharp(rgba, { raw: { ...size, channels: 4 } }).png().toBuffer();
 const settings = { steps: 20, guidance: 3.5, cfg: 1, sampler: 'euler', scheduler: 'simple', denoise: 1 };
 
-test('explicit plate-first workflows retain their IDs while repair and saved jobs retain their versions', () => {
+test('plate-first and repair selectors retain their distinct strategies', () => {
   assert.deepEqual(selectLayerWorkflow('inpaint', scenery.workflow), scenery.workflow);
   assert.deepEqual(selectLayerWorkflow('regenerate', artwork.workflow), artwork.workflow);
-  assert.deepEqual(selectLayerWorkflow('regenerate', artwork.workflow, 'latest'), artworkFit.workflow);
+  assert.deepEqual(selectLayerWorkflow('regenerate', artwork.workflow, 'latest'), artwork.workflow);
   assert.throws(() => selectLayerWorkflow('reconstruct', scenery.workflow), { kind: 'failed' });
   assert.throws(() => selectLayerWorkflow('inpaint', artwork.workflow), { kind: 'failed' });
   assert.deepEqual(selectLayerWorkflow('inpaint'), { id: 'flux-empty', version: 'v2' });
@@ -282,7 +281,7 @@ test('rejects an aperture surrounded by rails too thin to fit the approved margi
   });
 });
 
-test('artwork v2 rejects a tiny or competing silhouette after sampling while v1 remains replayable', async t => {
+test('artwork v2 rejects a tiny or competing silhouette after sampling', async t => {
   const render = { width: 768, height: 512 };
   for (const boxes of [
     [{ x: 340, y: 396, width: 90, height: 54 }],
@@ -297,13 +296,11 @@ test('artwork v2 rejects a tiny or competing silhouette after sampling while v1 
     const png = await encode(rgba, render);
     const { origin, requests } = await endpoint(t, png, model);
     const provider = createComfyProvider(origin, { resolve: async () => ({ source: pixels(dimensions, 1) }) });
-    await assert.rejects(provider.run(artworkFit, signal), {
+    await assert.rejects(provider.run(artwork, signal), {
       kind: 'failed', message: 'Generated prop has no usable single silhouette',
     });
     assert.equal(requests.filter(({ pathname }) => pathname === '/prompt').length, 1);
     assert.ok(requests.every(({ pathname }) => pathname !== '/upload/image'));
-    const { layer } = await generate(t, artwork, png, pixels(dimensions, 1), render);
-    assert.ok(layer.variant!.alpha.some(a => a >= 128));
   }
 });
 
@@ -314,10 +311,14 @@ test('artwork v2 preserves a slender connected prop in a small registered crop',
     for (let x = 360; x < 393; x++) rgba[(y * render.width + x) * 4 + 3] = 255;
   }
   const png = await encode(rgba, render);
-  const old = await generate(t, artwork, png, pixels(dimensions, 1), render);
-  const next = await generate(t, artworkFit, png, pixels(dimensions, 1), render);
-  assert.deepEqual(next.layer.variant, old.layer.variant);
-  assert.deepEqual(next.graph, old.graph);
+  const { layer } = await generate(t, artwork, png, pixels(dimensions, 1), render);
+  const { alpha, unmasked, crop } = layer.variant!;
+  assert.deepEqual(crop.region, region);
+  assert.deepEqual(crop.output, { width: region.width, height: region.height });
+  assert.deepEqual([...unmasked.subarray(0, 4)], [74, 75, 76, 255]);
+  assert.ok(alpha.some(a => a >= 128));
+  assert.ok(alpha.filter(a => a >= 128).length < alpha.length / 8);
+  assert.ok(alpha[8 * region.width + 11]! >= 128);
 });
 
 for (const { name, liner, panelColor, bevel } of [
@@ -343,23 +344,15 @@ for (const { name, liner, panelColor, bevel } of [
       }
     }
     const png = await encode(rgba, render);
-    const first = OperationInput.parse({ ...artwork, operation: { ...artwork.operation, dimensions, region } });
-    const second = { ...first, workflow: artworkFit.workflow };
-    const old = await generate(t, first, png, pixels(dimensions, 1), render, opening);
-    const next = await generate(t, second, png, pixels(dimensions, 1), render, opening);
-    const before = old.layer.variant!, after = next.layer.variant!;
-    assert.deepEqual(after.crop, before.crop);
+    const request = OperationInput.parse({ ...artwork, operation: { ...artwork.operation, dimensions, region } });
+    const next = await generate(t, request, png, pixels(dimensions, 1), render, opening);
+    const after = next.layer.variant!;
+    assert.deepEqual(after.crop.region, region);
     assert.deepEqual(next.result.rgba.filter((_, i) => i % 4 !== 3), after.unmasked.filter((_, i) => i % 4 !== 3));
-    const visibleTone = ({ unmasked, alpha }: typeof before, tone: number[]) => alpha.reduce((n, a, i) =>
+    const visibleTone = ({ unmasked, alpha }: typeof after, tone: number[]) => alpha.reduce((n, a, i) =>
       n + Number(a >= 128 && tone.every((c, k) => Math.abs(unmasked[i * 4 + k]! - c) <= 5)), 0);
-    const beforeLiner = visibleTone(before, liner);
-    assert.ok(beforeLiner >= 100);
-    assert.ok(visibleTone(before, ornament) >= 20);
-    if (bevel) {
-      assert.deepEqual(after.unmasked, before.unmasked);
-      assert.equal(visibleTone(after, liner), beforeLiner);
-      assert.equal(visibleTone(after, ornament), visibleTone(before, ornament));
-    } else {
+    if (bevel) assert.equal(visibleTone(after, liner), 512);
+    else {
       const top = opening.y - region.y, right = opening.x - region.x + opening.width;
       const rails = [
         [35, top - 1, 0, -1], [100, top - 1, 0, -1], [right, 40, 1, 0], [right, 60, 1, 0],
@@ -374,9 +367,9 @@ for (const { name, liner, panelColor, bevel } of [
         assert.equal(after.alpha[i], 255);
         assert.deepEqual([...after.unmasked.subarray(i * 4, i * 4 + 3)], wood);
       }
-      assert.ok(visibleTone(after, liner) < beforeLiner / 10);
-      assert.ok(visibleTone(after, ornament) >= 20);
+      assert.ok(visibleTone(after, liner) < 50);
     }
+    assert.ok(visibleTone(after, ornament) >= 20);
     for (let y = opening.y - region.y; y < opening.y - region.y + opening.height; y++) {
       const start = y * region.width + opening.x - region.x;
       assert.ok(after.alpha.subarray(start, start + opening.width).every(a => a === 0));

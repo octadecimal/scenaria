@@ -11,7 +11,7 @@ export const Candidate = z.object({
   superseded: z.boolean(), pivot: Point, artwork: z.object({ variant: VariantRef }),
 });
 export type Candidate = z.infer<typeof Candidate>;
-export type Comparison = Pick<Candidate, 'elementId' | 'pivot' | 'artwork'>;
+type Comparison = Pick<Candidate, 'elementId' | 'pivot' | 'artwork'>;
 export type Mark = { mode: 'keep' | 'remove'; radius: number; points: Point[] };
 export type Brush = {
   marks: Mark[]; mode: Mark['mode']; radius: number;
@@ -109,7 +109,7 @@ function reveal(scene: BuiltScene, selected: string) {
 }
 
 export function inspect(saved: BuiltScene, selected: string, zoom: number, isolated: boolean,
-  review: { kind: 'concept'; id: string; region?: Region } | { kind: 'candidate' | 'alternative'; item: Comparison }
+  review: { kind: 'concept'; id: string; region?: Region } | { kind: 'candidate'; item: Comparison }
     | { kind: 'mask'; variant: VariantRef; brush: Brush }): Inspection | undefined {
   const scene = review.kind === 'concept' ? saved : reveal(saved, selected);
   const revealed = scene !== saved;
@@ -131,7 +131,7 @@ export function inspect(saved: BuiltScene, selected: string, zoom: number, isola
     label: 'Concept / Scene', view, crop, initialSplit, before: conceptView(review.id, focus.size),
   };
   if (review.kind !== 'mask') return {
-    label: review.kind === 'candidate' ? 'Current / Candidate' : 'Current / Alternative', before: view, crop, initialSplit, revealed,
+    label: 'Current / Candidate', before: view, crop, initialSplit, revealed,
     view: sceneView(replacement(scene, review.item), isolated ? selected : undefined),
   };
   if (!sprite || sprite.kind !== 'artwork') return;

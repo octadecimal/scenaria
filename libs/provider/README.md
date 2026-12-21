@@ -71,7 +71,7 @@ graph, URL or model from a job. Supply these extra fields as applicable.
   matching IDs, original source rectangle and one coverage byte per pixel
   in that rectangle. Keep the full unmasked source for later expansion.
   Brush coordinates are continuous source pixels. Later strokes win.
-- For prop redesign with `flux-variant/v3` or `flux-variant/v4`, supply the same `prior` structure
+- For prop redesign with `flux-variant/v4`, supply the same `prior` structure
   from the frozen design input. Its region must equal the requested crop.
   Missing, empty or mismatched coverage fails before upload.
 
@@ -104,12 +104,14 @@ rejections fail. Never automatically resubmit an interrupted prompt.
 | refine | guided-mask/v2 | Sample Keep and Remove strokes at pixel centers over prior coverage |
 | reconstruct | flux-plate/v6 | Masked sampling with supported lines and smooth lighting across open gaps, denoise 0.48 |
 | inpaint | flux-empty/v2 | Full reference-guided generation, denoise 0.78, can change exterior scenery |
+| regenerate (repair) | flux-variant/v1 | Full-color reference at 512 long side, guidance 3.5 and denoise 0.68 |
+| regenerate (unmasked reference) | flux-variant/v2 | Desaturated reference at 512 long side, guidance 4 and denoise 0.74 |
 | regenerate | flux-variant/v4 | Isolated prop at 768 long side, guidance 4, denoise 0.74, then BiRefNet-general and support recovery |
 | inpaint (explicit) | flux-scenery/v1 | Empty latent at scene dimensions, opaque output from written scenery direction |
-| regenerate (explicit) | flux-artwork/v1 | Empty latent at 768 long side, then BiRefNet-general and resize to the approved crop |
-| regenerate (explicit) | flux-artwork/v2 | Same sampling and registration, with frame backing cleanup and a prop silhouette check |
+| regenerate (explicit) | flux-artwork/v2 | Empty latent at 768 long side, segmentation, registered frame cleanup and a prop silhouette check |
 
-The workflow version pins local processing as well as the ComfyUI graph.
+The workflow version pins local processing as well as the ComfyUI graph. The
+registry accepts the versions listed above. Retired versions fail the workflow probe.
 
 Both plate-first workflows still require resolver validation of the approved
 source. They send the worker's final prompt verbatim and use full denoise
@@ -120,8 +122,27 @@ returns the whole generated plate without compositing or repair.
 
 Artwork segments the generated image and resizes its RGB and coverage
 separately. The output matches the approved source-space crop and retains
-unmasked generated RGB for later Keep strokes. Frames measure the generated
-silhouette and the four inner rail contours. Both RGB and matte use the same
+unmasked generated RGB for later Keep strokes. The pre-release implementation
+uses revised local processing under the existing `flux-artwork/v2` and
+`guided-mask/v2` workflow IDs. Recovery of a missing prop support requires
+sustained side edges, top and bottom contours, contact with the existing matte,
+and surface color distinct from a darkening of the backdrop. Existing coverage
+on both flanks or below the gap protects openings. The provider can continue a
+short interruption in the contour when the intervening RGB agrees with the
+adjoining surfaces. A neighboring cast shadow can also expose an earlier
+material edge along the bottom contour. Recovery follows the visible surface
+from the existing matte, including over projecting feet. It leaves backdrop
+openings, darkened backdrop, and detached pieces clear. A neutral darkening
+of 8–48 green-channel levels counts as backdrop when the other channels
+closely match the same dimming. Slight dimming requires a closer color match
+to preserve pale highlights. Dark grooves and inlays can still be material
+when connected. Very dark neutral shadows can be ambiguous. The provider
+records how many pixels it restores during artwork registration. In a bounded source, the
+centerline of a Keep mark can select the missing support. The mask graph
+subtracts overlapping Remove marks from the result.
+
+Frames measure the generated silhouette and the four inner rail contours.
+Both RGB and matte use the same
 piecewise fit to the approved crop and opening. The matte clears the measured
 backing between the rails before the final opening punch. Neighboring traces
 filter isolated contour changes. Clearance for continuous ornament can move
@@ -172,8 +193,7 @@ lighting by row to carry horizons across open gaps, and borrow only
 bounded fine detail from the clear part of that row. Flat scenery gets
 no artificial grain.
 
-V6 also changes how v5 handles a fallback rectangle
-that spans a fully masked row or column or reaches a corner of the canvas.
+A fallback rectangle can span a fully masked row or column or reaches a corner of the canvas.
 A single remaining donor can otherwise stretch a cut edge across the
 whole gap. Keep the earlier seam treatment on runs with retained strips
 under eight pixels wide. On the other runs, solve the light
@@ -181,12 +201,11 @@ field across the union of affected gaps, keeping exterior pixels fixed.
 Anchor adjacent rows or columns where a brightness step of at least
 16 levels has the same sign in every donor strip at the ends of the
 actual masked run. Two-sided gaps need at least eight pixels per side.
-One-sided gaps still need the full v5 strip length. Mark the remaining
+One-sided gaps need the full strip length. Mark the remaining
 diffused areas uncertain and exclude their unsupported projections from
-the sampler check. The sample blend, graph and saved versions are unchanged.
+the sampler check.
 
-Local fill v5 (`plate-v7`) starts from the saved v4 guide. For each
-rectangle, compare adjacent rows and columns in the nearest 8 to 20
+For each removal rectangle, compare adjacent rows and columns in the nearest 8 to 20
 retained pixels on each side. At a canvas edge, require a continuous
 run a quarter as long as the gap, rounded up and bounded to 16–96
 pixels. Divide it into consecutive strips at least eight pixels wide.
@@ -201,10 +220,9 @@ can contribute gentle lighting changes only. Subtract the local
 profiles, smooth the remaining light within the rectangle at several
 scales, then restore the lines. Use this same evidence when evaluating
 sampler bands. Where an adjacent removal or narrow strip blocks the
-comparison, or neither axis qualifies, keep the v4 guide for that gap.
-Saved v4 jobs always use the original guide.
+comparison, or neither axis qualifies, keep the initial directional guide for that gap.
 
-Both v5 and v4 (`plate-v6`) use the same mask nodes as v3. The graph replaces
+The graph replaces
 the worker's stock exclusion phrase with a positive instruction to continue
 the surrounding surfaces, lighting, horizon and texture. It retains the
 scene description. The operation records the original text for replay.
@@ -233,7 +251,7 @@ Both inspection lists use zero-based removal indices. `uncertainRegions`
 flags unsupported bands, pixels without a direct row or column anchor,
 a lone strip of fewer than eight pixels, opposing strips differing by
 at least 24 levels when one is under eight pixels,
-or local mean drift of at least 48 levels in any channel. V5 also flags
+or local mean drift of at least 48 levels in any channel. It also flags
 blocked continuations, repeated local conflicts and distant edges lacking
 local support. Conflicts and distant edges must span at least four pixels
 to trigger inspection. Distant edges never supply color.
@@ -242,31 +260,10 @@ by at least 24 levels in a channel from the decoded sample. Compare
 perspective lines, lighting, texture and the revealed prop sites in Solo.
 See the [comparisons and limits](layer-proof.md#local-fill-v6).
 
-Saved Local fill v3 (`plate-v5`, denoise 0.52) clears every subject before extending
-visible texture along rows and columns. Where the side strips lack detail,
-the guide favors texture from above and below. The upload keeps that RGB
-under transparent pixels so LoadImage supplies the union to
-`SetLatentNoiseMask`. The worker retains the original PNG separately.
-The published plate copies the source exactly outside the union. Inside
-it blends from the guide at the seam to the sample eight pixels inward.
-Compare local mean colors and chroma, two-axis texture and repeated
-peaks at multiple scales. A donor with similar directional features
-can support the sample. An already striped guide is unreliable for
-replacing another pattern. Inspect `repairedRegions` for partial or
-full texture substitutions and `uncertainRegions` for weak evidence or
-a possible mismatch. Both list zero-based removal indices. Even detailed
-fills and supported stripes get an inspection warning if the local mean
-color or chroma loss differs by at least 48 levels from the selected
-donor without a repair. An additional 24-pixel probe flags unsupported
-broad stripes for inspection without using it to replace artwork.
-It needs visible contrast on both sides inside the mask and can miss
-wider, irregular or low-contrast bands. Check for repetition, shifted
-horizons and softened edges. With no visible context the sampler gets
-a neutral guide and its output is used as-is with an inspection warning.
-
-Frame extraction v4 (`cutout-v6`) runs v3 first. A saliency mask can
+Frame extraction (`cutout-v6`) recovers connected rail material before
+checking molded contours. A saliency mask can
 leave only a corner, or select the artwork inside the opening. When
-more than half of a measured frame is missing, v4 can use the original
+more than half of a measured frame is missing, it can use the original
 concept to recover coverage. Each of the four sides needs at least
 three separated parallel color transitions spanning most of the opening.
 The first step must be near the opening. A long gap ends the search.
@@ -288,7 +285,7 @@ Curved, faint, cropped or widely spaced details may have too little
 evidence. A step can form a shallow sill. Regenerated artwork has a
 different silhouette and remains outside this source-based recovery.
 
-Frame extraction v3 (`cutout-v5`) also accepts a shade repeated in two
+Rail recovery also accepts a shade repeated in two
 adjacent twelve-pixel spans at two neighboring depths. Each span needs
 at least nine paired opaque pixels. Where the connected area exceeds
 twelve times its observed coverage, only seeded cross-sections with
@@ -298,33 +295,13 @@ along the approved opening and changes only coverage. A missing sill
 cannot be reconstructed from the crop bounds. Similar-colored scenery
 can fool this check. Compare all four sides after any automatic recovery.
 
-### Earlier versions and unchanged operations
+### Reference-guided generation
 
-Mask v1 retains corner sampling (`cutout-v1`), while v2 uses `cutout-v2`.
-Reconstruction v1 retains the shipped global feather (`plate-v2`),
-including the small-image exception. Reconstruction v2 (`plate-v3`)
-uses both axes of the local removal union at any image size. These
-changes reuse the same remote nodes, models and settings. The earlier
-`plate-v1` in the proof was a pre-release experiment. It is not a
-supported replay target. Keep those original outputs for comparison.
+Frame extraction samples scenery outside the crop to distinguish adjacent
+background from the frame material. Settings record `restoredRailPixels`.
+Prop masks, manual corrections and regenerated frames bypass rail recovery.
 
-For the other three operations, v1 remains available for replay.
-
-- Extraction v1 (`cutout-v1`) only clears the opening in the returned
-  matte. For frames, v2 (`cutout-v3`) also looks for connected material
-  continuing matching opaque runs at two adjacent depths along the
-  opening. It samples scenery outside the crop, since symbols in the
-  opening can share the rail color. Each side uses its own observed
-  depth, falling back to the opposite side or the narrowest measurement.
-  Long, faint sections can recover while fractional edges and small gaps
-  stay intact. Settings record `restoredRailPixels`. Any restoration
-  prompts inspection. The opening is cleared last. Similar wall
-  colors and fragmented ornament can still confuse this heuristic. Prop
-  masks, manual corrections and regenerated frames bypass recovery.
-  A generated crop lacks independent exterior context. Its new silhouette
-  can differ from the source, so inspect the returned mask directly.
-- Full generation v1 (`plate-v2`) interpolates colors along each row.
-  V2 (`plate-v4`) mirrors texture from both sides of each missing span,
+- Full background regeneration (`plate-v4`) mirrors texture from both sides of each missing span,
   then fills fully hidden rows vertically. When horizontal context is
   eight pixels or less, the longer available axis takes priority. A completely
   hidden canvas still has only a neutral guide. For smooth generated
@@ -336,14 +313,15 @@ For the other three operations, v1 remains available for replay.
   Check for repeated detail and changed perspective.
 - Automatic Build Scene repairs and retries that switch to Regenerate
   default to v1 (`cutout-v1`) to keep full reference color, guidance 3.5
-  and denoise 0.68. Saved jobs keep their workflow version. Frames and
-  historical repairs without registered coverage can upgrade to v2
+  and denoise 0.68. Frames and repairs without registered coverage
+  can use v2
   (`cutout-v4`), which reduces reference saturation to 0.25. Both v1 and
   v2 sample the full crop at 512 long side with the verbatim prompt.
-- Prop redesign v3 (`design-v1`) composites the selected coverage onto
+- Prop redesign (`design-v2`) composites the selected coverage onto
   neutral gray before resizing. Coverage-weighted luminance below 128
   selects gray 192, otherwise 64. The subject keeps its original position
-  and scale in the crop. Saturation and sampler settings match v2. The
+  and scale in the crop. The masked reference retains full saturation
+  (`referenceSaturation: 1`). Sampler settings match v2. The
   single graph samples approximately 2.25 times as many pixels at the
   same aspect ratio. This can increase runtime and memory use.
   The artist prompt comes first, followed by instructions about visible
@@ -351,7 +329,7 @@ For the other three operations, v1 remains available for replay.
   `positivePrompt`, `referenceMaskId`, `backdrop` and `referenceSaturation`.
   The returned artwork gets its own segmentation and contact point.
   Check details, angle, contact, colors and materials before applying.
-- Prop redesign v4 (`design-v2`) keeps the v3 graph. It can restore bright,
+  This workflow can restore bright,
   continuously attached support below the generated cutout when the new side
   edges are distinct against the backdrop and the prior mask overlaps the
   support. The provider raster before resizing supplies color and continuous
@@ -364,11 +342,17 @@ For the other three operations, v1 remains available for replay.
   matte coverage alone cannot bridge a sustained gap.
   Shoulders above contact need visible side edges on both
   sides, and sustained, centered contours can taper into a rounded foot.
+  If bright-support recovery finds nothing, the measured prop contour can
+  recover a darker support when the prior mask covers most of the visible
+  support and reaches its lower face and both sides. The native raster can reveal
+  a complete backdrop gap that resizing would hide. This recovery keeps the
+  new RGB, treats prior alpha below 128 as excluded, and uses the original
+  prior alpha for the restored pixels.
   Keep is available for a shoulder whose opposite edge is ambiguous.
   Settings record `restoredSupportPixels`, including zero when the evidence
   is weak. Keep still edits the generated source.
 
-Prop redesign v3 and v4 have synthetic test coverage. Live quality and
+Prop redesign has synthetic test coverage. Live quality and
 artist acceptance are pending.
 
 All FLUX graphs use the concept checkpoint. Use ComfyUI 0.25.0 with the existing ComfyUI-RMBG

@@ -233,8 +233,8 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   the same operation back to the registered mask when available. The candidate
   records `settings.designVariantId` and the exact conditioning text in
   `settings.settings.positivePrompt`. Version 4 also records
-  `settings.settings.restoredSupportPixels`. Existing jobs keep their saved versions.
-  The new guidance does not guarantee matching details, angle or contact.
+  `settings.settings.restoredSupportPixels`. Inspect the candidate's details,
+  angle and contact before applying it.
 - Both routes keep the exact prompt and use the same queued `regenerate`
   request format. Read `workflow` to distinguish them. Local color works
   while the provider is offline. Its artwork records provider `local`, model
@@ -246,8 +246,7 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   edits. If you remove an area and recolor the remaining prop, Keep brings
   back that area's original pixels. Repeating a flagged color operation
   uses that same input cutout. An explicit `regenerate` strategy requests
-  image generation from the reported artwork. Previously queued image
-  requests keep their saved workflow even when the text matches a color.
+  image generation from the reported artwork.
 - POST `/jobs/:id/control` with `retryElement` uses the saved issue inputs.
   Omit `strategy` to repeat the operation. A plate accepts `reconstruct`
   (local fill) or `inpaint` (new empty scene from the reference). Props
@@ -255,7 +254,8 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   `regenerate` to request new frame artwork with the registered crop and
   clear reel opening. A blocked cell rejects the result. Suspected rail
   loss or a smooth background patch flags the new candidate for review.
-  New builds start with independent scenery (`flux-scenery/v1`). **Local
+  Build Scene saves independent scenery (`flux-scenery/v1`) first, then
+  generates the frame and props separately (`flux-artwork/v2`). **Local
   fill** (`reconstruct`, `flux-plate/v6`) uses the concept as a reference and
   retains scenery outside the removal rectangles. **Regenerate entire
   background** (`inpaint`, `flux-empty/v2`) uses the reference to produce a
@@ -292,13 +292,14 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   `currentRevision` and `current` variant ID. Read the cutout and effects via the private
   file routes. Compare using the current placements. A tight crop warrants
   edge inspection. A design change may leave colors or materials unchanged.
-  New prop pivots use the lowest row with alpha at least 128, matching
-  the shadow baseline. If the entire cutout falls below 128, the pivot
-  uses half the peak alpha, rounded up. A detached opaque mark can still
-  count as the base. A lone low corner can pull the horizontal pivot to
-  one side. Check alignment in the scene before applying a design.
-  Translucent feet below a solid body can fall below
-  the threshold. Inspect the silhouette for missing parts such as a pedestal.
+  New prop pivots and contact shadows use the same silhouette support.
+  The support uses alpha of at least 128. If the cutout never reaches 128,
+  the pivot uses half the peak alpha rounded up and there is no contact
+  shadow. Small stray islands and short,
+  narrow edge projections are filtered from the contact calculation.
+  Pivots account for nearby feet at slightly different heights. Inspect
+  alignment before applying a design, especially when a translucent foot
+  falls below the threshold or a detached mask region resembles a foot.
 - Mask corrections and re-extractions from the same source keep the
   current source pixels in place across crop changes, including when
   the original pivot came from an older contact rule. A pivot set or

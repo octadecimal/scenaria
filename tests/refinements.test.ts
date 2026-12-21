@@ -98,7 +98,7 @@ async function fixture(t: TestContext, { nested = false, legacy = false, gray = 
     const source = { sourceId, dimensions: crop.source };
     if (assetId === 'plate') {
       record.variant.sourceId = record.variant.id;
-      record.workflow = { id: 'flux-plate', version: 'v1' };
+      record.workflow = { id: 'flux-plate', version: 'v6' };
       record.settings.operation = { ...source, kind: 'inpaint', prompt: 'Empty garden',
         regions: [{ x: 6, y: 84, width: 40, height: 80 }] };
     } else {
@@ -695,15 +695,13 @@ async function checkRestoredDesign(dir: string, project: string, saved: (id: str
   } finally { restored.close(); }
 }
 
-for (const version of ['v3', 'v4']) test(`generated design ${version} pins selected coverage across Apply, retry and recovery`, async t => {
+test('generated design pins selected coverage across Apply, retry and recovery', async t => {
   const { db, scope, dir, color, apply, submit, result, retry, turn } = await colorSession(t);
   const blue = await color('blue');
   await apply(blue);
   const input = blue.artwork.variant;
-  const prompt = version === 'v4' ? steppedBasePrompt : 'Redesign the lantern with an arched grip and two hinges';
+  const prompt = steppedBasePrompt;
   const job = await submit(prompt);
-  if (version === 'v3') db.write(tx => tx.run(
-    "UPDATE refinements SET spec=json_set(spec,'$.workflow.version','v3') WHERE job=?", job.id));
   const saved = (id: string) => db.read(tx => frozen(tx, scope.projectId, id));
   assert.deepEqual(saved(job.id).designInput, input);
   const changeMask = (id: string) => db.write(tx => tx.run(
@@ -711,27 +709,24 @@ for (const version of ['v3', 'v4']) test(`generated design ${version} pins selec
   changeMask('right-cutout');
   await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
   changeMask(input.maskId!);
-  const png = version === 'v4'
-    ? await sharp(steppedBasePixels(384, 768), { raw: { width: 384, height: 768, channels: 4 } }).png().toBuffer()
-    : await white(384, 768);
+  const png = await sharp(steppedBasePixels(384, 768), { raw: { width: 384, height: 768, channels: 4 } }).png().toBuffer();
   const server = await turn(png);
   const item = await result(job.id);
   const { artwork } = item;
   assert.equal(server.requests.filter(url => url.pathname === '/prompt').length, 1);
-  assert.deepEqual(artwork.workflow, { id: 'flux-variant', version });
+  assert.deepEqual(artwork.workflow, { id: 'flux-variant', version: 'v4' });
   assert.equal(artwork.prompt, prompt);
   assert.equal(artwork.settings.designVariantId, input.id);
   assert.deepEqual(artwork.settings.render, { width: 384, height: 768 });
   const settings = artwork.settings.settings;
   assert.ok(settings && typeof settings === 'object' && !Array.isArray(settings));
-  if (version === 'v4') assert.ok(typeof settings.restoredSupportPixels === 'number' && settings.restoredSupportPixels > 0);
-  else assert.equal(settings.restoredSupportPixels, undefined);
+  assert.ok(typeof settings.restoredSupportPixels === 'number' && settings.restoredSupportPixels > 0);
   assert.ok(artwork.references.includes(input.id) && artwork.references.includes(input.maskId!));
   await apply(item);
   const repeat = await retry(job.id);
   assert.deepEqual(saved(repeat.id).designInput, input);
   assert.deepEqual(saved(repeat.id).workflow, artwork.workflow);
-  await checkRestoredDesign(dir, scope.projectId, saved, [job.id, repeat.id], version === 'v4' ? artwork : undefined);
+  await checkRestoredDesign(dir, scope.projectId, saved, [job.id, repeat.id], artwork);
   const again = await turn(png);
   await result(repeat.id);
   assert.deepEqual(await again.uploads[0]!.arrayBuffer(), await server.uploads[0]!.arrayBuffer());
@@ -878,9 +873,7 @@ test('recovery checks the frozen request, revision, input files and candidate ag
     "spec=json_set(spec,'$.revisionId','gone')", "request=json_set(request,'$.requestId','other')",
     "spec=json_set(spec,'$.operation.marks[0].radius',3)"]) await damage(job.id, changes);
   await damage(job.id, "spec=json_set(spec,'$.workflow.version','gone')");
-  db.write(tx => tx.run("UPDATE refinements SET spec=json_set(spec,'$.workflow.version','v1') WHERE job=?", job.id));
   await backupPoint(dir, memoryStore());
-  db.write(tx => tx.run("UPDATE refinements SET spec=json_set(spec,'$.workflow.version','v2') WHERE job=?", job.id));
   await turn(await white(44, 80));
   await damage(job.id, "candidate='left-1'");
   await damage(job.id, 'original=NULL');
@@ -1540,7 +1533,9 @@ test('a selected candidate replays without classifying itself as superseded', as
 });
 
 test('only an explicit upgrade of the same blocked mask replaces its warning across recovery', async t => {
-  const { post, get, db, mask, dir, scope } = await fixture(t);
+  const { post, get, db, mask, dir, scope, target } = await fixture(t);
+  db.write(tx => tx.run(`UPDATE artwork_variants SET record=json_set(record,
+    '$.workflow.id','guided-mask','$.workflow.version','retired') WHERE id=?`, target.variantId));
   const send = (body: object) => post('/refinements', body);
   const original = (await send(mask)).json();
   const upgrade = { ...mask, requestId: randomUUID(), workflow: 'latest', upgradeOf: original.id };
@@ -1548,7 +1543,6 @@ test('only an explicit upgrade of the same blocked mask replaces its warning acr
   db.write(tx => {
     const now = Date.now();
     const job = claimNext(tx, now)!;
-    tx.run("UPDATE refinements SET spec=json_set(spec,'$.workflow.version','v1') WHERE job=?", original.id);
     settle(tx, job, { kind: 'blocked', reason: 'unknown_workflow' }, {
       canPublish: () => false, publish: () => undefined,
     }, now);
@@ -1684,7 +1678,7 @@ test('plate retries preserve the recorded fill and support a new reference-guide
     const job = response.json();
     const { operation, workflow } = (await get('/refinements/' + job.id)).json();
     assert.deepEqual(workflow, strategy === 'reconstruct'
-      ? { id: 'flux-plate', version: 'v1' } : selectLayerWorkflow('inpaint'));
+      ? { id: 'flux-plate', version: 'v6' } : selectLayerWorkflow('inpaint'));
     assert.equal(operation.prompt, 'Empty garden');
     assert.deepEqual(operation.regions, [{ x: 6, y: 84, width: 40, height: 80 }]);
     const pivot = { x: 100, y: 50 };

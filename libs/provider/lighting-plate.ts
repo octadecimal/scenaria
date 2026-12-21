@@ -243,8 +243,8 @@ function surfaceDetail(source: Uint8Array, depth: Uint8Array, size: Dimensions, 
   return Math.min(1, depth[i]! / 12) * Math.max(-10, Math.min(10, detail));
 }
 
-export function lightingGuide(source: Uint8Array, size: Dimensions, regions: Region[], diffuse = false, keep?: Region) {
-  const openEnds = diffuse ? new Int8Array(size.width * size.height) : undefined;
+export function lightingGuide(source: Uint8Array, size: Dimensions, regions: Region[], keep?: Region) {
+  const openEnds = new Int8Array(size.width * size.height);
   const input = boundaryGuide(source, size, keep ? aroundInterior(regions, keep) : regions, openEnds);
   const { depth, guide, weak } = input;
   const { width, height } = size;
@@ -252,7 +252,7 @@ export function lightingGuide(source: Uint8Array, size: Dimensions, regions: Reg
   const vertical = { length: width, across: height, step: 1, stride: width };
   const distantRows = distantEdges(source, depth, horizontal);
   const distantColumns = distantEdges(source, depth, vertical);
-  const free = diffuse ? new Uint8Array(depth.length) : undefined;
+  const free = new Uint8Array(depth.length);
   const seen = new Set<string>();
   for (const region of regions) {
     const { x, y, width: w, height: h } = region;
@@ -266,10 +266,9 @@ export function lightingGuide(source: Uint8Array, size: Dimensions, regions: Reg
     if (rows.weak || columns.weak || (blocked && supported)) weak[y * width + x] = 1;
     // Never run the rectangular profile solver across a retained island.
     if (blocked || !supported || (keep && region === regions[0])) {
-      if (!free || !openEnds) continue;
       // Two missing ends mean a completely masked row/column or a
       // corner with no opposing donors. Include the entire rectangle to
-      // avoid a new seam where projections change. Keep slivers on v4.
+      // avoid a new seam where projections change. Use the directional seam for slivers.
       let open = false;
       for (let j = y; j < y + h; j++) {
         const start = j * width + x;
@@ -307,7 +306,7 @@ export function lightingGuide(source: Uint8Array, size: Dimensions, regions: Reg
           high = Math.max(high, field[i]!);
         }
       }
-      // A blurred v4 guide can leave a tint even after the solve.
+      // A blurred guide can leave a tint even after the solve.
       // Bound the residual light by the actual perimeter.
       for (let i = 0; i < field.length; i++) field[i] = Math.max(low, Math.min(high, field[i]!));
       extend(field, mask, pitch, rows.length, 4);
@@ -324,7 +323,7 @@ export function lightingGuide(source: Uint8Array, size: Dimensions, regions: Reg
       }
     }
   }
-  if (free?.includes(1) && depth.includes(0)) {
+  if (free.includes(1) && depth.includes(0)) {
     anchorEdges(source, input, free, horizontal, input.rows);
     anchorEdges(source, input, free, vertical, input.columns);
     for (let i = 0; i < free.length; i++) {
@@ -338,8 +337,7 @@ export function lightingGuide(source: Uint8Array, size: Dimensions, regions: Reg
       for (let i = 0; i < field.length; i++) {
         field[i] = base && free[i] ? 0 : guide[i * 4 + c]! - (base?.[Math.floor(i / width)] ?? 0);
       }
-      // Cover the full gap even when it spans the entire canvas. The
-      // shallower v5 residual solve leaves a tint from the initial guess.
+      // Cover the full gap even when it spans the entire canvas.
       extend(field, free, width, height, Infinity, 8);
       for (let i = 0; i < field.length; i++) {
         if (free[i] !== 1) continue;

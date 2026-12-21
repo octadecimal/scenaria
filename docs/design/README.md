@@ -187,10 +187,9 @@ Background reconstruction guesses what the flat image occluded. Study 2
 compared fills against a known plate and measured substantial drift in those
 hidden areas. These studies used different inputs and manual steps.
 
-For existing flat artwork, use assisted decomposition with extraction,
-local fill and reference-guided regeneration as appropriate. Keep those
-methods available as explicit repairs. Continue saved builds and retries
-with their recorded workflows and versions. Respect manual edits and locks.
+Use extraction, local fill and reference-guided regeneration as explicit
+artist-directed repairs when working from flat artwork. Keep each repair
+candidate available for comparison and respect manual edits and locks.
 Any future reversal of the default for new scenes requires a matched
 comparison against a successful plate-first baseline covering art fidelity,
 the revealed background after moving or hiding layers, independent

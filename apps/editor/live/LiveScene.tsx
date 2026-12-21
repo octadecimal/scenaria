@@ -6,7 +6,7 @@ import { Chat, GenerationReady, useChatEntries, type IssueEntry } from '../home/
 import { denied } from '../home/http.ts';
 import type { SceneController } from '../scene/controller.ts';
 import { SceneEditor } from '../scene/SceneEditor.tsx';
-import { Candidate, inspect, type Comparison, type Mark } from './inspection.tsx';
+import { Candidate, inspect, type Mark } from './inspection.tsx';
 import { Blocked, endedWithoutResult } from './Blocked.tsx';
 import { resource, type Access, type DocumentSession } from './session.ts';
 
@@ -16,9 +16,7 @@ type Props = Access & {
   offline: boolean; refresh: () => Promise<void>;
 };
 type Mask = { kind: 'mask'; id: string; marks: Mark[]; drawing?: boolean; confirmed?: Set<Mark> };
-type Mode = { kind: 'concept'; id: string; region?: Region } | { kind: 'candidate'; item: Candidate }
-  | { kind: 'alternative'; item: Comparison }
-  | Mask;
+type Mode = { kind: 'concept'; id: string; region?: Region } | { kind: 'candidate'; item: Candidate } | Mask;
 
 // Marks are immutable and only appended or undone. Each last mark identifies
 // one exact prefix of this review, even when a redraw uses the same points.
@@ -63,9 +61,6 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const flags = issues.filter(issue => issue.elementId === selected);
   const candidates = snapshot.jobs.flatMap(job => job.state === 'completed' && job.result?.kind === 'candidate'
     && job.result.elementId === selected ? [{ ...job.result, jobId: job.id }] : []);
-  const alternatives = snapshot.jobs.flatMap(({ result }) => result?.kind === 'build'
-    ? (result.alternatives ?? []).filter(a => a.elementId === selected && a.variant.assetId === variant?.assetId)
-    : []);
   const marks = mode?.kind === 'mask' ? mode.marks : [];
   function paint(edit: (list: Mark[]) => Mark[]) {
     review(current => current?.kind === 'mask' ? { ...current, drawing: false, marks: edit(current.marks) } : current);
@@ -236,7 +231,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         </div>
         {!mode.drawing && submitted(mode) && <p>These marks were submitted. Change them to refine again.</p>}
       </>}
-      {(item || mode?.kind === 'alternative') && <div className="scene-row">
+      {item && <div className="scene-row">
         <Button aria-pressed={isolated} onClick={() => isolate(true)}>Isolated</Button>
         <Button aria-pressed={!isolated} onClick={() => isolate(false)}>In scene</Button>
       </div>}
@@ -277,11 +272,6 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           await document.image(variant.sourceId, variant.crop.source);
           return { kind: 'mask', id: variant.id, marks: [] };
         })}>Refine cutout</Button>}
-      {alternatives.map(({ elementId, variant }, i) => <Button key={variant.id} disabled={pending}
-        onClick={() => show(selected, async () => {
-          await document.variant(variant);
-          return { kind: 'alternative', item: { elementId, artwork: { variant }, pivot: variant.pivot } };
-        })}>Compare alternative {i + 1}</Button>)}
       {candidates.map(({ variantId, jobId }, i) => <Button key={jobId} disabled={pending}
         onClick={() => compareCandidate(variantId, jobId)}>Compare candidate {i + 1}</Button>)}
     </>}

@@ -3,16 +3,15 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { z } from 'zod';
 import { artworkStore, getArtwork } from '../../libs/artwork/index.ts';
 import { reservedApproval } from '../../libs/concepts/index.ts';
-import { assessCutout, compareComposition, type Image } from '../../libs/assessment/index.ts';
-import { frameOpeningFits, FrozenApproval, Id, Region, Workflow, type ApprovedBreakdown, type OperationInput } from '../../libs/contracts/index.ts';
+import { frameOpeningFits, FrozenApproval, Id, Region, type ApprovedBreakdown, type OperationInput } from '../../libs/contracts/index.ts';
 import { appendChat, publishResult, readJob, reportIssue } from '../../libs/jobs/index.ts';
 import type { openDatabase, Snapshot, Transaction } from '../../libs/persistence/src/index.ts';
-import { ProviderError, selectLayerWorkflow, selectRepairWorkflow } from '../../libs/provider/index.ts';
+import { ProviderError } from '../../libs/provider/index.ts';
 import { currentClaim, type Advance, type Job } from '../../libs/queue/index.ts';
-import { editScene, initialize, openRevision, openScene, RevisionConflict } from '../../libs/revisions/index.ts';
-import { LockError, provisionalSymbols } from '../../libs/scene/index.ts';
+import { initialize, openRevision, openScene } from '../../libs/revisions/index.ts';
+import { provisionalSymbols } from '../../libs/scene/index.ts';
 import {
-  assemble, assessLayer, layerSeed, overlaps, readImage, renderBuild, renderLayers, stageLayer, subjects, type Issue, type Subject,
+  assemble, assessLayer, layerSeed, readImage, renderBuild, stageLayer, subjects, type Issue, type Subject,
 } from './build-art.ts';
 import type { JobLayerResolver } from './layer-provider.ts';
 import type { Handler } from './runner.ts';
@@ -20,21 +19,15 @@ import type { Handler } from './runner.ts';
 export { renderBuild };
 type Database = ReturnType<typeof openDatabase>;
 type Guard = (tx: Snapshot, job: Job) => z.infer<typeof FrozenApproval> | undefined;
-type Reference = (plan: ApprovedBreakdown, subject: Subject) => Promise<Image | null>;
-const stateFields = {
-  previews: z.array(Id),
-  issues: z.array(z.strictObject({
-    elementId: Id, region: Region, text: z.string(),
-    origin: z.enum(['layer', 'cutout', 'rail', 'comparison']).default('layer'),
-  })),
-  repairs: z.array(Id),
-};
-const State = z.union([
-  z.strictObject({ ...stateFields, artDirection: z.string(),
-    workflows: z.strictObject({ inpaint: Workflow, regenerate: Workflow }) }),
-  z.strictObject({ ...stateFields,
-    workflows: z.strictObject({ inpaint: Workflow, extract: Workflow, regenerate: Workflow }) }),
-]);
+const State = z.strictObject({
+  artDirection: z.string(),
+  workflows: z.strictObject({
+    inpaint: z.strictObject({ id: z.literal('flux-scenery'), version: z.literal('v1') }),
+    regenerate: z.strictObject({ id: z.literal('flux-artwork'), version: z.literal('v2') }),
+  }),
+  previews: z.array(Id).max(65),
+  issues: z.array(z.strictObject({ elementId: Id, region: Region, text: z.string() })),
+});
 type State = z.infer<typeof State>;
 
 function scope(tx: Snapshot, projectId: string) {
@@ -49,7 +42,7 @@ function authorized(tx: Snapshot, job: Job, guard: Guard) {
   return current && current.approval.projectId === job.projectId && equal(current, job.payload);
 }
 
-function validGeometry(plan: ApprovedBreakdown, independent: boolean) {
+function validGeometry(plan: ApprovedBreakdown) {
   const { source, grid: { opening, symbols, rows, columns } } = plan;
   const layers = subjects(plan);
   const stack = [...plan.roots];
@@ -64,11 +57,72 @@ function validGeometry(plan: ApprovedBreakdown, independent: boolean) {
     && equal(layers[0]!.region, { ...source, x: 0, y: 0 })
     && source.width <= 2048 && source.height <= 2048 && source.width * source.height <= 1_572_864
     && source.width % 16 === 0 && source.height % 16 === 0
-    && frameOpeningFits(plan, independent ? 1 : 0)
+    && frameOpeningFits(plan, 1)
     && opening.width >= columns && opening.height >= rows && symbols.every(id => provisionalSymbols.includes(id));
 }
 
-const genericProp = /^(?:(left|right) )?(?:subject|prop)$/i;
+const genericProp = /^(?:(left|right)\s+)?(?:subject|prop)$/i;
+const noteBreak = /(?<=[.!?])\s+|[;\r\n]+/;
+const detailBreak = /\s+(?:with|featuring)\s+/i;
+const placementCommand = /^(?:arrange|cent(?:er|re)|place|position|put)\b/i;
+const placement = /\b(?:centered|centred|flanks?|flanked|(?:on|at|to) (?:the )?(?:left|right|either side|each side)|in the cent(?:er|re))\b/i;
+const sceneRoles = /\b(?:reels?|slot symbols?|foreground (?:objects?|props?|subjects?))\b|\b(?:left|right|frame|props?)\s*:/i;
+const size = /\b\d+\s*(?:[×x:]|by)\s*\d+\b/gi;
+const frameGeometry = /\b(?:opening|aperture|grid|rails?)\b/i;
+
+function compositionDetail(text: string) {
+  return placementCommand.test(text) || placement.test(text) || sceneRoles.test(text)
+    || (frameGeometry.test(text) && text.search(size) >= 0);
+}
+
+function contextNote(note: string) {
+  // A placement command can govern a whole comma-separated list.
+  if (placementCommand.test(note)) return '';
+  return note.split(/,\s*/).map(part => {
+    const details = part.split(detailBreak);
+    const lead = details[0]!;
+    const theme = lead.replace(/\b\d+-reels?\s+/gi, '')
+      .replace(/\s+reels?\s+(?=(?:in|at|under|amid)\b)/gi, ' style ');
+    if (theme !== lead) details[0] = theme.replace(/\s+slot\b/i, '');
+    const conflict = details.findIndex(compositionDetail);
+    const appearance = conflict < 0 && theme === lead ? part : details.slice(0, conflict < 0 ? details.length : conflict).join(' with ');
+    return appearance.replace(size, '').replace(/\s+slot(?=[.!?]?$)/i, '').replace(/\s{2,}/g, ' ').trim();
+  }).filter(Boolean).join(', ');
+}
+
+// Only short labels borrow context. Keep descriptive directions self-contained
+// and discard concept clauses that specify objects by role, layout or geometry.
+function conceptContext(label: string, direction: string, reference: string) {
+  if (label.split(/\s+/).length > 4 || /[,;\r\n]|[.!?]\s+/.test(label)) return '';
+  const context = direction.split(noteBreak).map(note => contextNote(note.trim())).filter(Boolean).join(' ');
+  return context ? `\n${reference} (use only details compatible with this layer): ${context}` : '';
+}
+
+function conceptSubject(direction: string, side: string) {
+  const sidePosition = /\b(?:on|at|to)\s+(?:the\s+)?(left|right)\b(?:\s+side\b)?/gi;
+  const lighting = /\b(?:light|sunlight|moonlight|lighting|illumination|shadows?|glow|highlights?|lit)\b/i;
+  for (const note of direction.split(noteBreak)) {
+    const assignment = /^(left|right)\s*:\s*(.+?)[.!?]?$/i.exec(note.trim());
+    if (assignment) {
+      const subject = assignment[2]!.trim();
+      if (assignment[1]!.toLowerCase() === side && subject && !lighting.test(subject) && !compositionDetail(subject)) return subject;
+      continue;
+    }
+    let start = 0;
+    for (const match of note.matchAll(sidePosition)) {
+      const before = note.slice(start, match.index).trim();
+      start = match.index + match[0].length;
+      if (match[1]?.toLowerCase() !== side) continue;
+      const localPhrase = before.replace(/,\s*$/, '').split(/,\s*/).at(-1)!;
+      const subject = localPhrase.split(detailBreak).at(-1)!
+        .replace(/^[,\s]*(?:and\s+)?(?:(?:add|place|position|put)\s+)?/i, '')
+        .replace(/\s+(?:stands?|standing|sits?|sitting|rests?|resting|is|lies)\s*$/i, '')
+        .trim();
+      if (subject && !lighting.test(subject) && !compositionDetail(subject)) return subject;
+    }
+  }
+  return undefined;
+}
 
 function sceneryOrFrameDirection(subject: Subject, plan: ApprovedBreakdown, artDirection: string) {
   const { name, kind } = subject;
@@ -80,7 +134,6 @@ function sceneryOrFrameDirection(subject: Subject, plan: ApprovedBreakdown, artD
   const right = region.width - left - width, bottom = region.height - top - height;
   const instruction = kind === 'background'
     ? 'Paint an empty, unobstructed scenic environment edge to edge, with continuous ground and open foreground. '
-      + 'Use only the setting, palette, lighting and style from the concept direction. '
       + 'Omit foreground subjects, frames, reels, slot symbols, signage and text.'
     : 'Paint one isolated, straight-on rectangular reel frame with four complete rails and all outer edges in view. '
       + `Its single empty central opening has a ${width}:${height} width-to-height ratio. `
@@ -89,49 +142,40 @@ function sceneryOrFrameDirection(subject: Subject, plan: ApprovedBreakdown, artD
       + 'Align all four inner rails to the opening edges. '
       + 'Use a plain solid backdrop. Keep the opening clear of reels, symbols and text.';
   const subjectDirection = named ? `\nApproved ${kind}: ${label}.` : '';
-  return `${instruction}${subjectDirection}\nConcept direction: ${artDirection}`;
+  const reference = kind === 'background' ? 'Setting, palette, lighting and style reference'
+    : 'Theme, palette, materials and style reference for the frame finish';
+  return instruction + subjectDirection + conceptContext(label, artDirection, reference);
 }
 
 function studioPropDirection(name: string, artDirection: string, primary: boolean) {
   const label = name.trim();
   const generic = genericProp.exec(label);
-  const role = generic?.[1]?.toLowerCase();
+  const side = generic?.[1]?.toLowerCase();
+  const identity = side && conceptSubject(artDirection, side);
   const accent = primary ? 'the signature motif'
     : 'a complementary accessory with a distinct identity and silhouette from the signature motif';
-  const subject = !generic ? `Approved subject: ${label}.`
-    : role ? `Use the object named for the ${role} role in the concept direction. If unspecified, choose one prominent thematic accent as ${accent}.`
-      : `Choose one prominent thematic accent as ${accent}.`;
+  const subject = identity ? `Use this object as the isolated subject: ${identity}.`
+    : generic ? `Choose one prominent thematic accent as ${accent}.` : `Approved subject: ${label}.`;
   return `${subject}\nPaint one prominent, centered standalone object with a clean silhouette. `
     + 'Frame it so its longest side fills 70–80% of the corresponding image dimension. '
     + 'Show the entire object and its base or feet, with breathing room on all sides for glow and shadow. '
     + 'Use a solid neutral studio background. Omit the landscape, horizon, other objects, cast shadows and text. '
-    + 'Use the concept palette, materials, lighting and art style. Leave scene placement to assembly.\n'
-    + `Concept direction: ${artDirection}`;
+    + 'Leave scene placement to assembly.'
+    + conceptContext(label, artDirection, 'Theme, palette, materials, lighting and art style reference for the isolated object');
 }
 
 function request(job: Job, plan: ApprovedBreakdown, state: State) {
   const layers = subjects(plan);
-  const subject = state.repairs.length ? layers.find(e => e.id === state.repairs[0])! : layers[state.previews.length]!;
+  const subject = layers[state.previews.length]!;
   const source = { sourceId: plan.conceptId, dimensions: plan.source };
   const { region, name, kind } = subject;
-  if ('artDirection' in state) {
-    const prompt = (kind === 'prop'
-      ? studioPropDirection(name, state.artDirection, subject === layers.find(layer => layer.kind === 'prop'))
-      : sceneryOrFrameDirection(subject, plan, state.artDirection)).slice(0, 8192).toWellFormed();
-    const operation: OperationInput['operation'] = kind === 'background'
-      ? { kind: 'inpaint', ...source, regions: layers.slice(1).map(e => e.region), prompt }
-      : { kind: 'regenerate', ...source, region, prompt };
-    return { subject, input: { operation, workflow: state.workflows[operation.kind], seed: layerSeed(job, subject.id) } };
-  }
+  const prompt = (kind === 'prop'
+    ? studioPropDirection(name, state.artDirection, subject === layers.find(layer => layer.kind === 'prop'))
+    : sceneryOrFrameDirection(subject, plan, state.artDirection)).slice(0, 8192).toWellFormed();
   const operation: OperationInput['operation'] = kind === 'background'
-    ? { kind: 'inpaint', ...source, regions: layers.slice(1).map(e => e.region),
-      prompt: ('Empty scenery only, no props, frame, reels or symbols. ' + name).slice(0, 8192) }
-    : job.stepRetries || state.repairs.length
-      ? { kind: 'regenerate', ...source, region,
-        prompt: ('Preserve the complete silhouette and lighting of the reference ' + name).slice(0, 8192) }
-      : { kind: 'extract', ...source, region };
-  const workflow = selectLayerWorkflow(operation.kind, state.workflows[operation.kind]);
-  return { subject, input: { operation, workflow } };
+    ? { kind: 'inpaint', ...source, regions: layers.slice(1).map(e => e.region), prompt }
+    : { kind: 'regenerate', ...source, region, prompt };
+  return { subject, input: { operation, workflow: state.workflows[operation.kind], seed: layerSeed(job, subject.id) } };
 }
 
 export function buildResolver(db: Database, root: string, guard: Guard): JobLayerResolver {
@@ -154,68 +198,6 @@ function report(tx: Transaction, job: Job, issues: Issue[], summary: string) {
   appendChat(tx, job.projectId, job.id, { kind: 'summary', text: summary });
 }
 
-type Store = ReturnType<typeof artworkStore>;
-// The initial build registers each cutout one-to-one with the source.
-// A box inside a crop can still show scenery or a different prop. Only
-// attribute it to one cutout when its artwork covers the entire box or
-// independent rail evidence explains why frame pixels are missing.
-function covers(crop: Region, rgba: Uint8Array, box: Region, missingRails: boolean) {
-  const x = box.x - crop.x, y = box.y - crop.y;
-  if (x < 0 || y < 0 || x + box.width > crop.width || y + box.height > crop.height) return false;
-  if (missingRails) return true;
-  for (let row = y; row < y + box.height; row++) {
-    for (let col = x; col < x + box.width; col++) {
-      if (rgba[(row * crop.width + col) * 4 + 3] !== 255) return false;
-    }
-  }
-  return true;
-}
-
-async function review(store: Store, state: State, plan: ApprovedBreakdown,
-  scene: ReturnType<typeof openRevision>, reference: Reference) {
-  const concept = await readImage(store, plan.projectId, plan.conceptId);
-  const { composition, images } = await renderLayers(store, scene);
-  // Compare the immutable first revision. No later artist pixels enter either raster.
-  const changes = compareComposition({ concept, composition, source: plan.source, grid: plan.grid, artistChanges: [] });
-  const [plate, frame, ...props] = subjects(plan);
-  const cutouts = [...props, frame!].map(subject => {
-    const variant = scene.variants.find(v => v.assetId === subject.id)!;
-    return { subject, crop: variant.crop, rgba: images.get(variant.id)! };
-  });
-  for (const { region, category } of changes) {
-    const missingRails = state.issues.some(i => i.origin === 'rail' && i.elementId === frame!.id && overlaps(i.region, region));
-    const owners = cutouts.filter(c => covers(c.crop.region, c.rgba, region,
-      missingRails && c.subject.kind === 'frame' && !props.some(p => overlaps(p.region, region))));
-    const layer = owners.length === 1 && !equal(region, plate!.region) ? owners[0]!.subject : plate!;
-    state.issues.push({ elementId: layer.id, region, origin: 'comparison', text: category === 'unavailable'
-      ? 'Comparison unavailable. Inspect this area.' : 'Visible difference in the first pass. Compare this area with the concept.' });
-  }
-  for (const { subject: prop, crop, rgba } of cutouts) {
-    if (prop.kind !== 'prop') continue;
-    if (!changes.some(c => c.category === 'difference' && overlaps(c.region, prop.region))) continue;
-    const cutout = { dimensions: crop.output, rgba };
-    const advice = assessCutout({ cutout, crop, reference: await reference(plan, prop) });
-    for (const finding of advice.findings) {
-      if (finding.category === 'silhouette') continue;
-      state.issues.push({ elementId: prop.id, region: finding.region, origin: 'cutout',
-        text: 'Check the cutout (' + finding.category + '). Compare, Refine or Retry.' });
-      if (finding.action === 'regenerate') state.repairs.push(prop.id);
-    }
-  }
-}
-
-function matchesReference(candidate: Image, expected: Image | null, concept: Image, region: Region) {
-  if (!expected || !equal(expected.dimensions, candidate.dimensions)) return false;
-  for (let p = 0; p < candidate.rgba.length; p += 4) {
-    if (candidate.rgba[p + 3] !== expected.rgba[p + 3]) return false;
-    if (!candidate.rgba[p + 3]) continue;
-    const x = region.x + (p / 4) % region.width, y = region.y + Math.floor(p / 4 / region.width);
-    const i = (y * concept.dimensions.width + x) * 4;
-    for (let c = 0; c < 3; c++) if (Math.abs(concept.rgba[i + c]! - candidate.rgba[p + c]!) > 16) return false;
-  }
-  return true;
-}
-
 // Only the JSON checkpoint survives settlement. Keep staged files bound to
 // the decision across a busy writer retry, even if a router recreates handlers.
 const publication = Symbol('build publication');
@@ -225,28 +207,28 @@ function advance(state: State, progress: number, write?: (tx: Transaction, job: 
   return { kind: 'advance', progress, checkpoint: state, ...(write && { [publication]: write }) };
 }
 
-export function buildHandler(db: Database, root: string, guard: Guard,
-  reference: Reference = async () => null): Handler {
+export function buildHandler(db: Database, root: string, guard: Guard): Handler {
   const store = artworkStore(db, root);
   function finish(tx: Transaction, job: Job, state: State) {
     const names = FrozenApproval.parse(job.payload).approval.elements
       .filter(e => state.issues.some(issue => issue.elementId === e.id)).map(e => e.name).join(', ');
-    const next = 'artDirection' in state ? ' Compare the assembly with the approved concept.' : '';
-    report(tx, job, state.issues, ('Scene ready for editing. Inspect the new background.' + next
+    report(tx, job, state.issues, ('Scene ready for editing. Inspect the new background.'
+      + ' Compare the assembly with the approved concept.'
       + (names ? ` Inspect flagged areas on ${names} before refining or retrying.` : '')).slice(0, 8192));
   }
   return {
     input(job) {
       const { approval } = FrozenApproval.parse(job.payload);
+      const checkpoint = State.safeParse(job.checkpoint);
+      if (!checkpoint.success) return { local: async () => ({ kind: 'blocked' }) };
+      const state = checkpoint.data;
+      const count = subjects(approval).length;
       if (job.progress === 0) return { local: async () => {
-        const initial = job.checkpoint !== null ? State.parse(job.checkpoint) : {
-          workflows: { inpaint: selectLayerWorkflow('reconstruct'), extract: selectLayerWorkflow('extract'),
-          regenerate: selectRepairWorkflow() }, previews: [], issues: [], repairs: [] };
-        if (!validGeometry(approval, 'artDirection' in initial)) return { kind: 'blocked' };
-        return advance(initial, 0.01);
+        if (!validGeometry(approval) || state.previews.length) return { kind: 'blocked' };
+        return advance(state, 0.01);
       } };
-      const state = State.parse(job.checkpoint);
-      if (state.previews.length < subjects(approval).length || state.repairs.length) {
+      if (state.previews.length > count) return { local: async () => ({ kind: 'blocked' }) };
+      if (state.previews.length < count) {
         return request(job, approval, state).input;
       }
       return { local: async () => {
@@ -256,10 +238,7 @@ export function buildHandler(db: Database, root: string, guard: Guard,
           return openRevision(tx, scope(tx, job.projectId), result.revisionId);
         });
         if (!scene) return { kind: 'blocked' };
-        // Differences from the concept are expected for independent artwork.
-        // Keep the concept and first revision available for manual comparison.
-        if (!('artDirection' in state)) await review(store, state, approval, scene, reference);
-        return state.repairs.length ? advance(state, 0.9) : advance(state, 1, (tx, active) => finish(tx, active, state));
+        return advance(state, 1, (tx, active) => finish(tx, active, state));
       } };
     },
     async prepare(job, result) {
@@ -270,49 +249,11 @@ export function buildHandler(db: Database, root: string, guard: Guard,
       if (!equal(result.layer?.operation, input.operation) || !equal(result.workflow, input.workflow)) {
         return { kind: 'reject' };
       }
-      const independent = 'artDirection' in state;
-      const concept = independent ? undefined : await readImage(store, job.projectId, approval.conceptId);
-      const assessment = assessLayer(approval, subject, result, concept);
+      const assessment = assessLayer(approval, subject, result);
       if (!assessment) return { kind: 'reject' };
-      // Lighting clearance belongs to this prop variant, just like its mask.
-      const origin = subject.kind === 'prop' ? 'cutout' : 'layer';
-      for (const issue of assessment.issues) state.issues.push({ origin, ...issue });
-      const index = subjects(approval).findIndex(e => e.id === subject.id);
-      const parent = state.repairs.length ? db.read(tx => getArtwork(tx, job.projectId, state.previews[index]!).variant) : undefined;
-      const { insert, variant } = await stageLayer(store, approval, subject, result, concept,
-        parent?.pivot ?? assessment.pivot, parent);
+      state.issues.push(...assessment.issues);
+      const { insert, variant } = await stageLayer(store, approval, subject, result, assessment.pivot);
       state.previews.push(variant.id);
-      if (parent && concept) {
-        state.repairs.shift();
-        const matches = !assessment.issues.length && matchesReference(result, await reference(approval, subject),
-          concept, subject.region);
-        return advance(state, state.repairs.length ? 0.9 : 1, (tx, active) => {
-          insert(tx);
-          const saved = readJob(tx, active.projectId, active.id).result;
-          if (saved?.kind !== 'build') throw new Error('No initial build');
-          let applied = false;
-          if (matches) {
-            try {
-              editScene(tx, scope(tx, job.projectId), { commandId: randomUUID(), expectedRevision: saved.revisionId,
-                target: subject.id, edit: { type: 'SelectVariant', variantId: variant.id, variant },
-                expected: { type: 'SelectVariant', variantId: parent.id } }, { actor: 'director', promptId: job.id });
-              applied = true;
-              // The replacement passed both mask and lighting checks. Keep
-              // first-pass comparisons and untagged legacy findings.
-              state.issues = state.issues.filter(issue => issue.origin !== 'cutout' || issue.elementId !== subject.id);
-            } catch (error) {
-              if (!(error instanceof RevisionConflict || error instanceof LockError)) throw error;
-            }
-          }
-          if (!applied) {
-            saved.alternatives = [...(saved.alternatives ?? []), { elementId: subject.id, variant }];
-          }
-          publishResult(tx, job.projectId, job.id, { ...saved, previews: state.previews });
-          appendChat(tx, job.projectId, job.id, { kind: 'director', text: (subject.name + (applied
-            ? ' updated. Compare the correction with the original.' : ' alternative saved. Your selection is unchanged.')).slice(0, 8192) });
-          if (!state.repairs.length) finish(tx, active, state);
-        });
-      }
       const count = subjects(approval).length;
       return advance(state, 0.8 * state.previews.length / count, (tx, active) => {
         insert(tx);
@@ -338,22 +279,11 @@ export function buildHandler(db: Database, root: string, guard: Guard,
     publish(tx, job, step: BuildStep) {
       step[publication]?.(tx, job);
     },
-    exhausted(job) {
-      if (!job.checkpoint) return;
-      const state = State.parse(job.checkpoint);
-      if (!state.repairs.length) return;
-      const { approval } = FrozenApproval.parse(job.payload);
-      const { subject } = request(job, approval, state);
-      state.repairs.shift();
-      state.issues.push({ elementId: subject.id, region: subject.region, origin: 'layer',
-        text: 'Automatic correction exhausted its retry limit. Compare or Retry this prop.' });
-      return state.repairs.length ? advance(state, job.progress) : advance(state, 1, (tx, active) => finish(tx, active, state));
-    },
     stopped(tx, job, now) {
       if (job.state !== 'running') {
         if (!reservedApproval(tx, job, now)) return;
         const built = readJob(tx, job.projectId, job.id).result?.kind === 'build';
-        const issues = built ? State.parse(job.checkpoint).issues : [];
+        const issues = built ? State.safeParse(job.checkpoint).data?.issues ?? [] : [];
         report(tx, job, issues, 'The saved workflow or a required dependency is unavailable. '
           + (built ? 'Review stopped. Keep editing and compare flagged regions.' : 'Build stopped. Completed previews are saved.'));
         return;
@@ -361,7 +291,7 @@ export function buildHandler(db: Database, root: string, guard: Guard,
       if (!authorized(tx, job, guard)) return;
       const result = readJob(tx, job.projectId, job.id).result;
       if (result?.kind === 'build') {
-        report(tx, job, State.parse(job.checkpoint).issues, 'Review incomplete. Keep editing and compare flagged regions.');
+        report(tx, job, State.safeParse(job.checkpoint).data?.issues ?? [], 'Review incomplete. Keep editing and compare flagged regions.');
       } else {
         report(tx, job, [], 'Build stopped. Inspect the region and opening, then confirm a corrected plan. Completed previews are saved.');
         return 'blocked';

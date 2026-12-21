@@ -40,22 +40,20 @@ function reflect(distance: number, length: number) {
   return phase < length ? phase : 2 * length - 1 - phase;
 }
 
-export function sceneryGuide(source: Uint8Array, { width, height }: Dimensions, regions: Region[], verticalFirst = false) {
+export function sceneryGuide(source: Uint8Array, { width, height }: Dimensions, regions: Region[]) {
   const guide = new Uint8Array(source);
   for (const r of regions) {
     for (let y = r.y; y < r.y + r.height; y++) {
       guide.fill(0, (y * width + r.x) * 4, (y * width + r.x + r.width) * 4);
     }
   }
-  // Try the preferred direction first. For narrow margins use the
+  // Try rows first. For narrow margins use the
   // longer axis, skipping lengths absent from both passes.
   let minimum = 9;
   while (minimum > 0) {
-    const rows = () => extend(guide, height, width, width, 1, minimum);
-    const columns = () => extend(guide, width, height, 1, width, minimum);
-    const first = verticalFirst ? columns() : rows();
+    const first = extend(guide, height, width, width, 1, minimum);
     if (first < 0) return guide;
-    const second = verticalFirst ? rows() : columns();
+    const second = extend(guide, width, height, 1, width, minimum);
     if (second < 0) return guide;
     minimum = Math.max(first, second);
   }
