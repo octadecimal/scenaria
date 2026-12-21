@@ -184,7 +184,7 @@ Rules:
 
 ### Slice 3: Same-scene comparison and artist verdict
 
-- **Status:** in progress
+- **Status:** merged in #108
 - **Merge:** on green
 - **Depends on:** Slice 2a
 
