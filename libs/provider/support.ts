@@ -1,4 +1,5 @@
 import type { Dimensions } from '../contracts/index.ts';
+import { restorePropSupport } from './prop-support.ts';
 
 type Span = { left: number; right: number };
 type Row = Span & { y: number };
@@ -12,9 +13,15 @@ function overlap(a: Span, b: Span): Span {
   return { left: Math.max(a.left, b.left), right: Math.min(a.right, b.right) };
 }
 
+export function recoverSupport(alpha: Uint8Array, rgb: Uint8Array, prior: Uint8Array, size: Dimensions,
+  generated: Generated) {
+  const restored = recoverBrightSupport(alpha, rgb, prior, size, generated);
+  return restored || restorePropSupport(alpha, rgb, size, prior);
+}
+
 // Prior coverage supplies overlap evidence. All restored pixels need a
 // generated contour or a visible connection between generated surfaces.
-export function recoverSupport(alpha: Uint8Array, rgb: Uint8Array, prior: Uint8Array, { width, height }: Dimensions,
+function recoverBrightSupport(alpha: Uint8Array, rgb: Uint8Array, prior: Uint8Array, { width, height }: Dimensions,
   generated: Generated) {
   const contact = Math.floor(alpha.findLastIndex(value => value >= 128) / width);
   if (contact < 0 || contact === height - 1) return 0;

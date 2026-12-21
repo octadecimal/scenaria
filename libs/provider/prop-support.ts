@@ -277,14 +277,36 @@ export function propSupport(alpha: Uint8Array, rgba: Uint8Array, { width, height
   return best.columns;
 }
 
-export function restorePropSupport(alpha: Uint8Array, rgba: Uint8Array, size: Dimensions) {
+function priorConfirmsSupport(support: Column[], alpha: Uint8Array, prior: Uint8Array, width: number) {
+  let missing = 0, shared = 0, base = 0, sharedBase = 0;
+  for (const { x, top, bottom } of support) {
+    const lowerThird = bottom - Math.ceil((bottom - top) / 3);
+    for (let y = top; y < bottom; y++) {
+      const i = y * width + x;
+      if (alpha[i]! >= 128) continue;
+      const covered = Number(prior[i]! >= 128);
+      missing++;
+      shared += covered;
+      if (y >= lowerThird) {
+        base++;
+        sharedBase += covered;
+      }
+    }
+  }
+  // Matching just the upper face of a deeper replacement cannot confirm
+  // its new ground contact.
+  return missing > 0 && shared >= missing * 0.75 && base > 0 && sharedBase >= base * 0.6;
+}
+
+export function restorePropSupport(alpha: Uint8Array, rgba: Uint8Array, size: Dimensions, prior?: Uint8Array) {
   const support = propSupport(alpha, rgba, size);
-  if (!support) return 0;
+  if (!support || (prior && !priorConfirmsSupport(support, alpha, prior, size.width))) return 0;
   let restored = 0;
   for (const { x, top, bottom } of support) for (let y = top; y < bottom; y++) {
     const i = y * size.width + x;
-    if (alpha[i]! >= 128) continue;
-    alpha[i] = 255;
+    const coverage = prior ? prior[i]! : 255;
+    if (alpha[i]! >= 128 || coverage < 128) continue;
+    alpha[i] = coverage;
     restored++;
   }
   return restored;

@@ -50,18 +50,21 @@ function fixture(kind: Fixture) {
   return { rgb, alpha };
 }
 
-async function register(f: ReturnType<typeof fixture>) {
-  const job = await prepareLayer({ requestId: 'support', workflow: { id: 'flux-artwork', version: 'v2' },
+async function register(f: ReturnType<typeof fixture>, prior?: Uint8Array) {
+  const workflow = prior ? { id: 'flux-variant', version: 'v4' } : { id: 'flux-artwork', version: 'v2' };
+  const job = await prepareLayer({ requestId: 'support', workflow,
     operation: { kind: 'regenerate', sourceId: 'reference', prompt: 'One isolated object', dimensions: size, region } },
-  'support', async () => ({ source: f.rgb }), signal);
+  'support', async () => ({ source: f.rgb, ...(prior && {
+    prior: { sourceId: 'reference', maskId: 'prior', region, alpha: prior },
+  }) }), signal);
   const decoded = await sharp(f.rgb, { raw: { ...size, channels: 4 } })
     .resize({ ...job.size, kernel: 'nearest' }).raw().toBuffer();
   const mask = await sharp(f.alpha, { raw: { ...size, channels: 1 } })
     .resize({ ...job.size, kernel: 'nearest' }).greyscale().raw().toBuffer();
   for (let i = 0; i < mask.length; i++) decoded[i * 4 + 3] = mask[i]!;
-  const { variant, result } = await job.finish(decoded);
+  const { variant, result, provenance } = await job.finish(decoded);
   assert.ok(variant);
-  return { variant, result };
+  return { variant, result, provenance };
 }
 
 for (const kind of ['wide', 'tall'] as const) test('independent registration restores the bounded ' + kind + ' support', async () => {
@@ -96,6 +99,49 @@ test('a short pale stretch in the lower edge retains the corroborated RGB betwee
 test('a gap without matching material remains transparent', async () => {
   const { variant } = await register(fixture('slot'));
   assert.equal(variant.alpha[pixel(114, 101)], 0);
+});
+
+function widePrior(bottom = 106) {
+  const { alpha } = fixture('wide');
+  for (let y = 78; y < bottom; y++) alpha.fill(255, pixel(37, y), pixel(155, y));
+  return alpha;
+}
+
+test('redesign restores a dark, measured support only within the prior coverage', async () => {
+  const prior = widePrior();
+  for (let y = 93; y < 98; y++) prior.fill(0, pixel(86, y), pixel(95, y));
+  const softened = pixel(74, 103);
+  prior[softened] = 176;
+  const { variant, result, provenance } = await register(fixture('wide'), prior);
+  const stone = pixel(75, 103);
+  assert.equal(variant.alpha[stone], 255);
+  assert.equal(variant.alpha[softened], 176);
+  assert.equal(variant.alpha[pixel(90, 96)], 0, 'previous exclusion stays open');
+  assert.equal(variant.alpha[pixel(36, 100)], 0);
+  assert.equal(variant.alpha[pixel(75, 108)], 0);
+  assert.deepEqual([...result.rgba.subarray(4 * stone, 4 * stone + 3)],
+    [...variant.unmasked.subarray(4 * stone, 4 * stone + 3)]);
+  assert.ok(provenance.settings && 'restoredSupportPixels' in provenance.settings);
+  assert.ok(provenance.settings.restoredSupportPixels > 0);
+});
+
+test('redesign leaves a measured support excluded by the prior matte transparent', async () => {
+  const f = fixture('wide');
+  const { variant } = await register(f, f.alpha);
+  assert.equal(variant.alpha[pixel(75, 103)], 0);
+});
+
+test('redesign does not partially restore a deeper replacement from the old shallow support', async () => {
+  const { variant } = await register(fixture('tall'), widePrior(116));
+  assert.equal(variant.alpha[pixel(75, 100)], 0);
+  assert.equal(variant.alpha[pixel(75, 121)], 0);
+});
+
+for (const kind of ['floor', 'hard-shadow', 'detached', 'hole'] as const) test('redesign keeps the omission transparent for ' + kind, async () => {
+  const { variant, provenance } = await register(fixture(kind), widePrior());
+  assert.equal(variant.alpha[pixel(90, 103)], 0);
+  assert.ok(provenance.settings && 'restoredSupportPixels' in provenance.settings);
+  assert.equal(provenance.settings.restoredSupportPixels, 0);
 });
 
 for (const kind of ['detached', 'floor', 'shadow', 'hard-shadow', 'hole', 'thin-rim'] as const) test('independent registration preserves transparency for ' + kind, async () => {

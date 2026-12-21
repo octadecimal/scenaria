@@ -336,6 +336,10 @@ Prop masks, manual corrections and regenerated frames bypass rail recovery.
   matte coverage alone cannot bridge a sustained gap.
   Shoulders above contact need visible side edges on both
   sides, and sustained, centered contours can taper into a rounded foot.
+  If bright-support recovery finds nothing, the measured prop contour can
+  recover a darker support when the prior mask covers most of the visible
+  support and its lower face. This recovery keeps the new RGB and clips the
+  restored coverage to the prior matte, including its holes and soft edges.
   Keep is available for a shoulder whose opposite edge is ambiguous.
   Settings record `restoredSupportPixels`, including zero when the evidence
   is weak. Keep still edits the generated source.
