@@ -202,8 +202,9 @@ The [conversation projection](../../apps/editor/live/conversation.ts) joins
 paged Chat, saved comparisons, and the target's current artwork. The
 [synthetic Workbench story](../../tests/workbench-fixture.ts) reproduces the
 offline study's prompt order, four targets, and initial and reviewed method
-states. Tests cover 66 logical entries from 70 raw rows, 50 + 20 cursor
-paging, and a separate adjacent-opening boundary.
+states, with the study's layer bounds and three conversation phases.
+Tests cover 66 logical entries from 70 raw rows, 50 + 20 cursor paging,
+and a separate adjacent-opening boundary.
 
 Rules:
 
@@ -213,6 +214,9 @@ Rules:
 - Keep method availability, viewed method, saved result, and the scene's
   live artwork independent. Derive the live marker from the target's
   current variant and classify phases only from explicit project data.
+- Close Concept with the build approval. Classify later activity from the
+  same job as Build. Candidate responses carry the frozen Original as
+  their base and the job result as their artwork.
 
 ### Slice 3: Find and inspect prompts in Chat
 

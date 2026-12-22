@@ -40,6 +40,7 @@ test('one receipt key survives paging across adjacent openings', () => {
   assert.equal(paged.entries.length, 50);
   assert.equal(paged.entries[1]?.key, 'entry:10');
   assert.equal(latest.entries[0]?.sequence, 3);
+  assert.equal(paged.entries[2]?.phase, undefined);
   assert.equal(paged.entries[0]?.sequence, 2);
   assert.equal(paged.entries[0]?.key, 'comparison:pair');
   assert.equal(latest.entries[0]?.key, paged.entries[0]?.key);
@@ -90,10 +91,40 @@ test('projects the 66-entry Workbench story under strict cursor paging', () => {
   assert.deepEqual(projected.entries.flatMap(e =>
     e.kind === 'entry' && e.entry.message.kind === 'issue' ? [e.entry.message.text] : []),
   ['Soft edge on the tassel', 'Lettering clipped at the right edge']);
-  assert.equal(projected.entries.find(e => e.kind === 'entry' && e.entry.message.kind === 'summary'
-    && e.entry.message.text === 'Placement saved for Left lantern.')?.phase, undefined);
-  assert.equal(fixture.candidates.size, 6);
+  assert.deepEqual(projected.entries.map(e => e.phase), [
+    ...Array(6).fill('concept'), ...Array(13).fill('build'), ...Array(47).fill('redesign'),
+  ]);
+  assert.equal(fixture.candidates.size, 7);
   assert.equal(fixture.candidates.get('comparison-2-flux-control-result')?.current, 'comparison-2-flux-control-result');
+});
+
+test('candidate responses match the editor guard and the saved urn binding', () => {
+  const fixture = workbenchStory();
+  const { snapshot, scene: document, candidates } = fixture;
+  for (const receipt of snapshot.comparisons!) {
+    const { elementId, variantId: original } = receipt.request;
+    const target = document.hierarchy.elements.find(e => e.id === elementId);
+    assert.ok(target && 'variantId' in target);
+    for (const { jobId } of receipt.members) {
+      const job = snapshot.jobs.find(j => j.id === jobId);
+      if (job?.result?.kind !== 'candidate') continue;
+      const resultId = job.result.variantId;
+      const item = candidates.get(resultId);
+      assert.equal(item?.variantId, original, 'Compare must receive the receipt Original as its base');
+      assert.equal(item.artwork.variant.id, resultId);
+      assert.equal(item.artwork.variant.assetId, target.assetId);
+      assert.equal(item.elementId, elementId);
+      assert.equal(item.jobId, jobId);
+      assert.equal(item.current, target.variantId);
+      assert.equal(item.currentRevision, document.revisionId);
+      assert.equal(item.superseded, false);
+    }
+  }
+  const soften = candidates.get('urn-shadow-variant');
+  assert.equal(soften?.variantId, 'urn-1');
+  assert.equal(soften.artwork.variant.id, 'urn-shadow-variant');
+  assert.equal(soften.current, 'comparison-2-flux-control-result');
+  assert.equal(soften.superseded, true);
 });
 
 test('joins warning and activity by job and derives view and live independently across snapshots', () => {

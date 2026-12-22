@@ -28,27 +28,29 @@ export function workbenchPage(rows: readonly ChatEntry[], before = Number.MAX_SA
 function harborScene() {
   const document = scene();
   const { elements, roots } = document.hierarchy;
-  const { placements } = document.layouts.landscape;
+  const layout = document.layouts.landscape;
+  const { placements } = layout;
+  const source = { width: 1600, height: 900 };
+  layout.size = source;
+  layout.safeArea = { x: 0, y: 0, ...source };
+  document.grid.opening = { x: 374, y: 174, width: 852, height: 512 };
   const lantern = elements.find((element): element is Prop => element.id === 'left' && element.kind === 'prop')!;
   const original = document.variants.find(variant => variant.id === 'left-1')!;
   const props = [
-    { id: 'urn', name: 'Stone urn', region: { x: 259, y: 128, width: 44, height: 44 } },
-    { id: 'sign', name: 'Title sign', region: { x: 117, y: 8, width: 86, height: 22 } },
+    { id: 'urn', name: 'Stone urn' },
+    { id: 'sign', name: 'Title sign' },
   ];
-  for (const { id, name, region } of props) {
+  for (const { id, name } of props) {
     const children = lantern.children.map(child => child.replace('left', id));
-    const { x, y, width, height } = region;
-    const pivot = { x: width / 2, y: height };
     elements.push({ ...lantern, id, name, children, variantId: id + '-1', assetId: id });
     for (const [index, child] of lantern.children.entries()) {
       const sprite = elements.find(element => element.id === child)!;
       elements.push({ ...sprite, id: children[index]! });
       placements[children[index]!] = { ...placements[child]! };
     }
-    placements[id] = { ...placements.left!, position: { x: x + pivot.x, y: y + pivot.y } };
+    placements[id] = { ...placements.left! };
     document.variants.push({
-      ...original, id: id + '-1', assetId: id, pivot,
-      crop: { ...original.crop, region, output: { width, height } },
+      ...original, id: id + '-1', assetId: id,
       maskId: id + '-cutout', effects: { shadow: id + '-shadow-1', glow: id + '-glow-1' },
     });
   }
@@ -56,6 +58,17 @@ function harborScene() {
   elements.find(element => element.id === 'frame')!.name = 'Brass frame';
   elements.find(element => element.id === 'reels')!.name = 'Reels';
   elements.find(element => element.id === 'plate')!.name = 'Harbor dusk';
+  const bounds = {
+    sign: [584, 40, 432, 112], left: [78, 130, 234, 430], right: [1288, 130, 234, 430],
+    urn: [1296, 640, 218, 220], frame: [350, 150, 900, 560], plate: [2, 2, 1596, 896],
+  } as const;
+  for (const [id, [x, y, width, height]] of Object.entries(bounds)) {
+    const variant = document.variants.find(item => item.assetId === id)!;
+    const pivot = { x: width / 2, y: height / 2 };
+    variant.pivot = pivot;
+    variant.crop = { source, region: { x, y, width, height }, output: { width, height } };
+    placements[id] = { ...placements[id]!, position: { x: x + pivot.x, y: y + pivot.y } };
+  }
   return document;
 }
 
@@ -108,15 +121,10 @@ export function workbenchStory() {
       const warn = elementId === 'left' && index === 1;
       summary(job, name + ' finished for ' + element.name + (warn ? ' with one warning.' : '.'));
       if (warn) append(job, { kind: 'comparisonIssue', issueId: 'tight-crop', elementId, text: tightCrop });
-      const variant = makeCandidate(elementId, variantId);
       if (elementId === 'urn') {
         element.variantId = variantId;
-        document.variants.push(variant);
+        document.variants.push(makeCandidate(elementId, variantId));
       }
-      candidates.set(variantId, {
-        jobId: job.id, elementId, variantId, currentRevision: document.revisionId, current: element.variantId,
-        superseded: false, pivot: variant.pivot, artwork: { variant },
-      });
     }
     return comparisonJobs[0]!;
   }
@@ -151,10 +159,19 @@ export function workbenchStory() {
   append(soften, { kind: 'action', action: { kind: 'select', ...target, requestId: 'select-shadow', candidateId: 'urn-shadow-variant' } });
 
   // The reference's routine copy is retained as summaries where there is no matching typed job action.
-  const updates = completed('routine-updates', null);
+  const signReview = completed('sign-review', null);
   let fillerIndex = 0;
   function fill(count: number) {
-    for (let i = 0; i < count; i++) summary(updates, filler[fillerIndex++ % filler.length]!);
+    for (let i = 0; i < count; i++) {
+      const text = filler[fillerIndex++ % filler.length]!;
+      if (text === 'Refinement requested') {
+        append(signReview, { kind: 'action', action: {
+          kind: 'refine', elementId: 'sign', variantId: 'sign-1', revisionId: document.revisionId,
+        } });
+      } else {
+        summary(soften, text);
+      }
+    }
   }
   compare('left', oxblood, 'appearance');
   fill(6);
@@ -164,12 +181,26 @@ export function workbenchStory() {
   fill(7);
   compare('right', 'Paint the right lantern in indigo paper with a jade tassel.', 'appearance', true);
   fill(6);
-  append(build, { kind: 'issue', issueId: 'lettering', elementId: 'sign', text: 'Lettering clipped at the right edge' });
-  summary(updates, 'Retry requested');
-  summary(updates, 'Interruption dismissed');
+  append(signReview, { kind: 'issue', issueId: 'lettering', elementId: 'sign', text: 'Lettering clipped at the right edge' });
+  summary(signReview, 'Retry requested');
+  summary(signReview, 'Interruption dismissed');
   compare('sign', 'Turn the title sign into red lacquered wood with brass lettering.', 'appearance');
   fill(8);
 
+  document.revisionId = 'v2';
+  const originalByAction = new Map(comparisons.map(({ request }) => [request.actionId, request.variantId]));
+  for (const job of jobs) {
+    if (job.state !== 'completed' || job.result?.kind !== 'candidate') continue;
+    const { elementId, variantId: resultId } = job.result;
+    const element = document.hierarchy.elements.find((item): item is Prop => item.id === elementId && item.kind === 'prop')!;
+    const variantId = job.comparisonId ? originalByAction.get(job.comparisonId)! : target.variantId;
+    const current = element.variantId;
+    const variant = makeCandidate(elementId, resultId);
+    candidates.set(resultId, {
+      jobId: job.id, elementId, variantId, current, currentRevision: document.revisionId,
+      superseded: current !== variantId && current !== resultId, pivot: variant.pivot, artwork: { variant },
+    });
+  }
   const chat = workbenchPage(rows);
   return {
     scene: BuiltScene.parse(document), candidates, rows,

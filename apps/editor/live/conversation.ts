@@ -97,7 +97,9 @@ export function projectConversation(
       placed.add(comparison.key);
       return { kind: 'comparison', key: comparison.key, sequence, phase: 'redesign', comparison };
     }
-    const phase = comparison ? 'redesign' : actionPhase(message) ?? resultPhase(jobs.get(jobId)?.result ?? null) ?? phases.get(jobId);
+    // Approval closes Concept. Subsequent rows from the same job belong to Build.
+    const phase = message.kind === 'action' && message.action.kind === 'build' ? 'concept'
+      : comparison ? 'redesign' : actionPhase(message) ?? resultPhase(jobs.get(jobId)?.result ?? null) ?? phases.get(jobId);
     return { kind: 'entry', key: 'entry:' + sequence, sequence, phase, entry };
   });
   return {
