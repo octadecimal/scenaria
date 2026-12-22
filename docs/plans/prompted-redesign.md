@@ -462,8 +462,11 @@ Obtain hands-on acceptance before merging.
 
 ### Slice 7: Redesign one prop in a new local scene
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 2a, Slice 5, workspace/18, workspace/19, workspace/20
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/119 (21c6f1723ae4f2a6b5621148aad0e04f10d0f12d) on 2026-12-21.
 
 Mockup: [Try Structure Control, revision 1](mockups/prompted-redesign/7.html)
 
