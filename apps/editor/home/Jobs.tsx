@@ -116,10 +116,10 @@ export function JobStatus({ job, busy, control, production, conceptProgress }: {
   const active = ['waiting', 'queued', 'running', 'paused'].includes(state);
   const concept = state === 'running' && conceptProgress;
   const steps = concept ? concept.steps : undefined;
+  const label = concept ? 'Generating concept' : production && state === 'waiting' ? 'Waiting for ComfyUI'
+    : state === 'queued' ? 'Pending' : state[0]!.toUpperCase() + state.slice(1);
   return <div className="job">
-    {concept ? <strong><span role="status">Generating concept</span>{steps && ` · Step ${steps.step} of ${steps.total}`}</strong>
-      : <strong role="status">{production && state === 'waiting' ? 'Waiting for ComfyUI'
-      : state === 'queued' ? 'Pending' : state[0]!.toUpperCase() + state.slice(1)}</strong>}
+    <strong><span role="status">{label}</span>{steps && ` · Step ${steps.step} of ${steps.total}`}</strong>
     {active && <><progress aria-label={concept ? 'Concept generation progress' : 'Job progress'}
       value={concept ? steps?.step : job.progress} max={steps?.total ?? 1} />
       <div className="cr-row">
