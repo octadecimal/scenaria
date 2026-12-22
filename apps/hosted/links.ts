@@ -95,10 +95,12 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
       if (event.type !== 'chat') continue;
       const job = getJob(tx, project, event.jobId)!;
       const { type: _type, ...entry } = event;
-      if (entry.requestId !== job.requestId || entry.attempt > job.attempt
+      if (entry.comparisonId !== job.comparisonId || entry.requestId !== job.requestId || entry.attempt > job.attempt
         || !isDeepStrictEqual(JSON.parse(String(row.entry)), entry)) {
         throw new RecoveryError('Chat record does not match its job and event');
       }
+      if ((entry.message.kind === 'comparisonIssue' && !job.comparisonId)
+        || (entry.message.kind === 'issue' && job.comparisonId)) throw new RecoveryError('Invalid issue type');
       const opening = unopened.delete(job.id);
       if (opening && (entry.attempt !== 1
         || !isDeepStrictEqual(entry.message, requestMessage(JobPayload.parse(job.payload), job.requestId)))) {

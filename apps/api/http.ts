@@ -75,6 +75,7 @@ function validCsrf(req: FastifyRequest) {
 
 interface ApiOptions {
   localDesign?: LocalDesign;
+  localComparison?: boolean;
   privateDevRoot?: string;
   buildEnabled?: boolean;
   artworkRoot?: string;
@@ -83,14 +84,15 @@ interface ApiOptions {
   key: Buffer;
 }
 
-export async function createApi({ db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, localDesign }: ApiOptions) {
+export async function createApi({ db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, localDesign, localComparison = false }: ApiOptions) {
   const privateDev = privateDevRoot !== undefined;
   const capabilities = privateDev ? { generationDisabled: true } : {};
   const url = new URL(origin);
   if (url.origin !== origin || (url.protocol !== 'https:' && !origin.startsWith('http://127.0.0.1:'))) {
     throw new Error('Expected an HTTPS origin or a loopback test origin');
   }
-  if (localDesign && (privateDev || url.hostname !== '127.0.0.1')) {
+  if (localDesign && localComparison) throw new Error('Use only one local design mode');
+  if ((localDesign || localComparison) && (privateDev || url.hostname !== '127.0.0.1')) {
     throw new Error('Design tests require a local API');
   }
   await migrateApiDatabase(db);
@@ -109,7 +111,7 @@ export async function createApi({ db, origin, key, artworkRoot, buildEnabled = f
     if (route.method === 'POST' && route.url === '/projects/:project/refinements') {
       route.bodyLimit = 1024 * 1024;
     }
-    if (route.method === 'POST' && ['/projects/:project/jobs', '/concepts',
+    if (route.method === 'POST' && ['/projects/:project/jobs', '/projects/:project/comparisons', '/concepts',
       '/projects/:project/concepts/draft'].includes(route.url)) {
       route.bodyLimit = 96 * 1024;
     }
@@ -207,9 +209,9 @@ export async function createApi({ db, origin, key, artworkRoot, buildEnabled = f
 
   @Module({ controllers: [
     SessionController, ProjectsController, revisionController(db, requireAccount),
-    jobController(db, artworkRoot, requireAccount, localDesign),
+    jobController(db, artworkRoot, requireAccount, localDesign, localComparison),
     conceptController(db, buildEnabled && !privateDev, requireAccount),
-    refinementController(db, requireAccount, localDesign),
+    refinementController(db, requireAccount, localDesign, localComparison),
   ] })
   class ApiModule {}
 

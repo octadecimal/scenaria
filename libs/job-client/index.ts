@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ChatPage, Id, JobControl, JobSnapshot, JobView, ProjectEvent, SubmitJob } from '../contracts/index.ts';
+import { ChatPage, ComparisonReadiness, ComparisonReceipt, Id, SubmitComparison, JobControl, JobSnapshot, JobView, ProjectEvent, SubmitJob } from '../contracts/index.ts';
 
 export class JobHttpError extends Error {
   readonly status: number;
@@ -25,21 +25,35 @@ async function read<T>(path: string, schema: z.ZodType<T>, init: RequestInit) {
 
 export function jobClient(project: string, csrf: string, signal: AbortSignal) {
   const base = projectPath(project);
-  function post(path: string, body: unknown) {
-    return read(base + path, JobView, {
+  function post<T>(path: string, body: unknown, schema: z.ZodType<T>) {
+    return read(base + path, schema, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
       body: JSON.stringify(body), signal: requestDeadline(signal),
     });
   }
   return {
-    submit: (command: z.input<typeof SubmitJob>) => post('/jobs', SubmitJob.parse(command)),
+    comparisonReadiness: () => read(base + '/comparisons', ComparisonReadiness, { signal: requestDeadline(signal) }),
+    compare: (command: SubmitComparison) => post('/comparisons', SubmitComparison.parse(command), ComparisonReceipt),
+    submit: (command: z.input<typeof SubmitJob>) => post('/jobs', SubmitJob.parse(command), JobView),
     control: (id: string, action: JobControl) =>
-      post('/jobs/' + Id.parse(id) + '/control', JobControl.parse(action)),
+      post('/jobs/' + Id.parse(id) + '/control', JobControl.parse(action), JobView),
     job: (id: string) => read(base + '/jobs/' + Id.parse(id), JobView, { signal: requestDeadline(signal) }),
     history: (before: number) => read(base + '/chat?before=' + before, ChatPage, { signal: requestDeadline(signal) }),
     file: (id: string) => base + '/files/' + Id.parse(id),
     follow: (sink: Sink) => followProject(project, sink, signal),
   };
+}
+
+// Pass the combined chronological pages for one project. Keep the journal
+// and pagination cursors intact, including both openings for recovery.
+export function groupComparisonPrompts(entries: JobSnapshot['chat']['entries']) {
+  const actions = new Set<string>();
+  return entries.filter(({ message, comparisonId }) => {
+    if (!comparisonId || message.kind !== 'prompt') return true;
+    if (actions.has(comparisonId)) return false;
+    actions.add(comparisonId);
+    return true;
+  });
 }
 
 interface Sink {

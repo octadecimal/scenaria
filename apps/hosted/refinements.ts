@@ -4,6 +4,7 @@ import { JobPayload, OperationInput } from '../../libs/contracts/index.ts';
 import { readJob } from '../../libs/jobs/index.ts';
 import type { Snapshot } from '../../libs/persistence/src/index.ts';
 import { getJob, type Job } from '../../libs/queue/index.ts';
+import { validateComparison } from '../../libs/refinements/comparisons.ts';
 import { frozen, matchesDesignResult, validateFrozenInputs } from '../../libs/refinements/index.ts';
 import { RecoveryError } from './links.ts';
 
@@ -29,6 +30,13 @@ function requiresSpec(tx: Snapshot, job: Job, payload: JobPayload) {
 }
 
 export function validateRefinements(tx: Snapshot) {
+  try {
+    // Include orphaned backlinks as well as receipts whose jobs disappeared.
+    for (const row of tx.all(`SELECT project,action FROM comparison_groups
+      UNION SELECT project,job ->> '$.comparisonId' FROM worker_jobs WHERE job ->> '$.comparisonId' IS NOT NULL`)) {
+      validateComparison(tx, String(row.project), String(row.action));
+    }
+  } catch { invalid(); }
   for (const row of tx.all(`SELECT w.project,w.id,w.refinement_version AS version,p.owner_id,
       r.project AS owner,r.request,r.candidate,r.original FROM worker_jobs w
     JOIN projects p ON p.id=w.project LEFT JOIN refinements r ON r.job=w.id
@@ -37,6 +45,7 @@ export function validateRefinements(tx: Snapshot) {
       const projectId = String(row.project);
       const job = getJob(tx, projectId, String(row.id))!;
       const payload = JobPayload.parse(job.payload);
+      if (payload.kind === 'retryElement' && getJob(tx, projectId, payload.jobId)?.comparisonId) invalid();
       if (row.owner === null) {
         if (row.version !== 0 || requiresSpec(tx, job, payload)) invalid();
         continue;
@@ -60,6 +69,9 @@ export function validateRefinements(tx: Snapshot) {
       const art = getArtwork(tx, projectId, result.variantId);
       if (spec.designInput) {
         const { id, maskId } = spec.designInput;
+        if (job.comparisonId && (!art.variant.maskId || !art.variant.effects || art.variant.sourceId === parent.sourceId
+          || !equal(art.variant.crop.region, parent.crop.region)
+          || !equal(art.variant.crop.source, parent.crop.source))) invalid();
         if (!maskId || operation.kind !== 'regenerate' || art.prompt !== operation.prompt
           || art.settings.designVariantId !== id || !matchesDesignResult(spec, art.model, art.settings)
           || !art.references.includes(id) || !art.references.includes(maskId) || !art.references.includes(operation.sourceId)) invalid();

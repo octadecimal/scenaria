@@ -13,13 +13,14 @@ import { scene } from '../libs/testing/scenes.ts';
 import type { Edit } from '../libs/scene/index.ts';
 import { seedArtwork } from './revision-fixture.ts';
 import sharp from 'sharp';
-import { BuiltScene, RetryElement, type ImageOperations, type OperationResult } from '../libs/contracts/index.ts';
+import { BuiltScene, JobSnapshot, RetryElement, type ImageOperations, type OperationResult } from '../libs/contracts/index.ts';
 import { drawScene, transformPoint } from '../libs/scene/index.ts';
 import { endpoint } from '../libs/provider/tests/endpoint.ts';
 import { creativeWorker } from '../apps/worker/creative.ts';
 import { runTurn } from '../apps/worker/runner.ts';
 import { syntheticImages } from '../libs/testing/images.ts';
 import { appendChat, chatHistory, publishResult, reportIssue, submitJob } from '../libs/jobs/index.ts';
+import { groupComparisonPrompts } from '../libs/job-client/index.ts';
 import { appMigrations } from '../libs/migrations/index.ts';
 import { claimNext, controlJob, getJob, settle } from '../libs/queue/index.ts';
 import { selectLayerWorkflow } from '../libs/provider/index.ts';
@@ -48,12 +49,12 @@ function legacyAlpha(pad = 0) {
   return alpha;
 }
 
-async function fixture(t: TestContext, { nested = false, legacy = false, gray = false } = {}, localDesign?: LocalDesign) {
+async function fixture(t: TestContext, { nested = false, legacy = false, gray = false, localComparison = false, unmasked = false } = {}, localDesign?: LocalDesign) {
   const dir = mkdtempSync(join(tmpdir(), 'refine-'));
   const artworkRoot = join(dir, 'art');
   const db = openDatabase(join(dir, 'scenerra.sqlite'));
-  const origin = localDesign ? 'http://127.0.0.1:4200' : 'https://studio.example';
-  const app = await createApi({ db, origin, key: randomBytes(32), artworkRoot, ...(localDesign && { localDesign }) });
+  const origin = localComparison || localDesign ? 'http://127.0.0.1:4200' : 'https://studio.example';
+  const app = await createApi({ db, origin, key: randomBytes(32), artworkRoot, localComparison, ...(localDesign && { localDesign }) });
   t.after(async () => {
     await app.close();
     db.close();
@@ -95,6 +96,10 @@ async function fixture(t: TestContext, { nested = false, legacy = false, gray = 
   }
   const { plan, command } = await seedArtwork(db, dir, projectId, sceneId, 'left-2', images, record => {
     const { crop, sourceId, assetId } = record.variant;
+    if (unmasked && record.variant.id === 'left-1') {
+      record.derivatives.push(record.variant.maskId!);
+      delete record.variant.maskId;
+    }
     if (legacy && record.variant.id === 'left-1') record.variant.pivot = { x: 20, y: 74 };
     const source = { sourceId, dimensions: crop.source };
     if (assetId === 'plate') {
@@ -2321,4 +2326,289 @@ test('an unregistered harness v4 workflow blocks as unknown before probing', asy
   const { db, repeat, blockedTurn } = await queuedDesignRepeat(t, 'flux-variant');
   db.write(tx => tx.run("UPDATE refinements SET spec=json_set(spec,'$.workflow.version','retired') WHERE job=?", repeat.id));
   await blockedTurn('unknown_workflow');
+});
+
+async function comparisonFixture(t: TestContext, localComparison = true, unmasked = false) {
+  const f = await fixture(t, { localComparison, unmasked });
+  const action = { ...f.target, actionId: 'surface', intent: 'appearance', prompt: 'Make this red' };
+  const submit = (fields: object = {}) => f.post('/comparisons', { ...action, ...fields });
+  return { ...f, action, submit };
+}
+
+test('comparison commits once, replays after edits and validates only new actions against live selection', async t => {
+  const { db, get, post, scope, action, submit, stranger, hosted } = await comparisonFixture(t);
+  assert.equal((await post('/comparisons', action, stranger)).statusCode, 404);
+  const readiness = (await get('/comparisons')).json();
+  assert.equal(readiness.enabled, true);
+  assert.match(readiness.limit, /figures.*structural/i);
+  assert.ok(readiness.eligible.some((item: typeof action) => item.variantId === 'left-1'));
+  for (const fields of [{ intent: undefined }, { intent: 'structure' }, { seed: 1 }, { family: 'flux-control' },
+    { model: 'other' }, { workflow: 'latest' }, { prompt: ' ' }]) {
+    assert.equal((await submit(fields)).statusCode, 400);
+  }
+  assert.equal((await submit({ variantId: 'left-2' })).statusCode, 404);
+  assert.equal((await submit({ elementId: 'frame', variantId: 'frame-1' })).statusCode, 404);
+  const before = (await get('/jobs')).json();
+  db.write(tx => tx.run(`CREATE TRIGGER fail_second BEFORE INSERT ON worker_jobs
+    WHEN (SELECT count(*) FROM worker_jobs)=1 BEGIN SELECT RAISE(ABORT,'second enqueue'); END`));
+  assert.equal((await submit()).statusCode, 500);
+  db.write(tx => tx.run('DROP TRIGGER fail_second'));
+  assert.deepEqual((await get('/jobs')).json(), before);
+  assert.equal(db.read(tx => tx.all('SELECT * FROM refinements')).length, 0);
+  const [a, b] = await Promise.all([submit(), submit()]);
+  assert.equal(a.statusCode, 201);
+  const receipt = a.json();
+  assert.deepEqual(receipt, b.json());
+  assert.deepEqual(receipt.request, action);
+  const [first, second] = receipt.members;
+  assert.notEqual(first.jobId, second.jobId);
+  assert.notEqual(first.requestId, second.requestId);
+  assert.deepEqual([first.workflow, second.workflow], [{ id: 'flux-control', version: 'v1' },
+    { id: 'flux-kontext', version: 'v1' }]);
+  const snapshot = (await get('/jobs')).json();
+  assert.deepEqual(snapshot.comparisons, [receipt]);
+  assert.ok(JobSnapshot.safeParse(snapshot).success);
+  assert.ok(!JobSnapshot.safeParse({ ...snapshot, comparisons: [] }).success);
+  assert.ok(!JobSnapshot.safeParse({ ...snapshot, jobs: snapshot.jobs.slice(1) }).success);
+  const broken = structuredClone(snapshot);
+  broken.chat.entries[0].comparisonId = 'misdirected';
+  assert.ok(!JobSnapshot.safeParse(broken).success);
+  assert.equal(snapshot.jobs.length, 2);
+  assert.equal(snapshot.chat.entries.length, 2);
+  const specs = [first, second].map(({ jobId }, i) => {
+    assert.equal(snapshot.jobs[i].comparisonId, 'surface');
+    assert.equal(snapshot.chat.entries[i].comparisonId, 'surface');
+    assert.equal(snapshot.chat.entries[i].jobId, jobId);
+    const spec = db.read(tx => frozen(tx, scope.projectId, jobId));
+    assert.deepEqual(spec.designInput, spec.parent);
+    assert.equal(spec.designInput?.maskId, 'left-cutout');
+    assert.deepEqual(spec.workflow, receipt.members[i].workflow);
+    return spec;
+  });
+  assert.deepEqual(specs[0]!.parent, specs[1]!.parent);
+  assert.equal(specs[0]!.designRun!.seed, specs[1]!.designRun!.seed);
+  const [edit, replay] = await Promise.all([post('/scene/commands', { command: { target: 'left', commandId: 'move',
+    expectedRevision: action.revisionId, edit: { type: 'MoveElement', position: { x: 71, y: 130 } } } }), submit()]);
+  assert.equal(edit.statusCode, 201, edit.body);
+  assert.deepEqual(replay.json(), receipt);
+  assert.deepEqual((await submit()).json(), receipt);
+  assert.equal((await submit({ prompt: 'Different' })).statusCode, 409);
+  assert.equal((await submit({ actionId: 'new' })).statusCode, 409);
+  assert.equal((await (await hosted())('/comparisons', action)).statusCode, 409);
+  assert.equal((await get('/jobs')).json().jobs.length, 2);
+});
+
+test('comparison requires independent API and worker opt-ins including after restore', async t => {
+  const { post, get, hosted, db, artworkRoot, scope, submit, action, dir } = await comparisonFixture(t);
+  const { projectId } = scope;
+  const [control, kontext] = (await submit()).json().members;
+  const deny = await hosted();
+  const path = '/jobs/' + control.jobId + '/control';
+  await post(path, { kind: 'pause' });
+  assert.equal((await deny(path, { kind: 'resume' })).statusCode, 409);
+  assert.equal((await deny('/comparisons', { ...action, actionId: 'fresh' })).statusCode, 409);
+  assert.equal((await post(path, { kind: 'resume' })).statusCode, 200);
+  const store = memoryStore();
+  const point = await backupPoint(dir, store);
+  const destination = join(dir, 'restored');
+  await mkdir(destination);
+  await restorePoint(point, destination, store);
+  const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+  let traffic = 0;
+  const probe = async (): Promise<never> => { traffic++; throw new Error('unexpected traffic'); };
+  try {
+    restored.write(tx => controlJob(tx, projectId, control.jobId, { kind: 'resume' }));
+    const worker = creativeWorker(restored, join(destination, 'art'), { localRedesign: true });
+    await runTurn(restored, { probe, available: probe, run: probe }, worker.handler);
+    assert.equal(restored.read(tx => getJob(tx, projectId, control.jobId))?.blockedReason, 'unknown_workflow');
+  } finally { restored.close(); }
+  await runTurn(db, { probe, available: probe, run: probe }, creativeWorker(db, artworkRoot).handler);
+  assert.equal(traffic, 0);
+  assert.equal((await get('/jobs/' + kontext.jobId)).json().state, 'blocked');
+  assert.equal((await get('/refinements/' + kontext.jobId)).json().canUpgrade, false);
+  assert.equal((await post('/refinements', { requestId: 'upgrade', upgradeOf: kontext.jobId, workflow: 'latest',
+    payload: { kind: 'refine', ...actionTarget(action), change: { kind: 'prompt', prompt: action.prompt } } })).statusCode, 409);
+  await assert.rejects(createApi({ db, artworkRoot, key: randomBytes(32), origin: 'https://hosted.example',
+    localComparison: true }), /local API/);
+});
+
+function actionTarget({ revisionId, elementId, variantId }: { revisionId: string; elementId: string; variantId: string }) {
+  return { revisionId, elementId, variantId };
+}
+
+test('comparison publishes Kontext first, retains a tight result and never retries it as an issue', async t => {
+  const { db, dir, scope, artworkRoot, submit, get, post, action } = await comparisonFixture(t);
+  const { projectId } = scope;
+  const receipt = (await submit()).json();
+  const [control, kontext] = receipt.members;
+  const path = (id: string) => '/jobs/' + id + '/control';
+  await post(path(control.jobId), { kind: 'pause' });
+  const worker = creativeWorker(db, artworkRoot, { localComparison: true });
+  const read = (id: string) => db.read(tx => getJob(tx, projectId, id))!;
+  const seed = db.read(tx => frozen(tx, projectId, control.jobId)).designRun!.seed;
+  const server = await endpoint(t, await designPng(), 'flux1-dev-fp8.safetensors');
+  await runTurn(db, worker.provider(server.origin), { ...worker.handler, prepare(job, result) {
+    result.layer!.lightingClearance = 'tight';
+    return worker.handler.prepare(job, result);
+  } });
+  assert.equal(read(kontext.jobId).state, 'completed');
+  assert.equal((await server.submitted).prompt['6']!.inputs.seed, seed);
+  const result = (await get('/jobs/' + kontext.jobId)).json().result;
+  const art = db.read(tx => getArtwork(tx, projectId, result.variantId));
+  assert.equal(art.settings.seed, seed);
+  assert.deepEqual(art.workflow, kontext.workflow);
+  const issue = db.read(tx => tx.get('SELECT issue FROM project_chat WHERE issue IS NOT NULL'))!;
+  assert.ok(issue.issue);
+  const warning = (await get('/jobs')).json().chat.entries.at(-1);
+  assert.equal(warning.message.kind, 'comparisonIssue');
+  assert.equal(warning.message.issueId, issue.issue);
+  assert.equal(warning.comparisonId, action.actionId);
+  assert.equal((await post(path(kontext.jobId), { kind: 'retryElement', elementId: 'left',
+    issueId: issue.issue, requestId: 'repeat' })).statusCode, 409);
+  await post(path(control.jobId), { kind: 'resume' });
+  await runTurn(db, undefined, worker.handler);
+  assert.equal(read(control.jobId).state, 'waiting');
+  const attempts: number[] = [];
+  const provider: ImageOperations = { available: async () => true, async run(input) {
+    attempts.push(input.seed!);
+    throw { kind: 'failed' };
+  } };
+  for (let i = 0; i < 3; i++) await runTurn(db, provider, worker.handler, { now: () => Date.now() + 5000 });
+  assert.deepEqual(attempts, [seed, seed, seed]);
+  assert.equal(read(control.jobId).state, 'failed');
+  assert.deepEqual((await submit()).json(), receipt);
+  assert.equal(await runTurn(db, provider, worker.handler), false);
+  const other = (await submit({ actionId: 'new' })).json();
+  assert.notEqual(other.members[0].jobId, control.jobId);
+  assert.notEqual(db.read(tx => frozen(tx, projectId, other.members[0].jobId)).designRun!.seed, seed);
+  const applied = await post('/candidates/apply', { requestId: 'keep', ...actionTarget(action), candidateId: result.variantId });
+  assert.equal(applied.statusCode, 201, applied.body);
+  assert.deepEqual((await submit()).json(), receipt);
+  assert.equal((await submit({ actionId: 'stale', revisionId: applied.json().scene.revisionId })).statusCode, 404);
+  await backupPoint(dir, memoryStore());
+  db.write(tx => tx.run("UPDATE artwork_variants SET record=json_set(record,'$.settings.seed',?) WHERE id=?",
+    seed + 1, result.variantId));
+  await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
+});
+
+test('comparison rejects a lost group before dispatch and during recovery', async t => {
+  const { db, dir, scope, artworkRoot, submit } = await comparisonFixture(t);
+  const [first] = (await submit()).json().members;
+  db.write(tx => tx.run('DELETE FROM comparison_groups'));
+  assert.equal((await submit()).statusCode, 409);
+  await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
+  const worker = creativeWorker(db, artworkRoot, { localComparison: true });
+  let calls = 0;
+  const probe = async (): Promise<never> => { calls++; throw new Error('unexpected traffic'); };
+  await runTurn(db, { probe, available: probe, run: probe }, worker.handler);
+  assert.equal(calls, 0);
+  assert.equal(db.read(tx => getJob(tx, scope.projectId, first.jobId))?.blockedReason, 'invalid_artwork');
+});
+
+for (const enabled of [true, false]) {
+  test('comparison opt-in ' + enabled + ' preserves ordinary v4 and offline direct color', async t => {
+    const { target, submit, get, post, db, scope, artworkRoot } = await comparisonFixture(t, enabled);
+    if (!enabled) {
+      assert.equal((await submit()).statusCode, 409);
+      assert.equal((await get('/comparisons')).json().enabled, false);
+    }
+    const worker = creativeWorker(db, artworkRoot, { localComparison: enabled });
+    for (const [prompt, id, version] of [['Make this red', 'guided-color', 'v1'], ['Hammered bronze', 'flux-variant', 'v4']]) {
+      const job = (await post('/refinements', { requestId: randomUUID(), payload: {
+        kind: 'refine', ...target, change: { kind: 'prompt', prompt },
+      } })).json();
+      const spec = db.read(tx => frozen(tx, scope.projectId, job.id));
+      assert.deepEqual(spec.workflow, { id, version });
+      assert.equal(spec.designRun, undefined);
+      await runTurn(db, undefined, worker.handler);
+      assert.equal((await get('/jobs/' + job.id)).json().state, id === 'guided-color' ? 'completed' : 'waiting');
+    }
+  });
+}
+
+test('comparison excludes unmasked props and refuses browser opt-in', async t => {
+  const { submit, get } = await comparisonFixture(t, true, true);
+  assert.equal((await submit()).statusCode, 404);
+  assert.equal((await submit({ localComparison: true })).statusCode, 400);
+  assert.equal((await get('/comparisons')).json().eligible.some((e: { elementId: string }) => e.elementId === 'left'), false);
+  assert.equal((await get('/jobs')).json().jobs.length, 0);
+});
+
+test('comparison validates backlinks, receipts and both inputs at restore and dispatch', async t => {
+  const { submit, db, dir, scope, artworkRoot } = await comparisonFixture(t);
+  const { projectId } = scope;
+  const [a, b] = (await submit()).json().members;
+  const worker = creativeWorker(db, artworkRoot, { localComparison: true });
+  const job = db.read(tx => getJob(tx, projectId, a.jobId))!;
+  const rows = db.read(tx => ({
+    group: tx.get('SELECT * FROM comparison_groups')!,
+    job: tx.get('SELECT job FROM worker_jobs WHERE id=?', b.jobId)!,
+    spec: tx.get('SELECT request,spec FROM refinements WHERE job=?', b.jobId)!,
+    chat: tx.get("SELECT * FROM project_chat WHERE entry ->> '$.jobId'=?", b.jobId)!,
+  }));
+  await backupPoint(dir, memoryStore());
+  for (const sql of [
+    "UPDATE comparison_groups SET seed=seed+1",
+    "UPDATE comparison_groups SET receipt=json_set(receipt,'$.members',json_array(receipt -> '$.members[1]',receipt -> '$.members[0]'))",
+    "UPDATE comparison_groups SET receipt=json_set(receipt,'$.members[1].jobId',receipt ->> '$.members[0].jobId')",
+    "UPDATE comparison_groups SET receipt=json_set(receipt,'$.members[1].requestId','wrong')",
+    "UPDATE worker_jobs SET job=json_remove(job,'$.comparisonId') WHERE id=?",
+    "UPDATE refinements SET spec=json_remove(spec,'$.comparisonId') WHERE job=?",
+    "UPDATE refinements SET request=json_set(request,'$.workflow','latest') WHERE job=?",
+    "UPDATE refinements SET spec=json_set(spec,'$.parent.effects.shadow','other') WHERE job=?",
+    "UPDATE refinements SET spec=json_set(spec,'$.designRun.seed',1+(spec ->> '$.designRun.seed')) WHERE job=?",
+    "UPDATE refinements SET spec=json_set(spec,'$.designInput.maskId','right-cutout') WHERE job=?",
+    "UPDATE project_chat SET entry=json_set(entry,'$.comparisonId','other') WHERE entry ->> '$.jobId'=?",
+  ]) {
+    db.write(tx => tx.run(sql, ...sql.includes('?') ? [b.jobId] : []));
+    assert.ok('local' in worker.handler.input(job), sql);
+    await assert.rejects(backupPoint(dir, memoryStore()), /refinement|chat/i, sql);
+    db.write(tx => {
+      tx.run('UPDATE comparison_groups SET receipt=?,seed=?', rows.group.receipt!, rows.group.seed!);
+      tx.run('UPDATE worker_jobs SET job=? WHERE id=?', rows.job.job!, b.jobId);
+      tx.run('UPDATE refinements SET request=?,spec=? WHERE job=?', rows.spec.request!, rows.spec.spec!, b.jobId);
+      tx.run('UPDATE project_chat SET entry=? WHERE sequence=?', rows.chat.entry!, rows.chat.sequence!);
+    });
+  }
+  assert.ok('operation' in worker.handler.input(job));
+  const server = await endpoint(t, await designPng(), 'flux1-dev-fp8.safetensors');
+  await runTurn(db, worker.provider(server.origin), { ...worker.handler, async prepare(job, result) {
+    const prepared = await worker.handler.prepare(job, result);
+    assert.equal(prepared.kind, 'advance');
+    db.write(tx => tx.run('UPDATE comparison_groups SET seed=seed+1'));
+    return prepared;
+  } });
+  assert.equal(db.read(tx => getJob(tx, projectId, a.jobId))?.state, 'blocked');
+  assert.equal(db.read(tx => tx.all('SELECT * FROM job_results')).length, 0);
+});
+
+test('comparison resumes acknowledged interruptions independently and groups paged openings by action', async t => {
+  const { submit, post, get, db, scope, artworkRoot, dir } = await comparisonFixture(t);
+  const [a, b] = (await submit()).json().members;
+  await submit({ actionId: 'same-text' });
+  const pages = [];
+  let before = '';
+  do {
+    const page = (await get('/chat?limit=1' + before)).json();
+    pages.unshift(...page.entries);
+    before = page.before ? '&before=' + page.before : '';
+  } while (before);
+  assert.equal(pages.length, 4);
+  assert.deepEqual(groupComparisonPrompts(pages).map(entry => entry.comparisonId), ['surface', 'same-text']);
+  const worker = creativeWorker(db, artworkRoot, { localComparison: true });
+  const interrupt: ImageOperations = { available: async () => true, run: async () => { throw new Error('lost'); } };
+  for (const member of [a, b]) {
+    await runTurn(db, interrupt, worker.handler);
+    assert.equal(db.read(tx => getJob(tx, scope.projectId, member.jobId))?.state, 'interrupted');
+  }
+  const retry = { kind: 'retry', attempt: 1, acknowledged: true };
+  const control = (job: string, body: object) => post('/jobs/' + job + '/control', body);
+  assert.equal((await control(a.jobId, { ...retry, acknowledged: false })).statusCode, 400);
+  assert.equal((await control(a.jobId, retry)).json().attempt, 2);
+  assert.equal((await control(a.jobId, retry)).statusCode, 409);
+  assert.equal((await control(b.jobId, { kind: 'dismiss', attempt: 1 })).json().state, 'cancelled');
+  assert.equal((await control(b.jobId, retry)).statusCode, 409);
+  assert.equal((await control(a.jobId, { kind: 'cancel' })).json().state, 'cancelled');
+  assert.equal((await get('/jobs')).json().comparisons.length, 2);
+  await backupPoint(dir, memoryStore());
 });

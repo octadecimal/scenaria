@@ -307,7 +307,7 @@ that v4 is still the default and D15 is intact.
 ### Slice 4a: Submit a redesign as one action
 
 - **Status:** in progress
-- **Merge:** after testing
+- **Merge:** on green
 - **Depends on:** Slice 3
 
 Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/110 (991cfcd) on 2026-12-21.

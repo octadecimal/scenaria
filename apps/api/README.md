@@ -213,6 +213,34 @@ All paths use the project session and CSRF rules above. These handlers are
 for one selected prop or one flagged element. The live editor connection
 belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.test.ts).
 
+- GET `/comparisons` returns the trusted local capability, eligible
+  revision, element and variant triples, and the surface-only limit.
+  Figures and structural changes are unsupported. The caller declares
+  intent explicitly because the scene has no figure tag.
+- POST `/comparisons` takes [SubmitComparison](../../libs/contracts/jobs.ts).
+  Send one eligible triple, `intent: "appearance"`, a prompt and a new
+  project-scoped `actionId`. The receipt lists Structure Control then
+  Kontext, with distinct job and request IDs. Both use the original
+  registered prop and one server seed. Different workflows may generate
+  different noise. A replay of the same action returns the original receipt
+  even after edits. Reusing its ID with different inputs conflicts.
+- Read `comparisons` in the jobs snapshot after reconnect. Match each
+  job and Chat entry by `comparisonId` to the receipt's `request.actionId`.
+  Keep both job openings in storage. Pass combined pages to
+  [groupComparisonPrompts](../../libs/job-client/index.ts) for display.
+  A `comparisonIssue` retains the warning without offering an element
+  retry. Job controls and candidate application are independent. A
+  terminal member cannot be replaced or upgraded.
+- The API and creative worker each require their own `localComparison: true`.
+  The API requires loopback outside private dev and excludes the single-family
+  harness. The worker requires a loopback provider. Neither packaged server
+  enables comparisons. To test without models or private data, run
+  `node --test --test-name-pattern="comparison " tests/refinements.test.ts`.
+  After `npm run build`, run `npm run test:browser -- redesign.spec.ts -g "paired API"`
+  to exercise the packaged route and reconnect with the synthetic provider.
+  For an interactive synthetic API use `node tests/redesign-preview.ts 4493 comparison`
+  and sign in as `artist` with password `test`. Use the HTTP action above.
+  The editor button and real-model launcher belong to slice 5.
 - POST `/refinements` takes [SubmitRefinement](../../libs/contracts/jobs.ts).
   Use the selected instance, variant and current saved revision. For a mask
   send the variant's full `sourceId` and `maskId` alongside the payload.

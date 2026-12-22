@@ -14,6 +14,7 @@ import { isDesignProcessing } from '../../libs/provider/design.ts';
 import { isTrialDesign, lookupLayer, ProviderError } from '../../libs/provider/workflows.ts';
 import { InvalidTransition, type Advance, type Decision, type Job } from '../../libs/queue/index.ts';
 import { colorWorkflow, recolor } from '../../libs/refinements/color.ts';
+import { validateComparison } from '../../libs/refinements/comparisons.ts';
 import { brushFits, frozen, matchesDesignResult, publicationInputs, toneSource, validateFrozenInputs, type Spec } from '../../libs/refinements/index.ts';
 import { RevisionConflict, RevisionMissing } from '../../libs/revisions/index.ts';
 import { framePivot, propPivot } from '../../libs/scene/index.ts';
@@ -57,7 +58,10 @@ async function readPrior(store: Store, project: string, spec: Spec) {
 export function refinementResolver(db: Database, artworkRoot: string): JobLayerResolver {
   const store = artworkStore(db, artworkRoot);
   return async (job, operation, signal) => {
-    const spec = db.read(tx => frozen(tx, job.projectId, job.id));
+    const spec = db.read(tx => {
+      if (job.comparisonId) validateComparison(tx, job.projectId, job.comparisonId);
+      return frozen(tx, job.projectId, job.id);
+    });
     if (!equal(operation, spec.operation)) throw new ProviderError('failed', 'Wrong layer inputs');
     let opening = spec.role === 'frame' ? spec.grid.opening : undefined;
     if (spec.role === 'background' && operation.kind === 'inpaint'
@@ -247,9 +251,9 @@ async function stageColor(store: Store, project: string, spec: Publication, inpu
   return { insert, variant, originalId, warnings: [], tight: clearance === 'tight' };
 }
 
-export function refinementHandler(db: Database, artworkRoot: string, localRedesign = false): Handler {
+export function refinementHandler(db: Database, artworkRoot: string, localRedesign = false, localComparison = false): Handler {
   const store = artworkStore(db, artworkRoot);
-  const prepared = new WeakMap<Advance, { claim: Job['claim']; insert(tx: Transaction): void }>();
+  const prepared = new WeakMap<Advance, { claim: Job['claim']; spec: Publication; insert(tx: Transaction): void }>();
   async function prepare(job: Job, result?: OperationResult): Promise<Decision> {
     const { projectId } = job;
     const spec = db.read(tx => publicationInputs(tx, job));
@@ -269,7 +273,7 @@ export function refinementHandler(db: Database, artworkRoot: string, localRedesi
     }
     if (!staged) return { kind: 'blocked', reason: 'rejected_output' };
     const step: Advance = { kind: 'advance', progress: 1, checkpoint: { candidate: staged.variant.id } };
-    prepared.set(step, { claim: job.claim, insert(tx) {
+    prepared.set(step, { claim: job.claim, spec, insert(tx) {
       const { elementId } = spec;
       staged.insert(tx);
       tx.run('UPDATE refinements SET candidate=?, original=? WHERE project=? AND job=?',
@@ -284,19 +288,31 @@ export function refinementHandler(db: Database, artworkRoot: string, localRedesi
   }
   return {
     input(job) {
-      const spec = db.read(tx => frozen(tx, job.projectId, job.id));
-      // A restored job has no authority to opt this process into a trial.
-      const trial = isTrialDesign(spec.workflow.id);
-      const harnessDesign = trial || (spec.designRun && spec.workflow.id === 'flux-variant');
-      if ((trial && !localRedesign) || (harnessDesign && !lookupLayer(spec.workflow))) {
+      // Deny restored members before reading any provider inputs.
+      if (job.comparisonId && !localComparison) {
         return { async local() { return { kind: 'blocked', reason: 'unknown_workflow' }; } };
       }
-      if (trial || spec.designRun) {
+      let spec: Spec;
+      try {
+        spec = db.read(tx => frozen(tx, job.projectId, job.id));
+      } catch (error) {
+        if (!(error instanceof MissingReference || error instanceof SyntaxError || error instanceof ZodError)) throw error;
+        return { async local() { return { kind: 'blocked', reason: 'invalid_artwork' }; } };
+      }
+      const trial = isTrialDesign(spec.workflow.id);
+      const harnessDesign = trial || (spec.designRun && spec.workflow.id === 'flux-variant');
+      const grouped = job.comparisonId || spec.comparisonId;
+      if ((!grouped && trial && !localRedesign) || (harnessDesign && !lookupLayer(spec.workflow))) {
+        return { async local() { return { kind: 'blocked', reason: 'unknown_workflow' }; } };
+      }
+      if (grouped || trial || spec.designRun) {
         try {
-          db.read(tx => validateFrozenInputs(tx, job, spec));
+          if (grouped && job.comparisonId !== spec.comparisonId) throw new MissingReference();
+          if (grouped) db.read(tx => validateComparison(tx, job.projectId, grouped));
+          else db.read(tx => validateFrozenInputs(tx, job, spec));
         } catch (error) {
           if (!(error instanceof MissingReference || error instanceof RevisionConflict || error instanceof RevisionMissing
-            || error instanceof InvalidTransition || error instanceof ZodError || error instanceof ProviderError)) throw error;
+            || error instanceof InvalidTransition || error instanceof SyntaxError || error instanceof ZodError || error instanceof ProviderError)) throw error;
           return { async local() { return { kind: 'blocked', reason: 'invalid_artwork' }; } };
         }
       }
@@ -314,7 +330,16 @@ export function refinementHandler(db: Database, artworkRoot: string, localRedesi
       return { operation, workflow, ...(independent && { seed: layerSeed(job, elementId) }) };
     },
     prepare,
-    canPublish(_tx, job, step) { return !!job.claim && prepared.get(step)?.claim === job.claim; },
+    canPublish(tx, job, step) {
+      const staged = prepared.get(step);
+      if (!job.claim || staged?.claim !== job.claim) return false;
+      if (!job.comparisonId && !staged.spec.comparisonId) return true;
+      if (!localComparison || !job.comparisonId) return false;
+      try {
+        validateComparison(tx, job.projectId, job.comparisonId);
+        return equal(publicationInputs(tx, job), staged.spec);
+      } catch { return false; }
+    },
     publish(tx, _job, step) { prepared.get(step)!.insert(tx); },
   };
 }

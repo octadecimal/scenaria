@@ -16,7 +16,7 @@ import {
 import type { openDatabase, Snapshot } from '../../libs/persistence/src/index.ts';
 import { ownedProject, RequestConflict } from '../../libs/projects/index.ts';
 import { InvalidTransition } from '../../libs/queue/index.ts';
-import { checkDesignAccess, freezeRetry, type LocalDesign } from '../../libs/refinements/index.ts';
+import { checkDesignAccess, freezeRetry, rejectComparisonSource, type LocalDesign } from '../../libs/refinements/index.ts';
 
 const number = z.string().regex(/^(0|[1-9]\d*)$/).transform(Number).pipe(z.int().nonnegative());
 const page = z.strictObject({
@@ -41,7 +41,7 @@ export function command<T>(work: () => T) {
 
 export function jobController(
   db: ReturnType<typeof openDatabase>, artworkRoot: string | undefined,
-  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, local?: LocalDesign,
+  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, local?: LocalDesign, localComparison = false,
 ) {
   const store = artworkRoot && artworkStore(db, artworkRoot);
   const streams = new Set<() => void>();
@@ -90,7 +90,12 @@ export function jobController(
       const action = parse(JobControl, req.body);
       return command(() => db.write(tx => {
         const ownerId = authorize(tx, req, project);
-        if (action.kind === 'retry' || action.kind === 'resume') checkDesignAccess(tx, project, id, local);
+        if (!localComparison) rejectComparisonSource(tx, project, id);
+        if (action.kind === 'retryElement') {
+          rejectComparisonSource(tx, project, id);
+          if (action.upgradeOf) rejectComparisonSource(tx, project, action.upgradeOf);
+        }
+        if (action.kind === 'retry' || action.kind === 'resume') checkDesignAccess(tx, project, id, local, localComparison);
         const job = changeJob(tx, project, id, action);
         if (action.kind === 'retryElement') {
           const { requestId: _, ...retry } = action;
