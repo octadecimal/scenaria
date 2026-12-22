@@ -464,8 +464,11 @@ Obtain hands-on acceptance before merging.
 
 - **Status:** proposed
 - **Depends on:** Slice 2a, Slice 5, workspace/18, workspace/19, workspace/20
-- **Gates:** Owner approves the mockup's Try Structure Control, Keep original,
-  Apply Structure Control and blocked state.
+
+Mockup: [Try Structure Control, revision 1](mockups/prompted-redesign/7.html)
+
+The owner approved this interaction on 21 December 2026 for the first
+end-to-end trial. Broader UI refinement belongs to a future plan.
 
 **Outcome** A repeatable local launch goes from an empty Home through
 Concept, approval, Build Scene and a single material experiment to a

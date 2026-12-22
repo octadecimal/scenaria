@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scenerra · One local material candidate · Study 7 r1</title>
+<style>
+*{box-sizing:border-box} [hidden]{display:none!important}
+:root{color-scheme:dark;background:#1d1a19;color:#fffaf5;font:13px/20px Inter,"Segoe UI",system-ui,sans-serif}
+body{margin:0 auto;max-width:1120px;padding:22px 14px}
+header,footer,.row,.labels{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header{margin-bottom:14px}header strong{color:#ffbc85} header span{margin-right:auto}
+footer,p,small,label{color:#d3c8bf}footer{margin-top:12px}p,h2,h3{margin:0}h2{font-size:13px;padding:10px 14px;border-bottom:1px solid #4c4541}h3{font-size:15px}
+button,textarea{font:inherit;color:inherit;background:#443e3a;border:1px solid #72675f;border-radius:8px}
+button{font-weight:600;min-height:34px;padding:5px 10px;cursor:pointer}
+button:enabled:hover{background:#514a45}button:disabled{opacity:.52;cursor:default}
+button[aria-pressed=true]{box-shadow:inset 0 -2px #ff8a2b}
+button.primary{background:#ff8a2b;color:#2b1200;border-color:transparent}button.primary:hover{background:#ffa558}
+:focus-visible{outline:2px solid #ff8a2b;outline-offset:3px}
+textarea{display:block;width:100%;margin-top:6px;background:#252220;padding:8px;resize:vertical;color:#fffaf5}
+main{display:grid;grid-template-columns:260px minmax(0,1fr) 236px;border:1px solid #4c4541;background:#2a2624;border-radius:9px;overflow:hidden}
+.pad,.trial{display:grid;gap:10px;padding:14px}.pad>*{min-width:0}.trial{gap:6px;padding:0 0 0 10px;border-left:2px solid #ffcb63}
+.row>*{flex:1}.stage{background:radial-gradient(#4c4541 .8px,transparent .9px) 0 0/18px 18px,#242120;padding:24px 18px;display:grid;align-content:center;gap:8px;border-inline:1px solid #4c4541}
+.labels{justify-content:space-between;font-size:12px;color:#ebe2da}
+svg{width:100%;display:block;background:#413b37;outline:1px solid #72675f}
+input{width:100%;accent-color:#ff8a2b;cursor:ew-resize;margin:4px 0}
+#status{overflow-wrap:anywhere}#stageLabel{font-weight:600}
+@media(max-width:850px){main{grid-template-columns:1fr 1fr}.stage{grid-area:1/1/2/3;min-width:0;padding:14px 10%;border-bottom:1px solid #4c4541}aside{border-left:1px solid #4c4541}}
+@media(max-width:520px){main{display:flex;flex-direction:column}.stage{padding:14px;order:-1}aside{border-top:1px solid #4c4541}body{padding:12px 8px}}
+</style>
+</head>
+<body>
+<header><strong>Study 7 · r1</strong><span>Approved local action · Synthetic editor detail</span>
+<label><input type="checkbox" id="missing" style="width:auto;cursor:pointer"> Simulate missing model</label><button id="reset">Reset</button></header>
+<main>
+<section><h2>Chat</h2><div class="pad">
+<div id="compose">
+<label>Refine Stone urn<textarea id="prompt" rows="3" maxlength="8192">Give the urn a weathered bronze finish with patches of green patina.</textarea></label>
+<button disabled style="margin-top:8px;width:100%">Generate variant</button>
+</div>
+<div class="trial" id="trial">
+<strong>Local trial · Material only</strong>
+<p>Generate one candidate for this prop. The original stays in place until you apply the result.</p>
+<button id="run">Try Structure Control</button>
+</div>
+<p id="status" role="status"></p>
+</div></section>
+<section class="stage" aria-label="Selected prop detail">
+<div class="labels"><span id="stageLabel">Stone urn · In scene</span><span id="after"></span></div>
+<svg viewBox="0 0 440 320" role="img" aria-label="Stone urn with two handles on a courtyard terrace">
+<defs>
+<linearGradient id="stone"><stop stop-color="#978772"/><stop offset=".28" stop-color="#eee2cb"/><stop offset=".6" stop-color="#ccbaa2"/><stop offset="1" stop-color="#74665b"/></linearGradient>
+<linearGradient id="bronze"><stop stop-color="#3a2723"/><stop offset=".18" stop-color="#a5683e"/><stop offset=".31" stop-color="#d39159"/><stop offset=".45" stop-color="#597865"/><stop offset=".58" stop-color="#80543b"/><stop offset=".82" stop-color="#48352c"/><stop offset="1" stop-color="#264237"/></linearGradient>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#728d95"/><stop offset="1" stop-color="#e7c297"/></linearGradient>
+<g id="urn" stroke="#39271f" stroke-opacity=".55" stroke-width="2">
+<path fill="none" stroke="inherit" stroke-opacity="1" stroke-width="14" d="M180 120C100 68 128 172 168 174M260 120C340 68 312 172 272 174"/>
+<path d="M173 65Q208 100 171 122C133 151 155 203 203 224L201 240L178 253H262L239 240L237 224C285 203 307 151 269 122Q232 100 267 65Z"/>
+<rect x="163" y="54" width="114" height="15" rx="6"/><rect x="185" y="97" width="70" height="9" rx="4"/>
+<path fill="none" stroke-width="5" d="M157 147Q220 160 283 147M155 160Q220 173 285 160M198 224H242"/>
+<rect x="170" y="251" width="100" height="15" rx="3"/>
+</g>
+<clipPath id="reveal"><rect id="clip" x="440" width="440" height="320"/></clipPath>
+</defs>
+<g id="courtyard">
+<rect width="440" height="320" fill="url(#sky)"/>
+<path fill="#566965" d="M0 147L85 87L195 164L299 122L440 55V240H0Z"/>
+<path fill="#354944" d="M0 106Q63 83 134 174L306 161Q397 78 440 120V224H0Z"/>
+<path fill="#988375" d="M0 192H440V320H0Z"/><path d="M0 220H440M0 281H440M160 192L20 320M280 192L420 320" stroke="#685a50" stroke-width="2"/>
+<path fill="#b3a08a" d="M0 0H60V175H70V211H0ZM440 0H380V175H370V211H440Z"/>
+<path stroke="#ddc6a7" stroke-width="8" d="M55 0V175M385 0V175M0 175H70M370 175H440"/>
+<ellipse cx="232" cy="267" rx="83" ry="10" fill="#251b18" opacity=".48"/>
+</g>
+<use href="#urn" fill="url(#stone)" stroke="#c6b6a0"/>
+<use href="#urn" fill="url(#bronze)" stroke="#835738" clip-path="url(#reveal)"/>
+<path id="divider" visibility="hidden" d="M220 0V320" stroke="#fffaf5" stroke-width="2"/>
+</svg>
+<input hidden id="split" aria-label="Original and Structure Control divider" type="range" min="0" max="100" value="50">
+</section>
+<aside><h2>Inspector</h2><div class="pad">
+<h3>Stone urn</h3><p id="active">Original · In scene</p>
+<button id="compare" hidden>Compare Structure Control</button>
+<div id="review" hidden style="display:grid;gap:10px">
+<div class="row"><button id="isolated" aria-pressed="false">Isolated</button><button id="scene" aria-pressed="true">In scene</button></div>
+<button id="apply" class="primary">Apply Structure Control</button>
+<button id="keep">Keep original</button></div>
+<button id="restore" hidden>Restore Original</button>
+</div></aside>
+</main>
+<footer>Only the local action is new. Generate variant is shown for context. Results are simulated and reset on refresh.</footer>
+<script>
+const el=id=>document.getElementById(id);
+const promptBox=el('prompt');
+let ready=false, applied=false, reviewing=false;
+function isolate(value){
+  el('courtyard').setAttribute('visibility',value?'hidden':'visible');
+  el('isolated').setAttribute('aria-pressed',String(value));
+  el('scene').setAttribute('aria-pressed',String(!value));
+}
+function reveal(){
+  const x=reviewing?4.4*Number(el('split').value):applied?0:440;
+  el('clip').setAttribute('x',x);
+  el('divider').setAttribute('d','M'+x+' 0V320');
+  el('divider').setAttribute('visibility',reviewing?'visible':'hidden');
+}
+function show(message){
+  el('status').textContent=message;
+  el('compose').hidden=el('trial').hidden=ready;
+  el('missing').disabled=ready;
+  el('active').textContent=applied?'Structure Control · In scene':'Original · In scene';
+  el('stageLabel').textContent=reviewing?'Original':'Stone urn · In scene';
+  el('after').textContent=reviewing?'Structure Control':'';
+  el('compare').hidden=!ready||applied||reviewing;
+  el('review').hidden=el('split').hidden=!reviewing;
+  el('restore').hidden=!applied;
+  el('run').disabled=!promptBox.value.trim();
+  isolate(false);reveal();
+}
+el('run').onclick=()=>{
+  if(el('missing').checked){show('Blocked. A required workflow dependency is missing. Original is unchanged.');return}
+  ready=true;show('Structure Control · Ready. Original is still in the scene.');el('compare').focus();
+};
+promptBox.oninput=()=>el('run').disabled=!promptBox.value.trim();
+el('compare').onclick=()=>{reviewing=true;show('Structure Control · Ready');el('split').focus()};
+el('split').oninput=reveal;
+el('isolated').onclick=()=>isolate(true);
+el('scene').onclick=()=>isolate(false);
+el('keep').onclick=()=>{reviewing=false;show('Original kept. The candidate is saved.');el('compare').focus()};
+el('apply').onclick=()=>{reviewing=false;applied=true;show('Structure Control applied. Original is saved.');el('restore').focus()};
+el('restore').onclick=()=>{applied=false;show('Original restored. The candidate is saved.');el('compare').focus()};
+el('reset').onclick=()=>{ready=applied=reviewing=false;promptBox.value=promptBox.defaultValue;el('missing').checked=false;el('split').value='50';show('');el('run').focus()};
+show('');
+</script>
+</body>
+</html>
