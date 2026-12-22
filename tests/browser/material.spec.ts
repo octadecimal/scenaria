@@ -52,6 +52,41 @@ test('empty Desktop trial builds independent artwork and keeps one material resu
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const saved = () => expect(page.getByText('Saved', { exact: true })).toBeVisible();
   const select = () => button('Left urn').click();
+  await page.addInitScript(() => {
+    // Delay the restore notification and preserve the stream order behind it.
+    const Source = window.EventSource;
+    window.EventSource = class extends Source {
+      constructor(url: string | URL, options?: EventSourceInit) {
+        super(url, options);
+        const held: MessageEvent<string>[] = [];
+        this.addEventListener('open', () => { document.documentElement.dataset.projectStreamOpen = 'true'; });
+        this.addEventListener('message', (event: MessageEvent<string>) => {
+          if (document.documentElement.dataset.holdRevision !== 'true' ||
+            (!held.length && JSON.parse(event.data).event?.type !== 'revision')) return;
+          event.stopImmediatePropagation();
+          held.push(event);
+          document.documentElement.dataset.heldRevision = 'true';
+        });
+        window.addEventListener('release-test-revision', () => {
+          delete document.documentElement.dataset.holdRevision;
+          for (const event of held.splice(0)) this.onmessage?.call(this, event);
+        });
+      }
+    };
+    const request = window.fetch;
+    window.fetch = async (input, init) => {
+      const response = await request(input, init);
+      if (!String(input).endsWith('/comparisons') || document.documentElement.dataset.watchPreflight !== 'true') return response;
+      const json = response.json.bind(response);
+      response.json = async () => {
+        const result = await json();
+        // Let the application's readiness continuation run before releasing its scene read.
+        setTimeout(() => { document.documentElement.dataset.preflightRead = 'true'; }, 0);
+        return result;
+      };
+      return response;
+    };
+  });
   await page.goto(origin);
   await page.getByLabel('Username').fill('artist');
   await page.getByLabel('Password').fill('test');
@@ -102,7 +137,12 @@ test('empty Desktop trial builds independent artwork and keeps one material resu
   expect(hidden.layouts.landscape.placements.left?.visible).toBe(false);
   expect(await sample(hidden, 260)).toEqual(themes[0].plate);
   for (let i = 0; i < 2; i++) {
+    const receipt = page.waitForResponse(response => response.url().endsWith('/scene/commands') && response.ok())
+      .then(async response => (await response.json()).scene.revisionId);
+    const reread = page.waitForResponse(async response => response.url().endsWith('/scene') && response.ok() &&
+      (await response.json()).scene.revisionId === await receipt);
     await button('Undo').click();
+    await reread;
     await saved();
   }
   const before = await scene();
@@ -179,11 +219,42 @@ test('empty Desktop trial builds independent artwork and keeps one material resu
   await restart();
   expect(await scene()).toEqual(persisted);
   await expect(page.getByLabel('Artwork variant')).toHaveValue(candidate.id);
+  await expect(page.locator('html')).toHaveAttribute('data-project-stream-open', 'true');
+  await page.evaluate(() => { document.documentElement.dataset.holdRevision = 'true'; });
   await button('Restore Original').click();
   await saved();
   await expect(page.getByLabel('Artwork variant')).toHaveValue(original.id);
-  await submit('Use polished copper');
+  await expect(page.locator('html')).toHaveAttribute('data-held-revision', 'true');
+  await page.getByLabel('Refinement prompt').fill('Use polished copper');
+  await expect(button('Try Structure Control')).toBeEnabled();
+  const reading = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let secondPosts = 0;
+  // Start the same-revision read during preflight and keep it pending until readiness is consumed.
+  await page.route('**/scene', async route => {
+    reading.resolve();
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  await page.route('**/comparisons', async route => {
+    if (route.request().method() === 'POST') {
+      secondPosts++;
+      return route.continue();
+    }
+    const response = await route.fetch();
+    await page.evaluate(() => window.dispatchEvent(new Event('release-test-revision')));
+    await reading.promise;
+    await route.fulfill({ status: response.status(), json: await response.json() });
+  });
+  try {
+    await page.evaluate(() => { document.documentElement.dataset.watchPreflight = 'true'; });
+    await button('Try Structure Control').click();
+    await expect(page.locator('html')).toHaveAttribute('data-preflight-read', 'true');
+    expect(secondPosts).toBe(0);
+  } finally { release.resolve(); }
   await expect(card(2)).toBeEnabled({ timeout: 25_000 });
+  expect(secondPosts).toBe(1);
+  await page.unroute('**/comparisons');
   await expect(card(1)).toBeEnabled();
   expect((await jobs()).comparisons?.[0]).toEqual(group);
   expect(fake.graphs).toHaveLength(2);
