@@ -23,6 +23,43 @@ function highlighted(text: string, query: string) {
   return index < 0 ? text : <>{text.slice(0, index)}<mark>{text.slice(index, index + query.length)}</mark>{text.slice(index + query.length)}</>;
 }
 
+type PhaseOwner = { key: string; phase: ConversationEntry['phase'] };
+
+function identifyRuns(runs: ConversationEntry[][], previous: Map<string, PhaseOwner>, overrides: Map<string, boolean>) {
+  const claims = runs.flatMap((run, index) => {
+    const overlaps = new Map<string, { count: number; samePhase: boolean }>();
+    for (const row of run) {
+      const owner = previous.get(row.key);
+      if (!owner) continue;
+      overlaps.set(owner.key, { count: (overlaps.get(owner.key)?.count ?? 0) + 1, samePhase: owner.phase === row.phase });
+    }
+    return [...overlaps].map(([key, match]) => ({ index, key, ...match }));
+  });
+
+  // A split keeps the old identity on the portion that still represents its
+  // phase. A merge keeps the largest matching portion, with transcript order
+  // breaking ties. Each prior identity can be inherited at most once.
+  claims.sort((a, b) => Number(b.samePhase) - Number(a.samePhase) || b.count - a.count || a.index - b.index);
+  const inherited = new Map<number, string>();
+  const taken = new Set<string>();
+  for (const { index, key } of claims) {
+    if (inherited.has(index) || taken.has(key)) continue;
+    inherited.set(index, key);
+    taken.add(key);
+  }
+  const reserved = new Set([...previous.values()].map(owner => owner.key));
+  return runs.map((list, index) => {
+    const prior = inherited.get(index);
+    if (prior) return { list, key: prior };
+    const first = list[0]!;
+    const base = 'phase:' + (first.phase ?? 'unclassified') + ':' + first.key;
+    let key = base;
+    for (let suffix = 2; reserved.has(key) || overrides.has(key) || taken.has(key); suffix++) key = base + ':' + suffix;
+    taken.add(key);
+    return { list, key };
+  });
+}
+
 export function useConversationChat({ conversation, reader, selected, select, renderIssue, card, thumbnail, targetName }: {
   conversation: Conversation; reader: ReturnType<typeof useChatHistory>;
   selected: string; select: (id: string) => void; renderIssue: (entry: IssueEntry) => ReactNode;
@@ -42,8 +79,9 @@ export function useConversationChat({ conversation, reader, selected, select, re
   const timeline = useRef<HTMLDivElement>(null);
   const position = useRef<{ key: string; offset: number } | undefined>(undefined);
   const following = useRef(true);
+  const scrollState = useRef({ top: 0, height: 0, viewport: 0 });
   const tailSeen = useRef<number | undefined>(undefined);
-  const phaseKeys = useRef(new Map<string, string>());
+  const phaseKeys = useRef(new Map<string, PhaseOwner>());
   const earlierFallback = useCallback(() => search.current, []);
   const pairs = [...conversation.comparisons.values()];
   const attentionItems = pairs.flatMap(pair => attention(pair).map(method => ({ pair, method })));
@@ -93,8 +131,6 @@ export function useConversationChat({ conversation, reader, selected, select, re
     position.current = first?.dataset.chatAnchor ? {
       key: first.dataset.chatAnchor, offset: first.getBoundingClientRect().top - top,
     } : undefined;
-    following.current = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24;
-    setAway(!following.current);
   }
   function toggleAt(event: React.MouseEvent<HTMLElement>, key: string, open: boolean) {
     remember(event.currentTarget.closest<HTMLElement>('[data-chat-anchor]') ?? undefined);
@@ -104,18 +140,21 @@ export function useConversationChat({ conversation, reader, selected, select, re
   const latestSequence = conversation.entries.at(-1)?.sequence ?? 0;
   const newComparison = rows.findLast(row => row.kind === 'comparison' &&
     tailSeen.current !== undefined && row.sequence > tailSeen.current);
-  const runs = phaseRuns.map(list => ({
-    list,
-    key: list.map(row => phaseKeys.current.get(row.key)).find(key => key !== undefined)
-      ?? 'phase:' + list[0]!.key,
-    newPair: newComparison && list.includes(newComparison),
+  function recordScroll(scroll: HTMLElement) {
+    scrollState.current = { top: scroll.scrollTop, height: scroll.scrollHeight, viewport: scroll.clientHeight };
+    remember();
+    setAway(scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight >= 24);
+  }
+
+  const runs = identifyRuns(phaseRuns, phaseKeys.current, overrides).map(run => ({
+    ...run, newPair: newComparison && run.list.includes(newComparison),
   }));
   useLayoutEffect(() => {
+    phaseKeys.current = new Map(runs.flatMap(({ list, key }) => list.map(row => [row.key, { key, phase: row.phase }])));
     const scroll = timeline.current?.parentElement;
     if (!scroll?.clientHeight) return;
     const newTail = tailSeen.current === undefined || latestSequence > tailSeen.current;
     tailSeen.current = latestSequence;
-    phaseKeys.current = new Map(runs.flatMap(({ list, key }) => list.map(row => [row.key, key])));
     const nextRun = runs.find(run => run.newPair);
     if (nextRun) setOverrides(previous => previous.get(nextRun.key) === false
       ? new Map(previous).set(nextRun.key, true) : previous);
@@ -128,8 +167,11 @@ export function useConversationChat({ conversation, reader, selected, select, re
       scroll.scrollTop += element.getBoundingClientRect().top - scroll.getBoundingClientRect().top - inset;
     };
     const target = destination && findAnchor(destination);
-    if (destination === 'latest') scroll.scrollTop = scroll.scrollHeight;
-    else if (target) {
+    if (destination === 'latest') {
+      following.current = true;
+      scroll.scrollTop = scroll.scrollHeight;
+    } else if (target) {
+      following.current = false;
       revealAnchor(target);
       (target.querySelector<HTMLElement>('button:not(:disabled)') ?? target).focus({ preventScroll: true });
     } else if (newTail && following.current) {
@@ -141,14 +183,35 @@ export function useConversationChat({ conversation, reader, selected, select, re
       const anchor = findAnchor(key);
       if (anchor) scroll.scrollTop += anchor.getBoundingClientRect().top - scroll.getBoundingClientRect().top - offset;
     }
-    remember();
+    // Reflow and scroll writes can change the distance from the end without
+    // changing whether the artist wants to follow new entries.
+    recordScroll(scroll);
     if (destination) setDestination(undefined);
   });
   useEffect(() => {
-    const scroll = timeline.current?.parentElement;
-    const onScroll = () => remember();
-    scroll?.addEventListener('scroll', onScroll, { passive: true });
-    return () => scroll?.removeEventListener('scroll', onScroll);
+    const content = timeline.current;
+    const scroll = content?.parentElement;
+    if (!scroll || !content) return;
+    const onScroll = () => {
+      if (!scroll.clientHeight) return;
+      const { top, height, viewport } = scrollState.current;
+      if (height === scroll.scrollHeight && viewport === scroll.clientHeight) {
+        if (top === scroll.scrollTop) return;
+        following.current = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24;
+      }
+      recordScroll(scroll);
+    };
+    const sizeChanges = new ResizeObserver(() => {
+      if (scroll.clientHeight && (scrollState.current.height !== scroll.scrollHeight ||
+        scrollState.current.viewport !== scroll.clientHeight)) recordScroll(scroll);
+    });
+    sizeChanges.observe(scroll);
+    sizeChanges.observe(content);
+    scroll.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      sizeChanges.disconnect();
+      scroll.removeEventListener('scroll', onScroll);
+    };
   }, []);
   function entry(row: Entry) {
     const { message } = row.entry;

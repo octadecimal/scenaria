@@ -186,3 +186,41 @@ test('a failed thumbnail has a fallback and access loss clears the active Chat',
   await expect(page.getByText('Account changed · paused')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Chat', exact: true })).toHaveCount(0);
 });
+
+test('phase split keeps both refinements unique through collapse and paging', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Queue two refinements' }).dispatchEvent('click');
+  const first = page.getByText('First ordinary refinement', { exact: true });
+  const second = page.getByText('Second ordinary refinement', { exact: true });
+  await expect(first).toBeVisible();
+  await expect(second).toBeVisible();
+  await page.getByRole('button', { name: 'Finish two refinements' }).dispatchEvent('click');
+  const phase = page.getByRole('button', { name: /^Redesign 1 entries$/ }).last();
+  await phase.click();
+  await expect(first).toBeVisible();
+  await expect(second).toBeHidden();
+  await phase.click();
+  await page.getByRole('button', { name: 'Earlier messages' }).click();
+  await expect(first).toHaveCount(1);
+  await expect(second).toHaveCount(1);
+  await expect(first).toBeVisible();
+  await expect(second).toBeVisible();
+});
+
+test('layout growth retains follow intent but scrolling away preserves the reading position', async ({ page }) => {
+  await open(page);
+  const scroll = page.locator('.conversation-timeline').locator('..');
+  const gap = () => scroll.evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight);
+  await expect.poll(gap).toBeLessThan(24);
+  await page.getByRole('button', { name: 'Stone urn', exact: true }).click();
+  await page.getByRole('button', { name: 'Queue two refinements' }).dispatchEvent('click');
+  await expect(page.getByText('Second ordinary refinement', { exact: true })).toBeInViewport();
+  await expect.poll(gap).toBeLessThan(24);
+  await scroll.hover();
+  await page.mouse.wheel(0, -350);
+  await expect.poll(gap).toBeGreaterThan(100);
+  const position = await scroll.evaluate(node => node.scrollTop);
+  await page.getByRole('button', { name: 'Reconnect with 55 updates' }).dispatchEvent('click');
+  await expect(page.getByText(/loaded entries · 4 comparisons/)).toHaveText(/10[0-9] loaded entries/);
+  await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBe(position);
+});

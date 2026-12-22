@@ -93,6 +93,24 @@ function Demo() {
         update({ ...snapshot, jobs: [...snapshot.jobs, job], comparisons: [...snapshot.comparisons!, receipt],
           chat: workbenchPage(rows), cursor: sequence + 2 });
       }}>Append a comparison</Button>
+      <Button onClick={() => {
+        const firstSequence = rows.at(-1)!.sequence + 1;
+        const jobs = ['First', 'Second'].map((name, index) => {
+          const id = 'refinement-' + name.toLowerCase();
+          rows.push({ sequence: firstSequence + index, jobId: id, requestId: id, attempt: 1,
+            message: { kind: 'prompt', prompt: name + ' ordinary refinement' } });
+          return { ...story.snapshot.jobs[0]!, id, requestId: id, state: 'queued' as const, result: null };
+        });
+        update({ ...snapshot, jobs: [...snapshot.jobs, ...jobs], chat: workbenchPage(rows), cursor: firstSequence + 1 });
+      }}>Queue two refinements</Button>
+      <Button onClick={() => {
+        update({ ...snapshot, jobs: snapshot.jobs.map(job => {
+          if (job.id === 'refinement-first') return { ...job, state: 'failed' };
+          if (job.id === 'refinement-second') return { ...job, state: 'completed',
+            result: { kind: 'candidate', elementId: 'urn', variantId: 'urn-shadow-variant' } };
+          return job;
+        }) });
+      }}>Finish two refinements</Button>
       <Button onClick={() => { failEarlier = true; }}>Interrupt history</Button>
       <Button onClick={() => {
         const last = rows.at(-1)!;
