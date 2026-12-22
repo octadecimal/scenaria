@@ -5,10 +5,12 @@ type Side = 'Chat' | 'Inspector';
 const sides = ['Chat', 'Inspector'] as const;
 
 export function WorkbenchIcon({ name, small }: {
-  name: 'left' | 'right' | 'down' | Side; small?: boolean;
+  name: 'left' | 'right' | 'down' | 'search' | 'warning' | Side; small?: boolean;
 }) {
   const paths = {
     left: 'm15 18-6-6 6-6', right: 'm9 18 6-6-6-6', down: 'm6 9 6 6 6-6',
+    search: 'M16 16l5 5m-3-10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
+    warning: 'M12 3 2 21h20L12 3Zm0 6v5m0 3v1',
     Chat: 'M4 5h16v11H9l-5 4z',
     Inspector: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4',
   };
@@ -36,6 +38,7 @@ type WorkbenchProps = {
   toolbar: ReactNode;
   chat: ReactNode;
   chatHeader?: ReactNode;
+  chatTop?: ReactNode;
   chatFooter?: ReactNode;
   canvas: ReactNode;
   inspector: ReactNode;
@@ -54,7 +57,7 @@ function isField(target: EventTarget | null) {
 }
 
 export function Workbench({
-  identity, status, toolbar, chat, chatHeader, chatFooter, canvas, inspector, inspectorAttention, inspectorFooter,
+  identity, status, toolbar, chat, chatHeader, chatTop, chatFooter, canvas, inspector, inspectorAttention, inspectorFooter,
   actionError, sceneActions, selection, onEscape, onUndo,
 }: WorkbenchProps) {
   const prefix = useId();
@@ -63,7 +66,7 @@ export function Workbench({
   const toolsMenu = useRef<HTMLDetailsElement>(null);
   const previousAttention = useRef<{ reason: WorkbenchProps['inspectorAttention']; narrow: boolean }>(null);
   const lastControl = useRef<Partial<Record<Side, HTMLElement>>>({});
-  const focusRequest = useRef<{ side: Side; restore: boolean }>(null);
+  const focusRequest = useRef<{ side: Side; restore: boolean; find?: boolean }>(null);
   const resizing = useRef<{ side: Side; divider: Element }>(null);
   const [width, setWidth] = useState(() => document.documentElement.clientWidth - 2);
   const [desktop, setDesktop] = useState({ Chat: true, Inspector: true });
@@ -144,8 +147,10 @@ export function Workbench({
       const saved = lastControl.current[side];
       if (request?.side === side || (!open[side] && saved && (pane?.contains(focused) ||
           (focused === document.body && saved.dataset.workbenchFocused === 'true')))) {
-        const match = request?.restore && saved?.isConnected && saved.getClientRects().length
-          ? saved : root.current?.querySelector<HTMLElement>(`[data-pane-toggle="${side}"]`);
+        const find = request?.find && pane?.querySelector<HTMLInputElement>('input[type="search"]');
+        const match = find || (request?.restore && saved?.isConnected && saved.getClientRects().length
+          ? saved : (side === 'Chat' ? root.current?.querySelector<HTMLElement>('[data-pane-rail="Chat"]') : undefined)
+            ?? root.current?.querySelector<HTMLElement>(`[data-pane-toggle="${side}"]`));
         (match ?? activeScene.current)?.focus({ preventScroll: true });
         if (saved) delete saved.dataset.workbenchFocused;
       }
@@ -187,6 +192,13 @@ export function Workbench({
         if (!event.ctrlKey && !event.metaKey && !event.shiftKey && (event.key === '[' || event.key === ']')) {
           toggle(event.key === '[' ? 'Chat' : 'Inspector');
           event.preventDefault();
+        } else if (chatTop && event.key === '/' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          event.preventDefault();
+          if (open.Chat) document.getElementById(prefix + 'Chat')?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+          else {
+            toggle('Chat');
+            focusRequest.current = { side: 'Chat', restore: true, find: true };
+          }
         } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
           if (onUndo(event.shiftKey)) event.preventDefault();
         }
@@ -228,10 +240,11 @@ export function Workbench({
           </Button>
         </header>
         {errorPane === side && errorNotice}
+        {side === 'Chat' && chatTop}
         <div className="workbench-scroll">{body}</div>
         {footer && <footer className="workbench-footer">{footer}</footer>}
       </section>
-      {!open[side] && <Button tone="quiet" className="workbench-rail" aria-label={'Open ' + side}
+      {!open[side] && <Button tone="quiet" className="workbench-rail" data-pane-rail={side} aria-label={'Open ' + side}
         aria-expanded={false} aria-controls={id} onClick={event => toggle(side, event.currentTarget)}>
         <WorkbenchIcon name={side} /><strong>{side}</strong>{context && <span>{context}</span>}
       </Button>}

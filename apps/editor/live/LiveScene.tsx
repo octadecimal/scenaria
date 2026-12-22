@@ -3,12 +3,15 @@ import { JobControl, JobView, SubmitRefinement, type ComparisonReceipt,
   type JobSnapshot, type Region, type SubmitComparison } from '../../../libs/contracts/index.ts';
 import { JobHttpError } from '../../../libs/job-client/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
-import { Chat, controlJob, GenerationReady, JobStatus, useChatEntries, type IssueEntry } from '../home/Jobs.tsx';
+import { controlJob, GenerationReady, JobStatus, useChatHistory, type IssueEntry } from '../home/Jobs.tsx';
 import { denied } from '../home/http.ts';
 import type { SceneController } from '../scene/controller.ts';
 import { SceneEditor } from '../scene/SceneEditor.tsx';
 import { Candidate, inspect, type Mark } from './inspection.tsx';
 import { Blocked, endedWithoutResult } from './Blocked.tsx';
+import { useConversationChat } from './ConversationChat.tsx';
+import { projectConversation, type ComparisonMethod, type ConversationComparison } from './conversation.ts';
+import { Thumbnail, useThumbnails } from './Thumbnail.tsx';
 import { resource, type Access, type DocumentSession } from './session.ts';
 
 type Props = Access & {
@@ -66,7 +69,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const concept = conceptId ?? scene.variants.find(v => v.assetId === variant?.assetId)?.sourceId
     ?? scene.variants[0]?.sourceId;
   const ready = controller.ready && !offline && !busy;
-  const entries = useChatEntries(snapshot);
+  const reader = useChatHistory(snapshot, client, expire);
+  const { entries } = reader.history;
   const issues = entries.flatMap(({ message, jobId }) => message.kind === 'issue'
     ? [{ ...message, jobId }] : []);
   const flags = issues.filter(issue => issue.elementId === selected);
@@ -74,7 +78,6 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     && job.result.elementId === selected ? [{ ...job.result, jobId: job.id }] : []);
   const marks = mode?.kind === 'mask' ? mode.marks : [];
   const groups = snapshot.comparisons ?? [];
-  const methodIssues = Map.groupBy(snapshot.comparisonIssues ?? [], entry => entry.jobId);
   const selectedGroups = groups.filter(group => group.request.elementId === selected);
   const ownGroup = selectedGroups.at(-1);
   const redesign = mode?.kind === 'candidate' ? mode.redesign : undefined;
@@ -319,6 +322,24 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     </Button>;
   }
   const item = mode?.kind === 'candidate' ? mode.item : undefined;
+  const conversation = projectConversation(snapshot, [reader.history], scene, item && redesign
+    ? { actionId: redesign.group.request.actionId, jobId: item.jobId } : undefined);
+  const thumbnails = useThumbnails(client, signal, expire, document);
+  const displayedPair = displayedGroup && conversation.comparisons.get(displayedGroup.request.actionId);
+  const reviewMethod = redesign && inspection && displayedPair?.methods.find(method => method.viewed);
+  function warning(method: ComparisonMethod, reviewing = false) {
+    if (!method.warnings.length) return null;
+    return <div className="conversation-warning">
+      {reviewing && <strong>{methodName(method.member)}</strong>}
+      <div id={'comparison-warnings-' + method.member.jobId}>
+        {method.warnings.map(({ message }) => <p key={message.issueId}>{message.text}</p>)}
+      </div>
+    </div>;
+  }
+  function thumb(id: string | undefined, label: string, size?: { width: number; height: number }) {
+    return <Thumbnail key={id ?? label} thumbnails={thumbnails} id={id} label={label}
+      size={size ?? scene.variants.find(variant => variant.id === id)?.crop.output} />;
+  }
   const outdated = item && (item.currentRevision !== scene.revisionId || item.current !== variant?.id);
   const originalActive = variant?.id === displayedGroup?.request.variantId;
   function readyResult(member: Member) {
@@ -331,18 +352,47 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     chooseGroup(group.request.actionId);
     compareCandidate(result.variantId, member.jobId, selected, { group, method: methodName(member) });
   }
-  function memberButton(group: ComparisonReceipt, member: Member) {
+  function methodRow(pair: ConversationComparison, method: ComparisonMethod, inChat: boolean, open: boolean) {
+    const { member, job, candidate, viewed, live } = method;
+    const group = pair.receipt;
     const name = methodName(member);
-    const result = readyResult(member);
-    if (!result) return null;
-    const viewing = item?.jobId === member.jobId;
-    const applied = variant?.id === result.variantId;
-    return <Button key={member.jobId} aria-pressed={viewing}
-      aria-describedby={methodIssues.has(member.jobId) ? 'comparison-warnings-' + member.jobId : undefined}
-      disabled={viewing || group.request.elementId !== selected || variant?.id !== group.request.variantId}
-      onClick={() => compareMethod(group, member)}>{applied ? name + ' · In scene' : 'Compare ' + name}</Button>;
+    return <div key={member.jobId} className={'conversation-method' + (live ? ' in-scene' : '') +
+      (viewed ? ' viewed' : '')} role={inChat ? 'group' : undefined} aria-label={inChat ? name : undefined}
+      data-chat-anchor={inChat && open ? 'method:' + member.jobId : undefined}
+      tabIndex={inChat && open ? -1 : undefined}>
+      {open && <div className="conversation-method-art">{thumb(candidate?.variantId, name)}</div>}
+      <div className="conversation-method-controls" hidden={!open}>
+        {inChat && <strong>{name}</strong>}
+        {inChat && (candidate ? <p role="status">Ready</p> : job
+          ? <JobStatus job={job} production busy={busy || offline || !!account.generationDisabled}
+            control={async (target, action) => {
+              wait(true);
+              try { await controlJob(client, target, action); }
+              catch (error) {
+                if (denied(error)) expire();
+                else fail('Job control was not confirmed. Check the current state.');
+              } finally { wait(false); }
+            }} /> : <p>Unavailable</p>)}
+        {open && inChat && job?.state === 'blocked' && <Blocked path={document.path} jobId={job.id} jobs={snapshot.jobs}
+          {...{ scene, signal, expire, send }} ready={false} />}
+        {inChat && job?.state === 'failed' && <p>No usable image returned. Check the local worker.</p>}
+        {inChat && job?.state === 'cancelled' && <p>Stopped without a result.</p>}
+        {inChat && reviewMethod !== method && warning(method)}
+        {candidate && <Button aria-pressed={viewed}
+          aria-describedby={method.warnings.length ? 'comparison-warnings-' + member.jobId : undefined}
+          disabled={viewed || group.request.elementId !== selected || !pair.original.live}
+          onClick={event => { compareInvoker.current = event.currentTarget; compareMethod(group, member); }}>{live ? name + ' · In scene' : 'Compare ' + name}</Button>}
+      </div>
+    </div>;
   }
-  const closeReview = () => select(selected);
+  const compareInvoker = useRef<HTMLButtonElement | undefined>(undefined);
+  const closeReview = () => {
+    select(selected);
+    requestAnimationFrame(() => {
+      if (compareInvoker.current?.getClientRects().length) compareInvoker.current.focus();
+      compareInvoker.current = undefined;
+    });
+  };
   const inspector = <div className="scene-fields live-actions">
     {pending && <p role="status">Loading preview…</p>}
     {inspection && <>
@@ -369,13 +419,14 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         <Button aria-pressed={!isolated} onClick={() => isolate(false)}>In scene</Button>
       </div>}
       {item && <>
+        {reviewMethod && warning(reviewMethod, true)}
         {redesign && !originalActive
           ? <p>Restore Original and compare again to apply another result. Ready results stay saved.</p>
           : outdated ? <Button disabled={pending} onClick={() => compareCandidate(item.artwork.variant.id, item.jobId, selected, redesign)}>
           Compare latest placement</Button>
           : item.superseded ? <p>Another version is selected. This candidate is preserved.</p>
           : <Button tone="primary" disabled={!ready || pending || item.current === item.artwork.variant.id}
-            aria-describedby={redesign && methodIssues.has(item.jobId) ? 'comparison-warnings-' + item.jobId : undefined}
+            aria-describedby={reviewMethod?.warnings.length ? 'comparison-warnings-' + item.jobId : undefined}
             onClick={() => {
             controller.applyCandidate(item.currentRevision, document.apply(item, !redesign));
             select(selected);
@@ -395,7 +446,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       {!inspection && !originalActive && <Button disabled={!controller.editable} onClick={() =>
         controller.edit({ target: selected, edit: { type: 'SelectVariant', variantId: displayedGroup.request.variantId } })
       }>Restore Original</Button>}
-      {displayedGroup.members.map(member => memberButton(displayedGroup, member))}
+      {displayedPair?.methods.map(method => methodRow(displayedPair, method, false, true))}
     </section>}
     {mode?.kind === 'mask' && !inspection && <p role="alert">
       Artwork changed. Select {mode.id} to resume these marks, or start a new correction.
@@ -427,6 +478,50 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         onClick={() => compareCandidate(variantId, jobId)}>Compare candidate {i + 1}</Button>)}
     </>}
   </div>;
+  const chat = useConversationChat({
+    conversation, reader, selected, select, renderIssue,
+    targetName: pair => scene.hierarchy.elements.find(layer => layer.id === pair.receipt.request.elementId)?.name ?? 'Saved prop',
+    thumbnail: pair => <>{thumb(pair.original.variantId, 'Original')}
+      {pair.methods.flatMap(method => method.candidate
+        ? [thumb(method.candidate.variantId, methodName(method.member))] : [])}</>,
+    card: (pair, open) => {
+      const group = pair.receipt;
+      const jobs = pair.methods.flatMap(method => method.job ? [method.job] : []);
+      const single = group.request.intent === 'material';
+      const bothBlocked = !single && jobs.length === pair.methods.length && jobs.every(job => job.state === 'blocked');
+      const needsRecovery = jobs.some(endedWithoutResult);
+      const readyCount = pair.methods.filter(method => method.candidate).length;
+      const warningCount = pair.methods.reduce((count, method) => count + method.warnings.length, 0);
+      const blocked = pair.methods.filter(method => method.availability === 'blocked').length;
+      return <>
+        <div className="conversation-chips">
+          <span>{readyCount} ready</span>
+          {warningCount > 0 && <span className="warning">{warningCount} {warningCount === 1 ? 'warning' : 'warnings'}</span>}
+          {blocked > 0 && <span className="blocked">{blocked} blocked</span>}
+          <span>{pair.original.live ? 'Original in scene' : 'Original saved'}</span>
+        </div>
+        {bothBlocked && <p className="conversation-card-prompt" role="status">Both methods are blocked. Original and your prompt are saved.</p>}
+        <div className="conversation-card-body" hidden={!open}>
+          <div className="conversation-method">
+            {open && thumb(pair.original.variantId, 'Original')}
+            <div><strong>Original</strong><p>{pair.original.live ? 'In scene' : 'Saved original'}</p></div>
+          </div>
+          {pair.methods.map(method => methodRow(pair, method, true, open))}
+          {open && single && needsRecovery && <p>Original and your prompt are saved. Check the issue before trying a new prompt.</p>}
+          {open && !single && group === displayedGroup && needsRecovery && advertisement?.intent === 'appearance' && <div>
+            <p>Check the selected prop and Original after any local repair. A new comparison runs both methods
+              with a fresh seed. This pair stays saved.</p>
+            <GenerationReady.Consumer>{canGenerate =>
+              <Button disabled={!ready || !canGenerate || !!inspection || pending || !eligible || !!unverified ||
+                !pairsSettled || variant?.id !== group.request.variantId} onClick={() => submitComparison(group.request.prompt)}>
+                Start a new comparison
+              </Button>}
+            </GenerationReady.Consumer>
+          </div>}
+        </div>
+      </>;
+    },
+  });
   return <SceneEditor controller={controller} title={project.name} session={document.session}
     artwork={document.artwork} controls={status} production={{
       selected, inspection, inspector, pending,
@@ -443,11 +538,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         return issue && <Button className="live-flag" aria-label={'Inspect ' + name} title={issue.text}
           onClick={() => compareIssue(issue, issue.jobId)}>!</Button>;
       },
-    }} chat={(_, canGenerate) => <>
-      <GenerationReady value={ready && canGenerate}>{info}</GenerationReady>
-      {!account.generationDisabled && snapshot.jobs.filter(j => j.state === 'blocked' && !j.comparisonId).map(job =>
-        <Blocked key={job.id} path={document.path} jobId={job.id} jobs={snapshot.jobs}
-          {...{ scene, signal, expire, send }} ready={ready && canGenerate} />)}
+      chatHeader: chat.header, chatTop: chat.top,
+      chatFooter: inspection || account.generationDisabled ? undefined : canGenerate => <div className="conversation-composer">
       {!account.generationDisabled && element?.kind === 'prop' && variant && !inspection && <>
         <label>Refine {element.name}<textarea className="live-prompt" aria-label="Refinement prompt" rows={2}
           placeholder="Describe how the finished prop should look…"
@@ -475,50 +567,13 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
               onClick={() => submitComparison(prompt)}>Compare both</Button>}
         </div>}
       </>}
-      {groups.map((group, index) => {
-        const jobs = group.members.map(member => snapshot.jobs.find(job => job.id === member.jobId)!);
-        const single = group.request.intent === 'material';
-        const bothBlocked = !single && jobs.every(job => job.state === 'blocked');
-        const needsRecovery = jobs.some(endedWithoutResult);
-        return <section className="live-issue" aria-label={'Local comparison ' + (index + 1)} key={group.request.actionId}>
-          <strong>Local comparison #{index + 1}</strong>
-          <p className="chat-prompt">{group.request.prompt}</p>
-          {group.members.map((member, method) => {
-            const job = jobs[method]!;
-            const warnings = methodIssues.get(job.id);
-            return <div className="live-issue" key={member.jobId}>
-              <strong>{methodName(member)}</strong>
-              {readyResult(member) ? <p role="status">Ready</p>
-                : <JobStatus {...{ job }} production busy={busy || offline || !!account.generationDisabled}
-                  control={async (target, action) => {
-                    wait(true);
-                    try { await controlJob(client, target, action); }
-                    catch (error) {
-                      if (denied(error)) expire();
-                      else fail('Job control was not confirmed. Check the current state.');
-                    } finally { wait(false); }
-                  }} />}
-              {job.state === 'blocked' && <Blocked path={document.path} jobId={job.id} jobs={snapshot.jobs}
-                {...{ scene, signal, expire, send }} ready={false} />}
-              {job.state === 'failed' && <p>No usable image returned. Check the local worker.</p>}
-              {job.state === 'cancelled' && <p>Stopped without a result.</p>}
-              {warnings && <div id={'comparison-warnings-' + job.id}>
-                {warnings.map(({ message }) => <p key={message.issueId}>{message.text}</p>)}
-              </div>}
-              {memberButton(group, member)}
-            </div>;
-          })}
-          {bothBlocked && <p role="status">Both methods are blocked. Original and your prompt are saved.</p>}
-          {single && needsRecovery && <p>Original and your prompt are saved. Check the issue before trying a new prompt.</p>}
-          {!single && group === displayedGroup && needsRecovery && advertisement?.intent === 'appearance' && <div>
-            <p>Check the selected prop and Original after any local repair. A new comparison runs both methods
-              with a fresh seed. This pair stays saved.</p>
-            <Button disabled={!ready || !canGenerate || !!inspection || pending || !eligible || !!unverified ||
-              !pairsSettled || variant?.id !== group.request.variantId} onClick={() => submitComparison(group.request.prompt)}>
-              Start a new comparison</Button>
-          </div>}
-        </section>;
-      })}
-      <Chat {...{ snapshot, client, expire, renderIssue }} comparisonCards />
+        {!account.generationDisabled && element?.kind !== 'prop' && <p>Select a prop to refine it.</p>}
+      </div>,
+    }} chat={(_, canGenerate) => <>
+      <div className="conversation-project"><GenerationReady value={ready && canGenerate}>{info}</GenerationReady></div>
+      {!account.generationDisabled && snapshot.jobs.filter(job => job.state === 'blocked' && !job.comparisonId).map(job =>
+        <Blocked key={job.id} path={document.path} jobId={job.id} jobs={snapshot.jobs}
+          {...{ scene, signal, expire, send }} ready={ready && canGenerate} />)}
+      <GenerationReady value={ready && canGenerate}>{chat.timeline}</GenerationReady>
     </>} />;
 }

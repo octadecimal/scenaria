@@ -572,6 +572,10 @@ test('a saved redesign warning stays with its own method during review and after
     const paged = JobSnapshot.parse(await (await page.request.get(path + '/jobs')).json());
     expect(paged.chat.entries.every(entry => entry.message.kind !== 'comparisonIssue')).toBe(true);
     await page.reload();
+    await page.getByRole('searchbox', { name: 'Find in Chat' }).fill(redesignPrompt);
+    await expect(page.getByRole('region', { name: 'Find results' })
+      .getByRole('button', { name: /Left lantern/ })).toBeVisible();
+
     await button(page, 'Left lantern').click();
     await expect(contextCard.getByText(warning)).toBeVisible();
     await expect(controlCard.getByText(warning)).toHaveCount(0);
@@ -579,6 +583,12 @@ test('a saved redesign warning stays with its own method during review and after
     await expect(group.getByText(redesignPrompt, { exact: true })).toHaveCount(1);
     await button(page, 'Earlier messages').click();
     await expect(page.getByText(warning, { exact: true })).toHaveCount(1);
+    await expect(group.getByText(redesignPrompt, { exact: true })).toHaveCount(1);
+    await expect(contextCard.getByText(warning)).toBeVisible();
+    await expect(controlCard.getByText(warning)).toHaveCount(0);
+    await expect(group.getByRole('button', { name: /Retry/ })).toHaveCount(0);
+    await compare.click();
+    await expect(button(page, 'Apply Kontext')).toHaveAccessibleDescription(warning);
   } finally {
     await page.close();
     await stack.close();
@@ -667,7 +677,7 @@ test('Kontext can arrive first, and a late preview leaves a new selection alone'
     await page.getByLabel('Refinement prompt').fill(redesignPrompt);
     await button(page, 'Compare both').click();
     const group = page.getByRole('region', { name: 'Local comparison 1' });
-    const control = group.locator('.live-issue').filter({ hasText: 'Structure Control' }).first();
+    const control = group.getByRole('group', { name: 'Structure Control', exact: true });
     await control.getByRole('button', { name: 'Pause', exact: true }).click();
     await expect(control.getByRole('button', { name: 'Resume', exact: true })).toBeVisible();
     probe.resolve();
@@ -721,7 +731,7 @@ test('a blocked or cancelled method leaves the other method available', async ({
     stack.fake.gates.set('/object_info/ControlNetApplyAdvanced', gate.promise);
     await first.getByRole('button', { name: 'Start a new comparison' }).click();
     const second = page.getByRole('region', { name: 'Local comparison 2' });
-    const control = second.locator('.live-issue').filter({ hasText: 'Structure Control' }).first();
+    const control = second.getByRole('group', { name: 'Structure Control', exact: true });
     await control.getByRole('button', { name: 'Cancel job', exact: true }).click();
     gate.resolve();
     await expect(second.getByText('Stopped without a result.')).toBeVisible();

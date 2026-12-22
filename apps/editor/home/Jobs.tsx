@@ -7,7 +7,7 @@ import { groupComparisonPrompts } from '../../../libs/job-client/index.ts';
 
 type Client = ReturnType<typeof jobClient>;
 
-function messageText(message: ChatMessage) {
+export function messageText(message: ChatMessage) {
   switch (message.kind) {
     case 'prompt': return message.prompt;
     case 'action': return ({
@@ -19,26 +19,20 @@ function messageText(message: ChatMessage) {
   }
 }
 
-type Page = JobSnapshot['chat'];
+export type Page = JobSnapshot['chat'];
 export type IssueEntry = Page['entries'][number] & { message: Extract<ChatMessage, { kind: 'issue' }> };
 const History = createContext<[Page, Dispatch<SetStateAction<Page>>] | null>(null);
-
-export function useChatEntries(snapshot: JobSnapshot) {
-  return useContext(History)?.[0].entries ?? snapshot.chat.entries;
-}
 
 export function ChatHistory({ initial, children }: { initial: Page; children: ReactNode }) {
   const history = useState(initial);
   return <History value={history}>{children}</History>;
 }
 
-export function Chat({ snapshot, client, expire, renderIssue, comparisonCards = false }: {
-  snapshot: JobSnapshot; client: Client; expire: () => void; renderIssue?: (entry: IssueEntry) => ReactNode;
-  comparisonCards?: boolean;
-}) {
+export function useChatHistory(snapshot: JobSnapshot, client: Client, expire: () => void) {
   const standalone = useState(snapshot.chat);
   const [history, setHistory] = useContext(History) ?? standalone;
   const [earlierFailed, setEarlierFailed] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [batch, setBatch] = useState<JobSnapshot['chat']>();
   const [failed, fail] = useState(false);
   const { before, entries } = history;
@@ -74,25 +68,45 @@ export function Chat({ snapshot, client, expire, renderIssue, comparisonCards = 
     return () => { active = false; };
   }, [batch, last, client, expire, setHistory]);
 
+  async function earlier() {
+    if (!before || loadingEarlier) return;
+    setLoadingEarlier(true);
+    try {
+      const page = await client.history(before);
+      setHistory(previous => previous.before !== before ? previous
+        : { before: page.before, entries: [...page.entries, ...previous.entries] });
+      setEarlierFailed(false);
+    } catch (error) {
+      if (denied(error)) expire();
+      else setEarlierFailed(true);
+    } finally {
+      setLoadingEarlier(false);
+    }
+  }
+  return { history, earlier, loadingEarlier, earlierFailed, failed, retry: () => fail(false) };
+}
+
+export function HistoryControls({ reader, hideEarlier = false }: {
+  reader: ReturnType<typeof useChatHistory>; hideEarlier?: boolean;
+}) {
   return <>
-    {before && <Button onClick={async () => {
-      try {
-        const page = await client.history(before);
-        setHistory(previous => previous.before !== before ? previous
-          : { before: page.before, entries: [...page.entries, ...previous.entries] });
-        setEarlierFailed(false);
-      } catch (error) {
-        if (denied(error)) expire();
-        else setEarlierFailed(true);
-      }
-    }}>Earlier messages</Button>}
-    {earlierFailed && <p role="alert">Could not load earlier messages. Try Earlier messages again.</p>}
-    {failed && <p role="alert">Could not load new messages.
-      <Button onClick={() => fail(false)}>Retry Chat</Button>
+    {!hideEarlier && reader.history.before && <Button disabled={reader.loadingEarlier} onClick={reader.earlier}>
+      Earlier messages
+    </Button>}
+    {reader.earlierFailed && <p role="alert">Could not load earlier messages. Try Earlier messages again.</p>}
+    {reader.failed && <p role="alert">Could not load new messages.
+      <Button onClick={reader.retry}>Retry Chat</Button>
     </p>}
-    {groupComparisonPrompts(entries).map(entry => {
-      if (comparisonCards && entry.comparisonId &&
-        (entry.message.kind === 'prompt' || entry.message.kind === 'comparisonIssue')) return null;
+  </>;
+}
+
+export function Chat({ snapshot, client, expire, renderIssue }: {
+  snapshot: JobSnapshot; client: Client; expire: () => void; renderIssue?: (entry: IssueEntry) => ReactNode;
+}) {
+  const reader = useChatHistory(snapshot, client, expire);
+  return <>
+    <HistoryControls reader={reader} />
+    {groupComparisonPrompts(reader.history.entries).map(entry => {
       const issue = entry.message.kind === 'issue' && renderIssue
         ? renderIssue({ ...entry, message: entry.message }) : null;
       return <Fragment key={entry.sequence}>
