@@ -26,6 +26,16 @@ export const privateDevWrites = new Set([
   'POST /projects/:project/candidates/apply',
 ]);
 
+export const privateDevGenerationWrites = new Set([
+  'POST /concepts',
+  'POST /projects/:project/concepts/draft',
+  'POST /projects/:project/concepts/confirm',
+  'POST /projects/:project/concepts/edit',
+  'POST /projects/:project/jobs',
+  'POST /projects/:project/jobs/:id/control',
+  'POST /projects/:project/refinements',
+]);
+
 export function servePrivateDev(server: FastifyInstance, root: string) {
   // Pin the revision and the small Vite bundle together at startup. A change
   // to the current symlink must never change the old process's health reply.

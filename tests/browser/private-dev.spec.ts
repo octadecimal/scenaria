@@ -11,7 +11,7 @@ import { initialize } from '../../libs/revisions/index.ts';
 import { freePort } from '../journey-preview.ts';
 import { seedArtwork } from '../revision-fixture.ts';
 
-test('packaged private dev shows generation disabled and saves existing scenes on one origin', async ({ page }) => {
+async function privateDevFixture(privateDevGenerationUser?: string) {
   const apiModule = new URL('../../dist/node/apps/api/http.js', import.meta.url);
   const { createApi } = await import(apiModule.href) as { createApi: typeof CreateApi };
   const port = await freePort();
@@ -22,15 +22,33 @@ test('packaged private dev shows generation disabled and saves existing scenes o
   try {
     await cp('dist/harness', join(root, 'dist/harness'), { recursive: true });
     await writeFile(join(root, 'REVISION'), 'a'.repeat(40));
-    app = await createApi({ db, origin, key: randomBytes(32), privateDevRoot: root, artworkRoot: join(root, 'art') });
+    app = await createApi({ db, origin, key: randomBytes(32), privateDevRoot: root, privateDevGenerationUser,
+      artworkRoot: join(root, 'art') });
     const digest = await hash('test');
     const ownerId = db.write(tx => insertAccount(tx, 'artist', digest));
+    await app.listen(port, '127.0.0.1');
+    return { root, origin, db, ownerId, async close() {
+      await app?.close();
+      db.close();
+      await rm(root, { recursive: true, force: true });
+    } };
+  } catch (error) {
+    await app?.close();
+    db.close();
+    await rm(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+test('packaged private dev shows generation disabled and saves existing scenes on one origin', async ({ page }) => {
+  const fixture = await privateDevFixture();
+  try {
+    const { root, origin, db, ownerId } = fixture;
     const { projectId, sceneId } = db.write(tx => createProject(tx, ownerId, {
       requestId: 'test', name: 'Saved garden',
     }).project);
     const { plan, command } = await seedArtwork(db, root, projectId, sceneId);
     db.write(tx => initialize(tx, { ownerId, projectId }, plan, command, 'Build'));
-    await app.listen(port, '127.0.0.1');
     await page.goto(origin);
     await expect(page.getByText(/generation is disabled/i)).toBeVisible();
     await page.getByLabel('Username').fill('artist');
@@ -55,8 +73,33 @@ test('packaged private dev shows generation disabled and saves existing scenes o
     await expect(button('Show')).toBeVisible();
   } finally {
     await page.close();
-    await app?.close();
-    db.close();
-    await rm(root, { recursive: true, force: true });
+    await fixture.close();
+  }
+});
+
+test('packaged private dev signs in the configured artist and keeps a submitted concept across reloads', async ({ page }) => {
+  const fixture = await privateDevFixture('artist');
+  try {
+    const { origin } = fixture;
+    await page.goto(origin);
+    await expect(page.getByRole('heading', { name: 'Sign in to Scenerra' })).toBeVisible();
+    await expect(page.getByText(/generation is disabled/i)).toHaveCount(0);
+    await page.getByLabel('Username').fill('artist');
+    await page.getByLabel('Password').fill('test');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByLabel('Scene prompt').fill('A garden under moonlight');
+    const [submitted] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === 'POST' && r.url() === origin + '/concepts'),
+      page.getByRole('button', { name: 'Generate concept', exact: true }).click(),
+    ]);
+    expect(submitted.status()).toBe(201);
+    await expect(page).toHaveURL(/\/project\/[a-f0-9-]+$/);
+    await expect(page.getByRole('status').filter({ hasText: 'Pending' })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('status').filter({ hasText: 'Pending' })).toBeVisible();
+    await expect(page.getByText(/generation is disabled/i)).toHaveCount(0);
+  } finally {
+    await page.close();
+    await fixture.close();
   }
 });

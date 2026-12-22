@@ -23,7 +23,7 @@ import { jobController } from './jobs.ts';
 import { conceptController } from './concepts.ts';
 import type { LocalDesign } from '../../libs/refinements/index.ts';
 import { refinementController } from './refinements.ts';
-import { hostedSignInKey, privateDevWrites, servePrivateDev } from './private-dev.ts';
+import { hostedSignInKey, privateDevGenerationWrites, privateDevWrites, servePrivateDev } from './private-dev.ts';
 
 declare module '@fastify/secure-session' {
   interface SessionData {
@@ -78,6 +78,7 @@ interface ApiOptions {
   localComparison?: boolean;
   localControl?: boolean;
   privateDevRoot?: string;
+  privateDevGenerationUser?: string | undefined;
   buildEnabled?: boolean;
   artworkRoot?: string;
   db: ReturnType<typeof openDatabase>;
@@ -85,9 +86,28 @@ interface ApiOptions {
   key: Buffer;
 }
 
-export async function createApi({ db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, localDesign, localComparison = false, localControl = false }: ApiOptions) {
+export async function createApi({
+  db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, privateDevGenerationUser,
+  localDesign, localComparison = false, localControl = false,
+}: ApiOptions) {
   const privateDev = privateDevRoot !== undefined;
-  const capabilities = privateDev ? { generationDisabled: true } : {};
+  const generationUser = privateDev ? Username.safeParse(privateDevGenerationUser).data : undefined;
+  const canGenerate = (name: string | undefined) => generationUser !== undefined && generationUser === name;
+  function capabilities(name?: string) {
+    if (!privateDev) return {};
+    // Guests only see a pause notice when generation is paused for the whole site.
+    const enabled = name === undefined ? generationUser !== undefined : canGenerate(name);
+    return enabled ? {} : { generationDisabled: true as const };
+  }
+  const generationWrite = (req: FastifyRequest) => privateDevGenerationWrites.has(req.method + ' ' + req.routeOptions.url);
+  // Check hosted generation access in the same snapshot as the mutation.
+  function requireCreativeAccount(tx: Snapshot, req: FastifyRequest) {
+    const current = requireAccount(tx, req);
+    if (privateDev && generationWrite(req) && !canGenerate(current.username)) {
+      throw new ServiceUnavailableException('Generation is disabled.');
+    }
+    return current;
+  }
   const url = new URL(origin);
   if (url.origin !== origin || (url.protocol !== 'https:' && !origin.startsWith('http://127.0.0.1:'))) {
     throw new Error('Expected an HTTPS origin or a loopback test origin');
@@ -134,13 +154,13 @@ export async function createApi({ db, origin, key, artworkRoot, buildEnabled = f
     @Get('session')
     current(@Req() req: FastifyRequest) {
       const current = db.read(tx => account(tx, req));
-      if (current) return { account: current, csrfToken: token(req.session), ...capabilities };
+      if (current) return { account: current, csrfToken: token(req.session), ...capabilities(current.username) };
       const stale = req.session.get('sessionId');
       if (stale && req.guest.get('recoveredFrom') !== stale) {
         req.guest.regenerate();
         req.guest.set('recoveredFrom', stale);
       }
-      return { account: null, csrfToken: token(req.guest), ...capabilities };
+      return { account: null, csrfToken: token(req.guest), ...capabilities() };
     }
 
     @Post('session')
@@ -163,7 +183,8 @@ export async function createApi({ db, origin, key, artworkRoot, buildEnabled = f
       });
       req.session.regenerate();
       req.session.set('sessionId', id);
-      return { account: { id: record.id, username }, csrfToken: token(req.session), ...capabilities };
+      const current = privateDev ? db.read(tx => requireAccount(tx, req)) : { id: record.id, username };
+      return { account: current, csrfToken: token(req.session), ...capabilities(current.username) };
     }
 
     @Delete('session')
@@ -211,9 +232,9 @@ export async function createApi({ db, origin, key, artworkRoot, buildEnabled = f
 
   @Module({ controllers: [
     SessionController, ProjectsController, revisionController(db, requireAccount),
-    jobController(db, artworkRoot, requireAccount, localDesign, trial),
-    conceptController(db, buildEnabled && !privateDev, requireAccount),
-    refinementController(db, requireAccount, localDesign, trial),
+    jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial),
+    conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount),
+    refinementController(db, requireCreativeAccount, localDesign, trial),
   ] })
   class ApiModule {}
 
@@ -233,8 +254,10 @@ export async function createApi({ db, origin, key, artworkRoot, buildEnabled = f
         throw new ForbiddenException();
       }
       if (privateDev && !privateDevWrites.has(req.method + ' ' + req.routeOptions.url)) {
-        db.read(tx => requireAccount(tx, req));
-        throw new ServiceUnavailableException('Generation is disabled.');
+        const current = db.read(tx => requireAccount(tx, req));
+        if (!generationWrite(req) || !canGenerate(current.username)) {
+          throw new ServiceUnavailableException('Generation is disabled.');
+        }
       }
       return true;
     },

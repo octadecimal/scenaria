@@ -5,14 +5,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { hash } from '@node-rs/argon2';
+import { publishDirection } from '../libs/concepts/index.ts';
+import { ConceptApproval, StartedConcept } from '../libs/contracts/index.ts';
 import { openDatabase } from '../libs/persistence/src/index.ts';
 import { insertAccount } from '../libs/projects/index.ts';
+import { claimNext, settle } from '../libs/queue/index.ts';
+import { seedArtwork } from './revision-fixture.ts';
 import 'tsx/esm';
 
 const { createApi } = await import('../apps/api/http.ts');
 const origin = 'https://dev.example';
 const sha = '0123456789abcdef0123456789abcdef01234567';
 const html = '<script type="module" src="/assets/index-test.js"></script>';
+
+function session(response: { headers: Record<string, unknown>; json(): { csrfToken: string } }) {
+  return { origin, cookie: String(response.headers['set-cookie']).split(';')[0]!,
+    'x-csrf-token': response.json().csrfToken };
+}
 
 function fixture(t: TestContext) {
   const privateDevRoot = mkdtempSync(join(tmpdir(), 'scenerra-dev-'));
@@ -93,10 +102,6 @@ test('private dev keeps sessions, projects and SSE but never queues generation',
     assert.equal(guest.json().generationDisabled, true);
     const password = await hash('test');
     options.db.write(tx => insertAccount(tx, 'ada', password));
-    function session(response: typeof guest) {
-      return { origin, cookie: String(response.headers['set-cookie']).split(';')[0]!,
-        'x-csrf-token': String(response.json().csrfToken) };
-    }
     const login = await app.inject({ method: 'POST', url: '/session', headers: session(guest),
       payload: { username: 'ada', password: 'test' } });
     assert.equal(login.statusCode, 200);
@@ -134,6 +139,97 @@ test('private dev keeps sessions, projects and SSE but never queues generation',
   } finally {
     await app.close();
   }
+});
+
+test('private dev enables concept and build submissions only for the configured account', async t => {
+  const options = fixture(t);
+  const app = await createApi({ ...options, privateDevGenerationUser: ' Ada ' });
+  try {
+    const password = await hash('test');
+    const adaId = options.db.write(tx => insertAccount(tx, 'ada', password));
+    options.db.write(tx => insertAccount(tx, 'other', password));
+    const guest = await app.inject('/session');
+    const login = (username: string) => app.inject({ method: 'POST', url: '/session', headers: session(guest),
+      payload: { username, password: 'test' } });
+    const ada = await login('ada');
+    const other = await login('other');
+    assert.equal(guest.json().generationDisabled, undefined);
+    assert.equal(other.json().generationDisabled, true);
+    assert.equal(ada.json().generationDisabled, undefined);
+    const headers = session(ada);
+    assert.equal((await app.inject({ url: '/session', headers })).json().generationDisabled, undefined);
+    assert.equal((await app.inject({ url: '/session', headers: session(other) })).json().generationDisabled, true);
+
+    const source = { width: 320, height: 192 };
+    const input = { requestId: 'garden', payload: { kind: 'concept', prompt: 'A garden',
+      dimensions: source, references: [] } };
+    const post = (url: string, payload: object, requestHeaders = headers) =>
+      app.inject({ method: 'POST', url, headers: requestHeaders, payload });
+    assert.equal((await post('/concepts', input, session(guest))).statusCode, 401);
+    assert.equal((await post('/concepts', input, session(other))).statusCode, 503);
+    assert.equal((await post('/concepts', input, { ...headers, 'x-csrf-token': '' })).statusCode, 403);
+    assert.equal((await post('/concepts', input, { ...headers, origin: 'https://elsewhere.example' })).statusCode, 403);
+    assert.deepEqual((await app.inject({ url: '/projects', headers })).json(), []);
+    const start = await post('/concepts', input);
+    assert.equal(start.statusCode, 201);
+    const { project, job } = StartedConcept.parse(start.json());
+    assert.equal(job.state, 'queued');
+
+    const base = '/projects/' + project.projectId;
+    const otherProject = await post('/projects', { name: 'Other', requestId: 'other' }, session(other));
+    assert.equal(otherProject.statusCode, 201);
+    assert.equal((await post('/projects/' + otherProject.json().projectId + '/jobs', input)).statusCode, 404);
+    assert.equal((await post(base + '/comparisons', {})).statusCode, 503);
+
+    const { plan } = await seedArtwork(options.db, options.privateDevRoot, project.projectId, project.sceneId);
+    const conceptId = 'plate-1';
+    options.db.write(tx => {
+      const claim = claimNext(tx, Date.now())!;
+      assert.equal(claim.id, job.id);
+      publishDirection(tx, { plan: { ...plan, conceptId }, jobId: job.id, references: [], uncertain: [] });
+      settle(tx, claim, { kind: 'advance', progress: 1, checkpoint: null }, {
+        canPublish: () => true, publish: () => undefined,
+      }, Date.now());
+    });
+    const approve = await post(base + '/concepts/confirm', {
+      requestId: 'build', conceptId, planRevision: plan.planRevision, source: plan.source,
+    });
+    assert.equal(approve.statusCode, 201);
+    const build = ConceptApproval.parse(approve.json()).job;
+    assert.equal(build?.state, 'queued');
+    const cancel = await post(base + '/jobs/' + build.id + '/control', { kind: 'cancel' });
+    assert.equal(cancel.statusCode, 200);
+    assert.equal(cancel.json().state, 'cancelled');
+
+    options.db.write(tx => tx.run('UPDATE accounts SET username = ? WHERE id = ?', 'renamed', adaId));
+    assert.equal((await app.inject({ url: '/session', headers })).json().generationDisabled, true);
+    assert.equal((await post(base + '/jobs', { ...input, requestId: 'denied' })).statusCode, 503);
+  } finally {
+    await app.close();
+  }
+});
+
+test('an invalid private dev generation username keeps generation paused', async t => {
+  const options = fixture(t);
+  const app = await createApi({ ...options, privateDevGenerationUser: 'ada,other' });
+  try {
+    const password = await hash('test');
+    options.db.write(tx => insertAccount(tx, 'ada', password));
+    const guest = await app.inject('/session');
+    const login = await app.inject({ method: 'POST', url: '/session', headers: session(guest),
+      payload: { username: 'ada', password: 'test' } });
+    assert.equal(login.statusCode, 200);
+    assert.equal(login.json().generationDisabled, true);
+    assert.equal((await app.inject({ method: 'POST', url: '/concepts', headers: session(login), payload: {} })).statusCode, 503);
+  } finally {
+    await app.close();
+  }
+});
+
+test('private dev rejects local trials even when generation has a configured account', async t => {
+  const options = { ...fixture(t), privateDevGenerationUser: 'ada' };
+  await assert.rejects(createApi({ ...options, localComparison: true }), /Design tests require a local API/);
+  await assert.rejects(createApi({ ...options, localControl: true }), /Design tests require a local API/);
 });
 
 test('only hosted loopback sign-ins use one valid Cloudflare address, never X-Forwarded-For', async t => {

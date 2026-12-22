@@ -1,5 +1,5 @@
 [Unit]
-Description=Scenerra editor and API without generation
+Description=Scenerra private development editor and API
 Requires=scenerra-dev-api.socket
 After=scenerra-dev-api.socket
 

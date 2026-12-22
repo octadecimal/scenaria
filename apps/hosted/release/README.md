@@ -3,7 +3,10 @@
 One instance uses the GitHub environment `dev` and the VPS prefix
 `scenerra-dev`. SSH goes to the existing host's Tailscale IP. Browser DNS,
 the edge redirect to the canonical origin and tunnel configuration are
-separate. There is no promotion job, generation worker or public deploy port.
+separate. There is no promotion job or public deploy port. The archive
+includes the worker. Its [private activation](../dev/README.md#opt-in-one-private-development-account)
+is independent of automatic API deployment. Keep automatic deployment
+disabled during migrations and coordinated worker changes.
 
 ## What ships
 

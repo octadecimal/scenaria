@@ -1,0 +1,44 @@
+[Unit]
+Description=Scenerra private development queue
+Requires=scenerra-dev-egress.service
+After=scenerra-dev-egress.service network-online.target
+ConditionPathExists=!/var/lib/scenerra-dev/jobs.disabled
+ConditionPathExists=/var/lib/scenerra-dev/scenerra.sqlite
+
+[Service]
+User=scenerra-dev-worker
+Group=scenerra-dev-data
+WorkingDirectory=/opt/scenerra-dev/worker
+EnvironmentFile=/etc/scenerra-dev/provider.env
+Environment=SCENERRA_DATABASE=/var/lib/scenerra-dev/scenerra.sqlite
+Environment=SCENERRA_ARTWORK_ROOT=/var/lib/scenerra-dev/art
+ExecStartPre=/usr/bin/cmp --silent MIGRATIONS.sha256 /opt/scenerra-dev/current/MIGRATIONS.sha256
+# Reapply the root-owned rules atomically before every start. No packaged code runs privileged.
+ExecStartPre=+/usr/sbin/nft -f /etc/scenerra-dev/provider.nft
+ExecStart=/opt/scenerra-dev/node/bin/node dist/node/apps/worker/server.js
+TimeoutStopSec=infinity
+KillSignal=SIGTERM
+Restart=on-failure
+RestartSec=10
+UMask=0007
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/scenerra-dev
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+IPAddressAllow=@DESKTOP4@/32
+RestrictNamespaces=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CPUWeight=20
+CPUQuota=150%
+MemoryMax=1G
+MemorySwapMax=128M
+
+[Install]
+WantedBy=multi-user.target
