@@ -84,6 +84,7 @@ contracts stay in place unless separately planned and approved.
 | Shared VPS | [Dev units](../../apps/hosted/dev/README.md) for the API, socket, worker, egress and tunnel, generation drop-in, API and worker UIDs, data group, nftables `scenerra_dev`, `/etc/scenerra-edge` and `/etc`, `/opt`, `/var/lib` trees under `scenerra-dev`. Preserve independent `current` and `worker` targets and paused mode. Verify installed state before relying on optional units. |
 | Recovery | `scenerra.sqlite`, WAL, SHM, journal, `art/`, `jobs.disabled`, receiver baseline checks and [recovery](../../apps/hosted/recovery.ts) object names including `<point>/scenerra.sqlite`, artwork and `point.json`. Keep old points readable. Verify actual backup schedules, private R2 configuration, ACLs and restore evidence separately. |
 | Disposable hosting | [General templates](../../apps/hosted/README.md), `scenerra-api`, `scenerra-worker`, `scenerra-data`, paths under `scenerra`, `tag:scenerra-vps`, effective grant, iptables preflight, network and packaged rehearsal scripts and synthetic bucket. Never apply the dedicated-host firewall to the shared VPS. |
+| Operational labels | Defer the Plans activation step label, systemd `Description` fields, `policy.ts` error and release receiver messages until the release owner checks log filters, alerts and installed copies. Keep workflow, unit and command identifiers intact. |
 
 ## Slices
 
@@ -102,8 +103,15 @@ if deployment is outside the approved window.
 - **Status:** proposed
 
 **Outcome** The documentation owner updates current product references in
-the root README, contributor guide and design introduction, plus the hosted
-dev README and EDGE.md. For decision 2 show `SCENERRA_ORIGIN=https://www.scenaria.app`,
+the root README, contributor guide, design introduction and hosted dev
+and release guides. In `apps/editor/live/README.md` and
+`libs/provider/README.md`, coordinate with the UI and provider owners and
+edit only current prose such as the preview link text, checkout name and
+upload description. Preserve trial paths, `scenerra_` filenames and all
+UI assets and copy.
+
+For decision 2 show `SCENERRA_ORIGIN=https://www.scenaria.app` in the dev
+README. In EDGE.md cover
 the dedicated tunnel to loopback 3190, retained route and 404 fallback,
 redirect matrix, session implications and recovery checks. Distinguish the
 observed configuration from desired future cleanup. Correct the release
@@ -112,8 +120,9 @@ example for the current slug with ID placeholders. Keep actual unit names,
 paths, commands and configuration keys. No DNS, trust, route or server edits.
 
 **Verify** Walk through fresh setup and rollback from the links. Compare the
-examples with the handoff, dev units and current GitHub metadata. Require exact-host TLS, path and
-query preservation, HTTP upgrade, connector readiness on 3191, loopback
+examples with the handoff, dev units and current GitHub metadata. Require
+exact-host TLS, path and query preservation, HTTP upgrade, connector
+readiness on 3191, loopback
 and public `/healthz` matching the installed SHA, guest session and the
 401/403 distinction in the operator checklist. Reserve authenticated
 sign-in, immediate SSE, save and reopen for an approved test account.
@@ -185,9 +194,19 @@ and optional defaults. Keep Actions `SCENERRA_DEV_DEPLOY_*` names unchanged.
   Update `BUILD_PROOF` and `PLATE_PROOF` in build and provider tests and
   their guides. Coordinate shared fixtures with the journey owners.
 
-**Verify** Test new-only startup, missing required settings and old-only
-rejection, paused and single-user generation, exact origin, secret
-redaction and matching artwork roots. Check proof output in disposable
+Reject stale runtime keys, including optional ones, before opening SQLite
+or writing files. Check for their presence without reading them as aliases.
+The general API and worker may default to `<database>.artwork` only when
+the root is intentionally omitted. The hosted dev API always uses
+`/var/lib/scenerra-dev/art`. Require an explicit matching worker root there.
+
+**Verify** Test new-only startup, intentional defaults, missing required
+settings and old-only rejection. With valid new required keys and stale
+`SCENERRA_ARTWORK_ROOT`, prove startup fails even if both root names are
+set, leaving the database and artwork untouched. In a disposable rehearsal,
+have the worker produce a new synthetic result, read it through the API,
+back it up and reopen it after restore. Check paused and single-user
+generation, exact origin and secret redaction. Check proof output in disposable
 directories, offline smoke, synthetic entrypoint journeys, network denial
 and packaged restore. Run the Slice 2 fast checks. No live provider in CI.
 
@@ -200,7 +219,9 @@ off after merge because API activation alone leaves the worker unchanged.
 Follow the maintenance safeguards below. Stage reviewed API and independently
 pinned worker builds with matching migration fingerprints and protected
 copies of `api.env`, `generation.env`, `provider.env` and affected units.
-Verify local launchers on both machines. Switch the complete set while
+Verify local launchers on both machines. Before starting either writer,
+compare effective database and artwork paths for API, worker and backup
+against the existing state. Stop on any mismatch. Switch the complete set while
 stopped under the deployment lock. Reload systemd. Keep paused installations
 paused. Otherwise start the verified worker first, then API and socket.
 Check SHA, sessions, permissions, generation gate, egress and reopen before
@@ -221,6 +242,10 @@ repository rename, external configuration, host work and deployment.
 2. **Inventory and freeze.** Verify target availability, repository ID,
    branch protection, required checks, master-only dev environment, deploy
    keys, Apps, webhooks, automation, external consumers and open work.
+   Find callers using the slug in APIs, scripts, checkout URLs, hosted
+   Actions and reusable workflow references. Confirm owners can update and
+   test them directly. Keep the old slug unused to protect historical links
+   and rollback. Never rely on redirects for automation.
    Record rollback settings privately. Coordinate with active PR owners,
    freeze unrelated merges, disable deployments and drain queued and running jobs,
    approvals and SSH sessions. Confirm the receiver lock is free.
@@ -238,7 +263,9 @@ repository rename, external configuration, host work and deployment.
    installer or accept both repository identities. Check key restrictions,
    forced command and sudo policy again.
 4. **Verify before resuming.** Update remotes per clone and check every
-   linked worktree, upstream, PR, dashboard and integration on both machines.
+   linked worktree, upstream, PR and integration on both machines. Confirm
+   T3 project and thread links and Upshot project and dashboard resolution
+   still identify the same checkout. Check each external caller by new slug.
    Preserve local paths and uncommitted work. Test fetch and PR checks
    directly at the new URL. With deployment still off, validate a fresh
    master commit under the new slug and its artifact ID, digest, provenance
@@ -260,12 +287,12 @@ an online private R2 point while SQLite is open and both WAL and SHM are
 readable. For the separate cold backup, close this installation's ingress,
 drain pending work, stop the worker gracefully and stop the API and socket.
 Confirm no writers remain. Preserve release links and a private consistent
-copy of the whole state, including
-sidecars, artwork, ownership and modes. Rehearse restore into empty private
+copy of the whole state, including sidecars, artwork, ownership and modes.
+Rehearse restore into empty private
 storage with matching binaries. Check SQLite integrity and foreign keys,
 permissions under each service UID, account isolation, current and historical
 artwork, blocked generation and egress. Revoke stale sessions on restore.
-Keep restored jobs disabled and
-review uncertain dispatches. On failure preserve new writes separately,
+Keep restored jobs disabled and review uncertain dispatches. On failure
+preserve new writes separately,
 restore the verified old state with matching binaries, reconcile writes and
 repeat health and access checks before reopening. Never delete user data.
