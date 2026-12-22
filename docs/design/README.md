@@ -546,6 +546,11 @@ Keep it independent of editor UI state for future runtime use (D42).
 
 ## D10 · Decomposition evidence
 
+For prompted changes to already registered props, see the
+[comparison evidence and replay criteria](../plans/prompted-redesign.md#evidence-for-the-next-experiment).
+That record separates material, pattern, broad color, and garment results
+and links the measured runs and artist verdicts.
+
 **Study 1, Temple of the Sun.** One fixed 1152 × 672 FLUX.1 dev FP8 render
 on a 12 GB RTX 4070 Ti, seed 78219031, took about 172 seconds. Guided
 extraction produced movable props. Fully automatic recovery remains unproven.

@@ -2,9 +2,10 @@
 
 **Status:** active
 
-Slices 1 through 3, including 2a, have merged. On 21 December 2026 the
-owner requested a local editor comparison (Decision 7). Artist verdicts,
-production defaults, hosted access and deployment remain separate.
+The matched comparison and paired editor trial are complete.
+The next experiment follows one new scene from Home to a saved material
+redesign (Decision 9). Production routing, hosted access and deployment
+remain separate decisions.
 
 [Planning index](../plans.md)
 
@@ -83,6 +84,81 @@ normalized figure scores, so use the individual results for comparison.
   additions or reorientation. Leave those requests on the existing design
   path and outside the claims for surface changes.
 
+## Evidence for the next experiment
+
+**Why one method.** The [matched runs and verdicts](#slice-3-same-scene-comparison-and-artist-verdict)
+measure changes to already registered artwork. The two accepted material
+results make Structure Control a useful way to test the missing handoff
+from a fresh Build Scene. They establish neither general reliability nor
+a rule for choosing a method from text. The [paired editor](#slice-5-choose-a-redesign-in-place)
+starts from a seeded scene in its launcher. Once any pair exists, the
+[editor](../../apps/editor/live/LiveScene.tsx) hides Compare both for
+that prop. Its recovery action reuses the old prompt after a terminal
+problem. Leave that limitation and the paired trial alone.
+
+**How to read the evidence.** Start with the [earlier scripted studies](#why)
+and [plate-first baseline](workspace.md#slice-18-build-scene-orchestration).
+Study 3 in [D10](../design/README.md#d10--decomposition-evidence) preserved
+the scenery revealed by moving props but needed manual assembly and
+differed from the concept. Guided extraction and fill are repairs. They
+do not establish what was behind the prop. Original is the active registered
+prop at submission, including any applied repair. Use the concept for assembly review.
+
+- [Plan #103](https://github.com/octadecimal/scenerra/pull/103),
+  [graphs #105](https://github.com/octadecimal/scenerra/pull/105),
+  [baseline #106](https://github.com/octadecimal/scenerra/pull/106) and
+  [binding #107](https://github.com/octadecimal/scenerra/pull/107)
+  define the comparison. See [workflows](../../libs/provider/workflows.ts)
+  for FLUX.1 dev FP8, Union Pro 2.0, the separate Kontext FP8 UNET and
+  BiRefNet. The respective Variant, Control and Kontext processing versions
+  are `design-v2`, `design-control-v1` and `design-kontext-v1`, with
+  `silhouette-v1` lighting. Slice 3 lists the workflow versions, graph
+  settings, guide sizes, registered crop, seeds, timing and individual scores.
+- [Comparison #108](https://github.com/octadecimal/scenerra/pull/108)
+  used the same registration without fitting. Of 30 original jobs, 12
+  held-out instructions were misassigned. Preserve those as invalid for
+  appearance. Compare 18 valid originals plus the 12 corrective runs with
+  independently checked instructions, identical guide bytes and the same
+  seeds. All 42 published. Publication alone says nothing about appearance.
+  [Decisions #109](https://github.com/octadecimal/scenerra/pull/109)
+  and [owner review #117](https://github.com/octadecimal/scenerra/pull/117)
+  keep engineering and artist judgments separate.
+- [Pair plan #110](https://github.com/octadecimal/scenerra/pull/110),
+  [approved UI #112](https://github.com/octadecimal/scenerra/pull/112),
+  [paired submission #114](https://github.com/octadecimal/scenerra/pull/114),
+  [editor #115](https://github.com/octadecimal/scenerra/pull/115) and
+  [isolation #116](https://github.com/octadecimal/scenerra/pull/116)
+  established saved jobs, explicit comparison and private testing.
+  These results cover comparison on an existing prop.
+
+**What to revisit.** Counts below are joint engineering passes per method
+in the matched set. Keep private wording in the replay archive.
+
+| Request class | What worked and what failed | If reopened |
+| --- | --- | --- |
+| Material, veined stone and weathered bronze | Control 2/4, one accepted per statue. The other runs missed body detail or lost pedestal coverage. Variant and Kontext each 0/4. | Check body and base separately in raw RGB and cutout. Review changed plinth color and edge gaps even when geometry passes. |
+| Rigid surface pattern | Kontext 2/2. Control and Variant each 0/2, with weak pattern or lost leaf. Only an earlier Beach trial image has artist acceptance. | Hold guide sizing constant or compare the earlier scale node explicitly. Check band strength and fine detail on a second prop and seek artist review. |
+| Broad color | Control 2/2 with flatter shading. Kontext redrew the lobes. Variant kept green. Both scored 0/2. | Test a second held-out prop and review style. For exact whole-prop color retain the offline adjustment. |
+| Garment color | All three 0/2. Color and pose did not pass together. Whole-prop color cannot isolate cloth. | Seek a separate figure decision and test garment coverage and normalized pose together. Additions and reorientation remain unproven. |
+
+For a new technique, freeze the same subjects, class instructions, inputs,
+settings, seeds and acceptance checks before dispatch. Compare against
+the same baseline and report every attempt, correction and intervention.
+Inspect appearance before matting, then [score finished geometry](../../tests/redesign-scoring.ts)
+and check placement, contact, isolation and artist verdict separately.
+If support disappears, compare fresh and recovered mattes on the same
+RGB. A copied mask scores perfect self-overlap even when it clips new
+edges or reveals backdrop. Inspect independent RGB boundaries. Keep
+prior-mask composites diagnostic and exclude them from pass counts.
+
+Keep a private replay index beside the archives, outside version control.
+Map each study, subject, method, seed and evidence block to the original
+instructions, inputs, graph and dependency versions, output stages,
+measurements and review record. Preserve invalid rows and link corrections.
+Record gaps explicitly. Do not copy private art, prompt text, paths or
+identifiers into tracked records. Append the new smoke summary here,
+keeping its denominator separate from Slice 3.
+
 ## Decisions
 
 1. **Direction** (20 Dec 2026). The owner requested a plan for structure
@@ -116,20 +192,23 @@ normalized figure scores, so use the individual results for comparison.
    Run real-model trials through a dedicated loopback-only provider with
    isolated working directories. Use synthetic fixtures and an HTTP provider
    double for shared demos and CI.
+9. **First complete local redesign** (21 Dec 2026). The owner prioritized
+   building a new scene, changing one prop's material with Structure
+   Control, comparing in place and reopening both versions. Document
+   what other methods showed for later iterations. This supersedes work
+   toward a material default. It leaves Decisions 6–8 and the production
+   gates in force.
 
 ## Slices
 
-**Proposed sequence.** After this amendment merges, 4a can start on the
-strength of Decision 7. Its saved pair feeds 5 after mockup approval.
-Neither needs a class verdict. Independently, 4 still awaits the scope
-and figure decisions for production. Only 6 could change local defaults,
-under separate approval.
+**Proposed sequence.** The local comparison in 4a and 5 is complete.
+Only 7 is proposed for this experiment. It uses the merged single-job
+and editor paths. Slices 4 and 6 remain paused with their gates intact.
 
-Use dedicated synthetic fixtures for this plan. Leave the journey provider
-and wire doubles, [journey report](../journey-verification.md) and both
-full artist runs with `workspace/22`. No slice needs that work or the
-`workspace/21a` rehearsal to start. The existing refinement and editor
-paths are available. Keep D15 plate-first assembly unchanged.
+Slice 7 can reuse exported test helpers without copying or editing the
+journey fixtures. The [journey report](../journey-verification.md), existing
+smoke tests and both artist runs stay with `workspace/22`. Leave the hosted
+rehearsal in `workspace/21a` unchanged. Neither blocks 7. Keep D15 intact.
 
 ### Slice 1: Two versioned provider workflows
 
@@ -380,6 +459,124 @@ show what will run. Other requests keep their existing behavior.
 from 3. Cover precise offline color, structural and unclassified v4
 requests, partial and total failure, saved choices and hosted exclusion.
 Obtain hands-on acceptance before merging.
+
+### Slice 7: Redesign one prop in a new local scene
+
+- **Status:** proposed
+- **Depends on:** Slice 2a, Slice 5, workspace/18, workspace/19, workspace/20
+- **Gates:** Owner approves the mockup's Try Structure Control, Keep original,
+  Apply Structure Control and blocked state.
+
+**Outcome** A repeatable local launch goes from an empty Home through
+Concept, approval, Build Scene and a single material experiment to a
+reopened project with Original and the result available (Decision 9).
+
+**Changes for members** Only the dedicated local experiment offers
+**Try Structure Control** under the existing selected prop prompt. It
+explains that one material candidate will be generated. Compare Original
+in place or isolated. **Keep original** leaves the scene alone and keeps
+the candidate available. **Apply Structure Control** is explicit.
+
+**Proposed approach** Reuse 2a's single-job evidence, 5's review controls
+and the ordinary build, refinement and live editing paths in workspace
+18–20. This slice owns the following integration.
+
+- The [Desktop journey launcher](../../tests/journey-preview.ts) enables
+  builds but creates a new temporary store on each launch and lacks trial
+  grants. Extend the [persistent trial launcher](../../tools/trial-redesign.mjs)
+  with a documented empty start so a full restart can reopen the same project.
+  Use a distinct marked persistent store for the test account, key, database
+  and artwork. Reject foreign or existing study directories. Seed no
+  project. Enable `buildEnabled` and run the packaged API and editor with
+  the [creative worker](../../apps/worker/creative.ts). Restart against
+  that store without creating or resubmitting work. Keep the seeded
+  launcher unchanged in its normal mode.
+- Follow Decisions 3, 6 and 8. Require independent, off-by-default API
+  and worker grants for single Control trials and a dedicated IPv4
+  loopback provider. Keep both servers private. Exclude paired and
+  arbitrary family selection and hosted entry points. Restoring a job
+  grants no permission to dispatch.
+  Deny unauthorized jobs before probes or uploads, including on retry.
+  Use the installed models and offline caches only. No downloads, paid
+  services, deployment or access to operator or prior study stores.
+- Use the [normal build](../../apps/worker/build.md#build-and-review).
+  Generate a concept, review the breakdown and exact grid, then confirm.
+  Save the independent plate first. Generate frame and props separately
+  from approved directions. Extract the selected prop from its own
+  generated artwork via the normal matte. Verify registered source, crop,
+  mask, pivot, placement and separate linked glow and shadow. Keep the
+  other standard roles. Never splice concept pixels or hand-fit the result.
+- Show the local action only for an eligible saved masked prop. Validate
+  ownership, revision, selection and registration on the server. Treat
+  the action as explicit material intent. Garment and structural edits
+  are outside this trial. Keep the normal Generate variant,
+  direct color, v4, repairs and pair routes unchanged. Do not enable
+  `localDesign` globally for ordinary prompts because it overrides color
+  selection. Bind only the explicit action to the existing
+  [refinement](../../libs/refinements/index.ts) with `flux-control/v1`.
+  Freeze the prompt, original inputs, model, processing and one server
+  seed. Bind replay to the same action and payload, reject cross-action
+  reuse and validate evidence through dispatch, publication and recovery.
+  Preserve D70. No trial upgrades, inferred intent, second method or
+  fallback. After settlement the artist can explicitly submit a new prompt
+  for the same prop. Keep prior candidates and never silently replace one.
+- Result arrival cannot change the scene. Compare against the frozen
+  Original at current placement using both effect masks. Recheck the
+  displayed candidate, revision, active original and locks before Apply.
+  Require renewed comparison after edits and explicit restoration if
+  Original is no longer active. Keep undo and safe receipt replay.
+  After Keep, reopen the saved candidate for comparison. After Apply,
+  reopen with the result active and switch back to Original and back again.
+- Surface incomplete extraction, weak coverage and missing dependencies.
+  A preview is never a registered prop. Retain saved progress and ordinary
+  Edit Plan or flagged repair paths as applicable. Preserve the original
+  on failed redesign. Distinguish blocked dependencies, cancellable
+  offline waiting and interrupted uncertain dispatch. Reuse the existing
+  reconnect UI without duplicate jobs or automatic application.
+
+**Verify** Add a dedicated deterministic browser journey under
+`tests/browser` with an isolated store. Slice 7 owns one composite loopback
+HTTP double. Forward concept and build traffic to [journeyWire()](../../tests/journey-wire.ts)
+and call `releasePlate()`. Reuse [redesignProvider()](../../tests/redesign-provider.ts)
+for Control discovery. Both expose server origins. Handle the Control
+upload, graph, history and output together in the composite, using
+[png()](../../tests/journey-provider.ts) to return a deterministic material
+change matching the uploaded guide's silhouette. The redesign double's
+fixed lantern would change the new prop's shape. Close all test servers.
+
+Exercise the real launcher, worker, editor and API through the UI from empty Home.
+Assert one job for the explicit request, exact frozen input and graph,
+visible material change, no unsolicited selection, both choices, undo,
+restart and persisted artwork, effects and placement. Move and hide the
+prop, check the intact revealed plate and linked effects, then undo before
+comparison. Check a fresh prompt after settlement, retention of the first
+candidate, failures, stale and locked Apply, lost receipts, missing
+grants, forbidden hosted access and unchanged ordinary routes with focused
+tests. Run the journey in the existing browser CI suite without a GPU.
+
+Before merge, run one private Desktop smoke from empty Home on the exact
+implementation PR head with [isolated provider directories](../../apps/editor/live/README.md#desktop-redesign-trial)
+and a fresh store. Share real artwork only with the owner. An authenticated
+loopback SSH tunnel to the owner's Strix is permitted. Keep the real
+trial off the preview relay. Shared previews use synthetic data only.
+
+Use one stone urn in a new courtyard scene for a weathered bronze finish.
+If extraction needs repair, use the existing workflow before submission,
+record the intervention and freeze the active repaired prop as Original.
+Count only the first explicitly submitted material action. Allow only
+same-request replay or normal recoverable retry or resume with the same
+seed. A later action cannot replace this result.
+Check the same steps, Keep and reopen, then compare that saved result
+again, explicitly Apply and reopen. Inspect raw RGB, final cutout and
+rendered contact. Require Slice 2's registered IoU ≥ 0.90, contact within
+two pixels, stable world anchor, linked effects and zero changes outside
+the union of both prop-and-effect footprints. Check visible material
+separately. Record versions, dimensions, seeds, class, interventions,
+attempts, failures and results in the [evidence record](#evidence-for-the-next-experiment).
+Distinguish a clean pass, completion with repair and incomplete runs.
+Report appearance, geometry and owner judgment separately. A miss stays
+a miss. No seeded substitutes or hand fitting. This smoke cannot close
+either workspace journey or promote a method.
 
 ## Considered and set aside
 
