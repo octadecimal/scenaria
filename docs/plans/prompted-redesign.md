@@ -306,69 +306,28 @@ that v4 is still the default and D15 is intact.
 
 ### Slice 4a: Submit a redesign as one action
 
-- **Status:** in progress
+- **Status:** merged in #114
 - **Merge:** on green
 - **Depends on:** Slice 3
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/110 (991cfcd) on 2026-12-21.
+The [comparison API](../../apps/api/README.md#guided-correction-and-prompted-variants)
+submits one local appearance prompt as two independent jobs in one
+transaction. Reopening recovers both jobs and any usable candidates.
 
-**Outcome** One explicit local surface comparison creates two independent
-jobs atomically. The artist can recover the same pair after a lost reply
-or reopen. Decision 7 fixes the methods for this trial only.
+Rules:
 
-**Proposed contract**
-
-- Add one typed comparison action to the [refinement API](../../apps/api/refinements.ts).
-  Accept a project-scoped action ID, revision, element, original variant,
-  appearance intent and prompt. Keep method, model and seed selection
-  server-side. Separate the trial capability from the single-family test
-  harness so ordinary prompts retain offline `guided-color/v1` and v4.
-- Require separate trusted local API and worker opt-ins (Decision 6),
-  including after recovery. Reject unauthorized work before probes or
-  uploads. Neither browser input nor restored data can enable the trial.
-- In one transaction check ownership and trusted trial permission first.
-  Look up the action ID next. Return the saved group on identical replay
-  even after selection or revision changes. Reject conflicting reuse.
-  Only for a new action check the current revision, selection, registered
-  masked prop and explicit surface intent. Expose eligibility to the editor.
-  Figures and structural edits are unsupported. The [scene schema](../../libs/contracts/scene.ts)
-  does not distinguish figures. Explain the limit at the action, without
-  an allowlist, figure detection or automatic prompt classification.
-- Freeze the same prompt, original, source, mask, crop, registration, pivot
-  and linked effects. Draw one server seed per new pair and bind it to both
-  jobs. Equal seed numbers do not imply identical noise across workflows.
-  Commit the group, ordered `flux-control/v1` and `flux-kontext/v1` jobs,
-  distinct job and request IDs, method-specific model and processing
-  evidence and one opening Chat event per job in that transaction.
-- Mark each grouped job with its project-scoped group identity. On
-  [restore](../../apps/hosted/links.ts) validate both directions, exactly
-  two distinct members in fixed method order, matching frozen inputs and
-  seed, job receipts, Chat links and per-method evidence. Reject missing,
-  orphaned or inconsistent links. A grouped job cannot become standalone
-  if its group is lost. Recheck bindings at dispatch and publication.
-  Update storage, contracts, client, snapshots and reconnect together.
-  Group Chat by action ID across pages, never by text or timing.
-- Publish independently in either order. Keep per-job pause, resume,
-  cancel, waiting, dispatch retries with the saved seed and acknowledged
-  interrupted retries or dismissal. Reject `retryElement` and `upgradeOf`
-  against grouped jobs in [job control](../../apps/api/jobs.ts) and
-  refinement submissions. Suppress their recovery affordances. Leave
-  ordinary jobs and D70 outside the group unchanged.
-- Blocked, failed and cancelled members stay terminal. Preserve both
-  receipts and any usable result. Only an explicit new comparison can
-  request another pair, with fresh validation, a new action ID and a new
-  paired seed. Never replace a member, resubmit on reconnect or fall back.
-
-**Verify** Test independently with synthetic API, worker and recovery
-fixtures before the launcher exists. Fail the second enqueue and prove
-rollback including events. Race replays and edits, lose a reply, switch
-selection and repeat. Test conflicting IDs, wrong owners, stale new
-requests, missing masks or intent, spoofed methods, each absent opt-in,
-restored dispatch and both blocked retry paths. Corrupt a group, member
-order, Chat link, input, seed or output evidence and require rejection.
-Check independent settlement and retry, distinct new groups after failure
-and no duplicate dispatch. With trial enabled and disabled, assert the
-same ordinary prompts still select v4 and offline direct color.
+- Enable comparisons separately in the loopback API and worker. Keep
+  single-family tests separate and ordinary v4 and direct color unchanged.
+- Reuse the project-scoped action ID for identical replay. Validate the
+  selected masked prop on a new action. Figures and structural edits
+  remain unsupported.
+- Keep Structure Control then Kontext in receipt order, regardless of
+  finish order. Both jobs use the original registration and one paired
+  seed. Check both backlinks and frozen evidence before dispatch,
+  publication and recovery.
+- Retain one opening Chat event per job. Group prompts by action ID
+  across pages. Preserve per-job controls, but never retry an issue or
+  upgrade a member. Only a fresh action creates another pair.
 
 ### Slice 5: Choose a redesign in place
 
