@@ -111,6 +111,15 @@ function Demo() {
           return job;
         }) });
       }}>Finish two refinements</Button>
+      <Button onClick={() => {
+        const source = rows.find(row => row.message.kind === 'issue')!;
+        const sequence = rows.at(-1)!.sequence + 1;
+        rows.push({ ...source, sequence, message: {
+          kind: 'issue', issueId: 'incoming-background-issue', elementId: 'right',
+          text: 'Background worker found a second soft edge on the right lantern tassel.',
+        } });
+        update({ ...snapshot, chat: workbenchPage(rows), cursor: sequence });
+      }}>Append background issue</Button>
       <Button onClick={() => { failEarlier = true; }}>Interrupt history</Button>
       <Button onClick={() => {
         const last = rows.at(-1)!;

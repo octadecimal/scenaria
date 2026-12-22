@@ -224,3 +224,33 @@ test('layout growth retains follow intent but scrolling away preserves the readi
   await expect(page.getByText(/loaded entries · 4 comparisons/)).toHaveText(/10[0-9] loaded entries/);
   await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBe(position);
 });
+
+
+test('a background arrival leaves an explicitly expanded comparison heading in place', async ({ page }) => {
+  await page.route('**/projects/demo/refinements/*', route => route.fulfill({ status: 404 }));
+  await page.route('**/projects/demo', route => route.fulfill({ json: { projectId: 'demo', sceneId: 'garden', name: 'Harbor dusk' } }));
+  await open(page);
+  const scroll = page.locator('.conversation-timeline').locator('..');
+  await expect.poll(() => scroll.evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(24);
+  const heading = page.getByRole('button', { name: /Right lantern.*Local comparison #3/ });
+  await heading.click();
+  await expect(heading).toHaveAttribute('aria-expanded', 'true');
+  const top = (await heading.boundingBox())!.y;
+  await page.getByRole('button', { name: 'Append background issue' }).dispatchEvent('click');
+  await expect(page.getByText(/Background worker found/)).toHaveCount(1);
+  await expect.poll(async () => Math.abs((await heading.boundingBox())!.y - top)).toBeLessThanOrEqual(2);
+});
+
+test('revealing the newest Find result still follows the next arrival', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Queue two refinements' }).dispatchEvent('click');
+  await page.getByRole('searchbox', { name: 'Find in Chat' }).fill('Second ordinary refinement');
+  await page.getByRole('region', { name: 'Find results' }).getByRole('button', { name: 'Second ordinary refinement' }).click();
+  await expect(page.getByRole('button', { name: /You Second ordinary refinement/ })).toBeFocused();
+  const scroll = page.locator('.conversation-timeline').locator('..');
+  const gap = () => scroll.evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight);
+  await expect.poll(gap).toBeLessThan(24);
+  await page.getByRole('button', { name: 'Append background issue' }).dispatchEvent('click');
+  await expect(page.getByText(/Background worker found/)).toBeInViewport();
+  await expect.poll(gap).toBeLessThan(24);
+});

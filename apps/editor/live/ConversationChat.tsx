@@ -79,6 +79,7 @@ export function useConversationChat({ conversation, reader, selected, select, re
   const timeline = useRef<HTMLDivElement>(null);
   const position = useRef<{ key: string; offset: number } | undefined>(undefined);
   const following = useRef(true);
+  const explicitLayout = useRef(false);
   const scrollState = useRef({ top: 0, height: 0, viewport: 0 });
   const tailSeen = useRef<number | undefined>(undefined);
   const phaseKeys = useRef(new Map<string, PhaseOwner>());
@@ -114,6 +115,7 @@ export function useConversationChat({ conversation, reader, selected, select, re
   const isOpen = (key: string, fallback = false) => overrides.get(key) ?? fallback;
 
   function reveal(key: string, pair?: ConversationComparison) {
+    explicitLayout.current = true;
     if (pair && pair.receipt.request.elementId !== selected) select(pair.receipt.request.elementId);
     setFilter('All');
     setFinding(false);
@@ -133,6 +135,7 @@ export function useConversationChat({ conversation, reader, selected, select, re
     } : undefined;
   }
   function toggleAt(event: React.MouseEvent<HTMLElement>, key: string, open: boolean) {
+    explicitLayout.current = true;
     remember(event.currentTarget.closest<HTMLElement>('[data-chat-anchor]') ?? undefined);
     toggle(key, open);
   }
@@ -171,10 +174,9 @@ export function useConversationChat({ conversation, reader, selected, select, re
       following.current = true;
       scroll.scrollTop = scroll.scrollHeight;
     } else if (target) {
-      following.current = false;
       revealAnchor(target);
       (target.querySelector<HTMLElement>('button:not(:disabled)') ?? target).focus({ preventScroll: true });
-    } else if (newTail && following.current) {
+    } else if (newTail && following.current && !explicitLayout.current) {
       const pair = newComparison && findAnchor(newComparison.key);
       if (pair) revealAnchor(pair);
       else scroll.scrollTop = scroll.scrollHeight;
@@ -183,8 +185,12 @@ export function useConversationChat({ conversation, reader, selected, select, re
       const anchor = findAnchor(key);
       if (anchor) scroll.scrollTop += anchor.getBoundingClientRect().top - scroll.getBoundingClientRect().top - offset;
     }
-    // Reflow and scroll writes can change the distance from the end without
-    // changing whether the artist wants to follow new entries.
+    // A reveal or toggle establishes a reading position. Passive reflow can
+    // change the distance from the end without changing the artist's intent.
+    if (explicitLayout.current) {
+      explicitLayout.current = false;
+      following.current = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 24;
+    }
     recordScroll(scroll);
     if (destination) setDestination(undefined);
   });
