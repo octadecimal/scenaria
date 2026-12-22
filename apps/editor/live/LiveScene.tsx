@@ -91,7 +91,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const ownGroup = selectedGroups.at(-1);
   const redesign = mode?.kind === 'candidate' ? mode.redesign : undefined;
   const [savedGroup, chooseGroup] = useState('');
-  const [detailsOpen, showDetails] = useState(false);
+  const [openDetailsId, showDetails] = useState<string>();
   const [detailsTarget, setDetailsTarget] = useState<ComparisonTarget>();
   const [navigation, navigate] = useState<{ side: 'Chat' | 'Inspector'; target: ComparisonTarget }>();
   const displayedGroup = redesign?.group ?? selectedGroups.find(group => group.request.actionId === savedGroup) ?? ownGroup;
@@ -150,9 +150,9 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     generation.current++;
     setPending(false);
     setSelected(id);
-    if (id !== selected) {
+    if (id !== selected || mode) {
       setDetailsTarget(undefined);
-      showDetails(false);
+      showDetails(undefined);
     }
     review(undefined);
     fail('');
@@ -232,7 +232,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       }
       remember(command);
       await client.compare(command);
-      chooseGroup(command.actionId);
+      if (generation.current === token) {
+        setDetailsTarget(undefined);
+        showDetails(undefined);
+        chooseGroup(command.actionId);
+      }
       if (command.intent === 'material' && !replay) {
         write(previous => {
           if (previous.get(selected) !== draft) return previous;
@@ -360,8 +364,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     fail('');
     if (side === 'Inspector') {
       setDetailsTarget(target);
-      if (elementId === selected) chooseGroup(actionId);
-      showDetails(true);
+      if (!redesign && elementId === selected) chooseGroup(actionId);
+      showDetails(actionId);
     }
     navigate({ side, target });
   }
@@ -397,6 +401,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     }
     const result = readyResult(member);
     if (!result || result.elementId !== selected || elementId !== selected || group.request.variantId !== variant?.id) return;
+    setDetailsTarget(undefined);
     chooseGroup(actionId);
     compareCandidate(result.variantId, member.jobId, selected, { group, method: methodName(member) });
   }
@@ -513,13 +518,14 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   </div>;
   const targetDetails = detailsTarget && resolveTarget(detailsTarget);
   function methodDetails(pair: ConversationComparison) {
-    const targetJob = targetDetails === pair ? detailsTarget?.jobId : undefined;
-    return <div data-comparison-details={pair.receipt.request.actionId}>
-      <WorkbenchSection label="Method details" open={detailsOpen} onToggle={() => showDetails(!detailsOpen)}>
+    const { actionId } = pair.receipt.request;
+    const open = openDetailsId === actionId;
+    return <div data-comparison-details={actionId}>
+      <WorkbenchSection label="Method details" open={open} onToggle={() => showDetails(open ? undefined : actionId)}>
         <div className="comparison-method-details">
           {pair.methods.map(method => <section key={method.member.jobId}
             data-method-job={method.member.jobId} tabIndex={-1}
-            className={method.viewed || targetJob === method.member.jobId ? 'viewed' : undefined}
+            className={method.viewed ? 'viewed' : undefined}
             aria-label={methodName(method.member)}>
             <strong>{methodName(method.member)}</strong>
             <dl><dt>Workflow</dt><dd>{method.member.workflow.id} · {method.member.workflow.version}</dd>
@@ -530,8 +536,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     </div>;
   }
   function showInChat(pair: ConversationComparison) {
-    const jobId = (targetDetails === pair ? detailsTarget?.jobId : undefined) ??
-      pair.methods.find(method => method.viewed)?.member.jobId;
+    const jobId = pair.methods.find(method => method.viewed)?.member.jobId ??
+      (targetDetails === pair ? detailsTarget?.jobId : undefined);
     return <Button tone="quiet" onClick={() => jump('Chat', pair, jobId)}>Show in Chat</Button>;
   }
   const showArtwork = displayedPair && (!inspection || redesign);
@@ -586,7 +592,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         <h4>Artwork · comparison #{selectedGroups.indexOf(displayedPair.receipt) + 1}</h4>{showInChat(displayedPair)}
       </div>
       {!inspection && selectedGroups.length > 1 && <label>Saved comparisons
-        <select value={displayedPair.receipt.request.actionId} onChange={e => chooseGroup(e.target.value)}>
+        <select value={displayedPair.receipt.request.actionId} onChange={e => {
+          setDetailsTarget(undefined);
+          showDetails(undefined);
+          chooseGroup(e.target.value);
+        }}>
           {selectedGroups.map((group, index) => <option key={group.request.actionId} value={group.request.actionId}>
             {index + 1} · {group.request.prompt.slice(0, 60)}
           </option>)}
@@ -606,7 +616,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       {displayedPair.methods.map(method => methodRow(displayedPair, method, false, true))}
       {!inspection && !originalActive && displayedPair.methods.length > 1 &&
         <p>Restore Original and compare again to apply another result. Ready results stay saved.</p>}
-      {(!targetDetails || targetDetails === displayedPair) && methodDetails(displayedPair)}
+      {methodDetails(displayedPair)}
     </section>}
     {mode?.kind === 'mask' && !inspection && <p role="alert">
       Artwork changed. Select {mode.id} to resume these marks, or start a new correction.
@@ -724,9 +734,10 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           onClick={() => compareIssue(issue, issue.jobId)}>!</Button>;
       },
       chatHeader: chat.header, chatTop: chat.top, chatRail: chat.rail,
-      chatFooter: inspection && redesign ? () => <div className="conversation-composer">
+      chatFooter: chat.latest || (inspection ? redesign : !account.generationDisabled) ? canGenerate =>
+        <>{chat.latest}{inspection && redesign ? <div className="conversation-composer">
         <p>Reviewing a candidate. Apply it or keep the original to write a new prompt.</p>
-      </div> : inspection || account.generationDisabled ? undefined : canGenerate => <div className="conversation-composer">
+      </div> : !inspection && !account.generationDisabled && <div className="conversation-composer">
       {!account.generationDisabled && element?.kind === 'prop' && variant && !inspection && <>
         <label>Refine {element.name}<textarea className="live-prompt" aria-label="Refinement prompt" rows={2}
           placeholder="Describe how the finished prop should look…"
@@ -755,7 +766,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         </div>}
       </>}
         {!account.generationDisabled && element?.kind !== 'prop' && <p>Select a prop to refine it.</p>}
-      </div>,
+      </div>}</> : undefined,
       destination: navigation && { side: navigation.side, reveal: pane => {
         navigate(undefined);
         const pair = resolveTarget(navigation.target);

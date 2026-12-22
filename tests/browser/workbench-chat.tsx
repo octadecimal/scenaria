@@ -4,6 +4,7 @@ import '../../apps/editor/live/live.css';
 import { LiveScene } from '../../apps/editor/live/LiveScene.tsx';
 import { openProject } from '../../apps/editor/live/session.ts';
 import { SceneController } from '../../apps/editor/scene/controller.ts';
+import { revisions } from '../../apps/editor/scene/revisions.ts';
 import { Button } from '../../libs/ui/index.tsx';
 import { ComparisonReceipt } from '../../libs/contracts/index.ts';
 import { jobClient } from '../../libs/job-client/index.ts';
@@ -58,6 +59,8 @@ const fixture = openProject({ account, project, client, signal: stop.signal, exp
 const session = { ...fixture.session, api: {
   ...fixture.session.api,
   open: async () => story.scene,
+  // The atlas already holds all variants in both the current and archived scenes.
+  compare: revisions(path => fetch(fixture.path + '/scene' + path, { signal: stop.signal })).compare,
 } };
 const controller = new SceneController(story.scene, session, () => false);
 const documentSession = { ...fixture, session, artwork: () => baseFiles,

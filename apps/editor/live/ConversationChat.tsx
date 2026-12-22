@@ -303,6 +303,11 @@ export function useConversationChat({ conversation, reader, selected, select, re
       reveal(jobId ? 'method:' + jobId : pair.key, pair, false),
     rail: { entries: entryCount, attention: attentionItems.length },
     header: <span className="conversation-count">{entryCount} loaded entries · {pairs.length} comparisons</span>,
+    latest: (away || filter !== 'All' || highlight) && <Button className="conversation-latest" onClick={() => {
+      setFilter('All'); setQuery(''); setFinding(false); setHighlight(undefined); setDestination('latest');
+      search.current?.focus({ preventScroll: true });
+      setFinding(false);
+    }}><WorkbenchIcon name="down" small />Back to latest</Button>,
     top: <>
       {attentionItems.length > 0 && <div className="conversation-attention">
         <button aria-label={attentionItems.length + ' need attention'} aria-expanded={attentionOpen} onClick={() => setAttention(!attentionOpen)}>
@@ -373,11 +378,6 @@ export function useConversationChat({ conversation, reader, selected, select, re
           })}</div>
         </section>;
       })}
-      {(away || filter !== 'All' || highlight) && <button className="conversation-latest" onClick={() => {
-        setFilter('All'); setQuery(''); setFinding(false); setHighlight(undefined); setDestination('latest');
-        search.current?.focus({ preventScroll: true });
-        setFinding(false);
-      }}><WorkbenchIcon name="down" small />Back to latest</button>}
     </div>,
   };
 }

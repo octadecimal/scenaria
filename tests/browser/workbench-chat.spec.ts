@@ -1,10 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
 import { build } from 'vite';
 import { writeFile } from 'node:fs/promises';
-import { tightCrop, workbenchStory } from '../workbench-fixture.ts';
+import { tightCrop } from '../workbench-fixture.ts';
 import { workbenchThumbnail } from '../workbench-thumbnails.ts';
+import { workbenchReads } from '../workbench-reads.ts';
 
-const story = workbenchStory();
+const reads = workbenchReads();
 
 let script: string;
 let css: string;
@@ -25,10 +28,10 @@ async function open(page: Page, width = 1524, height = 840, fixtures = true, job
     const body = await workbenchThumbnail(id);
     return body ? route.fulfill({ contentType: 'image/png', body }) : route.fulfill({ status: 404 });
   });
-  await page.route('**/candidates/*', route => {
-    const id = new URL(route.request().url()).pathname.split('/').at(-1)!;
-    const candidate = story.candidates.get(id);
-    return candidate ? route.fulfill({ json: candidate }) : route.fulfill({ status: 404 });
+  await page.route(url => url.pathname === reads.prefix ||
+    url.pathname.startsWith(reads.prefix + '/') && !url.pathname.startsWith(reads.prefix + '/files/'), route => {
+    const result = route.request().method() === 'GET' && reads.get(new URL(route.request().url()).pathname);
+    return result ? route.fulfill({ json: result }) : route.fulfill({ status: 404 });
   });
   // Keep only the test adapter, without mounting the normal application.
   await page.route('**/workbench-chat-fixture*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
@@ -330,6 +333,116 @@ test('details for another comparison leave the active review and layer in place'
   await details.getByRole('button', { name: 'Show in Chat' }).press('Enter');
   await expect(sign.getByRole('button', { name: /Title sign.*Local comparison #4/ })).toBeFocused();
   await expect(page.getByText('Previewing Kontext on Left lantern · not applied', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Keep original', exact: true }).click();
+  await page.getByRole('button', { name: 'Open Inspector', exact: true }).click();
+  await expect(inspector.getByRole('region', { name: 'Saved comparison details' })).toHaveCount(0);
+});
+
+for (const [width, height] of [[1524, 840], [700, 720]] as const) {
+  test(`Inspector returns to the newly viewed method at ${width}px`, async ({ page }) => {
+    await open(page, width, height);
+    await page.getByRole('searchbox').fill('oxblood');
+    await page.getByRole('region', { name: 'Find results' }).getByRole('button', { name: /oxblood/ }).click();
+    const pair = page.getByRole('region', { name: 'Local comparison 1', exact: true });
+    await pair.getByRole('button', { name: 'Compare Kontext', exact: true }).click();
+    await pair.getByRole('button', { name: 'Method details', exact: true }).press('Enter');
+    const inspector = page.getByRole('region', { name: 'Inspector', exact: true });
+    await inspector.getByRole('button', { name: 'Compare Structure Control', exact: true }).press('Enter');
+    await expect(inspector.getByRole('button', { name: 'Keep original', exact: true })).toBeFocused();
+    await expect(inspector.getByRole('region', { name: 'Kontext', exact: true })).not.toHaveClass('viewed');
+    await expect(inspector.getByRole('region', { name: 'Structure Control', exact: true })).toHaveClass('viewed');
+    await inspector.getByRole('button', { name: 'Show in Chat' }).press('Enter');
+    await expect(pair.getByRole('group', { name: 'Structure Control', exact: true })).toBeFocused();
+  });
+}
+
+test('choosing another comparison gives it its own Inspector disclosure', async ({ page }) => {
+  await open(page);
+  await page.getByRole('searchbox').fill('oxblood');
+  await page.getByRole('region', { name: 'Find results' }).getByRole('button', { name: /oxblood/ }).click();
+  await page.getByRole('button', { name: 'Append a comparison' }).click();
+  await page.getByRole('region', { name: 'Local comparison 1', exact: true })
+    .getByRole('button', { name: 'Method details', exact: true }).click();
+  const inspector = page.getByRole('region', { name: 'Inspector', exact: true });
+  await inspector.getByLabel('Saved comparisons').selectOption('incoming-comparison');
+  await expect(inspector.getByRole('region', { name: 'Saved comparison details' })).toHaveCount(0);
+  const artwork = inspector.getByRole('region', { name: 'Saved redesign artwork' });
+  await artwork.getByRole('button', { name: 'Method details', exact: true }).press('Enter');
+  await expect(artwork.getByText('incoming-comparison-job', { exact: true })).toBeVisible();
+});
+
+test('blocked method and History reads keep the fixture session open', async ({ page }) => {
+  await open(page);
+  await page.getByRole('searchbox').fill('jade tassel');
+  await page.getByRole('region', { name: 'Find results' }).getByRole('button', { name: /jade tassel/ }).click();
+  const pair = page.getByRole('region', { name: 'Local comparison 3', exact: true });
+  await expect(pair.getByText('Right lantern · flux-kontext v1', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'History', exact: true }).click();
+  await page.getByRole('button', { name: /Stone urn bronze finish/ }).click();
+  await expect(page.getByText('View only', { exact: true })).toBeVisible();
+  await expect(page.getByText('Account changed · paused')).toHaveCount(0);
+});
+
+test('the published demo serves the comparison journey and read-only recovery', async ({ page }) => {
+  const server = fork('tests/workbench-preview.ts', ['0'], { execArgv: ['--import', 'tsx'] });
+  const failures: string[] = [];
+  page.on('response', response => {
+    if (new URL(response.url()).pathname.startsWith(reads.prefix) && !response.ok()) {
+      failures.push(response.request().method() + ' ' + response.url());
+    }
+  });
+  try {
+    const [url] = await once(server, 'message');
+    await page.setViewportSize({ width: 1524, height: 840 });
+    await page.goto(url as string);
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const inspector = page.getByRole('region', { name: 'Inspector', exact: true });
+    await inspector.getByRole('button', { name: 'Left lantern', exact: true }).click();
+    const find = page.getByRole('searchbox');
+    await find.fill('oxblood');
+    await page.getByRole('region', { name: 'Find results' }).getByRole('button', { name: /oxblood/ }).click();
+    const pair = page.getByRole('region', { name: 'Local comparison 1', exact: true });
+    await pair.getByRole('button', { name: 'Compare Kontext' }).click();
+    await expect(button('Apply Kontext')).toHaveAccessibleDescription(tightCrop);
+    await pair.getByRole('button', { name: 'Method details' }).click();
+    await inspector.getByRole('button', { name: 'Compare Structure Control' }).click();
+    await expect(button('Apply Structure Control')).toBeVisible();
+    await page.getByRole('slider', { name: 'Zoom' }).press('ArrowRight');
+    await page.getByRole('slider', { name: 'Zoom' }).press('ArrowRight');
+    const split = page.getByRole('separator', { name: 'Compare scenes' });
+    await split.press('Home');
+    for (let i = 0; i < 4; i++) await split.press('ArrowRight');
+    await button('Hide Chat').click();
+    await button('Hide Inspector').click();
+    await button('Show Chat').click();
+    await button('Show Inspector').click();
+    await expect(split).toHaveAttribute('aria-valuenow', '20');
+    await expect(page.getByRole('slider', { name: 'Zoom' })).toHaveValue('2');
+    await inspector.getByRole('button', { name: 'Show in Chat' }).click();
+    await expect(pair.getByRole('group', { name: 'Structure Control' })).toBeFocused();
+    await button('Keep original').click();
+    await button('Earlier messages').click();
+    await expect(page.getByText('66 loaded entries · 4 comparisons')).toBeVisible();
+    await button('Back to latest').click();
+    await inspector.getByRole('button', { name: 'Right lantern', exact: true }).click();
+    await expect(page.getByText('Right lantern · flux-kontext v1', { exact: true })).toBeVisible();
+    await button('2 need attention').click();
+    const blocked = page.locator('.conversation-attention li').filter({ hasText: 'Right lantern' });
+    await blocked.getByRole('button', { name: 'Show method' }).click();
+    await expect(page.getByText('Right lantern · flux-kontext v1', { exact: true })).toBeVisible();
+    await button('History').click();
+    await page.getByRole('button', { name: /Stone urn bronze finish/ }).click();
+    await expect(page.getByText('View only', { exact: true })).toBeVisible();
+    await expect(page.getByText('Account changed · paused')).toHaveCount(0);
+    expect(failures).toEqual([]);
+  } finally {
+    await page.close();
+    if (server.connected) {
+      const exited = once(server, 'exit');
+      server.disconnect();
+      await exited;
+    }
+  }
 });
 
 test('deferred review focus does not interrupt a Find shortcut', async ({ page }) => {
@@ -397,6 +510,9 @@ for (const [width, height] of [[1524, 840], [1440, 900], [1280, 720], [1000, 720
     };
 
     await expect(page.getByRole('region', { name: 'Scene canvas' })).toBeVisible();
+    if (!(await inspector.isVisible())) await page.keyboard.press(']');
+    await activate(inspector.getByRole('button', { name: 'Left lantern', exact: true }));
+    if (!(await chat.isVisible())) await page.keyboard.press('[');
     await step(0);
     await page.keyboard.press('/');
     await expect(find).toBeFocused();
@@ -435,7 +551,7 @@ for (const [width, height] of [[1524, 840], [1440, 900], [1280, 720], [1000, 720
     const split = page.getByRole('separator', { name: 'Compare scenes' });
     const zoom = page.getByRole('slider', { name: 'Zoom' });
     await split.press('Home');
-    for (let i = 0; i < 10; i++) await split.press('ArrowRight');
+    for (let i = 0; i < 4; i++) await split.press('ArrowRight');
     await zoom.press('ArrowRight');
     await zoom.press('ArrowRight');
     await expect(zoom).toHaveValue('2');
@@ -446,7 +562,7 @@ for (const [width, height] of [[1524, 840], [1440, 900], [1280, 720], [1000, 720
     await expect(inspector.getByRole('region', { name: 'Structure Control', exact: true })).toBeFocused();
     await expect(inspector.getByText('flux-kontext · v1', { exact: true })).toBeVisible();
     await expect(zoom).toHaveValue('2');
-    await expect(split).toHaveAttribute('aria-valuenow', '50');
+    await expect(split).toHaveAttribute('aria-valuenow', '20');
     await step(6);
 
     if (await chat.isVisible()) await page.keyboard.press('[');
@@ -457,8 +573,12 @@ for (const [width, height] of [[1524, 840], [1440, 900], [1280, 720], [1000, 720
     await step(7);
     await page.keyboard.press(']');
     await expect(inspector).toBeVisible();
+    if (width >= 1098) {
+      await page.keyboard.press('[');
+      await expect(chat).toBeVisible();
+    }
     await expect(zoom).toHaveValue('2');
-    await expect(split).toHaveAttribute('aria-valuenow', '50');
+    await expect(split).toHaveAttribute('aria-valuenow', '20');
     await step(8);
     await activate(inspector.getByRole('button', { name: 'Show in Chat', exact: true }));
     await expect(group.getByRole('group', { name: 'Structure Control', exact: true })).toBeVisible();

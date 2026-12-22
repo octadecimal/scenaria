@@ -4,9 +4,10 @@
 
 From the repository root, run `node --import tsx tests/workbench-preview.ts 4335`
 with an unused port. Open the URL labeled **Scenaria Workbench synthetic demo**.
-The demo bundles the real Workbench with the Saffron Quay fixture. It serves only
-fixture candidate reads, uses the study's raster artwork, and starts with the
-fixture's saved Stone urn result. Its service has no database or generation worker.
+The demo bundles the real Workbench with the Saffron Quay fixture. It serves
+read-only fixture artwork, candidates, blocked workflow details, and scene history.
+It uses the study's raster artwork and starts with the fixture's saved Stone urn
+result. Its service has no database or generation worker.
 
 1. Press `/`, type `oxblood` and open the Left lantern match. Choose **Compare
    Kontext** and check that its tight-crop warning accompanies **Apply Kontext**.
