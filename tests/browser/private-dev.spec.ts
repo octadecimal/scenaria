@@ -77,16 +77,32 @@ test('packaged private dev shows generation disabled and saves existing scenes o
   }
 });
 
-test('packaged private dev signs in the configured artist and keeps a submitted concept across reloads', async ({ page }) => {
+test('packaged private dev renders saved scenes for the configured artist and keeps a submitted concept across reloads', async ({ page }) => {
   const fixture = await privateDevFixture('artist');
   try {
-    const { origin } = fixture;
+    const { root, origin, db, ownerId } = fixture;
+    const { projectId, sceneId } = db.write(tx => createProject(tx, ownerId, {
+      requestId: 'test', name: 'Saved garden',
+    }).project);
+    const { plan, command } = await seedArtwork(db, root, projectId, sceneId);
+    db.write(tx => initialize(tx, { ownerId, projectId }, plan, command, 'Build'));
     await page.goto(origin);
     await expect(page.getByRole('heading', { name: 'Sign in to Scenerra' })).toBeVisible();
     await expect(page.getByText(/generation is disabled/i)).toHaveCount(0);
     await page.getByLabel('Username').fill('artist');
     await page.getByLabel('Password').fill('test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const [projectPage] = await Promise.all([
+      page.waitForResponse(r => r.url() === origin + '/project/' + projectId),
+      page.getByRole('button', { name: /Saved garden/ }).click(),
+    ]);
+    const csp = projectPage.headers()['content-security-policy'];
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).not.toContain("'unsafe-eval'");
+    const canvas = page.locator('.scene-board canvas');
+    await expect(canvas).toHaveAttribute('width', String(plan.source.width));
+    await expect(canvas).toBeVisible();
+    await page.getByRole('link', { name: 'Scenerra Home' }).click();
     await page.getByLabel('Scene prompt').fill('A garden under moonlight');
     const [submitted] = await Promise.all([
       page.waitForResponse(r => r.request().method() === 'POST' && r.url() === origin + '/concepts'),

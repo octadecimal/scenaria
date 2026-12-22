@@ -7,12 +7,10 @@ import { conceptRequest, Created, denied, Project, read, request, Session } from
 import '../workspace.css';
 import './home.css';
 
-const loadReview = () => import('./Review.tsx');
-const ProjectReview = lazy(loadReview);
-const PrivateDevReview = lazy(async () => {
-  // Pixi's CSP polyfill replaces shader code generation with static functions.
+const ProjectReview = lazy(async () => {
+  // The hosted editor requires CSP-safe shaders even for accounts that can generate.
   await import('pixi.js/unsafe-eval');
-  return loadReview();
+  return import('./Review.tsx');
 });
 export const OpenScene = createContext<RefObject<{ readonly dirty: boolean } | null> | null>(null);
 const route = Id.safeParse(/^\/project\/([^/]+)\/?$/.exec(location.pathname)?.[1]);
@@ -341,7 +339,6 @@ export function Editor() {
       setError('Could not verify sign-out. Reconnect and check your account.');
     }
   }
-  const Review = session.generationDisabled ? PrivateDevReview : ProjectReview;
   const status = <span className="user-menu">
     {session.generationDisabled && <span>Generation is disabled</span>}
     {session.account.username}
@@ -353,7 +350,7 @@ export function Editor() {
     </div> : loading}</Frame>}
     <OpenScene.Provider value={scene}><Activity mode={privacy ? 'hidden' : 'visible'}>
       {route.success
-        ? <Suspense fallback={<Frame>{loading}</Frame>}><Review id={route.data} session={session}
+        ? <Suspense fallback={<Frame>{loading}</Frame>}><ProjectReview id={route.data} session={session}
             signal={signal} expire={expire} status={status} /></Suspense>
         : <Home session={session} signal={signal} expire={expire} status={status} />}
     </Activity></OpenScene.Provider>
