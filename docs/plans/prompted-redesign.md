@@ -121,9 +121,9 @@ normalized figure scores, so use the individual results for comparison.
 
 **Proposed sequence.** After this amendment merges, 4a can start on the
 strength of Decision 7. Its saved pair feeds 5 after mockup approval.
-Neither needs a class verdict. Independently, 4 still awaits the evidence,
-owner verdicts and figure decision for production. Only 6 could change
-local defaults, under separate approval.
+Neither needs a class verdict. Independently, 4 still awaits the scope
+and figure decisions for production. Only 6 could change local defaults,
+under separate approval.
 
 Use dedicated synthetic fixtures for this plan. Leave the journey provider
 and wire doubles, [journey report](../journey-verification.md) and both
@@ -205,13 +205,20 @@ Rules:
 - **Merge:** on green
 - **Depends on:** Slice 2a
 
-The private Desktop comparison ran 30 original and 12 corrective jobs through Scenerra. The matched engineering set kept 18 original rows and used the separately verified 12-run block for the two held-out props. Artist verdicts were pending on 2026-12-21.
+The private Desktop comparison ran 30 original and 12 corrective jobs through Scenerra. The matched engineering set kept 18 original rows and used the separately verified 12-run block for the two held-out props.
+
+**Artist review (2026-12-21).** The owner accepted both passing Structure
+Control material results as improvements over the originals, with room for
+refinement.
 
 Rules:
 
 - Count an engineering pass only when the requested appearance is visible in the generated RGB, the finished cutout passes geometry and the rendered placement and isolation checks pass.
 - Review each candidate with the original in place and isolated. Keep the accepted earlier Beach image separate from the verdict on these candidates.
-- Keep the current routing. Every class still awaits the required artist verdicts. Pattern and broad colour also need a matched second held-out prop. The figure had no joint pass.
+- Keep the current routing. Material has a joint engineering pass and an
+  owner-accepted example on each tested prop. Pattern and broad colour still
+  need artist verdicts and a matched second held-out prop. The figure had
+  no joint pass.
 
 **Protocol.** The four props came from isolated copies of the built scenes. The copies restored the archived placement and enabled one hidden target per scene for inspection. The figure used study RGB and its archived matte in a separate test scene with a fixed placement. Each subject kept its registered crop, mask, pivot and linked effects across methods. Scenerra submitted, finished, published and applied candidates through the trusted local path. No hand fitting was used.
 
@@ -243,19 +250,19 @@ All graphs used 20 steps, CFG 1, Euler with the simple scheduler, a 768-pixel lo
 | Garment colour | 0/2 | 0/2 | 0/2 |
 | **Total** | 0/10 | 4/10 | 2/10 |
 
-**Per-run results.** Crop Δ and render Δ are signed bottom-edge changes in registered and scene pixels, respectively. Normalized IoU applies only to the figure. Time is elapsed seconds for the local generation and publication turn. Every verdict is pending as of 2026-12-21.
+**Per-run results.** Crop Δ and render Δ are signed bottom-edge changes in registered and scene pixels, respectively. Normalized IoU applies only to the figure. Time is elapsed seconds for the local generation and publication turn. The Artist column records the two accepted results and the remaining pending verdicts.
 
 | Subject | Method | Seed | RGB appearance | Crop IoU | Normalized IoU | Crop Δ | Render Δ | Geometry | Attempts | Seconds | Artist |
 | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | --- |
 | Temple statue | Variant | 2330076993 | Miss | 0.963 | — | 0 | 0 | Pass | 1 | 15.8 | Pending |
 | Temple statue | Variant | 2330076994 | Miss | 0.975 | — | -1 | 0 | Pass | 1 | 13.9 | Pending |
-| Temple statue | Control | 2330076993 | Pass | 0.945 | — | -2 | 0 | Pass | 1 | 22.8 | Pending |
+| Temple statue | Control | 2330076993 | Pass | 0.945 | — | -2 | 0 | Pass | 1 | 22.8 | Accepted (2026-12-21) |
 | Temple statue | Control | 2330076994 | Miss | 0.964 | — | -1 | 0 | Pass | 1 | 20.3 | Pending |
 | Temple statue | Kontext | 2330076993 | Miss | 0.526 | — | -38 | 0 | Fail | 1 | 18.2 | Pending |
 | Temple statue | Kontext | 2330076994 | Miss | 0.527 | — | -38 | 0 | Fail | 1 | 17.1 | Pending |
 | Held-out bird statue | Variant | 2026122201 | Miss | 0.807 | — | +5 | 0 | Fail | 1 | 21.9 | Pending |
 | Held-out bird statue | Variant | 2026122202 | Miss | 0.964 | — | 0 | 0 | Pass | 1 | 14.9 | Pending |
-| Held-out bird statue | Control | 2026122201 | Pass | 0.964 | — | -2 | 0 | Pass | 1 | 28.8 | Pending |
+| Held-out bird statue | Control | 2026122201 | Pass | 0.964 | — | -2 | 0 | Pass | 1 | 28.8 | Accepted (2026-12-21) |
 | Held-out bird statue | Control | 2026122202 | Pass | 0.735 | — | -1 | 0 | Fail | 1 | 19.1 | Pending |
 | Held-out bird statue | Kontext | 2026122201 | Miss | 0.926 | — | 0 | +1 | Pass | 1 | 25.1 | Pending |
 | Held-out bird statue | Kontext | 2026122202 | Miss | 0.951 | — | -1 | 0 | Pass | 1 | 16.3 | Pending |
@@ -394,8 +401,9 @@ Obtain hands-on acceptance before merging.
   distinguish replay from an explicit fresh pair and check both members.
   A late preview can target the wrong artwork. Bind Apply to the displayed
   job and compared revision in 5.
-- **Interior changes.** Changed plinth color, flatter style and lost detail
-  still await artist review. Rejection excludes that use from promotion.
+- **Interior changes.** The accepted Temple result includes a paler plinth.
+  Flatter style and lost detail in the remaining results still await artist
+  review. Rejection excludes that use from promotion.
   Pattern and broad color still need matched second held-out props.
 - **Figure.** Before 4, decide with the owner whether to document the
   limitation or commission further tuning. Prefer documenting it and
