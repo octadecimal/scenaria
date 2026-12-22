@@ -10,6 +10,7 @@ import { renderBuild } from '../../apps/worker/build.ts';
 import { ComparisonReadiness, ComparisonReceipt, JobSnapshot } from '../../libs/contracts/index.ts';
 import type { BuiltScene, Point, VariantRef } from '../../libs/contracts/index.ts';
 import { getArtwork } from '../../libs/artwork/index.ts';
+import { appendChat } from '../../libs/jobs/index.ts';
 import { projectJobs } from '../../libs/queue/index.ts';
 import type { candidate } from '../../libs/refinements/index.ts';
 import { openScene } from '../../libs/revisions/index.ts';
@@ -469,13 +470,57 @@ test('compare both in the editor, preserve the split and reopen with three saved
     await button(page, 'Restore Original').click();
     await expect(compare('Structure Control')).toBeEnabled();
     await compare('Structure Control').click();
-    await button(page, 'Apply Structure Control').click();
+    const applyStructure = button(page, 'Apply Structure Control');
+    await expect(applyStructure).toBeEnabled();
+    await applyStructure.press('Enter');
     await expect(group.getByText('Structure Control · In scene')).toBeVisible();
     await button(page, 'Undo').click();
     await expect(compare('Structure Control')).toBeEnabled();
     await expect(button(page, 'Start a new comparison')).toHaveCount(0);
     expect(stack.fake.seeds).toHaveLength(2);
     expect(stack.fake.seeds[0]).toEqual(stack.fake.seeds[1]);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('a saved redesign warning stays with its own method during review and after reopen', async ({ page }) => {
+  const stack = await redesignPreview(0, undefined, 'comparison', 'flux-kontext');
+  try {
+    await openProject(page, stack);
+    await page.getByLabel('Refinement prompt').fill(redesignPrompt);
+    await button(page, 'Compare both').click();
+    const group = page.getByRole('region', { name: 'Local comparison 1' });
+    const compare = group.getByRole('button', { name: 'Compare Kontext', exact: true });
+    const warning = 'Tight crop. Inspect the shadow and glow at the edges.';
+    const contextCard = compare.locator('..');
+    const controlCard = group.getByRole('button', { name: 'Compare Structure Control', exact: true }).locator('..');
+    await expect(compare).toBeEnabled({ timeout: 15_000 });
+    await expect(contextCard.getByText(warning)).toBeVisible();
+    await expect(controlCard.getByText(warning)).toHaveCount(0);
+    await expect(page.getByText(warning, { exact: true })).toHaveCount(1);
+    await expect(group.getByRole('button', { name: /Retry/ })).toHaveCount(0);
+    await compare.click();
+    await expect(button(page, 'Apply Kontext')).toHaveAccessibleDescription(warning);
+    const path = stack.origin + '/projects/' + stack.scope.projectId;
+    const snapshot = JobSnapshot.parse(await (await page.request.get(path + '/jobs')).json());
+    const controlJob = snapshot.comparisons![0]!.members[0].jobId;
+    stack.db.write(tx => {
+      for (let i = 0; i < 50; i++) appendChat(tx, stack.scope.projectId, controlJob, {
+        kind: 'summary', text: 'Later Chat entry ' + (i + 1),
+      });
+    });
+    const paged = JobSnapshot.parse(await (await page.request.get(path + '/jobs')).json());
+    expect(paged.chat.entries.every(entry => entry.message.kind !== 'comparisonIssue')).toBe(true);
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    await expect(contextCard.getByText(warning)).toBeVisible();
+    await expect(controlCard.getByText(warning)).toHaveCount(0);
+    await expect(page.getByText(warning, { exact: true })).toHaveCount(1);
+    await expect(group.getByText(redesignPrompt, { exact: true })).toHaveCount(1);
+    await button(page, 'Earlier messages').click();
+    await expect(page.getByText(warning, { exact: true })).toHaveCount(1);
   } finally {
     await page.close();
     await stack.close();

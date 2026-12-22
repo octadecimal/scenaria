@@ -42,12 +42,13 @@ in `%LOCALAPPDATA%\Scenerra-RedesignTrial` by default. To use another
 workspace, supply an absolute `--workspace` path to a new directory or one
 created by this launcher. Keep the trial and ComfyUI ports on Desktop private.
 
-For the Desktop portable installation, start the isolated provider in a
-PowerShell window. Select an unused port and keep the same directory for this
-session. This uses the installed checkpoints and RMBG node with offline caches.
+For a portable Windows installation, set `$comfy` to your ComfyUI directory
+and start the isolated provider in a PowerShell window. Select an unused port
+and keep the same directory for this session. This uses the installed checkpoints
+and RMBG node with offline caches.
 
 ```powershell
-$comfy = 'C:\ComfyUI\ComfyUI_windows_portable'
+$comfy = 'C:\path\to\ComfyUI_windows_portable'
 $trial = Join-Path $env:LOCALAPPDATA 'Scenerra-RedesignComfy'
 foreach ($name in 'input', 'output', 'temp', 'user') {
   New-Item -ItemType Directory -Force (Join-Path $trial $name) | Out-Null
@@ -64,6 +65,8 @@ try {
 ```
 
 From the Scenerra checkout, build and start the trial in a second terminal.
+Run the build again after changing revisions so the packaged API and editor
+match the worker source in the checkout.
 
 ```powershell
 npm ci
@@ -82,9 +85,13 @@ Inspector. Use **Restore Original** to prepare to apply the other method.
 
 `--api-trial` advertises and accepts comparisons. `--worker-trial` grants the
 worker permission to dispatch their jobs. Each option defaults to off.
+With only `--api-trial`, submitted comparisons block. Restart the launcher
+with both flags and use **Start a new comparison** to run a new pair.
 Use `--port` for an alternate editor port. The editor and API bind to
 `127.0.0.1`, and the browser uses the editor origin for sign-in and API calls.
 To stop cleanly, type `q` and press Enter in the launcher or use Ctrl+C. Stop
 the dedicated ComfyUI process in its own terminal once its queue is idle.
 Rerun the launcher with the same workspace to reopen your saved scene,
-comparison prompts and results.
+comparison prompts and results, or resume an interrupted fixture setup. If
+startup was interrupted before the workspace key was written, pass a new
+`--workspace` path and keep the incomplete directory for inspection.

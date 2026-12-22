@@ -1,6 +1,7 @@
+import assert from 'node:assert/strict';
 import sharp from 'sharp';
 import { join } from 'node:path';
-import { artworkStore, type Artwork } from '../libs/artwork/index.ts';
+import { artworkStore, findArtwork, type Artwork } from '../libs/artwork/index.ts';
 import { approval, scene } from '../libs/testing/scenes.ts';
 import { syntheticImages } from '../libs/testing/images.ts';
 import { appendEvent, type openDatabase, type Transaction } from '../libs/persistence/src/index.ts';
@@ -58,7 +59,14 @@ export async function seedArtwork(db: ReturnType<typeof openDatabase>, dir: stri
       settings: {}, references: [], derivatives: [],
     };
     describe?.(record);
-    await store.publish(projectId, record, files);
+    const committed = db.read(tx => findArtwork(tx, projectId, id));
+    if (committed) {
+      // A previous trial startup may have committed this fixture batch before it stopped.
+      assert.deepEqual(committed, record, 'Saved fixture metadata differs');
+      for (const file of files) {
+        assert.deepEqual((await store.read(projectId, file.id)).bytes, file.bytes, 'Saved fixture bytes differ');
+      }
+    } else await store.publish(projectId, record, files);
   }
   const command = { type: 'InitializeScene' as const, commandId: 'build', approvalId: plan.approvalId,
     planRevision: plan.planRevision, document };

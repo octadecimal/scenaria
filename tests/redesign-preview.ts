@@ -14,7 +14,7 @@ import { runWorker, type Handler } from '../apps/worker/runner.ts';
 import { artworkStore } from '../libs/artwork/index.ts';
 import { OperationInput } from '../libs/contracts/index.ts';
 import { insertAccount } from '../libs/projects/index.ts';
-import type { LocalDesign } from '../libs/refinements/index.ts';
+import { frozen, type LocalDesign } from '../libs/refinements/index.ts';
 import { seedRedesignScene } from '../tools/trial-scene.ts';
 import { baselineSeed, redesignProvider } from './redesign-provider.ts';
 
@@ -27,7 +27,8 @@ export async function freePort() {
   return address.port;
 }
 
-export async function redesignPreview(port = 0, plannedSeeds?: readonly number[], mode?: LocalDesign['family'] | 'comparison') {
+export async function redesignPreview(port = 0, plannedSeeds?: readonly number[], mode?: LocalDesign['family'] | 'comparison',
+  tightMethod?: LocalDesign['family']) {
   const localComparison = mode === 'comparison';
   const family = localComparison ? undefined : mode;
   // Use the packaged API entry point so Playwright need not transpile decorators.
@@ -99,7 +100,14 @@ export async function redesignPreview(port = 0, plannedSeeds?: readonly number[]
         proxy: { '^/(projects|session|concepts)(/|$)': { target: await api.getUrl() } } },
     });
     // Exercise the production seed and dispatch path for paired actions.
-    loop = localComparison ? runWorker(database, adapter, worker.handler, stop.signal, { pollMs: 50 })
+    const comparisonHandler: Handler = { ...worker.handler, prepare(job, result) {
+      if (tightMethod && result.layer) {
+        const method = database.read(tx => frozen(tx, job.projectId, job.id).workflow.id);
+        result.layer.lightingClearance = method === tightMethod ? 'tight' : 'clear';
+      }
+      return worker.handler.prepare(job, result);
+    } };
+    loop = localComparison ? runWorker(database, adapter, comparisonHandler, stop.signal, { pollMs: 50 })
       : runWorker(database, provider, handler, stop.signal, { pollMs: 50 });
     return { origin, path, scope, db: database, store: artworkStore(database, artworkRoot),
       manifest, fake, close, loop };

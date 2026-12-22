@@ -74,6 +74,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     && job.result.elementId === selected ? [{ ...job.result, jobId: job.id }] : []);
   const marks = mode?.kind === 'mask' ? mode.marks : [];
   const groups = snapshot.comparisons ?? [];
+  const methodIssues = Map.groupBy(snapshot.comparisonIssues ?? [], entry => entry.jobId);
   const selectedGroups = groups.filter(group => group.request.elementId === selected);
   const ownGroup = selectedGroups.at(-1);
   const redesign = mode?.kind === 'candidate' ? mode.redesign : undefined;
@@ -311,6 +312,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     const viewing = item?.jobId === member.jobId;
     const applied = variant?.id === result.variantId;
     return <Button key={member.jobId} aria-pressed={viewing}
+      aria-describedby={methodIssues.has(member.jobId) ? 'comparison-warnings-' + member.jobId : undefined}
       disabled={viewing || group.request.elementId !== selected || variant?.id !== group.request.variantId}
       onClick={() => compareMethod(group, member)}>{applied ? name + ' · In scene' : 'Compare ' + name}</Button>;
   }
@@ -346,7 +348,9 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           : outdated ? <Button disabled={pending} onClick={() => compareCandidate(item.artwork.variant.id, item.jobId, selected, redesign)}>
           Compare latest placement</Button>
           : item.superseded ? <p>Another version is selected. This candidate is preserved.</p>
-          : <Button tone="primary" disabled={!ready || pending || item.current === item.artwork.variant.id} onClick={() => {
+          : <Button tone="primary" disabled={!ready || pending || item.current === item.artwork.variant.id}
+            aria-describedby={redesign && methodIssues.has(item.jobId) ? 'comparison-warnings-' + item.jobId : undefined}
+            onClick={() => {
             controller.applyCandidate(item.currentRevision, document.apply(item, !redesign));
             select(selected);
           }}>{redesign ? 'Apply ' + redesign.method : 'Apply candidate'}</Button>}
@@ -444,6 +448,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           <p className="chat-prompt">{group.request.prompt}</p>
           {group.members.map((member, method) => {
             const job = jobs[method]!;
+            const warnings = methodIssues.get(job.id);
             return <div className="live-issue" key={member.jobId}>
               <strong>{methodName(member)}</strong>
               {readyResult(member) ? <p role="status">Ready</p>
@@ -460,6 +465,9 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
                 {...{ scene, signal, expire, send }} ready={false} />}
               {job.state === 'failed' && <p>No usable image returned. Check the local worker.</p>}
               {job.state === 'cancelled' && <p>Stopped without a result.</p>}
+              {warnings && <div id={'comparison-warnings-' + job.id}>
+                {warnings.map(({ message }) => <p key={message.issueId}>{message.text}</p>)}
+              </div>}
               {memberButton(group, member)}
             </div>;
           })}

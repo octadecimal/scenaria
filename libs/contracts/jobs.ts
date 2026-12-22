@@ -110,10 +110,14 @@ export const ChatEntry = z.strictObject({
 export const ChatPage = z.strictObject({
   entries: z.array(ChatEntry), before: sequence.nullable(),
 });
+const ComparisonIssueEntry = ChatEntry.extend({
+  comparisonId: requestId, message: z.strictObject({ kind: z.literal('comparisonIssue'), ...issue }),
+});
 export const JobSnapshot = z.strictObject({
   projectId: Id, jobs: z.array(JobView), comparisons: z.array(ComparisonReceipt).optional(),
+  comparisonIssues: z.array(ComparisonIssueEntry).optional(),
   chat: ChatPage, cursor: z.int().nonnegative(),
-}).refine(({ comparisons = [], jobs, chat }) => {
+}).refine(({ comparisons = [], comparisonIssues = [], jobs, chat }) => {
   // A reconnect may include only part of Chat, but always has the full job list.
   const members = new Map<string, { actionId: string; requestId: string }>();
   const actions = new Set<string>();
@@ -134,7 +138,8 @@ export const JobSnapshot = z.strictObject({
     if (!matches(job.id, job.requestId, job.comparisonId)) return false;
     if (job.comparisonId) seen.add(job.id);
   }
-  return seen.size === members.size && chat.entries.every(e => matches(e.jobId, e.requestId, e.comparisonId));
+  return seen.size === members.size && chat.entries.every(e => matches(e.jobId, e.requestId, e.comparisonId))
+    && comparisonIssues.every(e => seen.has(e.jobId) && matches(e.jobId, e.requestId, e.comparisonId));
 }, 'Incomplete comparison snapshot');
 export type JobSnapshot = z.infer<typeof JobSnapshot>;
 export const ProjectEvent = EventEnvelope.extend({
