@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ChatPage, ComparisonReadiness, ComparisonReceipt, Id, SubmitComparison, JobControl, JobSnapshot, JobView, ProjectEvent, SubmitJob } from '../contracts/index.ts';
+import { ChatPage, ComparisonReadiness, ComparisonReceipt, Id, SubmitComparison, JobControl, JobSnapshot, JobView, LiveJobProgress, ProjectEvent, SubmitJob } from '../contracts/index.ts';
 
 export class JobHttpError extends Error {
   readonly status: number;
@@ -61,6 +61,7 @@ interface Sink {
   event(item: ProjectEvent): void;
   denied(): void;
   reconnecting?(): void;
+  progress?(state: LiveJobProgress): void;
 }
 
 const browser = {
@@ -106,9 +107,19 @@ export function followProject(project: string, sink: Sink, signal: AbortSignal, 
     function refresh() {
       if (current !== source) return;
       close();
+      sink.reconnecting?.();
       void connect();
     }
     source.addEventListener('reset', refresh);
+    if (sink.progress) source.addEventListener('job-progress', message => {
+      if (current !== source) return;
+      try {
+        const progress = LiveJobProgress.parse(JSON.parse(message.data));
+        if (progress.projectId === project) sink.progress?.(progress);
+      } catch {
+        // An optional update never invalidates the durable project cursor.
+      }
+    });
     source.onerror = () => {
       if (current !== source) return;
       close();

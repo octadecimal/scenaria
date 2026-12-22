@@ -53,7 +53,9 @@ export function creativeWorker(db: Database, root: string, { localRedesign = fal
       return {
         available: concept.available,
         probe: concept.probe,
-        run: (input, signal) => (input.operation.kind === 'concept' ? concept : layers).run(input, signal),
+        run: (input, signal, report) => input.operation.kind === 'concept'
+          ? concept.run(input, signal, report)
+          : layers.run(input, signal),
       };
     },
   };

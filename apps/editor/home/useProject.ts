@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { JobSnapshot } from '../../../libs/contracts/index.ts';
+import { JobSnapshot, type LiveJobProgress } from '../../../libs/contracts/index.ts';
 import { jobClient } from '../../../libs/job-client/index.ts';
 import { Concepts, denied, Project, read } from './http.ts';
 
@@ -9,6 +9,7 @@ export function useProject(id: string, csrf: string, signal: AbortSignal, expire
   const path = '/projects/' + id;
   const client = useMemo(() => jobClient(id, csrf, signal), [id, csrf, signal]);
   const [state, setState] = useState<State>();
+  const [progress, setProgress] = useState<{ client: typeof client; jobs: LiveJobProgress['jobs'] }>();
   const [sceneUpdates, invalidateScene] = useState(0);
   const [offline, setOffline] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
@@ -67,7 +68,11 @@ export function useProject(id: string, csrf: string, signal: AbortSignal, expire
         setReconnecting(false);
         void schedule(snapshot);
       },
-      reconnecting: () => setReconnecting(true),
+      reconnecting: () => {
+        setProgress(undefined);
+        setReconnecting(true);
+      },
+      progress: ({ jobs }) => setProgress({ client, jobs }),
       event: ({ event }) => {
         if (event.type === 'revision') invalidateScene(n => n + 1);
         void schedule();
@@ -78,7 +83,8 @@ export function useProject(id: string, csrf: string, signal: AbortSignal, expire
       scope.abort();
       clearTimeout(timer);
     };
-  }, [id, path, csrf, signal, expire]);
+  }, [id, path, csrf, signal, expire, client]);
 
-  return { state, sceneUpdates, offline: offline || reconnecting, client, refresh, path };
+  const liveProgress = !signal.aborted && progress?.client === client ? progress.jobs : undefined;
+  return { state, sceneUpdates, offline: offline || reconnecting, client, refresh, path, liveProgress };
 }

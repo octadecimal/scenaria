@@ -13,6 +13,7 @@ import { submitConcept } from '../../libs/concepts/index.ts';
 import {
   changeJob, chatHistory, MissingReference, readJob, replay, snapshot,
 } from '../../libs/jobs/index.ts';
+import { readLiveProgress } from '../../libs/jobs/progress.ts';
 import type { openDatabase, Snapshot } from '../../libs/persistence/src/index.ts';
 import { ownedProject, RequestConflict } from '../../libs/projects/index.ts';
 import { getJob, InvalidTransition } from '../../libs/queue/index.ts';
@@ -169,13 +170,15 @@ export function jobController(
       async function* tail() {
         yield ': connected\n\n';
         let heartbeat = Date.now();
+        let lastProgress: string | undefined;
         while (!signal.aborted) {
           let batch;
+          let progress;
           try {
-            batch = db.read(tx => {
+            ({ batch, progress } = db.read(tx => {
               authorize(tx, req, project);
-              return replay(tx, project, cursor);
-            });
+              return { batch: replay(tx, project, cursor), progress: readLiveProgress(tx, project) };
+            }));
           } catch (error) {
             if (error instanceof UnauthorizedException || error instanceof NotFoundException) return;
             throw error;
@@ -188,6 +191,14 @@ export function jobController(
             if (signal.aborted) return;
             cursor = item.sequence;
             yield 'id: ' + cursor + '\ndata: ' + JSON.stringify(item) + '\n\n';
+          }
+          // Latest state for this connection only. These frames have no journal cursor.
+          const encoded = JSON.stringify(progress);
+          if (!signal.aborted && encoded !== lastProgress) {
+            if (lastProgress !== undefined || progress.jobs.length) {
+              yield 'event: job-progress\ndata: ' + encoded + '\n\n';
+            }
+            lastProgress = encoded;
           }
           if (Date.now() - heartbeat >= 15000) {
             yield ': heartbeat\n\n';

@@ -3,8 +3,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { OperationInput, OperationResult, Workflow, type Dimensions, type ImageOperations, type ProbeResult } from '../contracts/index.ts';
+import { OperationInput, OperationResult, Workflow, type Dimensions, type ImageOperations, type ProbeResult, type ReportOperationSteps } from '../contracts/index.ts';
 import { prepareLayer, type LayerResolver } from './layers.ts';
+import { observeSampler } from './progress.ts';
 import { lookup, prepareConcept, ProviderError, segmenter } from './workflows.ts';
 
 export { ConceptProvenance, ProviderError, selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow } from './workflows.ts';
@@ -171,11 +172,12 @@ export function createComfyProvider(endpoint: string, {
   }
 
   async function execute(client: string, concept: Submission, size: Dimensions, cancellation: AbortSignal,
-    upload?: { image: string; bytes: Buffer }) {
+    upload?: { image: string; bytes: Buffer }, report?: ReportOperationSteps) {
     cancellation.throwIfAborted();
     const signal = AbortSignal.any([cancellation, AbortSignal.timeout(timeoutMs)]);
     let dispatched = false;
     let decoding = false;
+    let observer: ReturnType<typeof observeSampler>;
     try {
       if (upload) {
         const body = new FormData();
@@ -193,10 +195,14 @@ export function createComfyProvider(endpoint: string, {
       }
       // A dropped acknowledgement may still mean work started. Never POST twice.
       signal.throwIfAborted();
+      const sampler = report && Object.keys(concept.graph).find(node => concept.graph[node]?.class_type === 'KSampler');
+      if (sampler && report) observer = observeSampler(origin, client, sampler, signal, report);
       dispatched = true;
       const reply = await readJson(new URL('/prompt', origin), signal, { client_id: client, prompt: concept.graph });
       const { prompt_id } = submission.parse(reply);
+      observer?.acknowledge(prompt_id);
       const file = await waitForOutput(origin, prompt_id, client, concept, signal);
+      observer?.close();
       const view = new URL('/view', origin);
       view.search = new URLSearchParams(file).toString();
       const response = await fetch(view, { signal, redirect: 'manual' });
@@ -216,16 +222,18 @@ export function createComfyProvider(endpoint: string, {
       if (error instanceof ProviderError) throw error;
       if (decoding) throw new ProviderError('failed', 'Invalid workflow image');
       throw new ProviderError('interrupted', 'Lost or invalid ComfyUI reply');
+    } finally {
+      observer?.close();
     }
   }
 
-  async function runWithProvenance(raw: unknown, signal: AbortSignal) {
+  async function runWithProvenance(raw: unknown, signal: AbortSignal, report?: ReportOperationSteps) {
     signal.throwIfAborted();
     const client = randomUUID();
     const concept = prepareConcept(raw, 'scenerra_' + client);
     const { provenance } = concept;
     const { requestId, provider, model, workflow, dimensions } = provenance;
-    const { rgba, png } = await execute(client, concept, dimensions, signal);
+    const { rgba, png } = await execute(client, concept, dimensions, signal, undefined, report);
     const result = OperationResult.parse({ requestId, provider, model, workflow, dimensions, rgba, png, provenance });
     return { result, provenance, png };
   }
@@ -266,11 +274,11 @@ export function createComfyProvider(endpoint: string, {
     }
   }
 
-  const run: ImageOperations['run'] = async (input, signal) => {
+  const run: ImageOperations['run'] = async (input, signal, report) => {
     const parsed = OperationInput.safeParse(input);
     if (!parsed.success) throw new ProviderError('failed', 'Invalid operation');
     return parsed.data.operation.kind === 'concept'
-      ? (await runWithProvenance(parsed.data, signal)).result
+      ? (await runWithProvenance(parsed.data, signal, report)).result
       : (await runLayer(parsed.data, signal)).result;
   };
   return { probe, available, run, runWithProvenance, runLayer };
