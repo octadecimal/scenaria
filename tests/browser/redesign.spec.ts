@@ -23,6 +23,7 @@ import {
   shiftedContactSeed, stripe,
 } from '../redesign-provider.ts';
 import { scoreDesign } from '../redesign-scoring.ts';
+import { submitOfflineColor } from './offline-color.ts';
 
 type Stack = Awaited<ReturnType<typeof redesignPreview>>;
 type Candidate = ReturnType<typeof candidate>;
@@ -44,6 +45,10 @@ async function generate(page: Page, number: number, prompt = redesignPrompt,
   await page.getByLabel('Refinement prompt').fill(prompt);
   await button(page, 'Generate variant').click();
   await afterSubmit?.();
+  return openCandidate(page, number);
+}
+
+async function openCandidate(page: Page, number: number): Promise<Candidate> {
   const compare = button(page, 'Compare candidate ' + number);
   await expect(compare).toBeVisible({ timeout: 15_000 });
   const response = page.waitForResponse(r => r.url().includes('/candidates/') && r.request().method() === 'GET');
@@ -276,7 +281,8 @@ test('v4 retries the same seed and publishes a scored redesign for Compare, Appl
 
     stack.fake.offline = true;
     const traffic = stack.fake.requests;
-    const color = await generate(page, 5, 'Make this cobalt blue');
+    await submitOfflineColor(page, colorPrompt);
+    const color = await openCandidate(page, 5);
     expect(color.artwork).toMatchObject({ provider: 'local', workflow: { id: 'guided-color', version: 'v1' } });
     expect(color.artwork.variant.maskId).toBe(prior.maskId);
     expect(color.artwork.variant.effects).toEqual(prior.effects);
