@@ -3,8 +3,9 @@
 **Status:** proposed
 
 On Dec 21, 2026 the owner chose Workbench in the pane layout study and
-directed the plan and all its slices to merge on green. Build records the
-slice pick after this plan merges.
+directed the plan and all its slices to merge on green. This explicit
+instruction replaces the usual hands-on testing and approval pause for
+these PRs. Build records the slice pick after this plan merges.
 
 [Planning index](../plans.md)
 
@@ -92,7 +93,9 @@ selection, resizing, history and comparison behavior, and the expanded
 plan before layers exist. Leave Home, concept review, build progress and
 other workspace callers intact. Implement the expandable Chat entry part
 of D24. History grouping, selective revert and branching remain separate.
-The interaction details and thresholds below are proposals.
+The study's exploratory interactions and the thresholds below are proposed
+implementation defaults. Merging this plan adopts them for these slices.
+Only choices confirmed by the owner appear under Decisions.
 
 Before implementation, fetch `master` and check the merged editor and
 comparison paths against [workspace](workspace.md) slices 1, 13, 16 and 20
@@ -105,10 +108,11 @@ prompted-redesign/4 and prompted-redesign/6. Neither those choices nor
 artist review blocks this work. Retain independent local API and worker
 opt-ins and deny the trial paths on hosted systems.
 
-Slices 1 and 2 can start together. Slice 3 uses both. Slice 4 can proceed
-alongside 3 once 1 lands. Slice 5 connects navigation and verifies the whole
-journey. Keep the scene controller, project session and Chat history as the
-sources of truth. Derive display state in the editor. Clear it with the
+Slices 1 and 2 can start together. Slice 3 uses both and establishes one
+comparison presentation for Chat and Inspector. Slice 4 uses that shared
+interface to place review controls and warnings. Slice 5 connects navigation
+and verifies the whole journey. Keep the scene controller, project session
+and Chat history as the sources of truth. Clear editor display state with the
 project or account, including on access loss. No new service, persisted
 preferences, schema changes, generation routes, job semantics or deployment.
 
@@ -150,6 +154,9 @@ controls share the Inspector. Either side can shrink to a labeled rail.
 
 Own the scene layout in `Workspace.tsx`, `scene/SceneEditor.tsx` and scoped
 styles under `apps/editor`. Reuse Ember controls and apply Decision 2.
+Update D3 in the design brief with the dated Workbench choice. Use the
+study's section chevrons in the editable scene. Preserve the pre-layer
+plan's heading toggles, hints and lack of a permanent disclosure icon.
 Keep artwork dominant, with aligned labels and clear hover, focus, selected,
 disabled and error states. Retain the layer tree, flags, locks, toolbar,
 account and save status. Collapse Layers and Placement independently.
@@ -161,16 +168,26 @@ one at a time, capped at 360 px. Below 760 px use the study's single
 overlay up to 420 px wide, hide dividers and keep a clear way to close it.
 Keep toolbar actions accessible when compacted. Clamp widths to protect
 the canvas, restore preferred widths on expansion and keep both sides
-closable. Retain mounted content,
-drafts, selection, scroll and canvas state. Use named toggles with expanded
+closable. Retain mounted content, drafts, selection, scroll and canvas
+state. Use named toggles with expanded
 state and keyboard and pointer separators. Move focus out of hidden content
 to its visible control and keep hidden controls out of the tab order.
+
+Own Escape in `SceneEditor`. The existing editable guard skips inspection.
+Handle an unconsumed Escape before that guard, including from Zoom.
+Let the innermost field, popup or dialog handle it first and honor
+`defaultPrevented`. Next close a narrow overlay, then exit redesign review
+via the same callback as Keep original, then move up the hierarchy only
+while editable. Take one action per press. Connect the callback from
+`LiveScene` here and preserve the reviewed prop and draft on exit.
 
 **Verify** Exercise the scene at all five sizes and rerun workspace tests.
 Check no page overflow or clipped tools, a usable canvas at least 300 px
 wide with overlays closed, more visible canvas after closing each open
 side and more usable Inspector space after folding Layers. Resize
-by drag and keys, switch narrow panes and return to desktop. Check editing,
+by drag and keys, switch narrow panes and return to desktop. Test Escape
+from an overlay, Zoom and Scene, including a consumed key and a subsequent
+hierarchy step. Check editing,
 undo, History, conflict recovery and unaffected pre-scene screens.
 
 ### Slice 2: Reconstruct a long conversation from project data
@@ -187,17 +204,29 @@ comparisons without losing earlier prompts or repeating warnings.
 Own a pure editor module and synthetic fixture with unit tests. Use
 [ChatPage and JobSnapshot](../../libs/contracts/jobs.ts) and the scene.
 Keep raw pages, cursors and both job openings intact. Order loaded entries
-by sequence, allowing gaps. Key ordinary prompts by entry and comparisons
-by action ID, using the earliest loaded opening and receipt member order.
+by sequence, allowing gaps. Reuse `groupComparisonPrompts` from
+`libs/job-client` on the combined pages, as Home does. Key ordinary prompts
+by entry and comparisons by action ID. Retain receipt member order.
 Join activity and warnings by job, deduplicating the same issue across
 history and snapshot. Show receipts missing their opening in a labeled
 earlier comparisons group until paging places them in order. Preserve
 identity when they move. Never infer identity from prompt text.
 
+Provide one method state calculation to Chat, Inspector and Scene. Match
+the target element's current variant against the receipt Original and
+each completed result. Derive viewing from the reviewed action and job,
+and availability from each job's state. A previously applied result can
+remain saved after a different variant goes live. Report neither Original
+nor a sibling as live when none matches. Keep save progress separate.
+
 Model 66 logical entries before visual folding, including four comparison
 prompts, their activity, about 40 routine updates and two ordinary issues.
-Start with Redesign loaded and page back to Build and Concept. Count each
-pair once and treat its warning as method detail. Use the following story.
+Use the real `chatHistory` page rule in every fixture adapter. The story
+has 70 raw rows including three extra paired openings and one
+`comparisonIssue`. Return the newest 50 in sequence order, then the 20
+strictly before the first returned sequence. End with a null cursor.
+This puts “moodier” on the earlier page and “oxblood” on the latest.
+Count each pair once and attach the warning to its method.
 
 | Prop | Saved comparison and scene state |
 | --- | --- |
@@ -217,9 +246,11 @@ unclassified and in order. Keep synthetic annotations out of runtime code.
 **Verify** Compare prompts, order, targets and initial, viewed and saved
 states against the study per Decision 2. Assert 66 entries after paging,
 four distinct comparison keys, seven methods, one method warning and one
-blocked method. Cover a
-pair split across pages, missing openings, repeated prompt text, out-of-order
-completion, updated snapshots and a later variant replacing an applied one.
+blocked method. In a separate fixture put 49 later entries after two
+adjacent job openings to split the pair across a 50-row boundary. Check
+one stable group before and after paging. Also cover missing openings,
+repeated prompt text, out-of-order completion, updated snapshots and a
+later variant replacing an applied one.
 Check the live label against the target's active variant even when unselected.
 
 ### Slice 3: Find and inspect prompts in Chat
@@ -236,13 +267,18 @@ from 2 with stable paging and reachable controls.
 **Changes for members** Find, filters and an attention strip lead directly
 to earlier work. The composer stays at the bottom while messages scroll.
 
-Own the Chat side of `live/LiveScene.tsx`, its components and styles, and
-the shared history integration in `home/Jobs.tsx` and `home/Review.tsx`.
+Own Chat and the shared comparison components in `live/LiveScene.tsx`,
+plus history integration in `home/Jobs.tsx` and `home/Review.tsx`. Keep
+selection, displayed group and review state in `LiveScene`. Feed the
+projection from 2 and one Compare callback to the Chat card and saved
+artwork panel. Both may show Compare through the same method component.
 Keep one project history reader including reconnect gap repair, Earlier
 messages, errors and retry. Keep non-comparison controls and issue links.
-Render each comparison job's controls once, inside its method. Keep the
-selected prop's draft, Generate variant and eligible local trial actions
-with limits visible before submission. Hide the composer during review.
+Render job status and pause, resume, cancel and recovery controls only
+once per comparison job in Chat. Keep fresh-pair recovery on its card.
+Keep the selected prop's draft, Generate variant and eligible local trial
+actions with limits visible before submission. Hide the composer during
+review.
 
 Use collapsible phases, one expandable entry per prompt and compact
 comparison summaries with target, prompt, result and warning counts.
@@ -250,9 +286,30 @@ Fold runs of at least three routine summaries or actions. Keep prompts,
 issues, milestones and actionable states discoverable. One expansion
 shows both methods for a pair. Keep new submissions and the selected
 prop's warning visible on reopen, respecting subsequent manual collapse.
-Render each warning in one stable node with its method. Keep that ID
-available to Compare and Apply through folds, filters and pane collapse.
-Attention links identify the method and severity without repeating prose.
+Own the single warning renderer. At rest, keep the text beside its Compare
+button inside the method row in `Local comparison 1` or its corresponding
+group. During review of that method, move the text beside Apply with the
+method name. Return it on switch or exit. Retain one
+`comparison-warnings-<jobId>` target for both Compare instances and the
+matching Apply, even through folds, filters and pane changes. Use counts
+or links elsewhere, including search hits and Method details. Never
+repeat the warning text or describe the sibling with it.
+
+Count only method warnings and blocked methods in attention. Link each
+to its method. Offer an Issues filter for those methods and every loaded
+ordinary report, including the tassel and lettering after paging. Preserve
+ordinary Compare links, plain text fallback and latest per-layer flags.
+Do not infer resolution or label historical reports as open.
+
+Own a shared thumbnail component for both panes and Find. Draw prepared
+variants from `document.artwork()` with known dimensions. For other ready
+results in view, use the existing `artwork` helper with
+`client.file(result.variantId)`, project path and abort signal. Downsample
+to thumbnail size. Deduplicate
+by variant, limit to two concurrent loads and bound the thumbnail cache.
+Cancel obsolete work and release images on session end. Respect access
+denial. Use labeled placeholders while loading or unavailable. Never
+start a comparison or fetch all candidates and effects to populate a list.
 
 Pin attention and Find above the scroller. Search loaded text and all
 comparison receipts, label the limit and offer Earlier messages without
@@ -266,18 +323,21 @@ to the newest entry. Keep keyboard navigation and visible focus throughout.
 against Decision 2. Find “oxblood” without scrolling, reveal its
 methods in one activation and find “moodier” only after paging. Check
 empty results, retry, repeated paging, new events while reading and anchor
-restoration. Run home, live, material and redesign browser coverage. Keep
+restoration. Assert two attention items for the story even after paging.
+Check request bounds with offscreen cards, failed loads and account change.
+Run home, live, material and redesign browser coverage. Keep
 the separate [Left lantern reload test](../../tests/browser/redesign.spec.ts)
 through the real API and synthetic provider. Append 50 later entries, prove
 the warning is outside the latest page, reload and select Left lantern.
 Before and after Earlier messages assert one prompt and one warning, only
-on Kontext, with the exact accessible Apply description and no issue retry.
+on Kontext. Check the exact accessible Apply description during review
+and keep the assertion that there is no issue retry.
 
 ### Slice 4: Keep the review decision in view
 
 - **Status:** proposed
 - **Merge:** on green
-- **Depends on:** Slice 1, prompted-redesign/5, prompted-redesign/7
+- **Depends on:** Slice 3
 
 Mockup: [Workbench review and Inspector](mockups/ui-revision-v2/4.html)
 
@@ -288,27 +348,31 @@ and its actions visible during inspection.
 unapplied preview. Method details open on demand. Apply and Keep original
 stay within reach even with the Inspector closed.
 
-Own the inspection side of `live/LiveScene.tsx`, its extracted controls and
-scene comparison presentation. Preserve the existing warning ID contract.
+Own the inspection controls and scene comparison presentation. Consume
+the shared method rows, Compare callback, thumbnails and movable warning
+from 3 in the slots from 1. Use the projection from 2 throughout.
 Name the target, Original, method and preview state on the canvas. Distinguish
 ready, viewing, saved, blocked and in-scene artwork, including a saved
 Original behind an applied result. Keep the saved comparison picker.
 Show workflow, job and state in Method details. Omit unavailable seeds,
-elapsed time and unverified crop data. Use existing authorized artwork for
-thumbnails where available and labeled placeholders otherwise.
+elapsed time and unverified crop data.
 
 Pin Zoom, Isolated/In scene, Apply with the method name and Keep original
 outside Inspector scrolling. Move this single action set to Scene when the
-Inspector closes. Preserve zoom, split, mode and reviewed target across
+Inspector closes. Keep the active method's full warning visible beside
+Apply even with Chat collapsed or filtered. When an overlay would cover
+the controls, reserve an unobscured strip for them and the warning.
+Preserve zoom, split, mode and reviewed target across
 method switches, details, resize and collapse. Keep a visible way back to
-the current scene. Escape dismisses the innermost control first and leaves
-review without applying when unhandled. Restore focus to the invoking
-control or a visible fallback.
+the current scene. Use the Escape and focus handling from 1.
 
 **Verify** Compare steps 3–8 against Decision 2. In redesign and material
-tests change zoom, split and mode, switch
-methods, collapse both sides and reopen at wide and narrow widths. Assert
-unchanged values and in-viewport actions after scrolling. Verify no write on
+tests change zoom, split and mode, switch methods, collapse both sides
+and reopen at wide and narrow widths. Assert unchanged values, visible
+actions and one visible Kontext warning beside Apply with its accessible
+description even after scrolling or hiding Chat. Test Escape from Zoom
+and the overlay without selection loss. Replace an applied result and
+verify all panes agree on the live artwork. Verify no write on
 preview, arrival or Keep. Preserve stale response rejection, revision,
 selection, Original and lock checks, explicit Restore Original before a
 sibling, uncertain submission recovery, undo and reopen. Exercise a blocked
@@ -320,7 +384,7 @@ the saved Original and the ability to restore it and compare again.
 
 - **Status:** proposed
 - **Merge:** on green
-- **Depends on:** Slice 3, Slice 4
+- **Depends on:** Slice 4
 
 Mockup: [Workbench integrated journey](mockups/ui-revision-v2/5.html)
 
