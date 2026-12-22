@@ -122,7 +122,7 @@ export function openProject({ account, signal, expire, project, client }: Access
       },
     },
   };
-  function apply(item: Candidate) {
+  function apply(item: Candidate, allowOverride = true) {
     const body = ApplyCandidate.parse({ requestId: crypto.randomUUID(), candidateId: item.artwork.variant.id,
       revisionId: item.currentRevision, elementId: item.elementId, variantId: item.current });
     let confirmation: string | undefined;
@@ -144,7 +144,7 @@ export function openProject({ account, signal, expire, project, client }: Access
       signal.throwIfAborted();
       if (response.status === 409) {
         const error = await response.json();
-        if (error.code === 'locked' && !confirmation && typeof error.confirmation === 'string' &&
+        if (allowOverride && error.code === 'locked' && !confirmation && typeof error.confirmation === 'string' &&
           window.confirm('Override protection for this replacement only? The lock will stay on.')) {
           confirmation = error.confirmation;
           return send();

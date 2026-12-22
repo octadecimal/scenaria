@@ -118,8 +118,13 @@ export function readJob(tx: Snapshot, project: string, jobId: string) {
 export function snapshot(tx: Snapshot, projectId: string) {
   const comparisons = tx.all('SELECT receipt FROM comparison_groups WHERE project=? ORDER BY rowid', projectId)
     .map(row => JSON.parse(String(row.receipt)));
+  // Method cards persist beyond the current Chat page.
+  const comparisonIssues = comparisons.length ? tx.all(`SELECT sequence, entry FROM project_chat
+    WHERE project=? AND issue IS NOT NULL AND entry ->> '$.message.kind'='comparisonIssue'
+    ORDER BY sequence`, projectId).map(row => ({ sequence: row.sequence, ...JSON.parse(String(row.entry)) })) : [];
   return JobSnapshot.parse({
     ...(comparisons.length && { comparisons }),
+    ...(comparisonIssues.length && { comparisonIssues }),
     projectId, jobs: projectJobs(tx, projectId).map(job => view(tx, job)),
     chat: chatHistory(tx, projectId), cursor: latestSequence(tx, projectId),
   });

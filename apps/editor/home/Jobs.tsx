@@ -3,6 +3,7 @@ import type { ChatMessage, JobControl, JobSnapshot, JobView } from '../../../lib
 import { Button } from '../../../libs/ui/index.tsx';
 import { denied } from './http.ts';
 import type { jobClient } from '../../../libs/job-client/index.ts';
+import { groupComparisonPrompts } from '../../../libs/job-client/index.ts';
 
 type Client = ReturnType<typeof jobClient>;
 
@@ -31,8 +32,9 @@ export function ChatHistory({ initial, children }: { initial: Page; children: Re
   return <History value={history}>{children}</History>;
 }
 
-export function Chat({ snapshot, client, expire, renderIssue }: {
+export function Chat({ snapshot, client, expire, renderIssue, comparisonCards = false }: {
   snapshot: JobSnapshot; client: Client; expire: () => void; renderIssue?: (entry: IssueEntry) => ReactNode;
+  comparisonCards?: boolean;
 }) {
   const standalone = useState(snapshot.chat);
   const [history, setHistory] = useContext(History) ?? standalone;
@@ -88,7 +90,9 @@ export function Chat({ snapshot, client, expire, renderIssue }: {
     {failed && <p role="alert">Could not load new messages.
       <Button onClick={() => fail(false)}>Retry Chat</Button>
     </p>}
-    {entries.map(entry => {
+    {groupComparisonPrompts(entries).map(entry => {
+      if (comparisonCards && entry.comparisonId &&
+        (entry.message.kind === 'prompt' || entry.message.kind === 'comparisonIssue')) return null;
       const issue = entry.message.kind === 'issue' && renderIssue
         ? renderIssue({ ...entry, message: entry.message }) : null;
       return <Fragment key={entry.sequence}>

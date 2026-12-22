@@ -1,21 +1,29 @@
 import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { renderBuild } from '../../apps/worker/build.ts';
 import { ComparisonReadiness, ComparisonReceipt, JobSnapshot } from '../../libs/contracts/index.ts';
 import type { BuiltScene, Point, VariantRef } from '../../libs/contracts/index.ts';
 import { getArtwork } from '../../libs/artwork/index.ts';
+import { appendChat } from '../../libs/jobs/index.ts';
 import { projectJobs } from '../../libs/queue/index.ts';
 import type { candidate } from '../../libs/refinements/index.ts';
 import { openScene } from '../../libs/revisions/index.ts';
 import type { Edit } from '../../libs/scene/index.ts';
 import { composite } from '../../libs/scene/composite.ts';
 import { drawScene, transformPoint } from '../../libs/scene/drawing.ts';
-import { redesignPreview } from '../redesign-preview.ts';
+import { freePort, redesignPreview } from '../redesign-preview.ts';
 import {
-  baselineSeed, changedShapeSeed, colorPrompt, missedRequestSeed, redesignPrompt, shiftedContactSeed, stripe,
+  baselineSeed, changedShapeSeed, colorPrompt, missedRequestSeed, redesignPrompt, redesignProvider,
+  shiftedContactSeed, stripe,
 } from '../redesign-provider.ts';
 import { scoreDesign } from '../redesign-scoring.ts';
+import { submitOfflineColor } from './offline-color.ts';
 
 type Stack = Awaited<ReturnType<typeof redesignPreview>>;
 type Candidate = ReturnType<typeof candidate>;
@@ -23,7 +31,7 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 const scene = (stack: Stack) => stack.db.read(tx => openScene(tx, stack.scope).scene) as BuiltScene;
 const saved = (page: Page) => expect(page.getByText('Saved', { exact: true })).toBeVisible();
 
-async function openProject(page: Page, stack: Stack) {
+async function openProject(page: Page, stack: { origin: string }) {
   await page.goto(stack.origin);
   await page.getByLabel('Username').fill('artist');
   await page.getByLabel('Password').fill('test');
@@ -37,6 +45,10 @@ async function generate(page: Page, number: number, prompt = redesignPrompt,
   await page.getByLabel('Refinement prompt').fill(prompt);
   await button(page, 'Generate variant').click();
   await afterSubmit?.();
+  return openCandidate(page, number);
+}
+
+async function openCandidate(page: Page, number: number): Promise<Candidate> {
   const compare = button(page, 'Compare candidate ' + number);
   await expect(compare).toBeVisible({ timeout: 15_000 });
   const response = page.waitForResponse(r => r.url().includes('/candidates/') && r.request().method() === 'GET');
@@ -269,7 +281,8 @@ test('v4 retries the same seed and publishes a scored redesign for Compare, Appl
 
     stack.fake.offline = true;
     const traffic = stack.fake.requests;
-    const color = await generate(page, 5, 'Make this cobalt blue');
+    await submitOfflineColor(page, colorPrompt);
+    const color = await openCandidate(page, 5);
     expect(color.artwork).toMatchObject({ provider: 'local', workflow: { id: 'guided-color', version: 'v1' } });
     expect(color.artwork.variant.maskId).toBe(prior.maskId);
     expect(color.artwork.variant.effects).toEqual(prior.effects);
@@ -407,6 +420,331 @@ test('paired API survives a lost response and reconnect without submitting again
     expect(stack.fake.seeds[0]).toEqual(stack.fake.seeds[1]);
     expect(stack.fake.methods).toEqual(['ControlNetApplyAdvanced', 'ReferenceLatent']);
     expect(scene(stack).revisionId).toEqual(action.revisionId);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('compare both in the editor, preserve the split and reopen with three saved choices', async ({ page }) => {
+  const stack = await redesignPreview(0, undefined, 'comparison');
+  try {
+    await openProject(page, stack);
+    const original = scene(stack);
+    let posts = 0;
+    await page.route('**/comparisons', async route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      posts++;
+      await route.fetch();
+      await route.abort();
+    });
+    await page.getByLabel('Refinement prompt').fill(redesignPrompt);
+    await button(page, 'Compare both').click();
+    const group = page.getByRole('region', { name: 'Local comparison 1' });
+    const compare = (method: string) => group.getByRole('button', { name: 'Compare ' + method, exact: true });
+    const exactPrompt = page.locator('.chat-prompt').filter({ hasText: redesignPrompt });
+    await expect(compare('Structure Control')).toBeEnabled({ timeout: 20_000 });
+    await expect(exactPrompt).toHaveCount(1);
+    expect(posts).toBe(1);
+    await page.unroute('**/comparisons');
+    expect(scene(stack).revisionId).toBe(original.revisionId);
+    await compare('Structure Control').click();
+    await expect(page.getByText('Original / Structure Control', { exact: true })).toBeVisible();
+    const divider = page.getByRole('separator', { name: 'Compare scenes' });
+    await divider.press('Home');
+    await divider.press('ArrowRight');
+    const split = await divider.getAttribute('aria-valuenow');
+    await page.getByRole('slider', { name: 'Zoom' }).press('End');
+    await button(page, 'Isolated').click();
+    await compare('Kontext').click();
+    await expect(page.getByText('Original / Kontext', { exact: true })).toBeVisible();
+    await expect(divider).toHaveAttribute('aria-valuenow', split!);
+    await expect(page.getByRole('slider', { name: 'Zoom' })).toHaveValue('5');
+    await expect(button(page, 'Isolated')).toHaveAttribute('aria-pressed', 'true');
+    await button(page, 'Keep original').click();
+    expect(scene(stack).revisionId).toBe(original.revisionId);
+
+    await compare('Kontext').click();
+    await button(page, 'Apply Kontext').click();
+    await expect.poll(() => scene(stack).revisionId).not.toBe(original.revisionId);
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    const savedChoices = page.getByRole('region', { name: 'Saved redesign artwork' });
+    await expect(savedChoices.getByText('Original', { exact: true })).toBeVisible();
+    await expect(savedChoices.getByText('Kontext · In scene')).toBeVisible();
+    await expect(compare('Structure Control')).toBeDisabled();
+    await button(page, 'Restore Original').click();
+    await expect(compare('Structure Control')).toBeEnabled();
+    await compare('Structure Control').click();
+    const applyStructure = button(page, 'Apply Structure Control');
+    await expect(applyStructure).toBeEnabled();
+    await applyStructure.press('Enter');
+    await expect(group.getByText('Structure Control · In scene')).toBeVisible();
+    await button(page, 'Undo').click();
+    await expect(compare('Structure Control')).toBeEnabled();
+    await expect(button(page, 'Start a new comparison')).toHaveCount(0);
+    expect(stack.fake.seeds).toHaveLength(2);
+    expect(stack.fake.seeds[0]).toEqual(stack.fake.seeds[1]);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('a saved redesign warning stays with its own method during review and after reopen', async ({ page }) => {
+  const stack = await redesignPreview(0, undefined, 'comparison', 'flux-kontext');
+  try {
+    await openProject(page, stack);
+    await page.getByLabel('Refinement prompt').fill(redesignPrompt);
+    await button(page, 'Compare both').click();
+    const group = page.getByRole('region', { name: 'Local comparison 1' });
+    const compare = group.getByRole('button', { name: 'Compare Kontext', exact: true });
+    const warning = 'Tight crop. Inspect the shadow and glow at the edges.';
+    const contextCard = compare.locator('..');
+    const controlCard = group.getByRole('button', { name: 'Compare Structure Control', exact: true }).locator('..');
+    await expect(compare).toBeEnabled({ timeout: 15_000 });
+    await expect(contextCard.getByText(warning)).toBeVisible();
+    await expect(controlCard.getByText(warning)).toHaveCount(0);
+    await expect(page.getByText(warning, { exact: true })).toHaveCount(1);
+    await expect(group.getByRole('button', { name: /Retry/ })).toHaveCount(0);
+    await compare.click();
+    await expect(button(page, 'Apply Kontext')).toHaveAccessibleDescription(warning);
+    const path = stack.origin + '/projects/' + stack.scope.projectId;
+    const snapshot = JobSnapshot.parse(await (await page.request.get(path + '/jobs')).json());
+    const controlJob = snapshot.comparisons![0]!.members[0].jobId;
+    stack.db.write(tx => {
+      for (let i = 0; i < 50; i++) appendChat(tx, stack.scope.projectId, controlJob, {
+        kind: 'summary', text: 'Later Chat entry ' + (i + 1),
+      });
+    });
+    const paged = JobSnapshot.parse(await (await page.request.get(path + '/jobs')).json());
+    expect(paged.chat.entries.every(entry => entry.message.kind !== 'comparisonIssue')).toBe(true);
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    await expect(contextCard.getByText(warning)).toBeVisible();
+    await expect(controlCard.getByText(warning)).toHaveCount(0);
+    await expect(page.getByText(warning, { exact: true })).toHaveCount(1);
+    await expect(group.getByText(redesignPrompt, { exact: true })).toHaveCount(1);
+    await button(page, 'Earlier messages').click();
+    await expect(page.getByText(warning, { exact: true })).toHaveCount(1);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('Desktop launcher uses independent opt-ins and recovers the workspace on restart', async ({ page }) => {
+  test.setTimeout(60_000);
+  const workspace = await mkdtemp(join(tmpdir(), 'scenerra-trial-launch-'));
+  const fake = await redesignProvider(true);
+  const port = await freePort();
+  const origin = 'http://127.0.0.1:' + port;
+  let stop: (() => Promise<void>) | undefined;
+  async function launch(...flags: string[]) {
+    // The directory itself is owned by the test. The launcher claims a new child.
+    const child = spawn(process.execPath, ['--import', 'tsx', 'tools/trial-redesign.mjs',
+      '--port', String(port), '--workspace', join(workspace, 'trial'), '--comfy', fake.origin, ...flags],
+    { stdio: ['pipe', 'pipe', 'pipe'] });
+    const exit = once(child, 'exit');
+    let diagnostics = '';
+    child.stderr.setEncoding('utf8').on('data', text => { diagnostics += text; });
+    child.stdout.resume();
+    stop = async () => {
+      if (child.exitCode === null) child.stdin.end('q\n');
+      const [code] = await exit;
+      expect(code, diagnostics).toBe(0);
+    };
+    await expect.poll(async () => {
+      if (child.exitCode !== null) throw new Error(diagnostics || 'Trial exited before startup');
+      return (await fetch(origin + '/session').catch(() => undefined))?.status;
+    }, { timeout: 12_000 }).toBe(200);
+  }
+  try {
+    await launch('--worker-trial');
+    await openProject(page, { origin });
+    await expect(button(page, 'Generate variant')).toBeVisible();
+    const projectUrl = page.url();
+    const path = projectUrl.replace(/\/project\//, '/projects/');
+    const readiness = async () => ComparisonReadiness.parse(await (await page.request.get(path + '/comparisons')).json());
+    expect((await readiness()).enabled).toBe(false);
+    await stop?.();
+
+    await launch('--api-trial');
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    await page.getByLabel('Refinement prompt').fill(redesignPrompt);
+    await button(page, 'Compare both').click();
+    await expect(page.getByText('Both methods are blocked. Original and your prompt are saved.')).toBeVisible();
+    expect(fake.requests).toBe(0);
+    await stop?.();
+
+    await launch('--api-trial', '--worker-trial');
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    expect(page.url()).toBe(projectUrl);
+    const history = page.getByRole('region', { name: 'Local comparison 1' });
+    await expect(history.getByText(redesignPrompt, { exact: true })).toBeVisible();
+    await history.getByRole('button', { name: 'Start a new comparison' }).click();
+    const comparison = page.getByRole('region', { name: 'Local comparison 2' });
+    await expect(comparison.getByRole('button', { name: 'Compare Kontext' })).toBeEnabled({ timeout: 20_000 });
+    await expect(history.getByText('Both methods are blocked. Original and your prompt are saved.')).toBeVisible();
+    await stop?.();
+
+    await launch('--api-trial', '--worker-trial');
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    await expect(comparison.getByRole('button', { name: 'Compare Structure Control' })).toBeEnabled();
+    await expect(comparison.getByRole('button', { name: 'Compare Kontext' })).toBeEnabled();
+    expect(fake.seeds).toHaveLength(2);
+  } finally {
+    await page.close();
+    try { await stop?.(); } finally {
+      await fake.close();
+      await rm(workspace, { force: true, recursive: true });
+    }
+  }
+});
+
+test('Kontext can arrive first, and a late preview leaves a new selection alone', async ({ page }) => {
+  const stack = await redesignPreview(0, undefined, 'comparison');
+  const probe = Promise.withResolvers<void>();
+  const preview = Promise.withResolvers<void>();
+  try {
+    stack.fake.gates.set('/object_info/ControlNetApplyAdvanced', probe.promise);
+    await openProject(page, stack);
+    await page.getByLabel('Refinement prompt').fill(redesignPrompt);
+    await button(page, 'Compare both').click();
+    const group = page.getByRole('region', { name: 'Local comparison 1' });
+    const control = group.locator('.live-issue').filter({ hasText: 'Structure Control' }).first();
+    await control.getByRole('button', { name: 'Pause', exact: true }).click();
+    await expect(control.getByRole('button', { name: 'Resume', exact: true })).toBeVisible();
+    probe.resolve();
+    const kontext = group.getByRole('button', { name: 'Compare Kontext', exact: true });
+    await expect(kontext).toBeEnabled({ timeout: 15_000 });
+    expect(stack.fake.methods).toEqual(['ReferenceLatent']);
+    await control.getByRole('button', { name: 'Resume', exact: true }).click();
+    await expect(group.getByRole('button', { name: 'Compare Structure Control' })).toBeEnabled();
+    expect(stack.fake.methods).toEqual(['ReferenceLatent', 'ControlNetApplyAdvanced']);
+
+    const requested = Promise.withResolvers<void>();
+    await page.route('**/candidates/*', async route => {
+      const response = await route.fetch();
+      requested.resolve();
+      await preview.promise;
+      await route.fulfill({ response });
+    });
+    await kontext.click();
+    await requested.promise;
+    const revision = scene(stack).revisionId;
+    await button(page, 'Right lantern').click();
+    const returned = page.waitForResponse(response => response.url().includes('/candidates/'));
+    preview.resolve();
+    await returned;
+    await expect(button(page, 'Right lantern')).toBeVisible();
+    await expect(button(page, 'Apply Kontext')).toHaveCount(0);
+    await expect(page.getByRole('separator', { name: 'Compare scenes' })).toHaveCount(0);
+    expect(scene(stack).revisionId).toBe(revision);
+  } finally {
+    probe.resolve();
+    preview.resolve();
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('a blocked or cancelled method leaves the other method available', async ({ page }) => {
+  const stack = await redesignPreview(0, undefined, 'comparison');
+  const gate = Promise.withResolvers<void>();
+  try {
+    stack.fake.unavailable.add('/models/controlnet');
+    await openProject(page, stack);
+    await page.getByLabel('Refinement prompt').fill(redesignPrompt);
+    await button(page, 'Compare both').click();
+    const first = page.getByRole('region', { name: 'Local comparison 1' });
+    await expect(first.getByText('A required workflow dependency is missing.')).toBeVisible();
+    await expect(first.getByRole('button', { name: 'Compare Kontext' })).toBeEnabled();
+    await expect(first.getByRole('button', { name: 'Use latest workflow' })).toHaveCount(0);
+
+    stack.fake.unavailable.clear();
+    stack.fake.gates.set('/object_info/ControlNetApplyAdvanced', gate.promise);
+    await first.getByRole('button', { name: 'Start a new comparison' }).click();
+    const second = page.getByRole('region', { name: 'Local comparison 2' });
+    const control = second.locator('.live-issue').filter({ hasText: 'Structure Control' }).first();
+    await control.getByRole('button', { name: 'Cancel job', exact: true }).click();
+    gate.resolve();
+    await expect(second.getByText('Stopped without a result.')).toBeVisible();
+    await expect(second.getByRole('button', { name: 'Compare Kontext' })).toBeEnabled({ timeout: 15_000 });
+    await expect(first.getByRole('button', { name: 'Compare Kontext' })).toBeEnabled();
+    expect(stack.fake.methods).toEqual(['ReferenceLatent', 'ReferenceLatent']);
+    const path = stack.origin + '/projects/' + stack.scope.projectId;
+    const history = JobSnapshot.parse(await (await page.request.get(path + '/jobs')).json());
+    const [previous, fresh] = history.comparisons!;
+    expect(fresh?.request.prompt).toBe(previous?.request.prompt);
+    expect(fresh?.request.actionId).not.toBe(previous?.request.actionId);
+    expect(fresh?.members.map(member => member.jobId)).not.toEqual(previous?.members.map(member => member.jobId));
+  } finally {
+    gate.resolve();
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('a reviewed redesign must be refreshed after competing edits and respects artwork locks', async ({ page }) => {
+  const stack = await redesignPreview(0, undefined, 'comparison');
+  try {
+    await openProject(page, stack);
+    await page.getByLabel('Refinement prompt').fill(redesignPrompt);
+    await button(page, 'Compare both').click();
+    const group = page.getByRole('region', { name: 'Local comparison 1' });
+    const compare = group.getByRole('button', { name: 'Compare Structure Control' });
+    await expect(compare).toBeEnabled({ timeout: 15_000 });
+    await compare.click();
+    await expect(button(page, 'Apply Structure Control')).toBeEnabled();
+    const path = stack.origin + '/projects/' + stack.scope.projectId;
+    const csrf = (await (await page.request.get(stack.origin + '/session')).json()).csrfToken;
+    async function otherTabEdit(edit: Edit) {
+      const response = await page.request.post(path + '/scene/commands', {
+        headers: { origin: stack.origin, 'x-csrf-token': csrf },
+        data: { command: { commandId: randomUUID(), expectedRevision: scene(stack).revisionId, target: 'left', edit } },
+      });
+      expect(response.status()).toBe(201);
+    }
+    await otherTabEdit({ type: 'MoveElement', position: { x: 45, y: 130 } });
+    await expect(button(page, 'Apply Structure Control')).toHaveCount(0);
+    await button(page, 'Compare latest placement').click();
+    await expect(button(page, 'Apply Structure Control')).toBeEnabled();
+    await otherTabEdit({ type: 'SetLock', lock: 'artwork' });
+    await button(page, 'Compare latest placement').click();
+    await button(page, 'Apply Structure Control').click();
+    await expect(page.getByText('Replacement not applied. Check locks and compare the latest artwork.')).toBeVisible();
+    const left = scene(stack).hierarchy.elements.find(e => e.id === 'left');
+    expect(left).toMatchObject({ variantId: 'left-1', lock: 'artwork' });
+    expect(scene(stack).layouts.landscape.placements.left?.position).toEqual({ x: 45, y: 130 });
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('a failed method and an interrupted method retain the prompt and independent recovery controls', async ({ page }) => {
+  const stack = await redesignPreview(0, undefined, 'comparison');
+  try {
+    stack.fake.submissionErrors.set('ControlNetApplyAdvanced', 400);
+    stack.fake.submissionErrors.set('ReferenceLatent', 503);
+    await openProject(page, stack);
+    await page.getByLabel('Refinement prompt').fill(redesignPrompt);
+    await button(page, 'Compare both').click();
+    const group = page.getByRole('region', { name: 'Local comparison 1' });
+    await expect(group.getByText('No usable image returned. Check the local worker.')).toBeVisible({ timeout: 15_000 });
+    const retry = group.getByRole('button', { name: 'Retry anyway' });
+    await expect(retry).toBeEnabled();
+    await expect(group.getByRole('alert')).toContainText(/may still be running|may run twice|previous/i);
+    await expect(group.getByText(redesignPrompt, { exact: true })).toBeVisible();
+    stack.fake.submissionErrors.delete('ReferenceLatent');
+    await retry.click();
+    await expect(group.getByRole('button', { name: 'Compare Kontext' })).toBeEnabled({ timeout: 15_000 });
+    await expect(group.getByRole('button', { name: 'Compare Structure Control' })).toHaveCount(0);
+    await expect(group.getByRole('button', { name: 'Start a new comparison' })).toBeEnabled();
   } finally {
     await page.close();
     await stack.close();

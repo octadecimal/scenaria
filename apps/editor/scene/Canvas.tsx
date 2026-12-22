@@ -86,7 +86,7 @@ function adjust(drag: Drag, start: Point, point: Point): Drag {
 
 export type Inspection = {
   label: string; view: View; before?: View; crop: import('../../../libs/contracts/index.ts').Region;
-  overlay?: React.ReactNode; revealed?: boolean; initialSplit?: number;
+  overlay?: React.ReactNode; revealed?: boolean; initialSplit?: number; sides?: [string, string] | undefined;
 };
 
 export function Canvas({ scene, artwork, selected, select, edit, localActions, solo, before, editable, comparison, inspection }: {
@@ -102,7 +102,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   const hit = useRef<ReturnType<Renderer['render']> | undefined>(undefined);
   const [manualSplit, setSplit] = useState<number>();
   const split = manualSplit ?? inspection?.initialSplit ?? 50;
-  useLayoutEffect(() => { setSplit(undefined); }, [inspection?.label, selected]);
+  const splitKey = inspection?.sides ? 'labeled comparison' : inspection?.label;
+  useLayoutEffect(() => { setSplit(undefined); }, [splitKey, selected]);
   const [drag, setDrag] = useState<Drag>();
   const [cancelled, setCancelled] = useState(false);
   const layout = scene.layouts.landscape;
@@ -240,6 +241,9 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
           edit({ target: selected, edit: { type: 'ResizeElement', scaleX: scaleX * factor, scaleY: scaleY * factor } });
         }} /></div>}
       {!error && inspection?.overlay}
+      {!error && inspection?.sides && <div className="scene-comparison-labels" aria-hidden="true">
+        <span>{inspection.sides[0]}</span><span>{inspection.sides[1]}</span>
+      </div>}
       {(before || inspection?.before) && <Divider label="Compare scenes" controls={id} axis="x" className="ember-comparison-divider"
         value={split} min={0} max={100} step={5} unitsPerPixel={() => 100 / (host.current?.clientWidth || 1)}
         onChange={setSplit} />}

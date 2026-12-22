@@ -11,6 +11,7 @@ import { drawScene, gridCells } from '../../libs/scene/drawing.ts';
 import { symbolImage } from '../../libs/scene/symbols.ts';
 import { journeyPreview } from '../journey-preview.ts';
 import { ornamentRedesignPrompt, themes } from '../journey-provider.ts';
+import { submitOfflineColor } from './offline-color.ts';
 
 type Stack = Awaited<ReturnType<typeof journeyPreview>>;
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -469,8 +470,7 @@ test('provider outage, API restart during work, and browser disconnection preser
       // A whole-prop color instruction finishes while the image provider is
       // offline. The explicit redesign below must still wait for that provider.
       const colorPrompt = 'Make this cobalt blue';
-      await page.getByLabel('Refinement prompt').fill(colorPrompt);
-      await button(page, 'Generate variant').click();
+      await submitOfflineColor(page, colorPrompt);
       await button(page, 'Compare candidate 1').click();
       await expect(page.getByRole('separator', { name: 'Compare scenes' })).toBeVisible();
       await button(page, 'Apply candidate').click();

@@ -13,16 +13,12 @@ import { creativeWorker } from '../apps/worker/creative.ts';
 import { runWorker, type Handler } from '../apps/worker/runner.ts';
 import { artworkStore } from '../libs/artwork/index.ts';
 import { OperationInput } from '../libs/contracts/index.ts';
-import { publishResult, submitJob } from '../libs/jobs/index.ts';
-import { createProject, insertAccount } from '../libs/projects/index.ts';
-import { claimNext, settle } from '../libs/queue/index.ts';
-import type { LocalDesign } from '../libs/refinements/index.ts';
-import { initialize } from '../libs/revisions/index.ts';
-import { syntheticImages } from '../libs/testing/images.ts';
-import { seedArtwork } from './revision-fixture.ts';
-import { baselineSeed, bronze, cropSize, lanternCoverage, redesignProvider } from './redesign-provider.ts';
+import { insertAccount } from '../libs/projects/index.ts';
+import { frozen, type LocalDesign } from '../libs/refinements/index.ts';
+import { seedRedesignScene } from '../tools/trial-scene.ts';
+import { baselineSeed, redesignProvider } from './redesign-provider.ts';
 
-async function freePort() {
+export async function freePort() {
   const socket = createServer();
   await new Promise<void>((resolve, reject) => { socket.once('error', reject).listen(0, '127.0.0.1', resolve); });
   const address = socket.address();
@@ -31,21 +27,8 @@ async function freePort() {
   return address.port;
 }
 
-function baselineImages() {
-  const images = syntheticImages();
-  const { width, height } = cropSize;
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-    const coverage = lanternCoverage(x, y, 73) ? 255 : 0;
-    const i = 4 * (y * width + x);
-    images.get('left-1')!.set([...bronze, coverage], i);
-    images.get('left-cutout')!.set([255, 255, 255, coverage], i);
-    const rgb = lanternCoverage(x, y, 75) ? bronze : [150, 150, 150];
-    images.get('painting')!.set([...rgb, 255], 4 * ((y + 84) * 320 + x + 6));
-  }
-  return images;
-}
-
-export async function redesignPreview(port = 0, plannedSeeds?: readonly number[], mode?: LocalDesign['family'] | 'comparison') {
+export async function redesignPreview(port = 0, plannedSeeds?: readonly number[], mode?: LocalDesign['family'] | 'comparison',
+  tightMethod?: LocalDesign['family']) {
   const localComparison = mode === 'comparison';
   const family = localComparison ? undefined : mode;
   // Use the packaged API entry point so Playwright need not transpile decorators.
@@ -84,27 +67,7 @@ export async function redesignPreview(port = 0, plannedSeeds?: readonly number[]
       ...(family && { localDesign: { family, seed: job => planSeed(job).seed } }) });
     const digest = await hash('test');
     const ownerId = database.write(tx => insertAccount(tx, 'artist', digest));
-    const { projectId, sceneId } = database.write(tx => createProject(tx, ownerId, {
-      name: 'Redesign baseline', requestId: 'redesign-baseline',
-    }).project);
-    const scope = { ownerId, projectId };
-    const { plan, command } = await seedArtwork(database, path, projectId, sceneId, 'left-2', baselineImages(), record => {
-      if (record.variant.assetId === 'left') record.variant.pivot = { x: 20, y: 73 };
-    });
-    database.write(tx => {
-      const job = submitJob(tx, projectId, 'build', { kind: 'build', approval: plan, references: [] });
-      const now = Date.now();
-      const claim = claimNext(tx, now);
-      assert.equal(claim?.id, job.id);
-      settle(tx, claim!, { kind: 'advance', progress: 1, checkpoint: null }, {
-        canPublish: () => true,
-        publish() {
-          const { scene } = initialize(tx, scope, plan, command, 'Build');
-          publishResult(tx, projectId, job.id, { kind: 'build', revisionId: scene.revisionId,
-            previews: scene.variants.map(variant => variant.id) });
-        },
-      }, now);
-    });
+    const scope = await seedRedesignScene(database, path, ownerId);
     const fake = fixture = await redesignProvider(localComparison);
     const worker = creativeWorker(database, artworkRoot, { localRedesign: !!family, localComparison });
     const adapter = worker.provider(fake.origin);
@@ -137,7 +100,14 @@ export async function redesignPreview(port = 0, plannedSeeds?: readonly number[]
         proxy: { '^/(projects|session|concepts)(/|$)': { target: await api.getUrl() } } },
     });
     // Exercise the production seed and dispatch path for paired actions.
-    loop = localComparison ? runWorker(database, adapter, worker.handler, stop.signal, { pollMs: 50 })
+    const comparisonHandler: Handler = { ...worker.handler, prepare(job, result) {
+      if (tightMethod && result.layer) {
+        const method = database.read(tx => frozen(tx, job.projectId, job.id).workflow.id);
+        result.layer.lightingClearance = method === tightMethod ? 'tight' : 'clear';
+      }
+      return worker.handler.prepare(job, result);
+    } };
+    loop = localComparison ? runWorker(database, adapter, comparisonHandler, stop.signal, { pollMs: 50 })
       : runWorker(database, provider, handler, stop.signal, { pollMs: 50 });
     return { origin, path, scope, db: database, store: artworkStore(database, artworkRoot),
       manifest, fake, close, loop };
