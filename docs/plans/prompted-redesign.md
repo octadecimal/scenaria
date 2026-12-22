@@ -159,6 +159,60 @@ Record gaps explicitly. Do not copy private art, prompt text, paths or
 identifiers into tracked records. Append the new smoke summary here,
 keeping its denominator separate from Slice 3.
 
+**New courtyard trial (21 December 2026, [#121](https://github.com/octadecimal/scenerra/pull/121)).**
+The private Desktop run used implementation commit
+`70733d877003437b6d4e6fe3b91290fd457d6d53`. This is one new material action,
+separate from the matched set. The first resource check paused before
+submission. After an idle provider released its model cache, all queues
+were idle and the dedicated offline provider passed the four workflow
+checks. The trial used ComfyUI 0.25.0, PyTorch 2.12.0+cu130 and RMBG 3.0.0,
+with low VRAM mode, pinned memory disabled and no intermediate node cache.
+
+**Build completed without repair.** The trial started at empty Home. After
+generating one concept and inspecting the exact grid, the tester named
+the background, frame and two props in the breakdown. The approved regions and grid stayed at their defaults.
+The independent plate, frame, urn and sapling each finished on the first
+attempt. The plate included background plants and the composition differed
+from the concept. Both props drew tight lighting warnings. The urn and its
+square plinth were intact in the generated mask. Moving and hiding the urn
+revealed the saved scenery and moved or hid the linked effects. Undo restored
+placement before submission. No hand fitting, replacement seed or retry.
+
+| Stage | Workflow | Model render → registered size (px) | Seed |
+| --- | --- | --- | ---: |
+| Concept | `flux-concept/v1` | 1152 × 672 | 1209165687 |
+| Clean plate | `flux-scenery/v1` | 1152 × 672 | 1362295117 |
+| Frame | `flux-artwork/v2` | 768 × 496 → 830 × 538 | 3100246233 |
+| Stone urn | `flux-artwork/v2` | 432 × 768 → 231 × 404 | 2077139276 |
+| Sapling | `flux-artwork/v2` | 432 × 768 → 231 × 404 | 410962661 |
+| Weathered bronze | `flux-control/v1` | 432 × 768 → 231 × 404 | 3767550282 |
+
+All six graphs used FLUX.1 dev FP8, 20 Euler steps, simple scheduler,
+CFG 1 and denoise 1. Guidance was 3.5 for concept and build, 4 for Control.
+The latter used `design-control-v1`, Union Pro 2.0, Canny 0.1/0.3,
+strength 0.7 over 0–80%, reference saturation 1 and backdrop 64.
+The frame, props and redesign used BiRefNet-general at 1024. Prop lighting used
+`silhouette-v1`.
+
+- **Appearance passed engineering inspection.** Raw RGB showed bronze
+  highlights and green patina on the body and round foot. The square
+  plinth also changed from pale stone to dark brown.
+- **Geometry and isolation passed.** The first and only Control job finished
+  in one attempt (84.2 seconds of provider execution). Registered mask IoU at alpha 128 was 0.99224 before and
+  after support recovery (zero restored pixels). Crop and rendered bottom
+  deltas were both 0 px. The world contact stayed at (111.1, 644), layouts
+  were unchanged and both linked effects followed the artwork. The result
+  retained a tight crop warning. Of 53,408 changed scene pixels, zero fell
+  outside the combined artwork and effects footprints.
+- **Persistence passed.** Arrival and Keep original left the scene unchanged.
+  After a full restart the saved comparison could be applied. Another
+  restart reopened the applied result. Restore Original and reapplying
+  the same candidate worked without a new job.
+- **Owner verdict pending.** The private findings index links the Slice 7
+  manifest, approved inputs, six graphs, original outputs, masks, renders,
+  measurements and post-reopen snapshot. This result changes no default
+  and closes neither workspace journey.
+
 ## Decisions
 
 1. **Direction** (20 Dec 2026). The owner requested a plan for structure
@@ -462,127 +516,25 @@ Obtain hands-on acceptance before merging.
 
 ### Slice 7: Redesign one prop in a new local scene
 
-- **Status:** in progress
+- **Status:** merged in #121
 - **Merge:** on green
 - **Depends on:** Slice 2a, Slice 5, workspace/18, workspace/19, workspace/20
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/119 (21c6f1723ae4f2a6b5621148aad0e04f10d0f12d) on 2026-12-21.
+The [empty Desktop trial](../../apps/editor/live/README.md#new-scene-material-trial)
+builds a new scene and runs one explicit Structure Control material change
+on a saved prop. The [courtyard run](#evidence-for-the-next-experiment)
+completed without repair and passed engineering checks. Artist review remains pending.
 
-Mockup: [Try Structure Control, revision 1](mockups/prompted-redesign/7.html)
+Rules:
 
-The owner approved this interaction on 21 December 2026 for the first
-end-to-end trial. Broader UI refinement belongs to a future plan.
-
-**Outcome** A repeatable local launch goes from an empty Home through
-Concept, approval, Build Scene and a single material experiment to a
-reopened project with Original and the result available (Decision 9).
-
-**Changes for members** Only the dedicated local experiment offers
-**Try Structure Control** under the existing selected prop prompt. It
-explains that one material candidate will be generated. Compare Original
-in place or isolated. **Keep original** leaves the scene alone and keeps
-the candidate available. **Apply Structure Control** is explicit.
-
-**Proposed approach** Reuse 2a's single-job evidence, 5's review controls
-and the ordinary build, refinement and live editing paths in workspace
-18–20. This slice owns the following integration.
-
-- The [Desktop journey launcher](../../tests/journey-preview.ts) enables
-  builds but creates a new temporary store on each launch and lacks trial
-  grants. Extend the [persistent trial launcher](../../tools/trial-redesign.mjs)
-  with a documented empty start so a full restart can reopen the same project.
-  Use a distinct marked persistent store for the test account, key, database
-  and artwork. Reject foreign or existing study directories. Seed no
-  project. Enable `buildEnabled` and run the packaged API and editor with
-  the [creative worker](../../apps/worker/creative.ts). Restart against
-  that store without creating or resubmitting work. Keep the seeded
-  launcher unchanged in its normal mode.
-- Follow Decisions 3, 6 and 8. Require independent, off-by-default API
-  and worker grants for single Control trials and a dedicated IPv4
-  loopback provider. Keep both servers private. Exclude paired and
-  arbitrary family selection and hosted entry points. Restoring a job
-  grants no permission to dispatch.
-  Deny unauthorized jobs before probes or uploads, including on retry.
-  Use the installed models and offline caches only. No downloads, paid
-  services, deployment or access to operator or prior study stores.
-- Use the [normal build](../../apps/worker/build.md#build-and-review).
-  Generate a concept, review the breakdown and exact grid, then confirm.
-  Save the independent plate first. Generate frame and props separately
-  from approved directions. Extract the selected prop from its own
-  generated artwork via the normal matte. Verify registered source, crop,
-  mask, pivot, placement and separate linked glow and shadow. Keep the
-  other standard roles. Never splice concept pixels or hand-fit the result.
-- Show the local action only for an eligible saved masked prop. Validate
-  ownership, revision, selection and registration on the server. Treat
-  the action as explicit material intent. Garment and structural edits
-  are outside this trial. Keep the normal Generate variant,
-  direct color, v4, repairs and pair routes unchanged. Do not enable
-  `localDesign` globally for ordinary prompts because it overrides color
-  selection. Bind only the explicit action to the existing
-  [refinement](../../libs/refinements/index.ts) with `flux-control/v1`.
-  Freeze the prompt, original inputs, model, processing and one server
-  seed. Bind replay to the same action and payload, reject cross-action
-  reuse and validate evidence through dispatch, publication and recovery.
-  Preserve D70. No trial upgrades, inferred intent, second method or
-  fallback. After settlement the artist can explicitly submit a new prompt
-  for the same prop. Keep prior candidates and never silently replace one.
-- Result arrival cannot change the scene. Compare against the frozen
-  Original at current placement using both effect masks. Recheck the
-  displayed candidate, revision, active original and locks before Apply.
-  Require renewed comparison after edits and explicit restoration if
-  Original is no longer active. Keep undo and safe receipt replay.
-  After Keep, reopen the saved candidate for comparison. After Apply,
-  reopen with the result active and switch back to Original and back again.
-- Surface incomplete extraction, weak coverage and missing dependencies.
-  A preview is never a registered prop. Retain saved progress and ordinary
-  Edit Plan or flagged repair paths as applicable. Preserve the original
-  on failed redesign. Distinguish blocked dependencies, cancellable
-  offline waiting and interrupted uncertain dispatch. Reuse the existing
-  reconnect UI without duplicate jobs or automatic application.
-
-**Verify** Add a dedicated deterministic browser journey under
-`tests/browser` with an isolated store. Slice 7 owns one composite loopback
-HTTP double. Forward concept and build traffic to [journeyWire()](../../tests/journey-wire.ts)
-and call `releasePlate()`. Reuse [redesignProvider()](../../tests/redesign-provider.ts)
-for Control discovery. Both expose server origins. Handle the Control
-upload, graph, history and output together in the composite, using
-[png()](../../tests/journey-provider.ts) to return a deterministic material
-change matching the uploaded guide's silhouette. The redesign double's
-fixed lantern would change the new prop's shape. Close all test servers.
-
-Exercise the real launcher, worker, editor and API through the UI from empty Home.
-Assert one job for the explicit request, exact frozen input and graph,
-visible material change, no unsolicited selection, both choices, undo,
-restart and persisted artwork, effects and placement. Move and hide the
-prop, check the intact revealed plate and linked effects, then undo before
-comparison. Check a fresh prompt after settlement, retention of the first
-candidate, failures, stale and locked Apply, lost receipts, missing
-grants, forbidden hosted access and unchanged ordinary routes with focused
-tests. Run the journey in the existing browser CI suite without a GPU.
-
-Before merge, run one private Desktop smoke from empty Home on the exact
-implementation PR head with [isolated provider directories](../../apps/editor/live/README.md#desktop-redesign-trial)
-and a fresh store. Share real artwork only with the owner. An authenticated
-loopback SSH tunnel to the owner's Strix is permitted. Keep the real
-trial off the preview relay. Shared previews use synthetic data only.
-
-Use one stone urn in a new courtyard scene for a weathered bronze finish.
-If extraction needs repair, use the existing workflow before submission,
-record the intervention and freeze the active repaired prop as Original.
-Count only the first explicitly submitted material action. Allow only
-same-request replay or normal recoverable retry or resume with the same
-seed. A later action cannot replace this result.
-Check the same steps, Keep and reopen, then compare that saved result
-again, explicitly Apply and reopen. Inspect raw RGB, final cutout and
-rendered contact. Require Slice 2's registered IoU ≥ 0.90, contact within
-two pixels, stable world anchor, linked effects and zero changes outside
-the union of both prop-and-effect footprints. Check visible material
-separately. Record versions, dimensions, seeds, class, interventions,
-attempts, failures and results in the [evidence record](#evidence-for-the-next-experiment).
-Distinguish a clean pass, completion with repair and incomplete runs.
-Report appearance, geometry and owner judgment separately. A miss stays
-a miss. No seeded substitutes or hand fitting. This smoke cannot close
-either workspace journey or promote a method.
+- Keep the workspace separate from seeded trials. Enable material actions
+  independently in the loopback API and worker. Ordinary prompts keep
+  their existing routes.
+- Freeze one registered Original and seed per action. Replays reuse the
+  receipt. After settlement a new prompt keeps previous candidates.
+- Compare with both effects, require the current revision and Original
+  for Apply, and respect locks. Keep, undo and reopen preserve choices.
+- Keep real artwork private and share only the synthetic demo.
 
 ## Considered and set aside
 
