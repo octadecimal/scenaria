@@ -426,6 +426,41 @@ test('paired API survives a lost response and reconnect without submitting again
   }
 });
 
+test('comparison preflight never posts a draft replaced while readiness is pending', async ({ page }) => {
+  const stack = await redesignPreview(0, undefined, 'comparison');
+  try {
+    await openProject(page, stack);
+    const draft = page.getByLabel('Refinement prompt');
+    const compare = button(page, 'Compare both');
+    await draft.fill(colorPrompt);
+    await expect(compare).toBeEnabled();
+    const reading = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let posts = 0;
+    await page.route('**/comparisons', async route => {
+      if (route.request().method() === 'POST') {
+        posts++;
+        return route.abort();
+      }
+      reading.resolve();
+      await release.promise;
+      await route.continue();
+    });
+    try {
+      await compare.click();
+      await reading.promise;
+      await draft.fill('Keep the original glass and warm the metal');
+    } finally { release.resolve(); }
+    await expect(page.getByRole('alert')).toContainText('Check the current scene and prompt');
+    await expect(compare).toBeEnabled();
+    await expect(draft).toHaveValue('Keep the original glass and warm the metal');
+    expect(posts).toBe(0);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
 test('compare both in the editor, preserve the split and reopen with three saved choices', async ({ page }) => {
   const stack = await redesignPreview(0, undefined, 'comparison');
   try {
@@ -518,6 +553,12 @@ test('a saved redesign warning stays with its own method during review and after
     await expect(controlCard.getByText(warning)).toHaveCount(0);
     await expect(page.getByText(warning, { exact: true })).toHaveCount(1);
     await expect(group.getByRole('button', { name: /Retry/ })).toHaveCount(0);
+    await compare.click();
+    await expect(button(page, 'Apply Kontext')).toHaveAccessibleDescription(warning);
+    await page.getByRole('slider', { name: 'Zoom' }).press('Escape');
+    await expect(button(page, 'Keep original')).toBeHidden();
+    await expect(button(page, 'Left lantern')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByText(warning, { exact: true })).toHaveCount(1);
     await compare.click();
     await expect(button(page, 'Apply Kontext')).toHaveAccessibleDescription(warning);
     const path = stack.origin + '/projects/' + stack.scope.projectId;

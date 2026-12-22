@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { JobControl, JobView, SubmitRefinement, type ComparisonReceipt,
   type JobSnapshot, type Region, type SubmitComparison } from '../../../libs/contracts/index.ts';
 import { JobHttpError } from '../../../libs/job-client/index.ts';
@@ -117,6 +117,10 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     ? variant && mode.id === variant.id ? inspect(scene, selected, zoom, false, { kind: 'mask', variant, brush }) : undefined
     : mode && inspect(scene, selected, zoom, isolated, mode.kind === 'candidate' && mode.redesign
       ? { ...mode, method: mode.redesign.method } : mode);
+  const submission = useRef({ draft, offline, pairsSettled, unverified, pending, inspection, account });
+  useLayoutEffect(() => {
+    submission.current = { draft, offline, pairsSettled, unverified, pending, inspection, account };
+  });
 
   // An automatic replacement can remove the overlay before pointer-up.
   useEffect(() => {
@@ -180,6 +184,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     if (posting.current || !ready || signal.aborted || !variant || !text.trim()) return;
     if (replay && (replay.elementId !== selected || replay.variantId !== variant.id)) return;
     const token = generation.current;
+    const revisionId = scene.revisionId;
+    const localActions = controller.localActions;
     const command = replay ?? { actionId: crypto.randomUUID(), revisionId: scene.revisionId,
       intent: material ? 'material' : 'appearance', elementId: selected, variantId: variant.id, prompt: text } as const;
     posting.current = true;
@@ -187,10 +193,21 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     fail('');
     try {
       const check = await client.comparisonReadiness();
-      if (signal.aborted || token !== generation.current || !controller.ready) return;
+      if (signal.aborted) return;
+      const settled = await controller.whenReadyAt(revisionId, signal);
+      if (signal.aborted) return;
+      const context = submission.current;
+      const target = controller.scene.hierarchy.elements.find(node => node.id === command.elementId);
+      if (!settled || !controller.ready || controller.scene.revisionId !== revisionId || controller.localActions !== localActions ||
+        token !== generation.current || context.draft !== draft || context.offline || context.account.generationDisabled ||
+        context.pending || context.inspection || (replay ? context.unverified !== replay : !!context.unverified || !context.pairsSettled) ||
+        !target || target.kind !== 'prop' || target.variantId !== command.variantId) {
+        fail('Check the current scene and prompt, then try the comparison again.');
+        return;
+      }
       advertise(check);
-      if (!check.enabled || check.intent !== command.intent || (!replay && (controller.scene.revisionId !== command.revisionId ||
-        !check.eligible.some(target => target.elementId === selected && target.variantId === variant.id)))) {
+      if (!check.enabled || check.intent !== command.intent || (!replay &&
+        !check.eligible.some(target => target.revisionId === revisionId && target.elementId === selected && target.variantId === variant.id))) {
         fail('Check the current prop and Original before submitting.');
         return;
       }
@@ -325,9 +342,9 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       disabled={viewing || group.request.elementId !== selected || variant?.id !== group.request.variantId}
       onClick={() => compareMethod(group, member)}>{applied ? name + ' · In scene' : 'Compare ' + name}</Button>;
   }
+  const closeReview = () => select(selected);
   const inspector = <div className="scene-fields live-actions">
     {pending && <p role="status">Loading preview…</p>}
-    {error && <p role="alert">{error}</p>}
     {inspection && <>
       <h3>{element?.name ?? 'Whole scene'}</h3>
       {inspection.revealed && <p>Hidden artwork is visible only during review.</p>}
@@ -364,7 +381,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
             select(selected);
           }}>{redesign ? 'Apply ' + redesign.method : 'Apply candidate'}</Button>}
       </>}
-      <Button onClick={() => select(selected)}>{redesign ? 'Keep original' : 'Done reviewing'}</Button>
+      <Button onClick={closeReview}>{redesign ? 'Keep original' : 'Done reviewing'}</Button>
     </>}
     {displayedGroup && (!inspection || redesign) && <section className="live-issue" aria-label="Saved redesign artwork">
       {!inspection && selectedGroups.length > 1 && <label>Saved comparisons
@@ -413,6 +430,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   return <SceneEditor controller={controller} title={project.name} session={document.session}
     artwork={document.artwork} controls={status} production={{
       selected, inspection, inspector, pending,
+      exitInspection: closeReview, exitLabel: redesign ? 'Keep original' : 'Done reviewing',
+      exitInspectionOnEscape: mode?.kind !== 'mask', actionError: error,
       select: id => {
         // A drag reselects its target even while the mask is suspended.
         if (id !== selected || mode?.kind !== 'mask') select(id);
@@ -501,6 +520,5 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         </section>;
       })}
       <Chat {...{ snapshot, client, expire, renderIssue }} comparisonCards />
-      {!selected && error && <p role="alert">{error}</p>}
     </>} />;
 }

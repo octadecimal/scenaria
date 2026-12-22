@@ -118,6 +118,77 @@ async function withProject(page: Page, check: (server: ReturnType<typeof fork>, 
   }
 }
 
+test('narrow concept review and prompt Escape keep their controls and draft reachable', async ({ page }) => {
+  await withProject(page, async () => {
+    await button(page, 'Left lantern').click();
+    const prompt = page.getByLabel('Refinement prompt');
+    await prompt.fill('Keep this draft');
+    await prompt.press('Escape');
+    await expect(prompt).toBeFocused();
+    await expect(prompt).toHaveValue('Keep this draft');
+    await page.setViewportSize({ width: 1000, height: 720 });
+    await page.getByText('Tools', { exact: true }).click();
+    await button(page, 'Compare concept').click();
+    await expect(button(page, 'Done reviewing')).toBeVisible();
+    await page.getByRole('slider', { name: 'Zoom' }).press('Escape');
+    await expect(button(page, 'Done reviewing')).toBeHidden();
+    await expect(page.getByRole('region', { name: 'Scene canvas' })).toBeFocused();
+  });
+});
+
+test('failed Chat actions show one alert without opening Inspector', async ({ page }) => {
+  await withProject(page, async () => {
+    await button(page, 'Left lantern').click();
+    await page.setViewportSize({ width: 1000, height: 720 });
+    const inspector = page.getByRole('region', { name: 'Inspector', exact: true });
+    const prompt = page.getByLabel('Refinement prompt');
+    await prompt.fill('Keep this draft');
+    await page.route('**/refinements', route => route.fulfill({ status: 409, json: { code: 'conflict' } }), { times: 1 });
+    await button(page, 'Generate variant').click();
+    const refused = page.getByRole('alert').filter({ hasText: 'Check the latest artwork and active jobs' });
+    await expect(refused).toBeVisible();
+    await expect(prompt).toHaveValue('Keep this draft');
+    await expect(inspector).toBeHidden();
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(refused).toHaveCount(1);
+    await button(page, 'Hide Inspector').click();
+    await page.route('**/files/painting', route => route.fulfill({ status: 503 }), { times: 1 });
+    await button(page, 'Compare Left lantern · Check the left edge.').click();
+    const failed = page.getByRole('alert').filter({ hasText: 'Preview unavailable' });
+    await expect(failed).toBeVisible();
+    await expect(failed).toHaveCount(1);
+    await expect(inspector).toBeHidden();
+    await expect(button(page, 'Compare Left lantern · Check the left edge.')).toBeFocused();
+    await button(page, 'Show Inspector').click();
+    await expect(failed).toBeVisible();
+    await expect(failed).toHaveCount(1);
+  });
+});
+
+test('Escape preserves cutout marks during a stroke and after closing a narrow Inspector', async ({ page }) => {
+  await withProject(page, async () => {
+    await button(page, 'Left lantern').click();
+    await button(page, 'Refine cutout').click();
+    const overlay = page.getByRole('img', { name: 'Mark source' });
+    await overlay.hover();
+    await page.mouse.down();
+    try {
+      await page.keyboard.press('Escape');
+      await expect(overlay).toBeVisible();
+    } finally { await page.mouse.up(); }
+    await expect(overlay.locator('polyline')).toHaveCount(1);
+    await page.setViewportSize({ width: 700, height: 720 });
+    await expect(page.getByRole('separator', { name: 'Resize Inspector' })).toBeHidden();
+    await page.getByRole('slider', { name: 'Zoom' }).press('Escape');
+    await expect(button(page, 'Show Inspector')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(overlay.locator('polyline')).toHaveCount(1);
+    await button(page, 'Show Inspector').click();
+    await expect(button(page, 'Refine marked area')).toBeEnabled();
+  });
+});
+
 test('History compares archive-only artwork without offering a restore', async ({ page }) => {
   await withProject(page, async () => {
     const canvas = page.locator('.scene-board canvas');

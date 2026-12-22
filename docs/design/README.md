@@ -102,10 +102,12 @@ the place of Studio's cooler palette and mint accent. Keep warnings distinct.
 The designs assume a future shared component library. It does not exist yet.
 
 **D3 · Workspace and history.** Use document tabs for scenes, symbol sets and
-assets. Remember each document's viewport, selection and context. Put Project
-and Hierarchy above Chat on the left, the infinite canvas in the center and
-the contextual Inspector on the right. Use resizable, collapsible sidebars
-with sensible defaults. Avoid making people arrange a workspace before drawing.
+assets. Remember each document's viewport, selection and context. For the
+editable scene, the owner chose Workbench on Dec 21, 2026. Chat fills the left
+pane, the canvas stays in the center, and Layers sit above contextual controls
+in the right Inspector. Keep project identity in the app bar. Use resizable,
+collapsible sidebars with sensible defaults so artists can start immediately.
+Other workspace screens keep Project and Hierarchy above Chat on the left.
 
 - Before layers exist, show project references and the proposed build plan.
   Keep the plan visible and expanded initially. Toggle sections through their

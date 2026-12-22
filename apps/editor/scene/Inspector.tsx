@@ -65,7 +65,6 @@ export function Inspector({ scene, element, disabled, edit }: {
   const variant = 'variantId' in element && scene.variants.find(v => v.id === element.variantId);
   const pivot = variant && 'variantId' in element && (element.pivots?.[variant.id] ?? variant.pivot);
   return <fieldset className="scene-fields" disabled={disabled}>
-    <h3>{element.name}</h3>
     <div className="scene-row">
       <Button onClick={() => edit({ type: 'SetVisibility', visible: !pose.visible })}>{pose.visible ? 'Hide' : 'Show'}</Button>
       <Button disabled={!index} onClick={() => reorder(-1)}>Raise</Button>
