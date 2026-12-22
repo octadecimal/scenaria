@@ -372,8 +372,11 @@ same ordinary prompts still select v4 and offline direct color.
 
 ### Slice 5: Choose a redesign in place
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** after testing
 - **Depends on:** Slice 4a
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/112 (14a9214c8230b5362760ef0436640212cdc0d392) on 2026-12-21.
 
 Mockup: [Compare both, revision 2](mockups/prompted-redesign/5.html)
 
