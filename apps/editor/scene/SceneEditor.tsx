@@ -1,3 +1,4 @@
+import { BrandMark } from '../BrandMark.tsx';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Button, FieldError } from '../../../libs/ui/index.tsx';
 import { Workbench, WorkbenchSection } from '../Workbench.tsx';
@@ -103,8 +104,8 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     })}</ul>;
   }
 
-  const brand = <a className="brand" href="/" aria-label="Scenerra Home"><span className="brand-mark" />Scenerra</a>;
-  return <main className="ember scenerra scene-editor">
+  const brand = <a className="brand" href="/" aria-label="Scenaria Home"><BrandMark />Scenaria</a>;
+  return <main className="ember scenaria scene-editor">
     {!owner ? <>
       <header className="app-bar">{brand}<span className="app-status" role="status">Account changed · paused</span>{controls}</header>
       <p className="panel-copy">Return to the original account to resume this scene.</p>
