@@ -43,6 +43,87 @@ test.beforeEach(async ({ page }) => {
   await expect(button(page, 'Lantern pair')).toBeVisible({ timeout: 4000 });
 });
 
+test('Workbench keeps pane state and closes the narrow overlay before navigating layers', async ({ page }) => {
+  await page.setViewportSize({ width: 1524, height: 840 });
+  const chat = page.getByRole('region', { name: 'Chat', exact: true });
+  const inspector = page.getByRole('region', { name: 'Inspector', exact: true });
+  const scene = page.getByRole('region', { name: 'Scene canvas' });
+  await expect(chat).toBeVisible();
+  expect((await chat.boundingBox())?.width).toBe(392);
+  expect((await inspector.boundingBox())?.width).toBe(328);
+  const divider = page.getByRole('separator', { name: 'Resize Chat' });
+  const grip = (await divider.boundingBox())!;
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2 + 16, grip.y + grip.height / 2);
+  await page.mouse.up();
+  await expect(divider).toHaveAttribute('aria-valuenow', '408');
+  await divider.press('Home');
+  await expect(divider).toHaveAttribute('aria-valuenow', '260');
+  await divider.press('ArrowRight');
+  await expect(divider).toHaveAttribute('aria-valuenow', '276');
+  expect((await chat.boundingBox())?.width).toBe(276);
+  await button(page, 'Left lantern').click();
+  await page.getByRole('button', { name: /^Layers/ }).click();
+  await expect(button(page, 'Left lantern')).toBeHidden();
+  await page.getByRole('button', { name: /^Layers/ }).click();
+  await expect(button(page, 'Left lantern')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, 'Placement').click();
+  await expect(page.getByRole('spinbutton', { name: 'X', exact: true })).toBeHidden();
+  await expect(button(page, 'Left lantern')).toBeVisible();
+  await button(page, 'Placement').click();
+  await button(page, 'Left lantern').press(']');
+  await expect(button(page, 'Show Inspector')).toBeFocused();
+  await button(page, 'Show Inspector').click();
+  await expect(button(page, 'Left lantern')).toBeFocused();
+
+  await page.setViewportSize({ width: 700, height: 720 });
+  await button(page, 'Show Chat').click();
+  await expect(inspector).toBeHidden();
+  await button(page, 'Show Inspector').first().click();
+  await expect(chat).toBeHidden();
+  expect((await inspector.boundingBox())?.width).toBe(420);
+  await page.getByRole('spinbutton', { name: 'X', exact: true }).press('Escape');
+  await expect(inspector).toBeVisible();
+  await button(page, 'Left lantern').press('Escape');
+  await expect(inspector).toBeHidden();
+  await expect(button(page, 'Show Inspector').first()).toBeFocused();
+  expect((await scene.boundingBox())!.width).toBeGreaterThanOrEqual(300);
+  await scene.press('Escape');
+  await page.setViewportSize({ width: 1524, height: 840 });
+  await expect(button(page, 'Lantern pair')).toHaveAttribute('aria-pressed', 'true');
+  expect((await chat.boundingBox())?.width).toBe(276);
+});
+
+test('narrow Tools reveals History and keeps Placement folded across navigation', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 720 });
+  const tools = page.getByText('Tools', { exact: true });
+  const history = button(page, 'History');
+  await tools.click();
+  await history.click();
+  await expect(page.getByRole('heading', { name: 'Inspector' })).toBeVisible();
+  await expect(history).toBeHidden();
+  await tools.click();
+  await history.click();
+  await button(page, 'Left lantern').click();
+  await button(page, 'Placement').click();
+  await button(page, 'Right lantern').click();
+  await expect(button(page, 'Placement')).toHaveAttribute('aria-expanded', 'false');
+  await tools.click();
+  await history.click();
+  await tools.click();
+  await history.click();
+  await expect(button(page, 'Placement')).toHaveAttribute('aria-expanded', 'false');
+  await tools.click();
+  await page.keyboard.press('Escape');
+  await expect(tools).toBeFocused();
+  await expect(history).toBeHidden();
+  await tools.click();
+  await page.getByRole('heading', { name: 'Inspector' }).click();
+  await expect(history).toBeHidden();
+  await expect(tools).toBeFocused();
+});
+
 test('nested picking, locked adjustments, automatic revision, undo and reopen', async ({ page }) => {
   const canvas = page.locator('canvas');
   await expect(canvas).toHaveAttribute('width', '320');
@@ -57,7 +138,7 @@ test('nested picking, locked adjustments, automatic revision, undo and reopen', 
   await selected('Artwork');
   await page.keyboard.press('Escape');
   await selected('Left lantern');
-  await expect(page.locator('.workspace-chat')).toContainText('Left lantern');
+  await expect(page.getByRole('region', { name: 'Chat', exact: true })).toContainText('Left lantern');
   await page.getByLabel('Protection').selectOption('layout');
   page.once('dialog', dialog => dialog.dismiss());
   await page.getByLabel('X', { exact: true }).fill('30');
@@ -166,6 +247,8 @@ for (const reapply of [false, true]) {
     await button(page, 'Left lantern').click();
     await set(page, 'X', '63');
     await button(page, 'Hide').click();
+    await page.setViewportSize({ width: 1000, height: 720 });
+    await expect(page.getByRole('region', { name: 'Chat', exact: true })).toBeVisible();
     await context.setOffline(false);
     await expect(page.getByRole('status')).toHaveText('Conflict');
     await expect(page.getByRole('separator', { name: 'Compare scenes' })).toBeVisible();
@@ -177,6 +260,7 @@ for (const reapply of [false, true]) {
     page.once('dialog', dialog => dialog.accept());
     await resolve.click();
     await expect(page.getByRole('status')).toHaveText('Saved');
+    await page.setViewportSize({ width: 1280, height: 720 });
     await expect(button(page, 'Hide')).toBeVisible();
     const x = page.getByLabel('X', { exact: true });
     await expect(x).toHaveValue(reapply ? '63' : '40');

@@ -100,6 +100,25 @@ export class SceneController {
     this.listeners.add(listen);
     return () => { this.listeners.delete(listen); };
   };
+  whenReadyAt(revisionId: string, signal: AbortSignal): Promise<boolean> {
+    return new Promise(resolve => {
+      const stop = () => {
+        unsubscribe();
+        signal.removeEventListener('abort', check);
+      };
+      const check = () => {
+        const valid = !signal.aborted && this.mounted && this.editable && !this.dirty && !this.offline &&
+          this.scene.revisionId === revisionId;
+        // A delayed revision notification can reread an already saved revision.
+        if (valid && !this.ready && (this.refresh || this.reading)) return;
+        stop();
+        resolve(valid && this.ready);
+      };
+      const unsubscribe = this.subscribe(check);
+      signal.addEventListener('abort', check, { once: true });
+      check();
+    });
+  }
   private emit() {
     this.version++;
     this.listeners.forEach(fn => fn());

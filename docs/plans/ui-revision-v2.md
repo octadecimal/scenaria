@@ -141,56 +141,32 @@ if the original control is gone.
 
 ### Slice 1: Make room for the scene
 
-- **Status:** in progress
+- **Status:** merged in #126
 - **Merge:** on green
 - **Depends on:** workspace/16, workspace/20
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/122 (2a477b00583eed29026299b8a46c3a4f4fd20a85) on 2026-12-21.
+The editable scene uses Workbench, with full-height Chat on the left and
+Layers above Placement and contextual controls in the right Inspector.
+Both panes resize or collapse into rails. Narrow views keep one pane open
+and use an overlay below 760 px.
 
-Mockup: [A · Workbench, Dec 21 pane study](mockups/ui-revision-v2/1.html)
+Rules:
 
-**Outcome** The editable scene uses Decision 1 at desktop and narrow widths.
-
-**Changes for members** Chat has its own column. Layers and selection
-controls share the Inspector. Either side can shrink to a labeled rail.
-
-Own the scene layout in `Workspace.tsx`, `scene/SceneEditor.tsx` and scoped
-styles under `apps/editor`. Reuse Ember controls and apply Decision 2.
-Update D3 in the design brief with the dated Workbench choice. Use the
-study's section chevrons in the editable scene. Preserve the pre-layer
-plan's heading toggles, hints and lack of a permanent disclosure icon.
-Keep artwork dominant, with aligned labels and clear hover, focus, selected,
-disabled and error states. Retain the layer tree, flags, locks, toolbar,
-account and save status. Collapse Layers and Placement independently.
-Provide separate scrolling bodies and fixed header and footer slots for
-Chat and Inspector, plus a Scene action slot when Inspector is hidden.
-
-Start with both sides visible where they fit. Below 1,100 px show at most
-one at a time, capped at 360 px. Below 760 px use the study's single
-overlay up to 420 px wide, hide dividers and keep a clear way to close it.
-Keep toolbar actions accessible when compacted. Clamp widths to protect
-the canvas, restore preferred widths on expansion and keep both sides
-closable. Retain mounted content, drafts, selection, scroll and canvas
-state. Use named toggles with expanded
-state and keyboard and pointer separators. Move focus out of hidden content
-to its visible control and keep hidden controls out of the tab order.
-
-Own Escape in `SceneEditor`. The existing editable guard skips inspection.
-Handle an unconsumed Escape before that guard, including from Zoom.
-Let the innermost field, popup or dialog handle it first and honor
-`defaultPrevented`. Next close a narrow overlay, then exit redesign review
-via the same callback as Keep original, then move up the hierarchy only
-while editable. Take one action per press. Connect the callback from
-`LiveScene` here and preserve the reviewed prop and draft on exit.
-
-**Verify** Exercise the scene at all five sizes and rerun workspace tests.
-Check no page overflow or clipped tools, a usable canvas at least 300 px
-wide with overlays closed, more visible canvas after closing each open
-side and more usable Inspector space after folding Layers. Resize
-by drag and keys, switch narrow panes and return to desktop. Test Escape
-from an overlay, Zoom and Scene, including a consumed key and a subsequent
-hierarchy step. Check editing,
-undo, History, conflict recovery and unaffected pre-scene screens.
+- Keep the editable scene's bar, pane headers, dividers, rails and art
+  area aligned with Decision 2. Preserve the scene's actual aspect ratio.
+- Keep pane body state mounted when hiding a pane. Restore focus and
+  preferred widths on return. Leave the pre-layer plan in its workspace.
+- Use the Chat and Inspector header, scroll body and footer slots.
+  Keep a Scene action slot available when the Inspector closes.
+- Reveal the Inspector for conflict recovery, History and artwork review.
+  Retain Placement's folded state across selection and review changes.
+- Let fields handle Escape. Outside fields, close the overlay first, exit
+  concept or candidate review next, then move up the editable layer tree.
+  Escape keeps cutout inspection and its marks active.
+- Show action errors in the visible Inspector, Chat or Scene without opening
+  a pane or repeating the alert.
+- Before posting a comparison, let a same-revision scene refresh finish and
+  recheck the target and prompt.
 
 ### Slice 2: Reconstruct a long conversation from project data
 
