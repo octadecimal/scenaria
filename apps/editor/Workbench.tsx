@@ -115,14 +115,15 @@ export function Workbench({
 
   useEffect(() => {
     if (!narrow) return;
-    function outside(event: PointerEvent) {
+    function outside(event: MouseEvent) {
       const menu = toolsMenu.current;
       if (menu && event.target instanceof Node && !menu.contains(event.target)) {
-        closeTools(menu, menu.contains(document.activeElement));
+        const focused = document.activeElement;
+        closeTools(menu, focused === document.body || menu.contains(focused));
       }
     }
-    document.addEventListener('pointerdown', outside);
-    return () => document.removeEventListener('pointerdown', outside);
+    document.addEventListener('click', outside);
+    return () => document.removeEventListener('click', outside);
   }, [narrow]);
 
   useLayoutEffect(() => {

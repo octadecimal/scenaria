@@ -121,6 +121,7 @@ test('narrow Tools reveals History and keeps Placement folded across navigation'
   await tools.click();
   await page.getByRole('heading', { name: 'Inspector' }).click();
   await expect(history).toBeHidden();
+  await expect(tools).toBeFocused();
 });
 
 test('nested picking, locked adjustments, automatic revision, undo and reopen', async ({ page }) => {
