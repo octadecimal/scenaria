@@ -77,7 +77,7 @@ test('packaged private dev shows generation disabled and saves existing scenes o
   }
 });
 
-test('packaged private dev serves Scenerra icons under its content security policy', async ({ page }) => {
+test('packaged private dev serves Scenaria icons under its content security policy', async ({ page }) => {
   const fixture = await privateDevFixture();
   try {
     const document = await page.goto(fixture.origin);
@@ -101,7 +101,7 @@ test('packaged private dev serves Scenerra icons under its content security poli
     });
     expect(manifest.type).toContain('application/manifest+json');
     expect(manifest.data).toMatchObject({
-      name: 'Scenerra', short_name: 'Scenerra', start_url: '/', display: 'standalone',
+      name: 'Scenaria', short_name: 'Scenaria', start_url: '/', display: 'standalone',
     });
     const iconLinks = await page.locator('link[rel="icon"], link[rel="apple-touch-icon"]')
       .evaluateAll(links => links.map(link => (link as HTMLLinkElement).href));
@@ -135,7 +135,7 @@ test('packaged private dev renders saved scenes for the configured artist and ke
     const { plan, command } = await seedArtwork(db, root, projectId, sceneId);
     db.write(tx => initialize(tx, { ownerId, projectId }, plan, command, 'Build'));
     await page.goto(origin);
-    await expect(page.getByRole('heading', { name: 'Sign in to Scenerra' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sign in to Scenaria' })).toBeVisible();
     await expect(page.getByText(/generation is disabled/i)).toHaveCount(0);
     await page.getByLabel('Username').fill('artist');
     await page.getByLabel('Password').fill('test');
@@ -150,7 +150,7 @@ test('packaged private dev renders saved scenes for the configured artist and ke
     const canvas = page.locator('.scene-board canvas');
     await expect(canvas).toHaveAttribute('width', String(plan.source.width));
     await expect(canvas).toBeVisible();
-    await page.getByRole('link', { name: 'Scenerra Home' }).click();
+    await page.getByRole('link', { name: 'Scenaria Home' }).click();
     await page.getByLabel('Scene prompt').fill('A garden under moonlight');
     const [submitted] = await Promise.all([
       page.waitForResponse(r => r.request().method() === 'POST' && r.url() === origin + '/concepts'),

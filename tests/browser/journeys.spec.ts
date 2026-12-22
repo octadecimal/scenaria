@@ -386,7 +386,7 @@ test('two independent concepts become editable scenes with isolated, preserved r
       const name = await page.locator('.app-location').textContent();
       expect(name).toBeTruthy();
       projects.push({ id, name: name!, scene: persisted });
-      await page.getByRole('link', { name: 'Scenerra Home' }).click();
+      await page.getByRole('link', { name: 'Scenaria Home' }).click();
     }
 
     await page.close();
@@ -408,7 +408,7 @@ test('two independent concepts become editable scenes with isolated, preserved r
       for (const other of projects.filter(p => p.id !== project.id)) {
         expect(getScene(stack, other.id)).toEqual(other.scene);
       }
-      await reopened.getByRole('link', { name: 'Scenerra Home' }).click();
+      await reopened.getByRole('link', { name: 'Scenaria Home' }).click();
     }
     expect(new Set(projects.flatMap(p => p.scene.variants.map(v => v.id))).size)
       .toBe(projects.reduce((total, p) => total + p.scene.variants.length, 0));
@@ -451,7 +451,7 @@ test('provider outage, API restart during work, and browser disconnection preser
       expect(provider.calls.filter(op => op.operation === 'inpaint')).toHaveLength(1);
 
       provider.setOnline(false);
-      await page.getByRole('link', { name: 'Scenerra Home' }).click();
+      await page.getByRole('link', { name: 'Scenaria Home' }).click();
       await page.getByRole('button', { name: /Copper lanterns/ }).click();
       await built(page);
       await button(page, 'Left ornament').click();

@@ -104,7 +104,7 @@ test('sign-in feedback points to the usual address after 403 with an unchanged g
   await expect(page.getByRole('alert')).toContainText(/address/);
   await button(page, 'Check session').click();
   await expect(button(page, 'Sign in')).toBeEnabled();
-  await expect(page.getByRole('alert')).toContainText(/usual Scenerra address/);
+  await expect(page.getByRole('alert')).toContainText(/usual Scenaria address/);
 });
 
 test('sign-in feedback retries a rate-limited confirmation with a read only', async ({ page }) => {
@@ -311,7 +311,7 @@ test('lost create response reuses its ID, reload and reconnect replay only reads
   row.snapshot.chat.entries.push({ sequence: ++row.snapshot.cursor, jobId: job.id, requestId: job.requestId,
     attempt: 1, message: { kind: 'director', text: 'Back online' } });
   await expect(page.getByText('Back online')).toBeVisible();
-  await page.getByRole('link', { name: 'Scenerra Home' }).click();
+  await page.getByRole('link', { name: 'Scenaria Home' }).click();
   await page.getByRole('button', { name: /Blue skies/ }).click();
   await expect(page.getByText('Back online')).toBeVisible();
   expect(submissions).toEqual(['/session', '/concepts', '/concepts']);
@@ -447,7 +447,7 @@ test('sign-out in a second tab clears private Chat, artwork and streams, even af
   await expect(page.getByText(/for alice/)).toHaveCount(0);
   await page.goBack();
   await expect(page.getByText('Your first project will appear here.')).toBeVisible();
-  const brandImage = '.brand img[src="/assets/scenerra-icon.svg"]';
+  const brandImage = '.brand img[src="/assets/scenaria-icon.svg"]';
   await expect(page.locator(`img:not(${brandImage}), canvas`)).toHaveCount(0);
   await expect(page.locator(brandImage)).toHaveCount(1);
   await tab.close();
@@ -551,7 +551,7 @@ test('an unsubmitted legacy approval with a flush opening explains how to correc
   await expect(button(page, 'Edit plan')).toBeEnabled();
   await expect(button(page, 'Build Scene').first()).toBeDisabled();
 
-  await page.getByRole('link', { name: 'Scenerra Home' }).click();
+  await page.getByRole('link', { name: 'Scenaria Home' }).click();
   await page.getByLabel('Scene prompt').fill('A fresh courtyard scene');
   await button(page, 'Generate concept').click();
   await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
@@ -831,7 +831,7 @@ test('only explicit reconfirmation starts an available build from the frozen pla
 
 test('session recovery hides private Home immediately and retries failed sign-out verification', async ({ page, context }) => {
   await create(page, 'secret');
-  await page.getByRole('link', { name: 'Scenerra Home' }).click();
+  await page.getByRole('link', { name: 'Scenaria Home' }).click();
   const privateName = page.getByText('Paint the sky for secret');
   await expect(privateName).toBeVisible();
   const tab = await context.newPage();
@@ -876,7 +876,7 @@ test('session recovery only restores the same account draft after verification',
     await route.continue();
   });
   await tab.evaluate(() => {
-    const channel = new BroadcastChannel('scenerra-session');
+    const channel = new BroadcastChannel('scenaria-session');
     channel.postMessage('changed');
     channel.close();
   });
@@ -1226,7 +1226,7 @@ test('retry recovery keeps the local edit when a different tab approved the dire
 
 test('retry recovery hides other tabs after a revoked session loses its DELETE reply', async ({ page, context }) => {
   await create(page, 'revoked');
-  await page.getByRole('link', { name: 'Scenerra Home' }).click();
+  await page.getByRole('link', { name: 'Scenaria Home' }).click();
   const project = page.getByText('Paint the sky for revoked');
   await expect(project).toBeVisible();
   const tab = await context.newPage();
@@ -1267,7 +1267,7 @@ async function holdReply(page: Page, path: string, method = 'POST') {
 
 test('held sign-out reply clears private Home in another tab and offers reconnect', async ({ page, context }) => {
   await create(page, 'held-logout');
-  await page.getByRole('link', { name: 'Scenerra Home' }).click();
+  await page.getByRole('link', { name: 'Scenaria Home' }).click();
   const project = page.getByText('Paint the sky for held-logout');
   await expect(project).toBeVisible();
   const tab = await context.newPage();
@@ -1589,7 +1589,7 @@ test('direction identity recognizes an earlier timed-out save delivered during i
 
 test('direction identity clears private Home if the signing-out tab closes during DELETE', async ({ page, context }) => {
   await create(page, 'closing');
-  await page.getByRole('link', { name: 'Scenerra Home' }).click();
+  await page.getByRole('link', { name: 'Scenaria Home' }).click();
   const project = page.getByText('Paint the sky for closing');
   await expect(project).toBeVisible();
   const tab = await context.newPage();

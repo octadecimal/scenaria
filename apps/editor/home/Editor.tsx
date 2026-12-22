@@ -15,12 +15,12 @@ const ProjectReview = lazy(async () => {
 });
 export const OpenScene = createContext<RefObject<{ readonly dirty: boolean } | null> | null>(null);
 const route = Id.safeParse(/^\/project\/([^/]+)\/?$/.exec(location.pathname)?.[1]);
-const loading = <p className="panel-copy" role="status">Connecting to Scenerra…</p>;
+const loading = <p className="panel-copy" role="status">Connecting to Scenaria…</p>;
 
 export function Frame({ status, children }: { status?: ReactNode; children: ReactNode }) {
-  return <main className="ember scenerra">
+  return <main className="ember scenaria">
     <header className="app-bar">
-      <a className="brand" href="/" aria-label="Scenerra Home"><BrandMark />Scenerra</a>
+      <a className="brand" href="/" aria-label="Scenaria Home"><BrandMark />Scenaria</a>
       <div className="app-status">{status}</div>
     </header>
     {children}
@@ -35,7 +35,7 @@ type SignInFeedback = { message: string; action?: 'check' | 'wait' };
 type SignInPhase = 'submitting' | 'checking' | 'unconfirmed' | undefined;
 const rejectedRequest: SignInFeedback = {
   action: 'check',
-  message: 'Scenerra could not verify this request. Check the site address and allow cookies, then check your session.',
+  message: 'Scenaria could not verify this request. Check the site address and allow cookies, then check your session.',
 };
 
 function signInFailure(error: unknown, verifying: boolean): SignInFeedback {
@@ -48,7 +48,7 @@ function signInFailure(error: unknown, verifying: boolean): SignInFeedback {
     };
     if (error.status === 403 || (verifying && error.status === 401)) return rejectedRequest;
     if (!verifying && [400, 401].includes(error.status)) return { message: 'Check your username and password.' };
-    return { action: 'check', message: 'Scenerra could not confirm sign-in. Wait a moment, then check your session.' };
+    return { action: 'check', message: 'Scenaria could not confirm sign-in. Wait a moment, then check your session.' };
   }
   if (error instanceof DOMException && ['TimeoutError', 'AbortError'].includes(error.name)) {
     return { action: 'check', message: 'Sign-in timed out. Check your session before trying again.' };
@@ -71,7 +71,7 @@ function SignIn({ session, signal, updateSession, phase, setPhase }: {
   }, [limited]);
 
   return <Frame><section className="workspace-home sign-in">
-    <h1>Sign in to Scenerra</h1>
+    <h1>Sign in to Scenaria</h1>
     <p className="home-description">{session.generationDisabled
       ? 'Open your saved projects. Generation is disabled.'
       : 'Open your projects or start a new scene.'}</p>
@@ -94,7 +94,7 @@ function SignIn({ session, signal, updateSession, phase, setPhase }: {
         if (issued) {
           if (!current.account) return setFeedback({
             action: 'check',
-            message: 'Scenerra accepted your sign-in, but the session was not saved. Allow cookies and check your session.',
+            message: 'Scenaria accepted your sign-in, but the session was not saved. Allow cookies and check your session.',
           });
           if (current.account.id !== issued.account?.id || current.csrfToken !== issued.csrfToken) {
             nextPhase = 'unconfirmed';
@@ -109,7 +109,7 @@ function SignIn({ session, signal, updateSession, phase, setPhase }: {
             return setFeedback({ action: 'check', message: 'Allow cookies for this site, then check your session again.' });
           }
           setFeedback({ message: unchanged && feedback === rejectedRequest
-            ? 'No active session. Sign in from your usual Scenerra address.' : 'No active session. Sign in again.' });
+            ? 'No active session. Sign in from your usual Scenaria address.' : 'No active session. Sign in again.' });
         }
         updateSession(current);
       } catch (error) {
@@ -210,7 +210,7 @@ export function Editor() {
   const [error, setError] = useState('');
   const [scope] = useState(() => new AbortController());
   const { signal } = scope;
-  const [channel] = useState(() => new BroadcastChannel('scenerra-session'));
+  const [channel] = useState(() => new BroadcastChannel('scenaria-session'));
   const [expire] = useState(() => () => {
     if (signal.aborted) return;
     scope.abort();
@@ -229,7 +229,7 @@ export function Editor() {
     }
     window.addEventListener('pagehide', leave);
     window.addEventListener('pageshow', restore);
-    readSession(signal).then(setSession, () => setError('Could not connect to Scenerra. Check your connection and reconnect.'));
+    readSession(signal).then(setSession, () => setError('Could not connect to Scenaria. Check your connection and reconnect.'));
     return () => {
       window.removeEventListener('pagehide', leave);
       window.removeEventListener('pageshow', restore);

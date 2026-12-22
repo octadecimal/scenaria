@@ -1,5 +1,5 @@
-body:has(.scenerra) { margin: 0; }
-.scenerra {
+body:has(.scenaria) { margin: 0; }
+.scenaria {
   height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -162,7 +162,7 @@ body:has(.scenerra) { margin: 0; }
   outline: 1px solid var(--line-strong);
   box-shadow: 0 14px 36px #0009;
 }
-.scenerra canvas { width: 100%; height: auto; display: block; }
+.scenaria canvas { width: 100%; height: auto; display: block; }
 .inspector-content { padding: 14px; }
 .inspector-content h3 { font-size: 15px; }
 .inspector-content dl { margin: 12px 0 0; }

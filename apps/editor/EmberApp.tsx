@@ -64,14 +64,14 @@ export function EmberApp() {
 
   const concept = view === 'concept';
   const title = concept ? 'Concept preview' : projectName;
-  return <main className="ember scenerra">
+  return <main className="ember scenaria">
     <header className="app-bar">
-      <a className="brand" href="/" aria-label="Scenerra Home" onClick={event => {
+      <a className="brand" href="/" aria-label="Scenaria Home" onClick={event => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         returnHome.current = view !== 'home';
         setView('home');
-      }}><BrandMark />Scenerra</a>
+      }}><BrandMark />Scenaria</a>
       {view !== 'home' && <span className="app-location">{title}</span>}
       <span className="app-status">Synthetic preview</span>
     </header>

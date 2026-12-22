@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { assets, icons, masters, renderIcon } from '../tools/generate-icons.mjs';
 
 test('the published SVG matches the approved small master', async () => {
-  assert.deepEqual(await readFile(new URL('scenerra-icon.svg', assets)), await readFile(new URL('dusk-small.svg', masters)));
+  assert.deepEqual(await readFile(new URL('scenaria-icon.svg', assets)), await readFile(new URL('dusk-small.svg', masters)));
 });
 
 for (const icon of icons) {

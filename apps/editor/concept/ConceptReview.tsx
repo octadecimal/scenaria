@@ -152,9 +152,9 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
     if (await onExplore(plan.conceptId, text) !== false) setText('');
   }
 
-  return <main className="ember scenerra concept-review">
+  return <main className="ember scenaria concept-review">
     <header className="app-bar">
-      <a className="brand" href="/" aria-label="Scenerra Home"><BrandMark />Scenerra</a>
+      <a className="brand" href="/" aria-label="Scenaria Home"><BrandMark />Scenaria</a>
       <span className="app-location">{title}</span><span className="app-status">{status}</span>
     </header>
     <Workspace
