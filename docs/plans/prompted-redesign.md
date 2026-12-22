@@ -112,6 +112,10 @@ normalized figure scores, so use the individual results for comparison.
    to run Structure Control and Kontext together so the artist can compare
    them in the editor and choose what to keep. This settles the pair for
    the experiment. It grants no image verdict or default change.
+8. **Desktop trial isolation** ([#115](https://github.com/octadecimal/scenerra/pull/115)).
+   Run real-model trials through a dedicated loopback-only provider with
+   isolated working directories. Use synthetic fixtures and an HTTP provider
+   double for shared demos and CI.
 
 ## Slices
 
