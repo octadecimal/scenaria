@@ -34,6 +34,22 @@ export const Refinement = z.strictObject({
     })).min(1) }),
   ]),
 });
+export const SubmitComparison = z.strictObject({
+  actionId: requestId, ...target, intent: z.literal('appearance'), prompt: text,
+});
+export type SubmitComparison = z.infer<typeof SubmitComparison>;
+export const ComparisonReadiness = z.strictObject({
+  enabled: z.boolean(), eligible: z.array(z.strictObject(target)), limit: z.string(),
+});
+function member<T extends string>(family: T) {
+  return z.strictObject({ jobId: Id, requestId,
+    workflow: z.strictObject({ id: z.literal(family), version: z.literal('v1') }) });
+}
+export const ComparisonReceipt = z.strictObject({
+  request: SubmitComparison, members: z.tuple([member('flux-control'), member('flux-kontext')]),
+}).refine(({ members: [a, b] }) => a.jobId !== b.jobId && a.requestId !== b.requestId);
+export type ComparisonReceipt = z.infer<typeof ComparisonReceipt>;
+
 export const SelectCandidate = z.strictObject({ requestId, ...target, candidateId: Id });
 export const ApplyCandidate = SelectCandidate.extend({ confirmation: z.string().optional() });
 export const SubmitRefinement = z.strictObject({
@@ -70,11 +86,12 @@ export const JobResult = z.discriminatedUnion('kind', [
 ]);
 export type JobResult = z.infer<typeof JobResult>;
 export const JobView = z.strictObject({
-  id: Id, requestId: Id, state: JobState, progress: z.number().min(0).max(1),
+  id: Id, requestId: Id, comparisonId: requestId.optional(), state: JobState, progress: z.number().min(0).max(1),
   pauseRequested: z.boolean(), attempt, warning: z.string().nullable(), result: JobResult.nullable(),
 });
 export type JobView = z.infer<typeof JobView>;
 
+const issue = { issueId: Id, elementId: Id, region: Region.optional(), text };
 export const ChatMessage = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('prompt'), prompt: text, elementId: Id.optional() }),
   z.strictObject({ kind: z.literal('action'), action: z.union([
@@ -82,25 +99,49 @@ export const ChatMessage = z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('refine'), ...target }),
     SelectCandidate.extend({ kind: z.literal('select') }),
   ]) }),
-  z.strictObject({ kind: z.literal('issue'), issueId: Id, elementId: Id, region: Region.optional(), text }),
+  z.strictObject({ kind: z.literal('issue'), ...issue }),
+  z.strictObject({ kind: z.literal('comparisonIssue'), ...issue }),
   z.strictObject({ kind: z.enum(['director', 'summary']), text }),
 ]);
 export type ChatMessage = z.infer<typeof ChatMessage>;
 export const ChatEntry = z.strictObject({
-  sequence, jobId: Id, requestId: Id, attempt, message: ChatMessage,
+  sequence, jobId: Id, requestId: Id, comparisonId: requestId.optional(), attempt, message: ChatMessage,
 });
 export const ChatPage = z.strictObject({
   entries: z.array(ChatEntry), before: sequence.nullable(),
 });
 export const JobSnapshot = z.strictObject({
-  projectId: Id, jobs: z.array(JobView), chat: ChatPage, cursor: z.int().nonnegative(),
-});
+  projectId: Id, jobs: z.array(JobView), comparisons: z.array(ComparisonReceipt).optional(),
+  chat: ChatPage, cursor: z.int().nonnegative(),
+}).refine(({ comparisons = [], jobs, chat }) => {
+  // A reconnect may include only part of Chat, but always has the full job list.
+  const members = new Map<string, { actionId: string; requestId: string }>();
+  const actions = new Set<string>();
+  for (const { request: { actionId }, members: pair } of comparisons) {
+    if (actions.has(actionId)) return false;
+    actions.add(actionId);
+    for (const { jobId, requestId } of pair) {
+      if (members.has(jobId)) return false;
+      members.set(jobId, { actionId, requestId });
+    }
+  }
+  function matches(id: string, request: string, action: string | undefined) {
+    const link = members.get(id);
+    return link ? action === link.actionId && request === link.requestId : action === undefined;
+  }
+  const seen = new Set<string>();
+  for (const job of jobs) {
+    if (!matches(job.id, job.requestId, job.comparisonId)) return false;
+    if (job.comparisonId) seen.add(job.id);
+  }
+  return seen.size === members.size && chat.entries.every(e => matches(e.jobId, e.requestId, e.comparisonId));
+}, 'Incomplete comparison snapshot');
 export type JobSnapshot = z.infer<typeof JobSnapshot>;
 export const ProjectEvent = EventEnvelope.extend({
   event: z.discriminatedUnion('type', [
     ...EventEnvelope.shape.event.options,
     z.strictObject({ type: z.literal('concept'), conceptId: Id, planRevision: z.int().positive() }),
-    z.strictObject({ type: z.literal('chat'), jobId: Id, requestId: Id, attempt, message: ChatMessage }),
+    z.strictObject({ type: z.literal('chat'), ...ChatEntry.omit({ sequence: true }).shape }),
     z.strictObject({ type: z.literal('result'), jobId: Id, result: JobResult }),
   ]),
 });

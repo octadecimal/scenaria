@@ -45,7 +45,9 @@ function baselineImages() {
   return images;
 }
 
-export async function redesignPreview(port = 0, plannedSeeds?: readonly number[], family?: LocalDesign['family']) {
+export async function redesignPreview(port = 0, plannedSeeds?: readonly number[], mode?: LocalDesign['family'] | 'comparison') {
+  const localComparison = mode === 'comparison';
+  const family = localComparison ? undefined : mode;
   // Use the packaged API entry point so Playwright need not transpile decorators.
   const apiModule = new URL('../dist/node/apps/api/http.js', import.meta.url);
   const { createApi } = await import(apiModule.href) as { createApi: typeof CreateApi };
@@ -78,7 +80,7 @@ export async function redesignPreview(port = 0, plannedSeeds?: readonly number[]
       manifest.set(job, entry);
       return entry;
     }
-    api = await createApi({ db, origin, key: randomBytes(32), artworkRoot,
+    api = await createApi({ db, origin, key: randomBytes(32), artworkRoot, localComparison,
       ...(family && { localDesign: { family, seed: job => planSeed(job).seed } }) });
     const digest = await hash('test');
     const ownerId = database.write(tx => insertAccount(tx, 'artist', digest));
@@ -103,8 +105,8 @@ export async function redesignPreview(port = 0, plannedSeeds?: readonly number[]
         },
       }, now);
     });
-    const fake = fixture = await redesignProvider();
-    const worker = creativeWorker(database, artworkRoot, { localRedesign: !!family });
+    const fake = fixture = await redesignProvider(localComparison);
+    const worker = creativeWorker(database, artworkRoot, { localRedesign: !!family, localComparison });
     const adapter = worker.provider(fake.origin);
     let expectedRun: { input: OperationInput; entry: ManifestEntry } | undefined;
     const handler: Handler = { ...worker.handler, input(job) {
@@ -134,7 +136,9 @@ export async function redesignPreview(port = 0, plannedSeeds?: readonly number[]
       preview: { host: '127.0.0.1', port: Number(new URL(origin).port), strictPort: true, cors: false,
         proxy: { '^/(projects|session|concepts)(/|$)': { target: await api.getUrl() } } },
     });
-    loop = runWorker(database, provider, handler, stop.signal, { pollMs: 50 });
+    // Exercise the production seed and dispatch path for paired actions.
+    loop = localComparison ? runWorker(database, adapter, worker.handler, stop.signal, { pollMs: 50 })
+      : runWorker(database, provider, handler, stop.signal, { pollMs: 50 });
     return { origin, path, scope, db: database, store: artworkStore(database, artworkRoot),
       manifest, fake, close, loop };
   } catch (error) {
@@ -145,7 +149,7 @@ export async function redesignPreview(port = 0, plannedSeeds?: readonly number[]
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const family = process.argv[3];
-  assert.ok(family === undefined || family === 'flux-variant' || family === 'flux-control' || family === 'flux-kontext');
+  assert.ok(family === undefined || family === 'comparison' || family === 'flux-variant' || family === 'flux-control' || family === 'flux-kontext');
   const stack = await redesignPreview(Number(process.argv[2] ?? 0), undefined, family);
   console.log({ origin: stack.origin, pid: process.pid, path: stack.path });
   let closing = false;

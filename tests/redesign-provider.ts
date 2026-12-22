@@ -39,7 +39,7 @@ async function design(seed: number, width: number, height: number) {
   return sharp(rgba, { raw: { width, height, channels: 4 } }).png().toBuffer();
 }
 
-export async function redesignProvider() {
+export async function redesignProvider(comparison = false) {
   const uploads = new Map<string, Buffer>();
   const histories = new Map<string, object>();
   const outputs = new Map<string, Buffer>();
@@ -90,12 +90,13 @@ export async function redesignProvider() {
         let output: Buffer;
         if (sampled) {
           const seed = sampler.inputs.seed;
-          assert.ok(seed === baselineSeed || seed === missedRequestSeed || seed === changedShapeSeed
+          assert.ok(typeof seed === 'number' && Number.isSafeInteger(seed) && seed >= 0);
+          if (!comparison) assert.ok(seed === baselineSeed || seed === missedRequestSeed || seed === changedShapeSeed
             || seed === shiftedContactSeed);
           seeds.push(seed);
           assert.equal(prompt['10']?.class_type, 'BiRefNetRMBG');
           const text = String(prompt['2']?.inputs.text);
-          assert.ok(text.startsWith(redesignPrompt) || text.startsWith(colorPrompt));
+          if (!comparison) assert.ok(text.startsWith(redesignPrompt) || text.startsWith(colorPrompt));
           methods.push(prompt['15']?.class_type ?? prompt['5']!.class_type);
           // A decoded image with the wrong dimensions is rejected and retried by the real queue.
           const rejected = fixture.rejectedDesigns > 0;

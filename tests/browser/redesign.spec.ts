@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { renderBuild } from '../../apps/worker/build.ts';
+import { ComparisonReadiness, ComparisonReceipt, JobSnapshot } from '../../libs/contracts/index.ts';
 import type { BuiltScene, Point, VariantRef } from '../../libs/contracts/index.ts';
 import { getArtwork } from '../../libs/artwork/index.ts';
 import { projectJobs } from '../../libs/queue/index.ts';
@@ -373,6 +374,39 @@ test('correction offsets and deliberate pivots resolve to the expected rendered 
     await command({ type: 'SelectVariant', variantId: 'left-1' });
     expect(worldContact(scene(stack), originalPivot)).toEqual(anchor);
     expect(scene(stack).layouts).toEqual(original.layouts);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('paired API survives a lost response and reconnect without submitting again', async ({ page }) => {
+  const stack = await redesignPreview(0, undefined, 'comparison');
+  try {
+    await openProject(page, stack);
+    const path = stack.origin + '/projects/' + stack.scope.projectId;
+    const csrf = (await (await page.request.get(stack.origin + '/session')).json()).csrfToken;
+    const ready = ComparisonReadiness.parse(await (await page.request.get(path + '/comparisons')).json());
+    const action = { ...ready.eligible.find(e => e.elementId === 'left'), actionId: randomUUID(),
+      intent: 'appearance', prompt: colorPrompt };
+    const submit = () => page.request.post(path + '/comparisons', {
+      data: action, headers: { origin: stack.origin, 'x-csrf-token': csrf },
+    });
+    const jobs = async () => JobSnapshot.parse(await (await page.request.get(path + '/jobs')).json());
+    // Discard the first response. Reopen from the same authenticated snapshot.
+    expect((await submit()).status()).toBe(201);
+    await page.reload();
+    const receipt = ComparisonReceipt.parse(await (await submit()).json());
+    expect(receipt.request).toEqual(action);
+    await expect.poll(async () => (await jobs()).jobs.filter(job => job.comparisonId === action.actionId)
+      .map(job => job.state)).toEqual(['completed', 'completed']);
+    const restored = await jobs();
+    expect(restored.comparisons).toEqual([receipt]);
+    expect(restored.jobs.filter(job => job.comparisonId).map(job => job.id)).toEqual(receipt.members.map(m => m.jobId));
+    expect(stack.fake.seeds).toHaveLength(2);
+    expect(stack.fake.seeds[0]).toEqual(stack.fake.seeds[1]);
+    expect(stack.fake.methods).toEqual(['ControlNetApplyAdvanced', 'ReferenceLatent']);
+    expect(scene(stack).revisionId).toEqual(action.revisionId);
   } finally {
     await page.close();
     await stack.close();

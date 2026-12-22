@@ -46,4 +46,16 @@ export const appMigrations = [
       END;
     `,
   },
+  {
+    id: 1903,
+    sql: `
+      CREATE TABLE comparison_groups (
+        project TEXT NOT NULL REFERENCES projects(id),
+        action TEXT NOT NULL, receipt TEXT NOT NULL, seed INTEGER NOT NULL CHECK(seed >= 0),
+        PRIMARY KEY (project, action)
+      ) STRICT;
+      CREATE INDEX comparison_members ON worker_jobs(project, job ->> '$.comparisonId')
+        WHERE job ->> '$.comparisonId' IS NOT NULL;
+    `,
+  },
 ] as const;

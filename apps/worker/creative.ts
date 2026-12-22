@@ -11,14 +11,16 @@ import type { Handler } from './runner.ts';
 
 type Database = ReturnType<typeof openDatabase>;
 
-export function creativeWorker(db: Database, root: string, { localRedesign = false } = {}) {
+export function creativeWorker(db: Database, root: string, { localRedesign = false, localComparison = false } = {}) {
+  if (localRedesign && localComparison) throw new Error('Use only one local design mode');
   const concept = conceptHandler(db, root);
   const build = buildHandler(db, root, currentApproval);
-  const refine = refinementHandler(db, root, localRedesign);
+  const refine = refinementHandler(db, root, localRedesign, localComparison);
   const resolveBuild = buildResolver(db, root, currentApproval);
   const resolveRefinement = refinementResolver(db, root);
 
   function handlerFor(job: Job) {
+    if (job.comparisonId) return refine;
     switch (JobPayload.parse(job.payload).kind) {
       case 'concept': return concept;
       case 'build': return build;
@@ -41,8 +43,11 @@ export function creativeWorker(db: Database, root: string, { localRedesign = fal
   return {
     handler, resolve,
     provider(endpoint: string): ImageOperations & Pick<ReturnType<typeof createComfyProvider>, 'probe'> {
-      const concept = createComfyProvider(endpoint, { localRedesign });
-      const layers = layerProvider(db, endpoint, resolve, localRedesign);
+      if (localComparison && new URL(endpoint).hostname !== '127.0.0.1') {
+        throw new Error('Comparisons require a loopback provider');
+      }
+      const concept = createComfyProvider(endpoint, { localRedesign: localRedesign || localComparison });
+      const layers = layerProvider(db, endpoint, resolve, localRedesign || localComparison);
       return {
         available: concept.available,
         probe: concept.probe,

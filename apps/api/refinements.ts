@@ -9,6 +9,7 @@ import type { openDatabase, Snapshot } from '../../libs/persistence/src/index.ts
 import { ownedProject } from '../../libs/projects/index.ts';
 import { getJob, InvalidTransition } from '../../libs/queue/index.ts';
 import { isTrialDesign, ProviderError, selectLayerWorkflow } from '../../libs/provider/workflows.ts';
+import { comparisonReadiness, requestComparison } from '../../libs/refinements/comparisons.ts';
 import { colorWorkflow } from '../../libs/refinements/color.ts';
 import {
   applyCandidate, bindDesign, brushFits, candidate, frozen, requestRefinement, retryInputs,
@@ -29,7 +30,7 @@ function respond<T>(work: () => T) {
 }
 
 export function refinementController(db: ReturnType<typeof openDatabase>,
-  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, local?: LocalDesign) {
+  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, local?: LocalDesign, localComparison = false) {
   function scope(tx: Snapshot, req: FastifyRequest, projectId: string) {
     const ownerId = requireAccount(tx, req).id;
     if (!Id.safeParse(projectId).success || !ownedProject(tx, ownerId, projectId)) throw new NotFoundException();
@@ -38,6 +39,16 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
 
   @Controller('projects/:project')
   class RefinementController {
+    @Get('comparisons')
+    readiness(@Req() req: FastifyRequest, @Param('project') project: string) {
+      return respond(() => db.read(tx => comparisonReadiness(tx, scope(tx, req, project), localComparison)));
+    }
+
+    @Post('comparisons')
+    compare(@Req() req: FastifyRequest, @Param('project') project: string) {
+      return respond(() => db.write(tx => requestComparison(tx, scope(tx, req, project), req.body, localComparison)));
+    }
+
     @Post('refinements')
     submit(@Req() req: FastifyRequest, @Param('project') project: string) {
       db.read(tx => scope(tx, req, project));
@@ -57,7 +68,7 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
         const retry = RetryElement.safeParse(saved?.payload);
         const replacement = job.state === 'blocked' ? upgradedBy(tx, project, id) : null;
         let canUpgrade = false;
-        if (!replacement && operation.kind !== 'concept') {
+        if (!job.comparisonId && !replacement && operation.kind !== 'concept') {
           if (!isTrialDesign(workflow.id)) {
             canUpgrade = (spec.color ? colorWorkflow : bindDesign(tx, project, {
               ...spec, workflow: selectLayerWorkflow(operation.kind, workflow, 'latest'),
@@ -103,7 +114,12 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
     apply(@Req() req: FastifyRequest, @Param('project') project: string) {
       db.read(tx => scope(tx, req, project));
       const input = respond(() => ApplyCandidate.parse(req.body));
-      return respond(() => db.write(tx => applyCandidate(tx, scope(tx, req, project), input)));
+      return respond(() => db.write(tx => {
+        const owner = scope(tx, req, project);
+        const row = tx.get('SELECT job FROM refinements WHERE project=? AND candidate=?', project, input.candidateId);
+        if (row && !localComparison && getJob(tx, project, String(row.job))?.comparisonId) throw new InvalidTransition();
+        return applyCandidate(tx, owner, input);
+      }));
     }
   }
   return RefinementController;

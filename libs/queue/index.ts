@@ -26,7 +26,7 @@ export const queueMigrations: readonly Migration[] = [{
 const count = z.int().nonnegative();
 const BlockReason = z.enum(['unknown_workflow', 'missing_dependency', 'rejected_output', 'invalid_artwork']);
 const Job = z.strictObject({
-  id: Id, projectId: Id, requestId: Id, payload: z.json(),
+  id: Id, projectId: Id, requestId: Id, comparisonId: Id.optional(), payload: z.json(),
   state: JobState, progress: z.number().min(0).max(1), checkpoint: z.json(),
   retryContext: z.json().optional(),
   blockedReason: BlockReason.optional(),
@@ -72,14 +72,14 @@ export function jobByRequest(tx: Snapshot, projectId: string, requestId: string)
 }
 
 export function enqueue(tx: Transaction, projectId: string, requestId: string, payload: Job['payload'],
-  checkpoint: Job['checkpoint'] = null) {
+  checkpoint: Job['checkpoint'] = null, comparisonId?: string) {
   const existing = jobByRequest(tx, projectId, requestId);
   if (existing) {
     if (!isDeepStrictEqual(existing.payload, payload)) throw new Error('Request ID reused with different payload');
     return existing;
   }
   return save(tx, {
-    id: randomUUID(), projectId, requestId, payload, state: 'queued', progress: 0, checkpoint,
+    id: randomUUID(), projectId, requestId, ...(comparisonId && { comparisonId }), payload, state: 'queued', progress: 0, checkpoint,
     attempt: 1, claim: null, reservedUntil: 0, pauseRequested: false,
     retries: 0, stepRetries: 0, probes: 0, readyAt: 0,
   });

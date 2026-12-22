@@ -21,6 +21,7 @@ type Retry = z.infer<typeof RetryElement>;
 // Server-side test harness only. Neither the selector nor the seed is a command field.
 export type LocalDesign = { family: 'flux-variant' | 'flux-control' | 'flux-kontext'; seed(job: string): number };
 const Spec = z.strictObject({
+  comparisonId: Id.optional(),
   revisionId: Id, elementId: Id, role: z.enum(['prop', 'frame', 'background']),
   parent: VariantRef, prior: VariantRef.optional(), maskInput: VariantRef.optional(), manual: Point.optional(), grid: Grid,
   workflow: Workflow, operation: OperationInput.shape.operation, color: ColorEdit.optional(),
@@ -178,8 +179,13 @@ export function sameUpgradeInputs(original: Spec, next: Spec) {
       || (equal(original.designInput, next.designInput) && equal(original.prior, next.prior)));
 }
 
+export function rejectComparisonSource(tx: Snapshot, project: string, id: string) {
+  if (getJob(tx, project, id)?.comparisonId) throw new InvalidTransition();
+}
+
 export function validateUpgrade(tx: Snapshot, project: string, job: string, request: Request | Retry, spec: Spec) {
   if (!request.upgradeOf) return;
+  rejectComparisonSource(tx, project, request.upgradeOf);
   const prior = tx.get(`SELECT r.request, r.spec, replacement.rowid AS position FROM refinements r
     JOIN worker_jobs source ON source.id=r.job AND source.project=r.project
     JOIN worker_jobs replacement ON replacement.project=r.project AND replacement.id=?
@@ -250,7 +256,12 @@ function requireDesignAccess(workflow: Workflow, local?: LocalDesign) {
   if (isTrialDesign(workflow.id) && !local) throw new InvalidTransition();
 }
 
-export function checkDesignAccess(tx: Snapshot, project: string, job: string, local?: LocalDesign) {
+export function checkDesignAccess(tx: Snapshot, project: string, job: string, local?: LocalDesign,
+  localComparison = false) {
+  if (getJob(tx, project, job)?.comparisonId) {
+    if (!localComparison) throw new InvalidTransition();
+    return;
+  }
   if (tx.get('SELECT 1 FROM refinements WHERE project=? AND job=?', project, job)) {
     requireDesignAccess(frozen(tx, project, job).workflow, local);
   }
@@ -307,6 +318,7 @@ export function validateFrozenInputs(tx: Snapshot, job: Job, spec: Spec, row = t
     if (!bound.designInput) throw new MissingReference();
     bound.designRun = designRun(bound.workflow, spec.designRun.seed);
   }
+  if (job.comparisonId) bound.comparisonId = job.comparisonId;
   if (!equal(spec, JSON.parse(JSON.stringify(bound)))) throw new MissingReference();
   return { inputId, maskInputId };
 }
@@ -319,10 +331,11 @@ export function matchesDesignResult(spec: Spec, model: string, evidence: Record<
     && matchesDesign({ ...evidence, model }, workflow, operation.prompt, designInput.maskId);
 }
 
-function freeze(tx: Transaction, project: string, job: string, request: Request | Retry, inputs: Spec,
-  local?: LocalDesign) {
+export function freeze(tx: Transaction, project: string, job: string, request: Request | Retry, inputs: Spec,
+  local?: LocalDesign, comparisonId?: string) {
   requireDesignAccess(inputs.workflow, local);
   const spec = bindDesign(tx, project, inputs);
+  if (comparisonId) spec.comparisonId = comparisonId;
   validateUpgrade(tx, project, job, request, spec);
   OperationInput.parse({ requestId: job, workflow: spec.workflow, operation: spec.operation });
   z.literal(true).parse(brushFits(spec));
@@ -345,6 +358,7 @@ function workflow(kind: Parameters<typeof selectLayerWorkflow>[0], record: Artwo
 export function requestRefinement(tx: Transaction, scope: Scope, request: Request, local?: LocalDesign) {
   const { projectId } = scope;
   const { payload, requestId } = request;
+  if (request.upgradeOf) rejectComparisonSource(tx, projectId, request.upgradeOf);
   const job = submitJob(tx, projectId, requestId, payload);
   const prior = tx.get('SELECT request FROM refinements WHERE project=? AND job=?', projectId, job.id);
   if (prior) {
@@ -467,6 +481,7 @@ function retiredReference(tx: Snapshot, project: string, record: Artwork, spec: 
 
 export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision?: BuiltScene): Spec | undefined {
   const { projectId } = scope;
+  rejectComparisonSource(tx, projectId, request.jobId);
   const record = reportedArtwork(tx, scope, request);
   if (!record) return;
   const bounds = sourceBounds(record);

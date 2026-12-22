@@ -46,9 +46,11 @@ function requireJob(tx: Snapshot, project: string, id: string) {
 // Each issueId identifies one published report, even if the same flaw persists.
 // Use reportIssue for fresh IDs. A retry's input ID only locates its source report.
 export function appendChat(tx: Transaction, project: string, jobId: string, input: ChatMessage) {
-  const { requestId, attempt } = requireJob(tx, project, jobId);
-  const message = ChatMessage.parse(input);
-  const entry = { jobId, requestId, attempt, message };
+  const { requestId, attempt, comparisonId } = requireJob(tx, project, jobId);
+  // Comparison issues are inspectable, but never offer a single-member rerun.
+  const message = ChatMessage.parse(comparisonId && input.kind === 'issue'
+    ? { ...input, kind: 'comparisonIssue' } : input);
+  const entry = { jobId, requestId, comparisonId, attempt, message };
   const sequence = appendEvent(tx, project, JSON.stringify({ type: 'chat', ...entry }));
   tx.run('INSERT INTO project_chat(project, sequence, entry) VALUES (?, ?, ?)',
     project, sequence, JSON.stringify(entry));
@@ -105,7 +107,7 @@ export function publishResult(tx: Transaction, project: string, jobId: string, i
 function view(tx: Snapshot, job: Job) {
   const { projectId, id, requestId, state, progress, attempt, pauseRequested } = job;
   const row = tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, id);
-  return JobView.parse({ id, requestId, state, progress, attempt, pauseRequested,
+  return JobView.parse({ id, requestId, ...(job.comparisonId && { comparisonId: job.comparisonId }), state, progress, attempt, pauseRequested,
     warning: state === 'interrupted' ? retryWarning : null, result: row ? JSON.parse(String(row.result)) : null });
 }
 
@@ -114,7 +116,10 @@ export function readJob(tx: Snapshot, project: string, jobId: string) {
 }
 
 export function snapshot(tx: Snapshot, projectId: string) {
+  const comparisons = tx.all('SELECT receipt FROM comparison_groups WHERE project=? ORDER BY rowid', projectId)
+    .map(row => JSON.parse(String(row.receipt)));
   return JobSnapshot.parse({
+    ...(comparisons.length && { comparisons }),
     projectId, jobs: projectJobs(tx, projectId).map(job => view(tx, job)),
     chat: chatHistory(tx, projectId), cursor: latestSequence(tx, projectId),
   });
@@ -138,11 +143,11 @@ export function requestMessage(input: JobPayload, requestId: string): ChatMessag
 
 // Domain handlers validate their own current scene/draft before submitting a frozen input.
 export function submitJob(tx: Transaction, project: string, requestId: string, input: JobPayload,
-  checkpoint: Job['checkpoint'] = null) {
+  checkpoint: Job['checkpoint'] = null, comparisonId?: string) {
   const payload = JobPayload.parse(input);
   const prior = jobByRequest(tx, project, requestId);
   if (prior) {
-    if (!isDeepStrictEqual(prior.payload, payload)) throw new InvalidTransition();
+    if (prior.comparisonId !== comparisonId || !isDeepStrictEqual(prior.payload, payload)) throw new InvalidTransition();
     return view(tx, prior);
   }
   // Older retries and refinements could share a never-submitted approval's
@@ -169,6 +174,7 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
       break;
     case 'retryElement': {
       const source = requireJob(tx, project, payload.jobId);
+      if (source.comparisonId) throw new InvalidTransition();
       const flag = tx.get(`SELECT entry FROM project_chat WHERE project = ? AND issue = ?
         AND entry ->> '$.jobId' = ? AND entry ->> '$.message.elementId' = ?`,
       project, payload.issueId, payload.jobId, payload.elementId);
@@ -190,7 +196,7 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
       break;
     }
   }
-  const job = enqueue(tx, project, requestId, z.json().parse(payload), checkpoint);
+  const job = enqueue(tx, project, requestId, z.json().parse(payload), checkpoint, comparisonId);
   if (payload.kind === 'retryElement') {
     // Only the pointer changes. Old request IDs still resolve to their original jobs.
     tx.run(`INSERT INTO issue_retries(project, issue, job) VALUES (?, ?, ?)
