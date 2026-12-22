@@ -306,8 +306,11 @@ that v4 is still the default and D15 is intact.
 
 ### Slice 4a: Submit a redesign as one action
 
-- **Status:** authorized on Dec 21, 2026
+- **Status:** in progress
+- **Merge:** after testing
 - **Depends on:** Slice 3
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/110 (991cfcd) on 2026-12-21.
 
 **Outcome** One explicit local surface comparison creates two independent
 jobs atomically. The artist can recover the same pair after a lost reply
