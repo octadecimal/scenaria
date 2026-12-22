@@ -165,6 +165,8 @@ Rules:
   Escape keeps cutout inspection and its marks active.
 - Show action errors in the visible Inspector, Chat or Scene without opening
   a pane or repeating the alert.
+- Before posting a comparison, let a same-revision scene refresh finish and
+  recheck the target and prompt.
 
 ### Slice 2: Reconstruct a long conversation from project data
 

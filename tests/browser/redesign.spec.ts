@@ -426,6 +426,41 @@ test('paired API survives a lost response and reconnect without submitting again
   }
 });
 
+test('comparison preflight never posts a draft replaced while readiness is pending', async ({ page }) => {
+  const stack = await redesignPreview(0, undefined, 'comparison');
+  try {
+    await openProject(page, stack);
+    const draft = page.getByLabel('Refinement prompt');
+    const compare = button(page, 'Compare both');
+    await draft.fill(colorPrompt);
+    await expect(compare).toBeEnabled();
+    const reading = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let posts = 0;
+    await page.route('**/comparisons', async route => {
+      if (route.request().method() === 'POST') {
+        posts++;
+        return route.abort();
+      }
+      reading.resolve();
+      await release.promise;
+      await route.continue();
+    });
+    try {
+      await compare.click();
+      await reading.promise;
+      await draft.fill('Keep the original glass and warm the metal');
+    } finally { release.resolve(); }
+    await expect(page.getByRole('alert')).toContainText('Check the current scene and prompt');
+    await expect(compare).toBeEnabled();
+    await expect(draft).toHaveValue('Keep the original glass and warm the metal');
+    expect(posts).toBe(0);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
 test('compare both in the editor, preserve the split and reopen with three saved choices', async ({ page }) => {
   const stack = await redesignPreview(0, undefined, 'comparison');
   try {
