@@ -29,7 +29,7 @@ type Stack = Awaited<ReturnType<typeof redesignPreview>>;
 type Candidate = ReturnType<typeof candidate>;
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const scene = (stack: Stack) => stack.db.read(tx => openScene(tx, stack.scope).scene) as BuiltScene;
-const saved = (page: Page) => expect(page.getByText('Saved', { exact: true })).toBeVisible();
+const saved = (page: Page) => expect(page.locator('.workbench-bar').getByText('Saved', { exact: true })).toBeVisible();
 
 async function openProject(page: Page, stack: { origin: string }) {
   await page.goto(stack.origin);
@@ -484,7 +484,7 @@ test('compare both in the editor, preserve the split and reopen with three saved
     await page.unroute('**/comparisons');
     expect(scene(stack).revisionId).toBe(original.revisionId);
     await compare('Structure Control').click();
-    await expect(page.getByText('Original / Structure Control', { exact: true })).toBeVisible();
+    await expect(page.getByText('Previewing Structure Control on Left lantern · not applied', { exact: true })).toBeVisible();
     const divider = page.getByRole('separator', { name: 'Compare scenes' });
     await divider.press('Home');
     await divider.press('ArrowRight');
@@ -492,7 +492,7 @@ test('compare both in the editor, preserve the split and reopen with three saved
     await page.getByRole('slider', { name: 'Zoom' }).press('End');
     await button(page, 'Isolated').click();
     await compare('Kontext').click();
-    await expect(page.getByText('Original / Kontext', { exact: true })).toBeVisible();
+    await expect(page.getByText('Previewing Kontext on Left lantern · not applied', { exact: true })).toBeVisible();
     await expect(divider).toHaveAttribute('aria-valuenow', split!);
     await expect(page.getByRole('slider', { name: 'Zoom' })).toHaveValue('5');
     await expect(button(page, 'Isolated')).toHaveAttribute('aria-pressed', 'true');
@@ -506,7 +506,7 @@ test('compare both in the editor, preserve the split and reopen with three saved
     await button(page, 'Left lantern').click();
     const savedChoices = page.getByRole('region', { name: 'Saved redesign artwork' });
     await expect(savedChoices.getByText('Original', { exact: true })).toBeVisible();
-    await expect(savedChoices.getByText('Kontext · In scene')).toBeVisible();
+    await expect(savedChoices.getByRole('button', { name: 'Kontext · In scene' })).toBeVisible();
     await expect(compare('Structure Control')).toBeDisabled();
     // Restore is optimistic. Its revision event causes one more scene read
     // during which the editor deliberately disables Apply. Keyboard activation
@@ -555,6 +555,41 @@ test('a saved redesign warning stays with its own method during review and after
     await expect(group.getByRole('button', { name: /Retry/ })).toHaveCount(0);
     await compare.click();
     await expect(button(page, 'Apply Kontext')).toHaveAccessibleDescription(warning);
+    const inspector = page.getByRole('region', { name: 'Inspector', exact: true });
+    await expect(inspector.locator('footer').getByRole('button', { name: 'Apply Kontext' })).toBeVisible();
+    const zoom = page.getByRole('slider', { name: 'Zoom' });
+    const split = page.getByRole('separator', { name: 'Compare scenes' });
+    await zoom.press('End');
+    await split.press('Home');
+    await button(page, 'Isolated').click();
+    await button(page, 'Method details').click();
+    await expect(inspector.getByText('flux-kontext · v1', { exact: true })).toBeVisible();
+    await button(page, 'Method details').click();
+    for (const width of [1524, 1000, 700]) {
+      await page.setViewportSize({ width, height: 840 });
+      if (await inspector.isVisible()) await button(page, 'Hide Inspector').click();
+      const footer = page.locator('footer[aria-label="Scene review controls"]');
+      await expect(footer.getByRole('button', { name: 'Apply Kontext' })).toBeVisible();
+      await expect(zoom).toHaveValue('5');
+      await expect(split).toHaveAttribute('aria-valuenow', '0');
+      await expect(button(page, 'Isolated')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByText(warning, { exact: true })).toBeVisible();
+      await expect(button(page, 'Apply Kontext')).toHaveAccessibleDescription(warning);
+      if (width === 700) {
+        if (await button(page, 'Show Chat').isVisible()) await button(page, 'Show Chat').click();
+        await expect(button(page, 'Hide Chat')).toBeVisible();
+        await button(page, 'Apply Kontext').click({ trial: true });
+        await zoom.press('Escape');
+        await expect(button(page, 'Show Chat')).toBeVisible();
+      }
+      await button(page, 'Show Inspector').click();
+      if (width === 700) {
+        await zoom.press('Escape');
+        await expect(inspector).toBeHidden();
+        await expect(button(page, 'Keep original')).toBeVisible();
+      }
+    }
+    await page.setViewportSize({ width: 1524, height: 840 });
     await page.getByRole('slider', { name: 'Zoom' }).press('Escape');
     await expect(button(page, 'Keep original')).toBeHidden();
     await expect(button(page, 'Left lantern')).toHaveAttribute('aria-pressed', 'true');
@@ -772,7 +807,7 @@ test('a reviewed redesign must be refreshed after competing edits and respects a
       expect(response.status()).toBe(201);
     }
     await otherTabEdit({ type: 'MoveElement', position: { x: 45, y: 130 } });
-    await expect(button(page, 'Apply Structure Control')).toHaveCount(0);
+    await expect(button(page, 'Apply Structure Control')).toBeDisabled();
     await button(page, 'Compare latest placement').click();
     await expect(button(page, 'Apply Structure Control')).toBeEnabled();
     await otherTabEdit({ type: 'SetLock', lock: 'artwork' });

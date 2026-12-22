@@ -109,6 +109,44 @@
 .conversation-entry.issue .ember-button { min-height: 28px; font-size: 12px; }
 .conversation-method-controls:not([hidden]) { position: relative; flex: 1; }
 .conversation-method-status { position: absolute; right: 0; top: 0; }
+
+.comparison-artwork { display: grid; gap: 6px; min-width: 0; }
+.comparison-target { display: flex; align-items: center; gap: 8px; }
+.workbench-scroll:has(.comparison-artwork) .workbench-layers > div { max-height: min(228px, 29vh); overflow: auto; }
+.comparison-artwork h4 { margin: 0; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
+.comparison-artwork blockquote { margin: 0 0 4px; padding: 8px 10px; background: var(--well); border-radius: 8px; overflow-wrap: anywhere; }
+.comparison-artwork .comparison-choice.ember-button, .comparison-original {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr) auto;
+  align-items: center;
+  width: 100%;
+  gap: 10px;
+  padding: 5px 8px 5px 5px;
+  text-align: left;
+  line-height: 17px;
+}
+.comparison-choice.ember-button:disabled { opacity: 1; }
+.comparison-choice small { display: block; color: var(--workbench-warning); }
+.conversation-chip.viewing { color: var(--workbench-preview); background: #1b3a44; }
+.comparison-artwork .conversation-chip.blocked { color: #ff8fa1; background: #472830; }
+.comparison-artwork .conversation-chip.warning { color: var(--workbench-warning); background: #3a3020; }
+.comparison-artwork .conversation-thumb { width: 58px; }
+.comparison-method-details { display: grid; gap: 8px; }
+.comparison-method-details section { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; }
+.comparison-method-details section.viewed { border-color: var(--workbench-preview); }
+.comparison-method-details dl { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 3px 8px; margin: 4px 0 0; font-size: 12.5px; }
+.comparison-method-details dt { color: var(--muted); }
+.comparison-method-details dd { margin: 0; overflow-wrap: anywhere; }
+.comparison-controls { display: grid; gap: 10px; padding: 10px; border-radius: 10px; background: var(--well); border: 1px solid #4d747d; }
+.comparison-controls .comparison-view-controls, .comparison-controls .comparison-decision { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.comparison-controls .comparison-decision { gap: 6px; }
+.comparison-view-controls label { display: grid; flex: 1 1 98px; min-width: 0; color: var(--muted); font-size: 12.5px; line-height: 16px; }
+.comparison-view-controls input { width: 100%; margin: 0; accent-color: var(--workbench-preview); }
+.comparison-view-switch { display: inline-flex; padding: 2px; gap: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--chrome); }
+.comparison-view-switch .ember-button { min-height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 12.5px; }
+.comparison-view-switch .ember-button[aria-pressed="true"] { background: var(--raised); color: var(--text); box-shadow: inset 0 -2px var(--workbench-preview); }
+.comparison-controls p { margin: 0; overflow-wrap: anywhere; }
+.comparison-controls .conversation-warning strong { display: flex; align-items: center; gap: 6px; }
 .conversation-original { align-items: center; }
 .conversation-original .conversation-chip { margin-left: auto; }
 .conversation-composer label { font-weight: 600; }

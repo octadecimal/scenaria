@@ -15,6 +15,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     chatHeader?: ReactNode; chatTop?: ReactNode; chatFooter?: ((canGenerate: boolean) => ReactNode) | undefined;
     selected: string; select: (id: string) => void; flag: (id: string) => ReactNode;
     inspection: Inspection | undefined; pending: boolean; inspector: ReactNode; toolbar: ReactNode;
+    reviewControls?: ReactNode; currentArtwork?: string | undefined;
     exitInspection: () => void; exitLabel: string; exitInspectionOnEscape: boolean; actionError: string;
   };
   controller: SceneController; session: Session; artwork: Artwork; title: string;
@@ -143,20 +144,24 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           : <div className="chat-content"><strong>{element?.name ?? 'Whole scene'}</strong>
             {chat(selected, controller.ready && !current && !history)}</div>}
         canvas={<Canvas {...{ scene, artwork, selected, solo, editable, inspection }}
+          currentArtwork={production?.currentArtwork}
+          exitInspection={production?.exitInspection}
           localActions={controller.localActions}
           select={id => { select(id); show(false); }}
           edit={change => controller.edit(change)} before={conflict ?? current?.target}
           comparison={conflict ? 'Saved / Local' : 'Snapshot / Current'} />}
         inspectorAttention={conflict ? 'conflict' : history ? 'history' : inspection ? 'inspection' : undefined}
-        sceneActions={inspection && production && <Button onClick={event => {
-          event.currentTarget.closest('section')?.focus();
+        inspectorFooter={inspection && production?.reviewControls}
+        sceneActions={inspection && production && (production.reviewControls ?? <Button onClick={() => {
           production.exitInspection();
         }}>
           {production.exitLabel}
-        </Button>}
+        </Button>)}
         inspector={<>
-          <WorkbenchSection label="Layers" count={elements.length} open={layersOpen}
-            onToggle={() => setLayersOpen(!layersOpen)}>{layers(scene.hierarchy.roots)}</WorkbenchSection>
+          <div className="workbench-layers">
+            <WorkbenchSection label="Layers" count={elements.length} open={layersOpen}
+              onToggle={() => setLayersOpen(!layersOpen)}>{layers(scene.hierarchy.roots)}</WorkbenchSection>
+          </div>
           {conflict ? <Conflict controller={controller} />
             : history ? <History controller={controller} api={session.api} review={current} compare={compare} />
             : inspection ? production?.inspector

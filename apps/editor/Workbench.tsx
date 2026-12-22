@@ -79,6 +79,8 @@ export function Workbench({
     ? desktop[lastSide] ? lastSide : sides.find(side => desktop[side])
     : compact ?? undefined;
   const open = narrow ? { Chat: compactSide === 'Chat', Inspector: compactSide === 'Inspector' } : desktop;
+  const sceneFooter = !open.Inspector && sceneActions &&
+    <footer className="workbench-footer" aria-label="Scene review controls">{sceneActions}</footer>;
   const errorPane = open.Inspector ? 'Inspector' : open.Chat ? 'Chat' : 'Scene';
   const errorNotice = actionError && <div className="workbench-action-error">
     <FieldError id={prefix + '-action-error'}>{actionError}</FieldError>
@@ -272,15 +274,15 @@ export function Workbench({
         aria-controls={prefix + side} aria-expanded={open[side]} aria-label={(open[side] ? 'Hide ' : 'Show ') + side}
         onClick={event => toggle(side, event.currentTarget)}>{side}</Button>)}
     </header>
-    <div className={['workbench-body', overlay && 'overlay',
-      !open.Inspector && sceneActions && 'with-scene-actions'].filter(Boolean).join(' ')}>
+    <div className={overlay ? 'workbench-body overlay' : 'workbench-body'}>
       {pane('Chat', chat, chatHeader, chatFooter)}
       <section className="workbench-scene" aria-label="Scene canvas" tabIndex={-1} ref={activeScene}>
         {canvas}
         {errorPane === 'Scene' && errorNotice}
-        {!open.Inspector && sceneActions && <footer className="workbench-footer">{sceneActions}</footer>}
+        {!overlay && sceneFooter}
       </section>
-      {pane('Inspector', inspector, undefined, inspectorFooter)}
+      {pane('Inspector', inspector, undefined, open.Inspector && inspectorFooter)}
     </div>
+    {overlay && sceneFooter}
   </div>;
 }

@@ -141,11 +141,15 @@ export function inspect(saved: BuiltScene, selected: string, zoom: number, isola
   if (review.kind === 'concept') return {
     label: 'Concept / Scene', view, crop, initialSplit, before: conceptView(review.id, focus.size),
   };
-  if (review.kind !== 'mask') return {
-    label: review.method ? 'Original / ' + review.method : 'Current / Candidate',
-    sides: review.method ? ['Original', review.method] : undefined, before: view, crop, initialSplit, revealed,
-    view: sceneView(replacement(scene, review.item), isolated ? selected : undefined),
-  };
+  if (review.kind === 'candidate') {
+    const next = replacement(scene, review.item);
+    return {
+      label: review.method ? 'Original / ' + review.method : 'Current / Candidate',
+      before: view, crop, initialSplit, revealed,
+      view: sceneView(next, isolated ? selected : undefined),
+      ...(review.method && !isolated && { candidateFocus: sceneView(next, selected) }),
+    };
+  }
   if (!sprite || sprite.kind !== 'artwork') return;
   const { variant, brush } = review;
   const matrix = sourceMatrix(sprite.transform, variant.crop);

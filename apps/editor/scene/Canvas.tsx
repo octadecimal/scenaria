@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import type { BuiltScene, Placement, Point } from '../../../libs/contracts/index.ts';
 import { createSceneRenderer, sceneView, type View } from '../../../libs/renderer/index.ts';
 import { drawScene, transformPoint } from '../../../libs/scene/index.ts';
-import { Divider, FieldError } from '../../../libs/ui/index.tsx';
+import { Button, Divider, FieldError } from '../../../libs/ui/index.tsx';
 import type { Change } from './revisions.ts';
 
 type Renderer = Awaited<ReturnType<typeof createSceneRenderer>>;
@@ -47,17 +47,17 @@ function refreshDrag(drag: Drag, scene: BuiltScene): Drag | undefined {
   return { ...drag, base: scene, pose: drag.change ? drag.pose : pose };
 }
 
-function bounds(scene: BuiltScene, target: string) {
-  const corners = sceneView(scene, target).sprites.flatMap(({ transform, size }) =>
+function bounds(view: View, crop = { x: 0, y: 0, ...view.size }) {
+  const corners = view.sprites.flatMap(({ transform, size }) =>
     [0, size.width].flatMap(x => [0, size.height].map(y => transformPoint(transform, { x, y }))));
   if (!corners.length) return;
   const xs = corners.map(p => p.x);
   const ys = corners.map(p => p.y);
-  const { width, height } = scene.layouts.landscape.size;
   return {
-    left: Math.min(...xs) / width * 100 + '%', top: Math.min(...ys) / height * 100 + '%',
-    width: (Math.max(...xs) - Math.min(...xs)) / width * 100 + '%',
-    height: (Math.max(...ys) - Math.min(...ys)) / height * 100 + '%',
+    left: (Math.min(...xs) - crop.x) / crop.width * 100 + '%',
+    top: (Math.min(...ys) - crop.y) / crop.height * 100 + '%',
+    width: (Math.max(...xs) - Math.min(...xs)) / crop.width * 100 + '%',
+    height: (Math.max(...ys) - Math.min(...ys)) / crop.height * 100 + '%',
   };
 }
 
@@ -87,10 +87,15 @@ function adjust(drag: Drag, start: Point, point: Point): Drag {
 export type Inspection = {
   label: string; view: View; before?: View; crop: import('../../../libs/contracts/index.ts').Region;
   overlay?: React.ReactNode; revealed?: boolean; initialSplit?: number; sides?: [string, string] | undefined;
+  previewStatus?: string;
+  candidateFocus?: View;
 };
 
-export function Canvas({ scene, artwork, selected, select, edit, localActions, solo, before, editable, comparison, inspection }: {
+export function Canvas({ scene, artwork, selected, select, edit, localActions, solo, before, editable, comparison, inspection,
+  exitInspection, currentArtwork }: {
   inspection?: Inspection | undefined;
+  exitInspection?: (() => void) | undefined;
+  currentArtwork?: string | undefined;
   scene: BuiltScene; artwork: Artwork; selected: string; select: (id: string) => void;
   localActions: number;
   edit: (change: Change) => void; solo: boolean; before: BuiltScene | undefined; editable: boolean; comparison: string;
@@ -201,19 +206,23 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     setDrag(undefined);
     if (event.button === 0 && drag.change && editable) edit(drag.change);
   }
-  const box = layout.placements[selected] && !before && !inspection && !error && bounds(display, selected);
+  const box = layout.placements[selected] && !before && !inspection && !error && bounds(sceneView(display, selected));
+  const candidateBox = !error && inspection?.candidateFocus && bounds(inspection.candidateFocus, inspection.crop);
   const label = inspection?.label ?? (before ? comparison : isolate ? 'Solo' : 'Current scene');
   const selection = scene.hierarchy.elements.find(element => element.id === selected);
   return <>
     <div className="workbench-scene-status">
-      <strong className={inspection ? 'preview' : ''}>{label}</strong>
+      <strong className={inspection ? 'preview' : ''}>{inspection?.previewStatus ?? label}</strong>
       {cancelled ? <FieldError id={id + '-drag'}>Drag cancelled. Try again.</FieldError>
-        : <span>{selection ? selection.name + ' selected' : 'Nothing selected'}</span>}
+        : inspection?.previewStatus ? <Button onClick={exitInspection} className="comparison-return">Return to current scene <kbd>Esc</kbd></Button>
+        : <span>{selection ? selection.name + (!inspection && !before && !isolate && currentArtwork
+          ? ' · ' + currentArtwork + ' in scene' : ' selected') : 'Nothing selected'}</span>}
       <span className="workbench-dimensions">Landscape · {layout.size.width.toLocaleString('en-US')} × {layout.size.height.toLocaleString('en-US')}</span>
     </div>
     <div className="workbench-grid">
       <div className="artboard" style={{ '--art-ratio': layout.size.width / layout.size.height } as CSSProperties}>
-        <div className="artboard-image scene-board" data-preview={!!inspection} style={{ '--split': split + '%' } as CSSProperties}
+        <div className="artboard-image scene-board" data-preview={!!inspection}
+          data-comparison={!!inspection?.previewStatus} style={{ '--split': split + '%' } as CSSProperties}
           onPointerDownCapture={prepareSelection} onPointerDown={start}
           onDoubleClick={event => {
             if (before || !editable) return;
@@ -248,7 +257,10 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
               edit({ target: selected, edit: { type: 'ResizeElement', scaleX: scaleX * factor, scaleY: scaleY * factor } });
             }} /></div>}
           {!error && inspection?.overlay}
-          {!error && inspection?.sides && <div className="scene-comparison-labels" aria-hidden="true">
+          {candidateBox && <div className="scene-candidate-focus" aria-hidden="true">
+            <div className="scene-box" style={candidateBox} />
+          </div>}
+          {!error && inspection?.sides && <div className="scene-comparison-labels">
             <span>{inspection.sides[0]}</span><span>{inspection.sides[1]}</span>
           </div>}
           {(before || inspection?.before) && <Divider label="Compare scenes" controls={id} axis="x" className="ember-comparison-divider"

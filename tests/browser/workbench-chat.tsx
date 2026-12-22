@@ -16,13 +16,15 @@ const baseFiles = new Map<string, Uint8Array>();
 const colors: Record<string, string> = {
   plate: '#2c4655', frame: '#8b6234', left: '#c87524', right: '#d4903b', urn: '#907970', sign: '#935935',
 };
-for (const variant of story.scene.variants) {
+const variants = [...story.scene.variants, ...Array.from(story.candidates.values(), item => item.artwork.variant)];
+for (const variant of variants) {
   const { width, height } = variant.crop.output;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
   const context = canvas.getContext('2d')!;
-  context.fillStyle = colors[variant.assetId] ?? '#49322a';
+  context.fillStyle = variant.id.includes('kontext') ? '#982f39' : variant.id.includes('control') ? '#783840'
+    : colors[variant.assetId] ?? '#49322a';
   if (variant.assetId === 'frame') {
     context.lineWidth = 26;
     context.strokeStyle = context.fillStyle;
