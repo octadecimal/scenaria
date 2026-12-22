@@ -331,78 +331,27 @@ Rules:
 
 ### Slice 5: Choose a redesign in place
 
-- **Status:** in progress
+- **Status:** merged in #115
 - **Merge:** on green
 - **Depends on:** Slice 4a
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/112 (14a9214c8230b5362760ef0436640212cdc0d392) on 2026-12-21.
+The local editor runs Structure Control and Kontext from one appearance prompt.
+Artists can compare either ready result against Original, apply a choice with undo,
+and find all available artwork after reopening. The
+[Desktop launcher](../../apps/editor/live/README.md#desktop-redesign-trial)
+opens an isolated persistent workspace seeded with a registered masked prop.
 
-Mockup: [Compare both, revision 2](mockups/prompted-redesign/5.html)
+Rules:
 
-The owner approved this mockup on 21 December 2026.
-
-**Outcome** The local editor uses 4a's paired receipt, readiness and
-saved membership for the experiment in Decision 7.
-
-**Changes for members** Artists can ask both methods to change a prop's
-surface, inspect either result against Original and keep any of the three
-after reopening.
-
-**Desktop launcher**
-
-- Add and document `npm run trial:redesign` as a dedicated Desktop path
-  for the built editor, packaged API and creative worker. Bind the editor
-  and API to `127.0.0.1` with same-origin requests and normal sign-in.
-  Configure the worker with an explicit loopback ComfyUI origin. Keep
-  provider access out of the browser. Require independent trusted
-  `--api-trial` and `--worker-trial` options, each off by default.
-- Use an isolated persistent trial directory for the database and art.
-  Document first-run setup with a built scene containing a registered
-  masked prop and how to reopen the same workspace after shutdown.
-  Keep real GPU sessions private on Desktop. Never share those previews
-  or reuse operator storage. The [synthetic harness](../../tests/redesign-preview.ts)
-  uses disposable data and a double. Keep it separate. Leave packaged
-  hosted API, private dev and worker entry points without trial opt-ins.
-
-**Proposed interaction**
-
-- In [Chat](../../apps/editor/live/LiveScene.tsx), offer **Compare both**
-  separately from Generate variant for registered masked props in the
-  local trial. Make the action explicit surface intent. Identify both
-  methods, two jobs and the figure and structure limits before submission.
-  Show one prompt per group and independent progress. Leave the scene
-  editable while waiting. Never select a result when it arrives.
-- Let the artist inspect any ready result immediately. Use the existing
-  split canvas and Inspector with Original on the left and the named
-  method on the right. Preserve zoom, divider and In scene or Isolated
-  view while switching methods. A late response cannot replace the
-  artist's selection. Keep original exits review without an edit.
-- Keep ordinary per-job controls and interruption warnings. Hide issue
-  retries and workflow upgrades for grouped jobs. Explain terminal states
-  and any repair needed per method. Preserve Original, the prompt, history
-  and usable results even when both methods are blocked. Offer **Start a
-  new comparison** after repair or recheck. Explain it runs both again
-  with a fresh seed. Recheck the current selection before sending. Keep
-  identical prompts in different groups distinct.
-- Apply only the displayed candidate through the existing endpoint.
-  Recheck ownership, locks, current revision, element and original
-  variant. After edits require Compare latest placement. If another
-  variant is active, restore Original explicitly and compare again before
-  applying a sibling. Label the group's frozen input **Original** even
-  after Apply and reopen. Preserve undo and both published candidates.
-
-**Verify** Launch and restart against a synthetic HTTP double. Confirm
-persistent scene and group recovery, loopback binding and both independent
-opt-in checks. Test the packaged hosted and private dev paths cannot
-enable the trial even with launcher settings present. Exercise both
-arrival orders, partial and total blocking, cancellation, failure,
-interruption, explicit fresh pairs, late previews, lost replies, reconnect,
-competing edits, locks and undo. Check one prompt per group, Slice 2
-isolation, normal offline color and v4. For hands-on review in the private
-Desktop editor, submit once, switch methods, drag the divider and check
-contact and effects. Keep Original, then apply one result and reopen.
-Find all three, restore Original and compare the other result. Record
-artist judgments separately.
+- Show one prompt per saved pair and retain independent controls and results.
+  After a terminal problem, a fresh comparison uses the saved prompt and a new
+  paired seed. A result arriving never selects or applies artwork.
+- Compare against the pair's Original and preserve view, zoom and divider when
+  switching methods. Recheck revision, selection and locks at Apply. Restore
+  Original explicitly before applying a sibling.
+- Enable the API and worker independently for private loopback trials. Use a
+  dedicated loopback provider with isolated working directories for GPU runs.
+  Shared demos and CI use synthetic fixtures and the HTTP double.
 
 ### Slice 6: Route approved surface changes by default
 
