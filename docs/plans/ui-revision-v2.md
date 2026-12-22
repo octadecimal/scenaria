@@ -33,6 +33,56 @@ editor at shorter heights and verify persistence separately.
    keep Scene in the center and put Layers above contextual controls in the
    right Inspector. Let artists collapse panes and sections to reclaim room
    and reveal advanced controls on demand.
+2. **Visual fidelity** (owner, Dec 21, 2026). Give each builder the
+   Workbench mockup as a reference and match it as closely as possible,
+   aiming for a perfect visual match.
+
+## Workbench visual reference
+
+Apply Decision 2 throughout. Give each builder and reviewer the local HTML
+linked from their slice. Open it offline before work and again during review.
+Each copy contains the same study so later slices keep their reference
+when an earlier slice retires its copy. Compare the product inside
+`#stage`. Exclude the study frame, guide, annotations and notes.
+
+- Match the single 48 px app bar, brand, project name, toolbar, save status
+  and panel toggles. Start with 392 px Chat and 328 px Inspector, 46 px
+  pane headers, 7 px dividers with centered grips and 44 px collapsed rails
+  with vertical labels, icons and context. Use a dotted 18 px canvas grid,
+  centered artwork, 16 px side insets and the compact Scene status row.
+- Match the Ember palette and contrast. Use canvas `#1d1a19`, chrome
+  `#2a2624`, cards `#34302d`, wells `#211e1c`, raised surfaces `#443e3a`,
+  text `#fffaf5` and orange `#ff8a2b`. Keep warning yellow `#ffd95e`, blocked
+  pink `#ff8fa1` and preview cyan `#7fdcf0` distinct, with text and icons.
+- Follow the Inter and Segoe UI font stack, 14 px type on 21 px lines,
+  15 px pane titles, 13 px semibold button text, 32 px buttons and layer
+  rows, 28 px compact buttons, and 18 and 14 px rounded stroke icons.
+  Match spacing, radii, weight, line wrapping, shadows, 2 px focus outlines
+  and the hover, pressed, disabled, expanded and selected states.
+- Reproduce the attention strip, search results with highlighted matches,
+  filter pills, sticky phase labels, dashed update folds, prompt bubbles,
+  status chips and pinned composer. Match the 30 px thumbnail strip, 44 px
+  search previews and 58 px method thumbnails. Preserve the orange live
+  marker, cyan preview border, labeled split with handle, disclosures and
+  pinned review controls.
+
+For each UI slice, capture the reference stage and corresponding real
+editor surface in the same browser at the same scale, fonts, stage size,
+selection and interaction state. Set the actual stage width accounting
+for study padding. Compare at 1,524 × 840, 1,000 × 840 and 700 × 840.
+Use the additional viewport checks below to exercise flexible heights.
+Compare relevant states side by side or overlaid, measuring pane bounds,
+bar, headers, dividers, rails and control sizes in CSS pixels against the
+reference. Cover reset, Find and expanded pair (steps 1–2), both previews
+and 2× scene (3–5), details (6), collapse and restore (7–8) and return
+to latest (9) across the owning slices. Repeat the complete sequence in 5.
+For the data-only slice compare fixture content and states directly.
+
+Fix avoidable differences and recapture before delivery. Include the
+compared states, measurements and any remaining differences with reasons
+in each PR. Allow only the study exclusions above, invented data or
+metadata, and adjustments required by live behavior, accessibility or
+available space. Preserve the real scene aspect ratio and controls.
 
 ## Proposed design and integration
 
@@ -47,10 +97,13 @@ The interaction details and thresholds below are proposals.
 Before implementation, fetch `master` and check the merged editor and
 comparison paths against [workspace](workspace.md) slices 1, 13, 16 and 20
 and [prompted redesign](prompted-redesign.md) slices 4a, 5 and 7. Check
-active work and open PRs again. Let overlapping editor or test changes
+active work and open PRs again. No competing redesign change was pending
+at `dc256eb`. Let overlapping editor or test changes
 land first and recheck their contracts. Leave workspace/21a and workspace/22
 with their owners, including artist acceptance. Preserve the gates on
-prompted-redesign/4 and prompted-redesign/6.
+prompted-redesign/4 and prompted-redesign/6. Neither those choices nor
+artist review blocks this work. Retain independent local API and worker
+opt-ins and deny the trial paths on hosted systems.
 
 Slices 1 and 2 can start together. Slice 3 uses both. Slice 4 can proceed
 alongside 3 once 1 lands. Slice 5 connects navigation and verifies the whole
@@ -71,6 +124,15 @@ the test fixture after the study retires. For browser coverage mount editor
 components with fixture adapters under `tests/browser`, following the
 `chat-issues.tsx` pattern. Keep those adapters out of the shipped editor.
 
+Use Tab and Shift+Tab to reach controls, Enter or Space to toggle sections,
+and Left/Right or Home/End to adjust focused separators by step or to
+their limits. Expose the current value and range. Support `[` for Chat,
+`]` for Inspector and `/` for Find. Never intercept typing, composition,
+modified shortcuts or keys handled by a field or dialog. On collapse,
+focus the surviving toggle if focus would be hidden. On return, restore
+the invoking control, falling back to the relevant rail or Scene heading
+if the original control is gone.
+
 ## Slices
 
 ### Slice 1: Make room for the scene
@@ -87,25 +149,27 @@ Mockup: [A · Workbench, Dec 21 pane study](mockups/ui-revision-v2/1.html)
 controls share the Inspector. Either side can shrink to a labeled rail.
 
 Own the scene layout in `Workspace.tsx`, `scene/SceneEditor.tsx` and scoped
-styles under `apps/editor`. Reuse Ember controls, warm charcoal surfaces,
-orange emphasis, distinct warnings, 13 px body type and 32 px controls.
+styles under `apps/editor`. Reuse Ember controls and apply Decision 2.
 Keep artwork dominant, with aligned labels and clear hover, focus, selected,
 disabled and error states. Retain the layer tree, flags, locks, toolbar,
 account and save status. Collapse Layers and Placement independently.
 Provide separate scrolling bodies and fixed header and footer slots for
 Chat and Inspector, plus a Scene action slot when Inspector is hidden.
 
-Start with both sides visible where they fit. Below about 1,100 px show
-at most one at a time. Clamp widths to protect the canvas, restore preferred
-widths on expansion and keep both sides closable. Retain mounted content,
+Start with both sides visible where they fit. Below 1,100 px show at most
+one at a time, capped at 360 px. Below 760 px use the study's single
+overlay up to 420 px wide, hide dividers and keep a clear way to close it.
+Keep toolbar actions accessible when compacted. Clamp widths to protect
+the canvas, restore preferred widths on expansion and keep both sides
+closable. Retain mounted content,
 drafts, selection, scroll and canvas state. Use named toggles with expanded
 state and keyboard and pointer separators. Move focus out of hidden content
 to its visible control and keep hidden controls out of the tab order.
 
 **Verify** Exercise the scene at all five sizes and rerun workspace tests.
-Check no page overflow or clipped
-tools, a usable canvas at least 300 px wide, more canvas width after closing
-each open side and more usable Inspector space after folding Layers. Resize
+Check no page overflow or clipped tools, a usable canvas at least 300 px
+wide with overlays closed, more visible canvas after closing each open
+side and more usable Inspector space after folding Layers. Resize
 by drag and keys, switch narrow panes and return to desktop. Check editing,
 undo, History, conflict recovery and unaffected pre-scene screens.
 
@@ -114,6 +178,8 @@ undo, History, conflict recovery and unaffected pre-scene screens.
 - **Status:** proposed
 - **Merge:** on green
 - **Depends on:** workspace/13, prompted-redesign/5, prompted-redesign/7
+
+Mockup: [Workbench story and fixture states](mockups/ui-revision-v2/2.html)
 
 **Outcome** A tested editor projection joins paged events with saved
 comparisons without losing earlier prompts or repeating warnings.
@@ -148,8 +214,10 @@ claiming either is resolved or counting open issues. Derive phase labels
 from explicit job results, actions and receipts. Leave ambiguous activity
 unclassified and in order. Keep synthetic annotations out of runtime code.
 
-**Verify** Assert the 66 entries after paging, four distinct comparison
-keys, seven methods, one method warning and one blocked method. Cover a
+**Verify** Compare prompts, order, targets and initial, viewed and saved
+states against the study per Decision 2. Assert 66 entries after paging,
+four distinct comparison keys, seven methods, one method warning and one
+blocked method. Cover a
 pair split across pages, missing openings, repeated prompt text, out-of-order
 completion, updated snapshots and a later variant replacing an applied one.
 Check the live label against the target's active variant even when unselected.
@@ -159,6 +227,8 @@ Check the live label against the target's active variant even when unselected.
 - **Status:** proposed
 - **Merge:** on green
 - **Depends on:** Slice 1, Slice 2
+
+Mockup: [Workbench Chat and Find](mockups/ui-revision-v2/3.html)
 
 **Outcome** The full-height Chat from 1 displays the chronological groups
 from 2 with stable paging and reachable controls.
@@ -192,7 +262,8 @@ entry and offset through prepends, updates and collapse. Follow new entries
 only at the bottom. Back to latest clears obstructing filters and returns
 to the newest entry. Keep keyboard navigation and visible focus throughout.
 
-**Verify** Mount Chat with the fixture. Find “oxblood” without scrolling, reveal its
+**Verify** Mount Chat with the fixture. Compare reset and steps 1–2
+against Decision 2. Find “oxblood” without scrolling, reveal its
 methods in one activation and find “moodier” only after paging. Check
 empty results, retry, repeated paging, new events while reading and anchor
 restoration. Run home, live, material and redesign browser coverage. Keep
@@ -207,6 +278,8 @@ on Kontext, with the exact accessible Apply description and no issue retry.
 - **Status:** proposed
 - **Merge:** on green
 - **Depends on:** Slice 1, prompted-redesign/5, prompted-redesign/7
+
+Mockup: [Workbench review and Inspector](mockups/ui-revision-v2/4.html)
 
 **Outcome** The Inspector and Scene slots from 1 keep the active comparison
 and its actions visible during inspection.
@@ -232,19 +305,24 @@ the current scene. Escape dismisses the innermost control first and leaves
 review without applying when unhandled. Restore focus to the invoking
 control or a visible fallback.
 
-**Verify** In redesign and material tests change zoom, split and mode, switch
+**Verify** Compare steps 3–8 against Decision 2. In redesign and material
+tests change zoom, split and mode, switch
 methods, collapse both sides and reopen at wide and narrow widths. Assert
 unchanged values and in-viewport actions after scrolling. Verify no write on
 preview, arrival or Keep. Preserve stale response rejection, revision,
 selection, Original and lock checks, explicit Restore Original before a
 sibling, uncertain submission recovery, undo and reopen. Exercise a blocked
 sibling and single material result without changing retry or trial policies.
+After reopening, check candidate and job IDs, the active artwork selection,
+the saved Original and the ability to restore it and compare again.
 
 ### Slice 5: Connect Chat, Layers and the active review
 
 - **Status:** proposed
 - **Merge:** on green
 - **Depends on:** Slice 3, Slice 4
+
+Mockup: [Workbench integrated journey](mockups/ui-revision-v2/5.html)
 
 **Outcome** An artist can move between the actual timeline and Inspector
 from 3 and 4 without losing the comparison or their place.
@@ -269,7 +347,9 @@ Repeat with keyboard only. Assert stable focus, draft, anchor, split, zoom
 and mode, one warning with correct accessible descriptions, and no clipped
 actions or horizontal page scroll. Confirm the urn's live result, blocked
 right method and two sign candidates. Check account change and reconnect.
-Record wide and narrow views and a short reproducible demo walkthrough.
+Record the full Decision 2 comparison and a short reproducible demo
+walkthrough. Verify disabled trials stay unavailable, including on hosted
+paths. Confirm typing shortcuts in a prompt leaves the draft and focus intact.
 Keep the Left lantern API regression with 50 later entries independent
 of the staged story.
 
