@@ -14,7 +14,7 @@ import { isDesignProcessing } from '../../libs/provider/design.ts';
 import { isTrialDesign, lookupLayer, ProviderError } from '../../libs/provider/workflows.ts';
 import { InvalidTransition, type Advance, type Decision, type Job } from '../../libs/queue/index.ts';
 import { colorWorkflow, recolor } from '../../libs/refinements/color.ts';
-import { validateComparison } from '../../libs/refinements/comparisons.ts';
+import { authorizeComparison, type Trial, validateComparison } from '../../libs/refinements/comparisons.ts';
 import { brushFits, frozen, matchesDesignResult, publicationInputs, toneSource, validateFrozenInputs, type Spec } from '../../libs/refinements/index.ts';
 import { RevisionConflict, RevisionMissing } from '../../libs/revisions/index.ts';
 import { framePivot, propPivot } from '../../libs/scene/index.ts';
@@ -115,6 +115,8 @@ async function stage(store: Store, project: string, spec: Publication, record: A
   const design = spec.designInput;
   if ((design || isDesignProcessing(lookupLayer(workflow)?.processing))
     && !matchesDesignResult(spec, model, evidence)) return;
+  if (spec.comparisonId && (!cut || !equal(cut.crop.region, parent.crop.region)
+    || !equal(cut.crop.source, parent.crop.source))) return;
   const warnings: { region: Region; text: string }[] = [];
   if (role === 'frame') {
     if (!cut || !equal(layer.opening, spec.grid.opening)) return;
@@ -251,7 +253,7 @@ async function stageColor(store: Store, project: string, spec: Publication, inpu
   return { insert, variant, originalId, warnings: [], tight: clearance === 'tight' };
 }
 
-export function refinementHandler(db: Database, artworkRoot: string, localRedesign = false, localComparison = false): Handler {
+export function refinementHandler(db: Database, artworkRoot: string, localRedesign = false, intent?: Trial): Handler {
   const store = artworkStore(db, artworkRoot);
   const prepared = new WeakMap<Advance, { claim: Job['claim']; spec: Publication; insert(tx: Transaction): void }>();
   async function prepare(job: Job, result?: OperationResult): Promise<Decision> {
@@ -289,7 +291,7 @@ export function refinementHandler(db: Database, artworkRoot: string, localRedesi
   return {
     input(job) {
       // Deny restored members before reading any provider inputs.
-      if (job.comparisonId && !localComparison) {
+      if (job.comparisonId && !intent) {
         return { async local() { return { kind: 'blocked', reason: 'unknown_workflow' }; } };
       }
       let spec: Spec;
@@ -308,7 +310,7 @@ export function refinementHandler(db: Database, artworkRoot: string, localRedesi
       if (grouped || trial || spec.designRun) {
         try {
           if (grouped && job.comparisonId !== spec.comparisonId) throw new MissingReference();
-          if (grouped) db.read(tx => validateComparison(tx, job.projectId, grouped));
+          if (grouped) db.read(tx => authorizeComparison(tx, job.projectId, grouped, intent));
           else db.read(tx => validateFrozenInputs(tx, job, spec));
         } catch (error) {
           if (!(error instanceof MissingReference || error instanceof RevisionConflict || error instanceof RevisionMissing
@@ -334,9 +336,9 @@ export function refinementHandler(db: Database, artworkRoot: string, localRedesi
       const staged = prepared.get(step);
       if (!job.claim || staged?.claim !== job.claim) return false;
       if (!job.comparisonId && !staged.spec.comparisonId) return true;
-      if (!localComparison || !job.comparisonId) return false;
+      if (!intent || !job.comparisonId) return false;
       try {
-        validateComparison(tx, job.projectId, job.comparisonId);
+        authorizeComparison(tx, job.projectId, job.comparisonId, intent);
         return equal(publicationInputs(tx, job), staged.spec);
       } catch { return false; }
     },

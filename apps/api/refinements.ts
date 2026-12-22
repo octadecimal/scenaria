@@ -9,7 +9,7 @@ import type { openDatabase, Snapshot } from '../../libs/persistence/src/index.ts
 import { ownedProject } from '../../libs/projects/index.ts';
 import { getJob, InvalidTransition } from '../../libs/queue/index.ts';
 import { isTrialDesign, ProviderError, selectLayerWorkflow } from '../../libs/provider/workflows.ts';
-import { comparisonReadiness, requestComparison } from '../../libs/refinements/comparisons.ts';
+import { authorizeComparison, comparisonReadiness, requestComparison, type Trial } from '../../libs/refinements/comparisons.ts';
 import { colorWorkflow } from '../../libs/refinements/color.ts';
 import {
   applyCandidate, bindDesign, brushFits, candidate, frozen, requestRefinement, retryInputs,
@@ -30,7 +30,7 @@ function respond<T>(work: () => T) {
 }
 
 export function refinementController(db: ReturnType<typeof openDatabase>,
-  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, local?: LocalDesign, localComparison = false) {
+  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, local?: LocalDesign, trial?: Trial) {
   function scope(tx: Snapshot, req: FastifyRequest, projectId: string) {
     const ownerId = requireAccount(tx, req).id;
     if (!Id.safeParse(projectId).success || !ownedProject(tx, ownerId, projectId)) throw new NotFoundException();
@@ -41,12 +41,12 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
   class RefinementController {
     @Get('comparisons')
     readiness(@Req() req: FastifyRequest, @Param('project') project: string) {
-      return respond(() => db.read(tx => comparisonReadiness(tx, scope(tx, req, project), localComparison)));
+      return respond(() => db.read(tx => comparisonReadiness(tx, scope(tx, req, project), trial)));
     }
 
     @Post('comparisons')
     compare(@Req() req: FastifyRequest, @Param('project') project: string) {
-      return respond(() => db.write(tx => requestComparison(tx, scope(tx, req, project), req.body, localComparison)));
+      return respond(() => db.write(tx => requestComparison(tx, scope(tx, req, project), req.body, trial)));
     }
 
     @Post('refinements')
@@ -117,7 +117,11 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
       return respond(() => db.write(tx => {
         const owner = scope(tx, req, project);
         const row = tx.get('SELECT job FROM refinements WHERE project=? AND candidate=?', project, input.candidateId);
-        if (row && !localComparison && getJob(tx, project, String(row.job))?.comparisonId) throw new InvalidTransition();
+        const action = row && getJob(tx, project, String(row.job))?.comparisonId;
+        if (action) {
+          authorizeComparison(tx, project, action, trial);
+          if (trial === 'material' && input.confirmation !== undefined) throw new InvalidTransition();
+        }
         return applyCandidate(tx, owner, input);
       }));
     }

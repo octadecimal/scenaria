@@ -33,6 +33,40 @@ For a refinement, [the candidate endpoint](../../api/README.md#guided-correction
 provides the current revision, variant and effective pivot for comparison.
 Require another comparison after a revision change. Retry uncertain Apply
 receipts with the original IDs. Keep lock consent bound to that request.
+## New scene material trial
+
+Build once and use the dedicated offline provider setup below, with a fresh
+private directory for input, output, temp, user and cache. Use an unused
+loopback port separate from any shared provider. Set `HF_HOME`, `TORCH_HOME`
+and `XDG_CACHE_HOME` to private cache directories, keep offline mode on and
+verify the installed checkpoint, Union Pro 2.0 and BiRefNet files first.
+
+```powershell
+npm run build
+npm run trial:redesign -- --empty-start --api-trial --worker-trial --port 4495 --comfy http://127.0.0.1:8199
+```
+
+Match the provider port to the one you started. Sign in as `artist` with
+password `test`. This mode starts with empty Home in a separate marked
+`%LOCALAPPDATA%\Scenerra-MaterialTrial` directory. An absolute `--workspace`
+must be new or created in this mode. Stop with `q` and Enter. Restart with
+the same arguments to reopen saved projects. Keep private artwork off relays.
+
+Generate a concept and inspect its breakdown and exact grid. Name the props,
+confirm Build Scene and wait for editable artwork. Previews alone cannot be
+redesigned. Check flagged crops, repair if needed and select a saved masked
+prop. Enter a material change under Refine and use **Try Structure Control**.
+**Generate variant** keeps its usual behavior. The API flag enables the action
+and the worker flag independently enables dispatch. Both default off.
+
+Compare the saved result in scene and isolated. **Keep original** leaves
+it available. **Apply Structure Control** requires the reviewed Original
+and current placement. After edits, compare again. After Apply, use Undo or
+**Restore Original** to return. Reopen the project to find saved comparisons.
+An explicit new prompt after settlement keeps earlier results. If a dependency
+is missing, fix it before starting another action. Offline work can be
+cancelled and uncertain submissions need acknowledgement before retry.
+
 ## Desktop redesign trial
 
 Use the trial with a dedicated ComfyUI process bound to IPv4 loopback. The

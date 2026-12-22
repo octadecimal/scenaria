@@ -11,11 +11,12 @@ import type { Handler } from './runner.ts';
 
 type Database = ReturnType<typeof openDatabase>;
 
-export function creativeWorker(db: Database, root: string, { localRedesign = false, localComparison = false } = {}) {
-  if (localRedesign && localComparison) throw new Error('Use only one local design mode');
+export function creativeWorker(db: Database, root: string, { localRedesign = false, localComparison = false, localControl = false } = {}) {
+  const trial = localControl ? 'material' : localComparison ? 'appearance' : undefined;
+  if ([localRedesign, localComparison, localControl].filter(Boolean).length > 1) throw new Error('Use only one local design mode');
   const concept = conceptHandler(db, root);
   const build = buildHandler(db, root, currentApproval);
-  const refine = refinementHandler(db, root, localRedesign, localComparison);
+  const refine = refinementHandler(db, root, localRedesign, trial);
   const resolveBuild = buildResolver(db, root, currentApproval);
   const resolveRefinement = refinementResolver(db, root);
 
@@ -43,11 +44,12 @@ export function creativeWorker(db: Database, root: string, { localRedesign = fal
   return {
     handler, resolve,
     provider(endpoint: string): ImageOperations & Pick<ReturnType<typeof createComfyProvider>, 'probe'> {
-      if (localComparison && new URL(endpoint).hostname !== '127.0.0.1') {
+      if ((trial && new URL(endpoint).hostname !== '127.0.0.1') ||
+        (localControl && (!/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(endpoint) || !new URL(endpoint).port))) {
         throw new Error('Comparisons require a loopback provider');
       }
-      const concept = createComfyProvider(endpoint, { localRedesign: localRedesign || localComparison });
-      const layers = layerProvider(db, endpoint, resolve, localRedesign || localComparison);
+      const concept = createComfyProvider(endpoint, { localRedesign: localRedesign || !!trial });
+      const layers = layerProvider(db, endpoint, resolve, localRedesign || !!trial);
       return {
         available: concept.available,
         probe: concept.probe,

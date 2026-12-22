@@ -35,19 +35,22 @@ export const Refinement = z.strictObject({
   ]),
 });
 export const SubmitComparison = z.strictObject({
-  actionId: requestId, ...target, intent: z.literal('appearance'), prompt: text,
+  actionId: requestId, ...target, intent: z.enum(['appearance', 'material']), prompt: text,
 });
 export type SubmitComparison = z.infer<typeof SubmitComparison>;
 export const ComparisonReadiness = z.strictObject({
-  enabled: z.boolean(), eligible: z.array(z.strictObject(target)), limit: z.string(),
+  enabled: z.boolean(), intent: SubmitComparison.shape.intent.optional(), eligible: z.array(z.strictObject(target)), limit: z.string(),
 });
 function member<T extends string>(family: T) {
   return z.strictObject({ jobId: Id, requestId,
     workflow: z.strictObject({ id: z.literal(family), version: z.literal('v1') }) });
 }
 export const ComparisonReceipt = z.strictObject({
-  request: SubmitComparison, members: z.tuple([member('flux-control'), member('flux-kontext')]),
-}).refine(({ members: [a, b] }) => a.jobId !== b.jobId && a.requestId !== b.requestId);
+  request: SubmitComparison.extend({ intent: z.literal('appearance') }), members: z.tuple([member('flux-control'), member('flux-kontext')]),
+}).refine(({ members: [a, b] }) => a.jobId !== b.jobId && a.requestId !== b.requestId).or(z.strictObject({
+  request: SubmitComparison.extend({ intent: z.literal('material') }),
+  members: z.tuple([member('flux-control')]),
+}).refine(({ request, members }) => request.actionId === members[0].requestId));
 export type ComparisonReceipt = z.infer<typeof ComparisonReceipt>;
 
 export const SelectCandidate = z.strictObject({ requestId, ...target, candidateId: Id });

@@ -256,12 +256,7 @@ function requireDesignAccess(workflow: Workflow, local?: LocalDesign) {
   if (isTrialDesign(workflow.id) && !local) throw new InvalidTransition();
 }
 
-export function checkDesignAccess(tx: Snapshot, project: string, job: string, local?: LocalDesign,
-  localComparison = false) {
-  if (getJob(tx, project, job)?.comparisonId) {
-    if (!localComparison) throw new InvalidTransition();
-    return;
-  }
+export function checkDesignAccess(tx: Snapshot, project: string, job: string, local?: LocalDesign) {
   if (tx.get('SELECT 1 FROM refinements WHERE project=? AND job=?', project, job)) {
     requireDesignAccess(frozen(tx, project, job).workflow, local);
   }

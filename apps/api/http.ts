@@ -76,6 +76,7 @@ function validCsrf(req: FastifyRequest) {
 interface ApiOptions {
   localDesign?: LocalDesign;
   localComparison?: boolean;
+  localControl?: boolean;
   privateDevRoot?: string;
   buildEnabled?: boolean;
   artworkRoot?: string;
@@ -84,15 +85,16 @@ interface ApiOptions {
   key: Buffer;
 }
 
-export async function createApi({ db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, localDesign, localComparison = false }: ApiOptions) {
+export async function createApi({ db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, localDesign, localComparison = false, localControl = false }: ApiOptions) {
   const privateDev = privateDevRoot !== undefined;
   const capabilities = privateDev ? { generationDisabled: true } : {};
   const url = new URL(origin);
   if (url.origin !== origin || (url.protocol !== 'https:' && !origin.startsWith('http://127.0.0.1:'))) {
     throw new Error('Expected an HTTPS origin or a loopback test origin');
   }
-  if (localDesign && localComparison) throw new Error('Use only one local design mode');
-  if ((localDesign || localComparison) && (privateDev || url.hostname !== '127.0.0.1')) {
+  const trial = localControl ? 'material' : localComparison ? 'appearance' : undefined;
+  if ([localDesign, localComparison, localControl].filter(Boolean).length > 1) throw new Error('Use only one local design mode');
+  if ((localDesign || trial) && (privateDev || url.hostname !== '127.0.0.1')) {
     throw new Error('Design tests require a local API');
   }
   await migrateApiDatabase(db);
@@ -209,9 +211,9 @@ export async function createApi({ db, origin, key, artworkRoot, buildEnabled = f
 
   @Module({ controllers: [
     SessionController, ProjectsController, revisionController(db, requireAccount),
-    jobController(db, artworkRoot, requireAccount, localDesign, localComparison),
+    jobController(db, artworkRoot, requireAccount, localDesign, trial),
     conceptController(db, buildEnabled && !privateDev, requireAccount),
-    refinementController(db, requireAccount, localDesign, localComparison),
+    refinementController(db, requireAccount, localDesign, trial),
   ] })
   class ApiModule {}
 
