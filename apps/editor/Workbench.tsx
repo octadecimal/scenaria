@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Button, Divider } from '../../libs/ui/index.tsx';
+import { Button, Divider, FieldError } from '../../libs/ui/index.tsx';
 
 type Side = 'Chat' | 'Inspector';
 const sides = ['Chat', 'Inspector'] as const;
@@ -41,6 +41,7 @@ type WorkbenchProps = {
   inspector: ReactNode;
   inspectorAttention?: 'conflict' | 'history' | 'inspection' | undefined;
   inspectorFooter?: ReactNode;
+  actionError?: string | undefined;
   sceneActions?: ReactNode;
   selection?: string;
   onEscape: (closeOverlay: () => boolean) => boolean | 'review';
@@ -54,7 +55,7 @@ function isField(target: EventTarget | null) {
 
 export function Workbench({
   identity, status, toolbar, chat, chatHeader, chatFooter, canvas, inspector, inspectorAttention, inspectorFooter,
-  sceneActions, selection, onEscape, onUndo,
+  actionError, sceneActions, selection, onEscape, onUndo,
 }: WorkbenchProps) {
   const prefix = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -75,6 +76,10 @@ export function Workbench({
     ? desktop[lastSide] ? lastSide : sides.find(side => desktop[side])
     : compact ?? undefined;
   const open = narrow ? { Chat: compactSide === 'Chat', Inspector: compactSide === 'Inspector' } : desktop;
+  const errorPane = open.Inspector ? 'Inspector' : open.Chat ? 'Chat' : 'Scene';
+  const errorNotice = actionError && <div className="workbench-action-error">
+    <FieldError id={prefix + '-action-error'}>{actionError}</FieldError>
+  </div>;
   const maxWidth = narrow ? 360 : 560;
   const available = width - 300 - sides.reduce((sum, side) => sum + (open[side] ? 7 : 44), 0);
   const chatWidth = Math.min(preferred.Chat, maxWidth, Math.max(260, available - (open.Inspector ? 260 : 0)));
@@ -222,6 +227,7 @@ export function Workbench({
             <WorkbenchIcon name={left ? 'left' : 'right'} />
           </Button>
         </header>
+        {errorPane === side && errorNotice}
         <div className="workbench-scroll">{body}</div>
         {footer && <footer className="workbench-footer">{footer}</footer>}
       </section>
@@ -258,6 +264,7 @@ export function Workbench({
       {pane('Chat', chat, chatHeader, chatFooter)}
       <section className="workbench-scene" aria-label="Scene canvas" tabIndex={-1} ref={activeScene}>
         {canvas}
+        {errorPane === 'Scene' && errorNotice}
         {!open.Inspector && sceneActions && <footer className="workbench-footer">{sceneActions}</footer>}
       </section>
       {pane('Inspector', inspector, undefined, inspectorFooter)}

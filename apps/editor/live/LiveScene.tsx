@@ -328,7 +328,6 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const closeReview = () => select(selected);
   const inspector = <div className="scene-fields live-actions">
     {pending && <p role="status">Loading preview…</p>}
-    {error && <p role="alert">{error}</p>}
     {inspection && <>
       <h3>{element?.name ?? 'Whole scene'}</h3>
       {inspection.revealed && <p>Hidden artwork is visible only during review.</p>}
@@ -415,6 +414,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     artwork={document.artwork} controls={status} production={{
       selected, inspection, inspector, pending,
       exitInspection: closeReview, exitLabel: redesign ? 'Keep original' : 'Done reviewing',
+      exitInspectionOnEscape: mode?.kind !== 'mask', actionError: error,
       select: id => {
         // A drag reselects its target even while the mask is suspended.
         if (id !== selected || mode?.kind !== 'mask') select(id);
@@ -503,6 +503,5 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         </section>;
       })}
       <Chat {...{ snapshot, client, expire, renderIssue }} comparisonCards />
-      {!selected && error && <p role="alert">{error}</p>}
     </>} />;
 }

@@ -161,8 +161,10 @@ Rules:
 - Reveal the Inspector for conflict recovery, History and artwork review.
   Retain Placement's folded state across selection and review changes.
 - Let fields handle Escape. Outside fields, close the overlay first, exit
-  artwork review through its existing callback next, then move up the
-  editable layer tree.
+  concept or candidate review next, then move up the editable layer tree.
+  Escape keeps cutout inspection and its marks active.
+- Show action errors in the visible Inspector, Chat or Scene without opening
+  a pane or repeating the alert.
 
 ### Slice 2: Reconstruct a long conversation from project data
 

@@ -13,7 +13,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   production?: {
     selected: string; select: (id: string) => void; flag: (id: string) => ReactNode;
     inspection: Inspection | undefined; pending: boolean; inspector: ReactNode; toolbar: ReactNode;
-    exitInspection: () => void; exitLabel: string;
+    exitInspection: () => void; exitLabel: string; exitInspectionOnEscape: boolean; actionError: string;
   };
   controller: SceneController; session: Session; artwork: Artwork; title: string;
   chat: (selected: string, canGenerate: boolean) => ReactNode; controls?: ReactNode;
@@ -75,7 +75,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   }, [owner]);
   function escape(closeOverlay: () => boolean) {
     if (closeOverlay()) return true;
-    if (inspection && production) {
+    if (inspection && production?.exitInspectionOnEscape) {
       production.exitInspection();
       return 'review';
     }
@@ -120,6 +120,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           {controls}
         </>}
         onEscape={escape}
+        actionError={production?.actionError}
         onUndo={redo => {
           if (!editable) return false;
           controller.step(redo ? 'redo' : 'undo');

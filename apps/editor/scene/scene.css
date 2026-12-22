@@ -180,6 +180,7 @@
 .workbench-body.overlay .left .workbench-pane { left: 0; }
 .workbench-body.overlay .right .workbench-pane { right: 0; }
 .workbench-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.workbench-action-error { flex: none; padding: 8px 12px; }
 .workbench-footer { flex: none; padding: 10px 12px; background: var(--chrome); border-top: 1px solid var(--line); }
 .workbench-section.ember-button {
   width: 100%;
