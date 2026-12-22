@@ -13,7 +13,7 @@ import './live.css';
 type Props = Access & {
   offline: boolean; refresh: () => Promise<void>; sceneUpdates: number;
   snapshot: JobSnapshot; current: Concepts['current']; status: ReactNode; chat: ReactNode;
-  projectInfo: (action: ReactNode) => ReactNode; editPlan: ReactNode;
+  projectInfo: (action: ReactNode, includeComparisons?: boolean) => ReactNode; editPlan: ReactNode;
 };
 
 const layerOrder = { background: 0, frame: 1, prop: 2 };
@@ -68,7 +68,7 @@ export function Live(props: Props) {
   }, [document, controller, update, signal, expire, attempt]);
 
   if (controller) return <LiveScene {...props} controller={controller} document={document}
-    info={projectInfo(editPlan)} conceptId={current?.frozen.approval.conceptId} />;
+    info={projectInfo(editPlan, false)} conceptId={current?.frozen.approval.conceptId} />;
 
   const plan = current?.frozen.approval;
   const job = current?.job;

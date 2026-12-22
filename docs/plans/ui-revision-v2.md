@@ -196,85 +196,29 @@ Rules:
 
 ### Slice 3: Find and inspect prompts in Chat
 
-- **Status:** in progress
+- **Status:** merged in #130
 - **Merge:** on green
 - **Depends on:** Slice 1, Slice 2
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/122 (2a477b00583eed29026299b8a46c3a4f4fd20a85) on 2026-12-21.
-
-Mockup: [Workbench Chat and Find](mockups/ui-revision-v2/3.html)
-
-**Outcome** The full-height Chat from 1 displays the chronological groups
-from 2 with stable paging and reachable controls.
+Workbench Chat now puts attention, Find, and filters above the conversation
+and keeps the selected prop's draft and eligible trial controls in the
+footer. The timeline folds routine updates and expands prompts and paired
+methods. The busy fixture and private synthetic API journey cover paging,
+reconnect, targeting a warning, and reviewing an older prompt after reload.
 
 **Changes for members** Find, filters and an attention strip lead directly
 to earlier work. The composer stays at the bottom while messages scroll.
 
-Own Chat and the shared comparison components in `live/LiveScene.tsx`,
-plus history integration in `home/Jobs.tsx` and `home/Review.tsx`. Keep
-selection, displayed group and review state in `LiveScene`. Feed the
-projection from 2 and one Compare callback to the Chat card and saved
-artwork panel. Both may show Compare through the same method component.
-Keep one project history reader including reconnect gap repair, Earlier
-messages, errors and retry. Keep non-comparison controls and issue links.
-Render job status and pause, resume, cancel and recovery controls only
-once per comparison job in Chat. Keep fresh-pair recovery on its card.
-Keep the selected prop's draft, Generate variant and eligible local trial
-actions with limits visible before submission. Hide the composer during
-review.
+Rules:
 
-Use collapsible phases, one expandable entry per prompt and compact
-comparison summaries with target, prompt, result and warning counts.
-Fold runs of at least three routine summaries or actions. Keep prompts,
-issues, milestones and actionable states discoverable. One expansion
-shows both methods for a pair. Keep new submissions and the selected
-prop's warning visible on reopen, respecting subsequent manual collapse.
-Own the single warning renderer. At rest, keep the text beside its Compare
-button inside the method row in `Local comparison 1` or its corresponding
-group. During review of that method, move the text beside Apply with the
-method name. Return it on switch or exit. Retain one
-`comparison-warnings-<jobId>` target for both Compare instances and the
-matching Apply, even through folds, filters and pane changes. Use counts
-or links elsewhere, including search hits and Method details. Never
-repeat the warning text or describe the sibling with it.
-
-Count only method warnings and blocked methods in attention. Link each
-to its method. Offer an Issues filter for those methods and every loaded
-ordinary report, including the tassel and lettering after paging. Preserve
-ordinary Compare links, plain text fallback and latest per-layer flags.
-Do not infer resolution or label historical reports as open.
-
-Own a shared thumbnail component for both panes and Find. Draw prepared
-variants from `document.artwork()` with known dimensions. For other ready
-results in view, use the existing `artwork` helper with
-`client.file(result.variantId)`, project path and abort signal. Downsample
-to thumbnail size. Deduplicate
-by variant, limit to two concurrent loads and bound the thumbnail cache.
-Cancel obsolete work and release images on session end. Respect access
-denial. Use labeled placeholders while loading or unavailable. Never
-start a comparison or fetch all candidates and effects to populate a list.
-
-Pin attention and Find above the scroller. Search loaded text and all
-comparison receipts, label the limit and offer Earlier messages without
-losing the query. Support All, Prompts, Comparisons and Issues. Reveal and
-focus matches inside folds, including activity. Preserve the first visible
-entry and offset through prepends, updates and collapse. Follow new entries
-only at the bottom. Back to latest clears obstructing filters and returns
-to the newest entry. Keep keyboard navigation and visible focus throughout.
-
-**Verify** Mount Chat with the fixture. Compare reset and steps 1–2
-against Decision 2. Find “oxblood” without scrolling, reveal its
-methods in one activation and find “moodier” only after paging. Check
-empty results, retry, repeated paging, new events while reading and anchor
-restoration. Assert two attention items for the story even after paging.
-Check request bounds with offscreen cards, failed loads and account change.
-Run home, live, material and redesign browser coverage. Keep
-the separate [Left lantern reload test](../../tests/browser/redesign.spec.ts)
-through the real API and synthetic provider. Append 50 later entries, prove
-the warning is outside the latest page, reload and select Left lantern.
-Before and after Earlier messages assert one prompt and one warning, only
-on Kontext. Check the exact accessible Apply description during review
-and keep the assertion that there is no issue retry.
+- Keep one history reader for earlier pages and reconnect gaps. Project
+  ordered entries from loaded rows and include all saved comparison
+  receipts in Find. Preserve the reading position while entries load.
+- Keep method status and recovery controls on their Chat card. Use one
+  warning description per method and move it beside Apply during review.
+- Share thumbnails across Chat, Find, and saved artwork. Fetch visible
+  variants only, deduplicate work, limit concurrent loads, and release
+  obsolete work and session data.
 
 ### Slice 4: Keep the review decision in view
 

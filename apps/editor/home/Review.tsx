@@ -142,7 +142,7 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
     }, 'edit plan')}>Edit plan</Button>
     {failure === 'edit plan' && error}
   </> : null;
-  const projectInfo = (action: ReactNode) => <div className="project-info">
+  const projectInfo = (action: ReactNode, includeComparisons = true) => <div className="project-info">
     <strong>{project.name}</strong>
     {offline && <p role="status">Reconnecting…</p>}
     {(failure === 'project' || !editPlan) && error}
@@ -158,7 +158,8 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
         setEdits(next);
       }}>Use saved plan</Button>
     </div>)}
-    {snapshot.jobs.filter((job, index) => job.state !== 'completed' || index === snapshot.jobs.length - 1)
+    {snapshot.jobs.filter((job, index) => (includeComparisons || !job.comparisonId)
+      && (job.state !== 'completed' || index === snapshot.jobs.length - 1))
       .map(job => <JobStatus key={job.id} job={job} busy={busy || offline || !!session.generationDisabled}
         conceptProgress={liveProgress?.find(update => update.jobId === job.id && update.attempt === job.attempt)}
         production={!!current?.job || snapshot.jobs.some(j => j.result?.kind === 'build')}

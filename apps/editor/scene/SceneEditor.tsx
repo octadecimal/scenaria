@@ -12,6 +12,7 @@ import './scene.css';
 
 export function SceneEditor({ controller, session, artwork, title, chat, controls, production }: {
   production?: {
+    chatHeader?: ReactNode; chatTop?: ReactNode; chatFooter?: ((canGenerate: boolean) => ReactNode) | undefined;
     selected: string; select: (id: string) => void; flag: (id: string) => ReactNode;
     inspection: Inspection | undefined; pending: boolean; inspector: ReactNode; toolbar: ReactNode;
     exitInspection: () => void; exitLabel: string; exitInspectionOnEscape: boolean; actionError: string;
@@ -137,8 +138,10 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
             onClick={() => { show(!history); compare(undefined); }}>History</Button>
           {!conflict && !history && production?.toolbar}
         </>}
-        chat={<div className="chat-content"><strong>{element?.name ?? 'Whole scene'}</strong>
-          {chat(selected, controller.ready && !current && !history)}</div>}
+        chatHeader={production?.chatHeader} chatTop={production?.chatTop} chatFooter={production?.chatFooter?.(controller.ready && !current && !history)}
+        chat={production ? chat(selected, controller.ready && !current && !history)
+          : <div className="chat-content"><strong>{element?.name ?? 'Whole scene'}</strong>
+            {chat(selected, controller.ready && !current && !history)}</div>}
         canvas={<Canvas {...{ scene, artwork, selected, solo, editable, inspection }}
           localActions={controller.localActions}
           select={id => { select(id); show(false); }}
