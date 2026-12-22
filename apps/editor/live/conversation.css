@@ -113,6 +113,12 @@
 .conversation-method-status { position: absolute; right: 0; top: 0; }
 
 .comparison-artwork { display: grid; gap: 6px; min-width: 0; }
+.comparison-heading, .conversation-card-links { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.comparison-heading { justify-content: space-between; }
+.conversation-card-links { padding: 4px 10px; border-top: 1px solid var(--line); }
+.comparison-heading .ember-button, .conversation-card-links .ember-button {
+  min-height: 28px; color: var(--accent); font-size: 12px;
+}
 .comparison-target { display: flex; align-items: center; gap: 8px; }
 .workbench-scroll:has(.comparison-artwork) .workbench-layers > div { max-height: min(228px, 29vh); overflow: auto; }
 .comparison-artwork h4 { margin: 0; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }

@@ -168,6 +168,10 @@
 .workbench-rail.ember-button:hover { background: var(--row-hover); color: var(--text); }
 .workbench-rail > :is(strong, span) { writing-mode: vertical-rl; }
 .workbench-rail strong { letter-spacing: .02em; }
+.workbench-rail-attention {
+  display: grid; place-items: center; min-width: 18px; min-height: 18px; border-radius: 50%;
+  background: #3f3516; color: var(--workbench-warning); font-size: 11px;
+}
 .workbench-rail span {
   color: var(--workbench-quiet);
   font-size: 12px;

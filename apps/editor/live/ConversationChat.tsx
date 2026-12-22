@@ -60,12 +60,14 @@ function identifyRuns(runs: ConversationEntry[][], previous: Map<string, PhaseOw
   });
 }
 
-export function useConversationChat({ conversation, reader, selected, select, renderIssue, card, thumbnail, targetName }: {
+export function useConversationChat({ conversation, reader, selected, select, renderIssue, card, thumbnail, targetName,
+  available }: {
   conversation: Conversation; reader: ReturnType<typeof useChatHistory>;
   selected: string; select: (id: string) => void; renderIssue: (entry: IssueEntry) => ReactNode;
   card: (comparison: ConversationComparison, open: boolean, actionable: boolean) => ReactNode;
   targetName: (comparison: ConversationComparison) => string;
   thumbnail: (comparison: ConversationComparison) => ReactNode;
+  available: (comparison: ConversationComparison, jobId?: string) => boolean;
 }) {
   const [filter, setFilter] = useState<Filter>('All');
   const [query, setQuery] = useState('');
@@ -114,9 +116,10 @@ export function useConversationChat({ conversation, reader, selected, select, re
   const toggle = (key: string, open: boolean) => setOverrides(previous => new Map(previous).set(key, open));
   const isOpen = (key: string, fallback = false) => overrides.get(key) ?? fallback;
 
-  function reveal(key: string, pair?: ConversationComparison) {
+  function reveal(key: string, pair?: ConversationComparison, selectLayer = true) {
+    if (pair && !available(pair, key.startsWith('method:') ? key.slice('method:'.length) : undefined)) return;
     explicitLayout.current = true;
-    if (pair && pair.receipt.request.elementId !== selected) select(pair.receipt.request.elementId);
+    if (selectLayer && pair && pair.receipt.request.elementId !== selected) select(pair.receipt.request.elementId);
     setFilter('All');
     setFinding(false);
     setDestination(key);
@@ -294,8 +297,12 @@ export function useConversationChat({ conversation, reader, selected, select, re
       ? [{ key: row.key, text: messageText(row.entry.message),
           pair: conversation.comparisons.get(row.entry.comparisonId ?? '') }] : []),
   ].filter(hit => hit.text.toLowerCase().includes(needle)) : [];
+  const entryCount = conversation.entries.length + earlier.length;
   return {
-    header: <span className="conversation-count">{conversation.entries.length + earlier.length} loaded entries · {pairs.length} comparisons</span>,
+    revealComparison: (pair: ConversationComparison, jobId?: string) =>
+      reveal(jobId ? 'method:' + jobId : pair.key, pair, false),
+    rail: { entries: entryCount, attention: attentionItems.length },
+    header: <span className="conversation-count">{entryCount} loaded entries · {pairs.length} comparisons</span>,
     top: <>
       {attentionItems.length > 0 && <div className="conversation-attention">
         <button aria-label={attentionItems.length + ' need attention'} aria-expanded={attentionOpen} onClick={() => setAttention(!attentionOpen)}>

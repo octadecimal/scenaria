@@ -603,9 +603,10 @@ test('a saved redesign warning stays with its own method during review and after
     await zoom.press('End');
     await split.press('Home');
     await button(page, 'Isolated').click();
-    await button(page, 'Method details').click();
+    const details = inspector.getByRole('button', { name: 'Method details', exact: true });
+    await details.click();
     await expect(inspector.getByText('flux-kontext · v1', { exact: true })).toBeVisible();
-    await button(page, 'Method details').click();
+    await details.click();
     for (const width of [1524, 1000, 700]) {
       await page.setViewportSize({ width, height: 840 });
       if (await inspector.isVisible()) await button(page, 'Hide Inspector').click();
