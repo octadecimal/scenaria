@@ -15,7 +15,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     chatHeader?: ReactNode; chatTop?: ReactNode; chatFooter?: ((canGenerate: boolean) => ReactNode) | undefined;
     selected: string; select: (id: string) => void; flag: (id: string) => ReactNode;
     inspection: Inspection | undefined; pending: boolean; inspector: ReactNode; toolbar: ReactNode;
-    reviewControls?: ReactNode; currentArtwork?: string | undefined;
+    reviewControls?: ReactNode; currentArtwork?: string | undefined; onReviewControlsReady?: () => void;
     exitInspection: () => void; exitLabel: string; exitInspectionOnEscape: boolean; actionError: string;
   };
   controller: SceneController; session: Session; artwork: Artwork; title: string;
@@ -169,6 +169,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           comparison={conflict ? 'Saved / Local' : 'Snapshot / Current'} />}
         inspectorAttention={conflict ? 'conflict' : history ? 'history' : inspection ? 'inspection' : undefined}
         inspectorFooter={inspection && production?.reviewControls}
+        onReviewControlsReady={inspection ? production?.onReviewControlsReady : undefined}
         sceneActions={inspection && production && (production.reviewControls ?? <Button onClick={() => {
           production.exitInspection();
         }}>

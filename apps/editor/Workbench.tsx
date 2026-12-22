@@ -44,6 +44,7 @@ type WorkbenchProps = {
   inspector: ReactNode;
   inspectorAttention?: 'conflict' | 'history' | 'inspection' | undefined;
   inspectorFooter?: ReactNode;
+  onReviewControlsReady?: (() => void) | undefined;
   actionError?: string | undefined;
   sceneActions?: ReactNode;
   selection?: string;
@@ -58,7 +59,7 @@ function isField(target: EventTarget | null) {
 
 export function Workbench({
   identity, status, toolbar, chat, chatHeader, chatTop, chatFooter, canvas, inspector, inspectorAttention, inspectorFooter,
-  actionError, sceneActions, selection, onEscape, onUndo,
+  actionError, sceneActions, selection, onEscape, onUndo, onReviewControlsReady,
 }: WorkbenchProps) {
   const prefix = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -112,9 +113,13 @@ export function Workbench({
   useLayoutEffect(() => {
     const previous = previousAttention.current;
     previousAttention.current = { reason: inspectorAttention, narrow };
-    if (!inspectorAttention || open.Inspector || (previous?.reason === inspectorAttention && previous.narrow === narrow)) return;
-    if (narrow) setCompact('Inspector');
-    else setDesktop(panes => ({ ...panes, Inspector: true }));
+    if (inspectorAttention && !open.Inspector && (previous?.reason !== inspectorAttention || previous.narrow !== narrow)) {
+      if (narrow) setCompact('Inspector');
+      else setDesktop(panes => ({ ...panes, Inspector: true }));
+      return;
+    }
+    // Focus the controls only after any automatic Inspector reveal has committed.
+    onReviewControlsReady?.();
   });
 
   function closeTools(menu: HTMLDetailsElement, restore: boolean) {

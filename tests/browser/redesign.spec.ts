@@ -552,6 +552,32 @@ test('compare both in the editor, preserve the split and reopen with three saved
   }
 });
 
+for (const width of [1000, 700]) {
+  test(`keyboard review follows the controls from Chat to Inspector at ${width}px`, async ({ page }) => {
+    const stack = await redesignPreview(0, undefined, 'comparison', 'flux-kontext');
+    try {
+      await openProject(page, stack);
+      await page.getByLabel('Refinement prompt').fill(redesignPrompt);
+      await button(page, 'Compare both').click();
+      const compare = page.getByRole('region', { name: 'Local comparison 1', exact: true })
+        .getByRole('button', { name: 'Compare Kontext', exact: true });
+      await expect(compare).toBeEnabled({ timeout: 15_000 });
+      await page.setViewportSize({ width, height: 840 });
+      await expect(button(page, 'Hide Chat')).toBeVisible();
+      await compare.press('Enter');
+      const inspector = page.getByRole('region', { name: 'Inspector', exact: true });
+      await expect(inspector.getByRole('button', { name: 'Keep original' })).toBeFocused();
+      await inspector.getByRole('button', { name: 'Compare Structure Control', exact: true }).press('Enter');
+      await expect(inspector.getByRole('button', { name: 'Apply Structure Control', exact: true })).toBeVisible();
+      await expect(inspector.getByRole('button', { name: 'Keep original' })).toBeFocused();
+      await expect(button(page, 'Keep original')).toHaveCount(1);
+    } finally {
+      await page.close();
+      await stack.close();
+    }
+  });
+}
+
 test('a saved redesign warning stays with its own method during review and after reopen', async ({ page }) => {
   const stack = await redesignPreview(0, undefined, 'comparison', 'flux-kontext');
   try {

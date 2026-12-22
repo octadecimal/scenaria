@@ -421,7 +421,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const keyboardPreview = useRef<string | undefined>(undefined);
   const reviewControlsNode = useRef<HTMLDivElement>(null);
   const viewedJobId = reviewMethod ? reviewMethod.member.jobId : undefined;
-  useEffect(() => {
+  function focusReviewControls() {
     if (!viewedJobId || keyboardPreview.current !== viewedJobId) return;
     keyboardPreview.current = undefined;
     const invoker = compareInvoker.current;
@@ -429,7 +429,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     if (active === invoker || active === window.document.body) {
       reviewControlsNode.current?.querySelector<HTMLButtonElement>('[data-keep-original]')?.focus({ preventScroll: true });
     }
-  }, [viewedJobId]);
+  }
   const closeReview = () => {
     const invoker = compareInvoker.current;
     compareInvoker.current = undefined;
@@ -628,7 +628,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         ...inspection,
         sides: [originalActive ? 'Original' : 'Original · saved', redesign.method + (reviewMethod?.live ? ' · in scene' : ' · candidate')],
         previewStatus: `Previewing ${redesign.method} on ${element.name} · ${reviewMethod?.live ? 'in scene' : 'not applied'}`,
-      } : inspection, inspector, pending, reviewControls,
+      } : inspection, inspector, pending, reviewControls, onReviewControlsReady: focusReviewControls,
       exitInspection: closeReview, exitLabel: redesign ? 'Keep original' : 'Done reviewing',
       exitInspectionOnEscape: mode?.kind !== 'mask', actionError: error,
       select: id => {

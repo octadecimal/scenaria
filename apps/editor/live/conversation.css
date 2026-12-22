@@ -70,6 +70,8 @@
 .conversation-method { display: flex; align-items: flex-start; gap: 10px; padding: 5px; border: 1px solid transparent; border-radius: 9px; }
 .conversation-method.in-scene { box-shadow: inset 3px 0 var(--accent); background: #ff8a2b12; }
 .conversation-method.viewed { border-color: var(--workbench-preview); background: #7fdcf012; }
+.conversation-card-body .conversation-method.viewed { background: #1b3a44; }
+.conversation-method.viewed .ember-button[aria-pressed="true"] { box-shadow: none; }
 .conversation-method p, .conversation-warning p { margin: 0; }
 .conversation-warning p, .conversation-method .conversation-warning p { color: var(--workbench-warning); }
 .conversation-method-controls { min-width: 0; }
