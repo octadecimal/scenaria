@@ -202,52 +202,61 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     if (event.button === 0 && drag.change && editable) edit(drag.change);
   }
   const box = layout.placements[selected] && !before && !inspection && !error && bounds(display, selected);
-  return <div className="artboard">
-    <div className="artboard-label"><strong>{inspection?.label ?? (before ? comparison : isolate ? 'Solo' : 'Landscape')}</strong>
+  const label = inspection?.label ?? (before ? comparison : isolate ? 'Solo' : 'Current scene');
+  const selection = scene.hierarchy.elements.find(element => element.id === selected);
+  return <>
+    <div className="workbench-scene-status">
+      <strong className={inspection ? 'preview' : ''}>{label}</strong>
       {cancelled ? <FieldError id={id + '-drag'}>Drag cancelled. Try again.</FieldError>
-        : <span>{layout.size.width} × {layout.size.height}</span>}</div>
-    <div className="artboard-image scene-board" style={{ '--split': split + '%' } as CSSProperties}
-      onPointerDownCapture={prepareSelection} onPointerDown={start}
-      onDoubleClick={event => {
-        if (before || !editable) return;
-        const path = hit.current?.hitTest(point(event)) ?? [];
-        select(path[path.indexOf(selected) + 1] ?? selected);
-      }}
-      onPointerMove={event => {
-        if (drag?.id !== event.pointerId) return;
-        // Releasing the primary button while another is held sends a move
-        // with button 0. An ordinary hover after a dialog has button -1.
-        if (!(event.buttons & 1)) return finish(event);
-        if (!drag.change && Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) < 4) return;
-        if (drag.invalid) {
-          setDrag(undefined);
-          setCancelled(true);
-          return;
-        }
-        // Map both ends through the current board rectangle after a refresh.
-        setDrag(adjust(drag, point(drag), point(event)));
-      }}
-      onPointerCancel={cancel}
-      onLostPointerCapture={cancel}
-      onPointerUp={finish}>
-      <div id={id} ref={host} hidden={!!error} />
-      {box && <div className="scene-box" style={box}><button aria-label="Resize selection" disabled={!editable}
-        onKeyDown={event => {
-          const direction = event.key === 'ArrowUp' ? 1 : event.key === 'ArrowDown' ? -1 : 0;
-          if (!direction) return;
-          event.preventDefault();
-          const { scaleX, scaleY } = layout.placements[selected]!;
-          const factor = 1.05 ** direction;
-          edit({ target: selected, edit: { type: 'ResizeElement', scaleX: scaleX * factor, scaleY: scaleY * factor } });
-        }} /></div>}
-      {!error && inspection?.overlay}
-      {!error && inspection?.sides && <div className="scene-comparison-labels" aria-hidden="true">
-        <span>{inspection.sides[0]}</span><span>{inspection.sides[1]}</span>
-      </div>}
-      {(before || inspection?.before) && <Divider label="Compare scenes" controls={id} axis="x" className="ember-comparison-divider"
-        value={split} min={0} max={100} step={5} unitsPerPixel={() => 100 / (host.current?.clientWidth || 1)}
-        onChange={setSplit} />}
+        : <span>{selection ? selection.name + ' selected' : 'Nothing selected'}</span>}
+      <span className="workbench-dimensions">Landscape · {layout.size.width.toLocaleString('en-US')} × {layout.size.height.toLocaleString('en-US')}</span>
     </div>
-    {error && <FieldError id={id + '-error'}>{error}</FieldError>}
-  </div>;
+    <div className="workbench-grid">
+      <div className="artboard" style={{ '--art-ratio': layout.size.width / layout.size.height } as CSSProperties}>
+        <div className="artboard-image scene-board" data-preview={!!inspection} style={{ '--split': split + '%' } as CSSProperties}
+          onPointerDownCapture={prepareSelection} onPointerDown={start}
+          onDoubleClick={event => {
+            if (before || !editable) return;
+            const path = hit.current?.hitTest(point(event)) ?? [];
+            select(path[path.indexOf(selected) + 1] ?? selected);
+          }}
+          onPointerMove={event => {
+            if (drag?.id !== event.pointerId) return;
+            // Releasing the primary button while another is held sends a move
+            // with button 0. An ordinary hover after a dialog has button -1.
+            if (!(event.buttons & 1)) return finish(event);
+            if (!drag.change && Math.hypot(event.clientX - drag.clientX, event.clientY - drag.clientY) < 4) return;
+            if (drag.invalid) {
+              setDrag(undefined);
+              setCancelled(true);
+              return;
+            }
+            // Map both ends through the current board rectangle after a refresh.
+            setDrag(adjust(drag, point(drag), point(event)));
+          }}
+          onPointerCancel={cancel}
+          onLostPointerCapture={cancel}
+          onPointerUp={finish}>
+          <div id={id} ref={host} hidden={!!error} />
+          {box && <div className="scene-box" style={box}><button aria-label="Resize selection" disabled={!editable}
+            onKeyDown={event => {
+              const direction = event.key === 'ArrowUp' ? 1 : event.key === 'ArrowDown' ? -1 : 0;
+              if (!direction) return;
+              event.preventDefault();
+              const { scaleX, scaleY } = layout.placements[selected]!;
+              const factor = 1.05 ** direction;
+              edit({ target: selected, edit: { type: 'ResizeElement', scaleX: scaleX * factor, scaleY: scaleY * factor } });
+            }} /></div>}
+          {!error && inspection?.overlay}
+          {!error && inspection?.sides && <div className="scene-comparison-labels" aria-hidden="true">
+            <span>{inspection.sides[0]}</span><span>{inspection.sides[1]}</span>
+          </div>}
+          {(before || inspection?.before) && <Divider label="Compare scenes" controls={id} axis="x" className="ember-comparison-divider"
+            value={split} min={0} max={100} step={5} unitsPerPixel={() => 100 / (host.current?.clientWidth || 1)}
+            onChange={setSplit} />}
+        </div>
+        {error && <FieldError id={id + '-error'}>{error}</FieldError>}
+      </div>
+    </div>
+  </>;
 }

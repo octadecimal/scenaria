@@ -325,6 +325,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       disabled={viewing || group.request.elementId !== selected || variant?.id !== group.request.variantId}
       onClick={() => compareMethod(group, member)}>{applied ? name + ' · In scene' : 'Compare ' + name}</Button>;
   }
+  const closeReview = () => select(selected);
   const inspector = <div className="scene-fields live-actions">
     {pending && <p role="status">Loading preview…</p>}
     {error && <p role="alert">{error}</p>}
@@ -364,7 +365,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
             select(selected);
           }}>{redesign ? 'Apply ' + redesign.method : 'Apply candidate'}</Button>}
       </>}
-      <Button onClick={() => select(selected)}>{redesign ? 'Keep original' : 'Done reviewing'}</Button>
+      <Button onClick={closeReview}>{redesign ? 'Keep original' : 'Done reviewing'}</Button>
     </>}
     {displayedGroup && (!inspection || redesign) && <section className="live-issue" aria-label="Saved redesign artwork">
       {!inspection && selectedGroups.length > 1 && <label>Saved comparisons
@@ -413,6 +414,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   return <SceneEditor controller={controller} title={project.name} session={document.session}
     artwork={document.artwork} controls={status} production={{
       selected, inspection, inspector, pending,
+      ...(redesign && { exitRedesign: closeReview }),
       select: id => {
         // A drag reselects its target even while the mask is suspended.
         if (id !== selected || mode?.kind !== 'mask') select(id);

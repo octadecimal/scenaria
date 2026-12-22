@@ -1,0 +1,230 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Button, Divider } from '../../libs/ui/index.tsx';
+
+type Side = 'Chat' | 'Inspector';
+const sides = ['Chat', 'Inspector'] as const;
+
+export function WorkbenchIcon({ name, small }: {
+  name: 'left' | 'right' | 'down' | Side; small?: boolean;
+}) {
+  const paths = {
+    left: 'm15 18-6-6 6-6', right: 'm9 18 6-6-6-6', down: 'm6 9 6 6 6-6',
+    Chat: 'M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l1.5-4A8.5 8.5 0 1 1 21 11.5Z',
+    Inspector: 'M4 6h16M4 12h16M4 18h16M9 4v4m6 2v4m-4 2v4',
+  };
+  return <svg className={small ? 'workbench-icon small' : 'workbench-icon'} viewBox="0 0 24 24" aria-hidden="true">
+    <path d={paths[name]} />
+  </svg>;
+}
+
+export function WorkbenchSection({ label, count, children }: {
+  label: string; count?: number; children: ReactNode;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(true);
+  return <>
+    <Button tone="quiet" className="workbench-section" aria-expanded={open} aria-controls={id}
+      onClick={() => setOpen(!open)}>
+      <WorkbenchIcon name={open ? 'down' : 'right'} small />{label}{count !== undefined && <span>{count}</span>}
+    </Button>
+    <div id={id} hidden={!open}>{children}</div>
+  </>;
+}
+
+type WorkbenchProps = {
+  identity: ReactNode;
+  status: ReactNode;
+  toolbar: ReactNode;
+  chat: ReactNode;
+  chatHeader?: ReactNode;
+  chatFooter?: ReactNode;
+  canvas: ReactNode;
+  inspector: ReactNode;
+  inspectorFooter?: ReactNode;
+  sceneActions?: ReactNode;
+  selection?: string;
+  onEscape: (closeOverlay: () => boolean) => boolean | 'review';
+  onUndo: (redo: boolean) => boolean;
+};
+
+function isField(target: EventTarget | null) {
+  return target instanceof HTMLElement && (target.isContentEditable ||
+    !!target.closest('input, textarea, select, [role="textbox"], [role="combobox"]'));
+}
+
+export function Workbench({
+  identity, status, toolbar, chat, chatHeader, chatFooter, canvas, inspector, inspectorFooter,
+  sceneActions, selection, onEscape, onUndo,
+}: WorkbenchProps) {
+  const prefix = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const activeScene = useRef<HTMLElement>(null);
+  const lastControl = useRef<Partial<Record<Side, HTMLElement>>>({});
+  const focusRequest = useRef<{ side: Side; restore: boolean }>(null);
+  const resizing = useRef<{ side: Side; divider: Element }>(null);
+  const [width, setWidth] = useState(() => document.documentElement.clientWidth - 2);
+  const [desktop, setDesktop] = useState({ Chat: true, Inspector: true });
+  const [compact, setCompact] = useState<Side | null>();
+  const [lastSide, setLastSide] = useState<Side>('Chat');
+  const [preferred, setPreferred] = useState({ Chat: 392, Inspector: 328 });
+  const narrow = width < 1098;
+  const overlay = width < 758;
+  const compactSide = compact === undefined
+    ? desktop[lastSide] ? lastSide : sides.find(side => desktop[side])
+    : compact ?? undefined;
+  const open = narrow ? { Chat: compactSide === 'Chat', Inspector: compactSide === 'Inspector' } : desktop;
+  const maxWidth = narrow ? 360 : 560;
+  const available = width - 300 - sides.reduce((sum, side) => sum + (open[side] ? 7 : 44), 0);
+  const chatWidth = Math.min(preferred.Chat, maxWidth, Math.max(260, available - (open.Inspector ? 260 : 0)));
+  const fitted = {
+    Chat: chatWidth,
+    Inspector: Math.min(preferred.Inspector, maxWidth, Math.max(260, available -
+      (open.Chat ? chatWidth : 0))),
+  };
+
+  useLayoutEffect(() => {
+    const node = root.current!;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const active = document.activeElement;
+      const divider = active?.closest('.workbench-side > [role="separator"]');
+      const side = sides.find(item => divider?.getAttribute('aria-controls') === prefix + item);
+      if (side && divider) resizing.current = { side, divider };
+      setWidth(entry.contentRect.width);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [prefix]);
+
+  useLayoutEffect(() => {
+    const resize = resizing.current;
+    const request = focusRequest.current ?? (resize && !resize.divider.isConnected
+      ? { side: resize.side, restore: false } : null);
+    focusRequest.current = null;
+    resizing.current = null;
+    for (const side of sides) {
+      const pane = document.getElementById(prefix + side);
+      if (open[side] && request?.side !== side) continue;
+      const focused = document.activeElement;
+      const saved = lastControl.current[side];
+      if (request?.side === side || (!open[side] && saved && (pane?.contains(focused) ||
+          (focused === document.body && saved.dataset.workbenchFocused === 'true')))) {
+        const match = request?.restore && saved?.isConnected && saved.getClientRects().length
+          ? saved : root.current?.querySelector<HTMLElement>(`[data-pane-toggle="${side}"]`);
+        (match ?? activeScene.current)?.focus({ preventScroll: true });
+        if (saved) delete saved.dataset.workbenchFocused;
+      }
+    }
+  });
+
+  function toggle(side: Side, source?: HTMLElement) {
+    const closing = open[side];
+    const pane = document.getElementById(prefix + side);
+    const active = document.activeElement;
+    if (closing && (pane?.contains(active) || !source)) focusRequest.current = { side, restore: false };
+    if (!closing) focusRequest.current = { side, restore: true };
+    setLastSide(side);
+    if (narrow) setCompact(closing ? null : side);
+    else {
+      setCompact(undefined);
+      setDesktop({ ...desktop, [side]: !closing });
+    }
+  }
+
+  useEffect(() => {
+    function key(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey ||
+        !root.current?.contains(document.activeElement) && document.activeElement !== document.body ||
+        event.target instanceof Element && event.target.closest('dialog[open], [role="dialog"], [aria-expanded="true"][role="combobox"]')) return;
+      if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        const handled = onEscape(() => {
+          if (!overlay || !compactSide) return false;
+          toggle(compactSide);
+          return true;
+        });
+        if (!handled) return;
+        if (handled === 'review') activeScene.current?.focus({ preventScroll: true });
+        event.preventDefault();
+      } else if (!isField(event.target)) {
+        if (!event.ctrlKey && !event.metaKey && !event.shiftKey && (event.key === '[' || event.key === ']')) {
+          toggle(event.key === '[' ? 'Chat' : 'Inspector');
+          event.preventDefault();
+        } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+          if (onUndo(event.shiftKey)) event.preventDefault();
+        }
+      }
+    }
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  });
+
+  function pane(side: Side, body: ReactNode, header?: ReactNode, footer?: ReactNode) {
+    const left = side === 'Chat';
+    const context = left ? 'Conversation' : selection;
+    const id = prefix + side;
+    const divider = open[side] && !overlay && <Divider axis="x" label={'Resize ' + side}
+      controls={id} min={260}
+      max={Math.min(maxWidth, available - (open[left ? 'Inspector' : 'Chat'] ? fitted[left ? 'Inspector' : 'Chat'] : 0))}
+      value={fitted[side]} step={16} unitsPerPixel={left ? 1 : -1}
+      onChange={value => setPreferred(previous => ({ ...previous, [side]: value }))} />;
+    return <div className={`workbench-side ${left ? 'left' : 'right'}`}>
+      {!left && divider}
+      <section id={id} aria-label={side} className={'workbench-pane' + (left ? '' : ' workspace-inspector')}
+        hidden={!open[side]} style={{ width: overlay ? 420 : fitted[side] }}
+        onFocusCapture={event => {
+          if (!event.target.closest('.workbench-collapse')) {
+            const previous = lastControl.current[side];
+            if (previous) delete previous.dataset.workbenchFocused;
+            lastControl.current[side] = event.target;
+            event.target.dataset.workbenchFocused = 'true';
+          }
+        }}
+        onBlurCapture={event => {
+          if (event.relatedTarget) delete event.target.dataset.workbenchFocused;
+        }}>
+        <header className="workbench-pane-header">
+          <h2>{side}</h2>{header}
+          <Button tone="quiet" className="workbench-collapse" aria-label={'Collapse ' + side}
+            aria-controls={id} aria-expanded={true} onClick={event => toggle(side, event.currentTarget)}>
+            <WorkbenchIcon name={left ? 'left' : 'right'} />
+          </Button>
+        </header>
+        <div className="workbench-scroll">{body}</div>
+        {footer && <footer className="workbench-footer">{footer}</footer>}
+      </section>
+      {!open[side] && <Button tone="quiet" className="workbench-rail" aria-label={'Open ' + side}
+        aria-expanded={false} aria-controls={id} onClick={event => toggle(side, event.currentTarget)}>
+        <WorkbenchIcon name={side} /><strong>{side}</strong>{context && <span>{context}</span>}
+      </Button>}
+      {left && divider}
+    </div>;
+  }
+
+  return <div className="workbench" ref={root}>
+    <header className="app-bar workbench-bar">
+      {identity}
+      <div className="workbench-tools">{narrow ? <details onKeyDown={event => {
+        if (event.key === 'Escape' && event.currentTarget.open && !event.defaultPrevented) {
+          event.preventDefault();
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector('summary')?.focus();
+        }
+      }}>
+        <summary>Tools</summary><div className="workbench-tool-menu">{toolbar}</div>
+      </details> : toolbar}</div>
+      {status}
+      {sides.map(side => <Button key={side} className="workbench-toggle" data-pane-toggle={side}
+        aria-controls={prefix + side} aria-expanded={open[side]} aria-label={(open[side] ? 'Hide ' : 'Show ') + side}
+        onClick={event => toggle(side, event.currentTarget)}>{side}</Button>)}
+    </header>
+    <div className={['workbench-body', overlay && 'overlay',
+      !open.Inspector && sceneActions && 'with-scene-actions'].filter(Boolean).join(' ')}>
+      {pane('Chat', chat, chatHeader, chatFooter)}
+      <section className="workbench-scene" aria-label="Scene canvas" tabIndex={-1} ref={activeScene}>
+        {canvas}
+        {!open.Inspector && sceneActions && <footer className="workbench-footer">{sceneActions}</footer>}
+      </section>
+      {pane('Inspector', inspector, undefined, inspectorFooter)}
+    </div>
+  </div>;
+}

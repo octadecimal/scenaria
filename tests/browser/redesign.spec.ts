@@ -520,6 +520,12 @@ test('a saved redesign warning stays with its own method during review and after
     await expect(group.getByRole('button', { name: /Retry/ })).toHaveCount(0);
     await compare.click();
     await expect(button(page, 'Apply Kontext')).toHaveAccessibleDescription(warning);
+    await page.getByRole('slider', { name: 'Zoom' }).press('Escape');
+    await expect(button(page, 'Keep original')).toBeHidden();
+    await expect(button(page, 'Left lantern')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByText(warning, { exact: true })).toHaveCount(1);
+    await compare.click();
+    await expect(button(page, 'Apply Kontext')).toHaveAccessibleDescription(warning);
     const path = stack.origin + '/projects/' + stack.scope.projectId;
     const snapshot = JobSnapshot.parse(await (await page.request.get(path + '/jobs')).json());
     const controlJob = snapshot.comparisons![0]!.members[0].jobId;
