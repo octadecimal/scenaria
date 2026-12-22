@@ -47,3 +47,5 @@
 .scene-fields input[type=checkbox] { accent-color: var(--accent); }
 .scene-row { flex-wrap: wrap; }
 .scene-row .ember-button { flex: 1; padding: 0 6px; }
+.scene-comparison-labels { position: absolute; inset: 8px 8px auto; display: flex; justify-content: space-between; pointer-events: none; }
+.scene-comparison-labels span { padding: 3px 8px; border-radius: 4px; background: #151821db; color: #fff; font-size: 12px; }

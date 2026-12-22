@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { buffer, json } from 'node:stream/consumers';
 import sharp from 'sharp';
+import { bronze, cropSize, lanternCoverage } from '../tools/trial-scene.ts';
+export { cropSize, lanternCoverage } from '../tools/trial-scene.ts';
 import type { Graph } from '../libs/provider/workflows.ts';
 
 export const redesignPrompt = 'Give the left lantern alternating cobalt and ivory enamel stripes';
@@ -11,17 +13,9 @@ export const baselineSeed = 101;
 export const missedRequestSeed = 102;
 export const changedShapeSeed = 103;
 export const shiftedContactSeed = 104;
-export const cropSize = { width: 40, height: 80 };
-
-export function lanternCoverage(x: number, y: number, bottom: number) {
-  return x >= 10 && x < 30 && y >= 12 && y < bottom;
-}
-
 export function stripe(x: number) {
   return x < 16 || x >= 24 ? [20, 75, 230] : [238, 230, 205];
 }
-
-export const bronze = [116, 62, 40];
 
 async function design(seed: number, width: number, height: number) {
   const rgba = Buffer.alloc(width * height * 4);
@@ -48,7 +42,10 @@ export async function redesignProvider(comparison = false) {
   const controlNet = 'flux1-dev-controlnet-union-pro-2.0.safetensors';
   const unet = 'flux1-dev-kontext_fp8_scaled.safetensors';
   const methods: string[] = [];
-  const fixture = { seeds, methods, offline: false, rejectedDesigns: 0, requests: 0 };
+  const unavailable = new Set<string>();
+  const gates = new Map<string, Promise<void>>();
+  const submissionErrors = new Map<string, number>();
+  const fixture = { seeds, methods, offline: false, rejectedDesigns: 0, requests: 0, unavailable, gates, submissionErrors };
   const server = createServer(async (req, res) => {
     try {
       fixture.requests++;
@@ -56,6 +53,8 @@ export async function redesignProvider(comparison = false) {
       const { pathname } = url;
       const reply = (value: object) => res.setHeader('Content-Type', 'application/json').end(JSON.stringify(value));
       if (fixture.offline) return res.writeHead(503).end();
+      await gates.get(pathname);
+      if (unavailable.has(pathname)) return res.writeHead(404).end();
       if (pathname.startsWith('/object_info/')) {
         const node = pathname.slice('/object_info/'.length);
         return reply({ [node]: { input: { required: { ckpt_name: [[checkpoint]],
@@ -97,7 +96,10 @@ export async function redesignProvider(comparison = false) {
           assert.equal(prompt['10']?.class_type, 'BiRefNetRMBG');
           const text = String(prompt['2']?.inputs.text);
           if (!comparison) assert.ok(text.startsWith(redesignPrompt) || text.startsWith(colorPrompt));
-          methods.push(prompt['15']?.class_type ?? prompt['5']!.class_type);
+          const method = prompt['15']?.class_type ?? prompt['5']!.class_type;
+          methods.push(method);
+          const status = submissionErrors.get(method);
+          if (status) return res.writeHead(status).end();
           // A decoded image with the wrong dimensions is rejected and retried by the real queue.
           const rejected = fixture.rejectedDesigns > 0;
           if (rejected) fixture.rejectedDesigns--;

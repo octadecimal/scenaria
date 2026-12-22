@@ -332,7 +332,7 @@ Rules:
 ### Slice 5: Choose a redesign in place
 
 - **Status:** in progress
-- **Merge:** after testing
+- **Merge:** on green
 - **Depends on:** Slice 4a
 
 Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/112 (14a9214c8230b5362760ef0436640212cdc0d392) on 2026-12-21.

@@ -109,10 +109,21 @@ function reveal(scene: BuiltScene, selected: string) {
 }
 
 export function inspect(saved: BuiltScene, selected: string, zoom: number, isolated: boolean,
-  review: { kind: 'concept'; id: string; region?: Region } | { kind: 'candidate'; item: Comparison }
+  review: { kind: 'concept'; id: string; region?: Region } | { kind: 'candidate'; item: Candidate; method?: string }
     | { kind: 'mask'; variant: VariantRef; brush: Brush }): Inspection | undefined {
-  const scene = review.kind === 'concept' ? saved : reveal(saved, selected);
-  const revealed = scene !== saved;
+  const visible = review.kind === 'concept' ? saved : reveal(saved, selected);
+  const revealed = visible !== saved;
+  let scene = visible;
+  if (review.kind === 'candidate' && review.method) {
+    const originalId = review.item.variantId;
+    const original = saved.variants.find(v => v.id === originalId);
+    const element = saved.hierarchy.elements.find(e => e.id === selected);
+    if (!original || !element || !('variantId' in element) || element.assetId !== original.assetId) return;
+    if (element.variantId !== original.id) {
+      scene = replacement(visible, { elementId: selected, artwork: { variant: original },
+        pivot: element.pivots?.[original.id] ?? original.pivot });
+    }
+  }
   const focus = sceneView(scene, selected || undefined);
   const sprite = focus.sprites.find(s => s.kind === 'artwork') ?? focus.sprites[0];
   const region = review.kind === 'concept' && review.region;
@@ -131,7 +142,8 @@ export function inspect(saved: BuiltScene, selected: string, zoom: number, isola
     label: 'Concept / Scene', view, crop, initialSplit, before: conceptView(review.id, focus.size),
   };
   if (review.kind !== 'mask') return {
-    label: 'Current / Candidate', before: view, crop, initialSplit, revealed,
+    label: review.method ? 'Original / ' + review.method : 'Current / Candidate',
+    sides: review.method ? ['Original', review.method] : undefined, before: view, crop, initialSplit, revealed,
     view: sceneView(replacement(scene, review.item), isolated ? selected : undefined),
   };
   if (!sprite || sprite.kind !== 'artwork') return;

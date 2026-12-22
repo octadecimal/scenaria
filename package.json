@@ -9,6 +9,7 @@
     "prebuild": "node -e \"require('node:fs').rmSync('dist/node', { recursive: true, force: true })\"",
     "build": "tsc -p tsconfig.build.json && vite build apps/editor --outDir ../../dist/harness --emptyOutDir",
     "preview": "vite preview apps/editor --outDir ../../dist/harness --host 127.0.0.1 --strictPort",
+    "trial:redesign": "node --import tsx tools/trial-redesign.mjs",
     "test:browser": "playwright test"
   },
   "type": "module",
