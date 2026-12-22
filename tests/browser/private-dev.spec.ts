@@ -77,6 +77,54 @@ test('packaged private dev shows generation disabled and saves existing scenes o
   }
 });
 
+test('packaged private dev serves Scenaria icons under its content security policy', async ({ page }) => {
+  const fixture = await privateDevFixture();
+  try {
+    const document = await page.goto(fixture.origin);
+    const csp = document?.headers()['content-security-policy'];
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("img-src 'self'");
+
+    const brandMark = page.locator('.brand img');
+    await expect(brandMark).toHaveAttribute('aria-hidden', 'true');
+    await expect(brandMark).toHaveJSProperty('width', 19);
+    await expect(brandMark).toHaveJSProperty('height', 19);
+    await brandMark.evaluate((image: HTMLImageElement) => image.decode());
+
+    const manifest = await page.locator('link[rel="manifest"]').evaluate(async (link: HTMLLinkElement) => {
+      const response = await fetch(link.href);
+      return {
+        type: response.headers.get('content-type'),
+        url: response.url,
+        data: await response.json() as { icons: { src: string }[] },
+      };
+    });
+    expect(manifest.type).toContain('application/manifest+json');
+    expect(manifest.data).toMatchObject({
+      name: 'Scenaria', short_name: 'Scenaria', start_url: '/', display: 'standalone',
+    });
+    const iconLinks = await page.locator('link[rel="icon"], link[rel="apple-touch-icon"]')
+      .evaluateAll(links => links.map(link => (link as HTMLLinkElement).href));
+    expect(iconLinks).toHaveLength(3);
+    expect(manifest.data.icons).toHaveLength(3);
+    const iconUrls = [...iconLinks, ...manifest.data.icons.map(icon => new URL(icon.src, manifest.url).href)];
+    for (const url of iconUrls) {
+      expect(new URL(url).origin).toBe(fixture.origin);
+      const response = await page.request.get(url);
+      expect(response.ok()).toBe(true);
+      expect(response.headers()['content-type']).toBe(url.endsWith('.svg') ? 'image/svg+xml' : 'image/png');
+      await page.evaluate(async src => {
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+      }, url);
+    }
+  } finally {
+    await page.close();
+    await fixture.close();
+  }
+});
+
 test('packaged private dev renders saved scenes for the configured artist and keeps a submitted concept across reloads', async ({ page }) => {
   const fixture = await privateDevFixture('artist');
   try {
@@ -87,7 +135,7 @@ test('packaged private dev renders saved scenes for the configured artist and ke
     const { plan, command } = await seedArtwork(db, root, projectId, sceneId);
     db.write(tx => initialize(tx, { ownerId, projectId }, plan, command, 'Build'));
     await page.goto(origin);
-    await expect(page.getByRole('heading', { name: 'Sign in to Scenerra' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sign in to Scenaria' })).toBeVisible();
     await expect(page.getByText(/generation is disabled/i)).toHaveCount(0);
     await page.getByLabel('Username').fill('artist');
     await page.getByLabel('Password').fill('test');
@@ -102,7 +150,7 @@ test('packaged private dev renders saved scenes for the configured artist and ke
     const canvas = page.locator('.scene-board canvas');
     await expect(canvas).toHaveAttribute('width', String(plan.source.width));
     await expect(canvas).toBeVisible();
-    await page.getByRole('link', { name: 'Scenerra Home' }).click();
+    await page.getByRole('link', { name: 'Scenaria Home' }).click();
     await page.getByLabel('Scene prompt').fill('A garden under moonlight');
     const [submitted] = await Promise.all([
       page.waitForResponse(r => r.request().method() === 'POST' && r.url() === origin + '/concepts'),

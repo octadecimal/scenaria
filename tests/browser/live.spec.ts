@@ -257,7 +257,7 @@ test('private files and SSE survive reopening, pending edits and artwork stay wi
     });
     try {
       await button(tab, 'Sign out').click();
-      await expect(page.getByText('Connecting to Scenerra…')).toBeVisible({ timeout: 3000 });
+      await expect(page.getByText('Connecting to Scenaria…')).toBeVisible({ timeout: 3000 });
       await expect(page.locator('canvas')).toBeHidden();
       await expect(button(page, 'Left lantern')).toBeHidden();
     } finally { release.resolve(); }
@@ -483,7 +483,7 @@ test('a confirmed mask cannot be submitted twice after a privacy interruption', 
       await submit.click();
       await committed.promise;
       await page.evaluate(() => {
-        const channel = new BroadcastChannel('scenerra-session');
+        const channel = new BroadcastChannel('scenaria-session');
         channel.postMessage('signing-out');
         channel.close();
       });
@@ -1376,11 +1376,11 @@ test('a failed identity check keeps unsaved work hidden until the same session i
     await expect(button(page, 'Dismiss')).toBeEnabled();
     await page.route('**/session', route => route.abort());
     await page.evaluate(() => {
-      const channel = new BroadcastChannel('scenerra-session');
+      const channel = new BroadcastChannel('scenaria-session');
       channel.postMessage('changed');
       channel.close();
     });
-    await expect(page.getByText('Connecting to Scenerra…')).toBeVisible();
+    await expect(page.getByText('Connecting to Scenaria…')).toBeVisible();
     await expect(page.locator('canvas')).toBeHidden();
     await expect(button(page, 'Left lantern')).toBeHidden();
     await page.unroute('**/session');
@@ -1406,7 +1406,7 @@ test('an interrupted preview unlocks after the owner continues the verified sess
       await started;
       await expect(preview).toBeDisabled();
       await page.evaluate(() => {
-        const channel = new BroadcastChannel('scenerra-session');
+        const channel = new BroadcastChannel('scenaria-session');
         channel.postMessage('signing-out');
         channel.close();
       });

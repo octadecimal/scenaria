@@ -23,7 +23,7 @@ for (const width of [1280, 1440]) {
     await page.goto('/workspace');
     await expect(page.getByRole('heading', { name: 'What scene should we build?' })).toBeVisible();
     await page.keyboard.press('Tab');
-    await expect(page.getByRole('link', { name: 'Scenerra Home' })).toBeFocused();
+    await expect(page.getByRole('link', { name: 'Scenaria Home' })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(page.getByRole('textbox', { name: 'Scene prompt' })).toBeFocused();
     await page.keyboard.press('Tab');

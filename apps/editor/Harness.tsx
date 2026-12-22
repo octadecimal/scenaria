@@ -38,7 +38,7 @@ export function Harness() {
   const document = fixtures.get(key)!;
   return <>
     <header>
-      <h1>Scenerra <span>/</span> Scene contracts</h1>
+      <h1>Scenaria <span>/</span> Scene contracts</h1>
       <label>Fixture
         <select value={key} onChange={event => setKey(event.target.value)}>
           <option value="five">Five roles</option>

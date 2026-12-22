@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { isIP, SocketAddress } from 'node:net';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 
 // Only the dedicated cloudflared tunnel may front this IPv4 loopback socket.
@@ -45,13 +45,21 @@ export function servePrivateDev(server: FastifyInstance, root: string) {
   const index = readFileSync(join(editor, 'index.html'), 'utf8');
   const assets = join(editor, 'assets');
   const paths = new Set<string>();
+  const assetTypes = new Map([
+    ['.js', 'text/javascript'],
+    ['.css', 'text/css'],
+    ['.svg', 'image/svg+xml'],
+    ['.png', 'image/png'],
+    ['.webmanifest', 'application/manifest+json'],
+  ]);
   for (const file of readdirSync(assets, { withFileTypes: true })) {
-    if (!file.isFile() || !/^[\w.-]+\.(js|css)$/.test(file.name)) continue;
+    if (!file.isFile() || !/^[\w.-]+$/.test(file.name)) continue;
+    const type = assetTypes.get(extname(file.name));
+    if (!type) continue;
     const path = '/assets/' + file.name;
     const bytes = readFileSync(join(assets, file.name));
-    const type = file.name.endsWith('.js') ? 'text/javascript' : 'text/css';
     const hashed = /-[\w-]{8}\.(js|css)$/.test(file.name);
-    paths.add(path);
+    if (type === 'text/javascript') paths.add(path);
     server.get(path, {
       async onSend(_, reply, payload) {
         if (hashed && reply.statusCode === 200 && !reply.hasHeader('set-cookie')) {

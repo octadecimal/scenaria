@@ -1,3 +1,4 @@
+import { BrandMark } from '../BrandMark.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { Button, FieldError } from '../../../libs/ui/index.tsx';
 import { Workspace } from '../Workspace.tsx';
@@ -166,9 +167,9 @@ export function ProductionReview({ onRequest = generate, onApply }: {
     return () => document.removeEventListener('keydown', handleKey);
   }, [busy, brush, pending]);
 
-  return <main className="ember scenerra production">
+  return <main className="ember scenaria production">
     <header className="app-bar">
-      <a className="brand" href="/"><span className="brand-mark" />Scenerra</a>
+      <a className="brand" href="/"><BrandMark />Scenaria</a>
       <span className="app-location">Moonlit Garden</span>
       <span className="app-status">Synthetic preview · Changes last until reload</span>
       {stage < 3 ? <Button tone="primary" onClick={() => setStage(stage + 1)}>Next stage</Button>
