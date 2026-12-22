@@ -371,7 +371,10 @@ same ordinary prompts still select v4 and offline direct color.
 
 - **Status:** proposed
 - **Depends on:** Slice 4a
-- **Gates:** The owner approves the local comparison mockup, including partial results and recovery when both methods are blocked.
+
+Mockup: [Compare both, revision 2](mockups/prompted-redesign/5.html)
+
+The owner approved this mockup on 21 December 2026.
 
 **Outcome** The local editor uses 4a's paired receipt, readiness and
 saved membership for the experiment in Decision 7.
