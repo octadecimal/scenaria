@@ -95,6 +95,34 @@ test('Workbench keeps pane state and closes the narrow overlay before navigating
   expect((await chat.boundingBox())?.width).toBe(276);
 });
 
+test('narrow Tools reveals History and keeps Placement folded across navigation', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 720 });
+  const tools = page.getByText('Tools', { exact: true });
+  const history = button(page, 'History');
+  await tools.click();
+  await history.click();
+  await expect(page.getByRole('heading', { name: 'Inspector' })).toBeVisible();
+  await expect(history).toBeHidden();
+  await tools.click();
+  await history.click();
+  await button(page, 'Left lantern').click();
+  await button(page, 'Placement').click();
+  await button(page, 'Right lantern').click();
+  await expect(button(page, 'Placement')).toHaveAttribute('aria-expanded', 'false');
+  await tools.click();
+  await history.click();
+  await tools.click();
+  await history.click();
+  await expect(button(page, 'Placement')).toHaveAttribute('aria-expanded', 'false');
+  await tools.click();
+  await page.keyboard.press('Escape');
+  await expect(tools).toBeFocused();
+  await expect(history).toBeHidden();
+  await tools.click();
+  await page.getByRole('heading', { name: 'Inspector' }).click();
+  await expect(history).toBeHidden();
+});
+
 test('nested picking, locked adjustments, automatic revision, undo and reopen', async ({ page }) => {
   const canvas = page.locator('canvas');
   await expect(canvas).toHaveAttribute('width', '320');
@@ -218,6 +246,8 @@ for (const reapply of [false, true]) {
     await button(page, 'Left lantern').click();
     await set(page, 'X', '63');
     await button(page, 'Hide').click();
+    await page.setViewportSize({ width: 1000, height: 720 });
+    await expect(page.getByRole('region', { name: 'Chat', exact: true })).toBeVisible();
     await context.setOffline(false);
     await expect(page.getByRole('status')).toHaveText('Conflict');
     await expect(page.getByRole('separator', { name: 'Compare scenes' })).toBeVisible();
@@ -229,6 +259,7 @@ for (const reapply of [false, true]) {
     page.once('dialog', dialog => dialog.accept());
     await resolve.click();
     await expect(page.getByRole('status')).toHaveText('Saved');
+    await page.setViewportSize({ width: 1280, height: 720 });
     await expect(button(page, 'Hide')).toBeVisible();
     const x = page.getByLabel('X', { exact: true });
     await expect(x).toHaveValue(reapply ? '63' : '40');

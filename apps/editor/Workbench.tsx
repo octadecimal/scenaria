@@ -9,22 +9,21 @@ export function WorkbenchIcon({ name, small }: {
 }) {
   const paths = {
     left: 'm15 18-6-6 6-6', right: 'm9 18 6-6-6-6', down: 'm6 9 6 6 6-6',
-    Chat: 'M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l1.5-4A8.5 8.5 0 1 1 21 11.5Z',
-    Inspector: 'M4 6h16M4 12h16M4 18h16M9 4v4m6 2v4m-4 2v4',
+    Chat: 'M4 5h16v11H9l-5 4z',
+    Inspector: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4',
   };
   return <svg className={small ? 'workbench-icon small' : 'workbench-icon'} viewBox="0 0 24 24" aria-hidden="true">
     <path d={paths[name]} />
   </svg>;
 }
 
-export function WorkbenchSection({ label, count, children }: {
-  label: string; count?: number; children: ReactNode;
+export function WorkbenchSection({ label, count, children, open, onToggle }: {
+  label: string; count?: number; children: ReactNode; open: boolean; onToggle: () => void;
 }) {
   const id = useId();
-  const [open, setOpen] = useState(true);
   return <>
-    <Button tone="quiet" className="workbench-section" aria-expanded={open} aria-controls={id}
-      onClick={() => setOpen(!open)}>
+    <Button tone="quiet" className={'workbench-section' + (count === undefined ? ' placement' : '')}
+      aria-expanded={open} aria-controls={id} onClick={onToggle}>
       <WorkbenchIcon name={open ? 'down' : 'right'} small />{label}{count !== undefined && <span>{count}</span>}
     </Button>
     <div id={id} hidden={!open}>{children}</div>
@@ -40,6 +39,7 @@ type WorkbenchProps = {
   chatFooter?: ReactNode;
   canvas: ReactNode;
   inspector: ReactNode;
+  inspectorAttention?: 'conflict' | 'history' | 'inspection' | undefined;
   inspectorFooter?: ReactNode;
   sceneActions?: ReactNode;
   selection?: string;
@@ -53,12 +53,14 @@ function isField(target: EventTarget | null) {
 }
 
 export function Workbench({
-  identity, status, toolbar, chat, chatHeader, chatFooter, canvas, inspector, inspectorFooter,
+  identity, status, toolbar, chat, chatHeader, chatFooter, canvas, inspector, inspectorAttention, inspectorFooter,
   sceneActions, selection, onEscape, onUndo,
 }: WorkbenchProps) {
   const prefix = useId();
   const root = useRef<HTMLDivElement>(null);
   const activeScene = useRef<HTMLElement>(null);
+  const toolsMenu = useRef<HTMLDetailsElement>(null);
+  const previousAttention = useRef<{ reason: WorkbenchProps['inspectorAttention']; narrow: boolean }>(null);
   const lastControl = useRef<Partial<Record<Side, HTMLElement>>>({});
   const focusRequest = useRef<{ side: Side; restore: boolean }>(null);
   const resizing = useRef<{ side: Side; divider: Element }>(null);
@@ -84,6 +86,7 @@ export function Workbench({
 
   useLayoutEffect(() => {
     const node = root.current!;
+    activeScene.current?.focus({ preventScroll: true });
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return;
       const active = document.activeElement;
@@ -95,6 +98,32 @@ export function Workbench({
     observer.observe(node);
     return () => observer.disconnect();
   }, [prefix]);
+
+  useLayoutEffect(() => {
+    const previous = previousAttention.current;
+    previousAttention.current = { reason: inspectorAttention, narrow };
+    if (!inspectorAttention || open.Inspector || (previous?.reason === inspectorAttention && previous.narrow === narrow)) return;
+    if (narrow) setCompact('Inspector');
+    else setDesktop(panes => ({ ...panes, Inspector: true }));
+  });
+
+  function closeTools(menu: HTMLDetailsElement, restore: boolean) {
+    if (!menu.open) return;
+    menu.open = false;
+    if (restore) menu.querySelector('summary')?.focus({ preventScroll: true });
+  }
+
+  useEffect(() => {
+    if (!narrow) return;
+    function outside(event: PointerEvent) {
+      const menu = toolsMenu.current;
+      if (menu && event.target instanceof Node && !menu.contains(event.target)) {
+        closeTools(menu, menu.contains(document.activeElement));
+      }
+    }
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [narrow]);
 
   useLayoutEffect(() => {
     const resize = resizing.current;
@@ -137,6 +166,9 @@ export function Workbench({
         !root.current?.contains(document.activeElement) && document.activeElement !== document.body ||
         event.target instanceof Element && event.target.closest('dialog[open], [role="dialog"], [aria-expanded="true"][role="combobox"]')) return;
       if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        // An unhandled Escape in a text field must not change its document context.
+        const input = event.target instanceof HTMLInputElement ? event.target : undefined;
+        if (isField(event.target) && !(input && ['range', 'checkbox', 'radio'].includes(input.type))) return;
         const handled = onEscape(() => {
           if (!overlay || !compactSide) return false;
           toggle(compactSide);
@@ -203,14 +235,17 @@ export function Workbench({
   return <div className="workbench" ref={root}>
     <header className="app-bar workbench-bar">
       {identity}
-      <div className="workbench-tools">{narrow ? <details onKeyDown={event => {
+      <div className="workbench-tools">{narrow ? <details ref={toolsMenu} onKeyDown={event => {
         if (event.key === 'Escape' && event.currentTarget.open && !event.defaultPrevented) {
           event.preventDefault();
-          event.currentTarget.open = false;
-          event.currentTarget.querySelector('summary')?.focus();
+          closeTools(event.currentTarget, true);
         }
       }}>
-        <summary>Tools</summary><div className="workbench-tool-menu">{toolbar}</div>
+        <summary>Tools</summary><div className="workbench-tool-menu" onClick={event => {
+          if (event.target instanceof Element && event.target.closest('button:enabled') && toolsMenu.current) {
+            closeTools(toolsMenu.current, true);
+          }
+        }}>{toolbar}</div>
       </details> : toolbar}</div>
       {status}
       {sides.map(side => <Button key={side} className="workbench-toggle" data-pane-toggle={side}

@@ -12,7 +12,8 @@ import './scene.css';
 export function SceneEditor({ controller, session, artwork, title, chat, controls, production }: {
   production?: {
     selected: string; select: (id: string) => void; flag: (id: string) => ReactNode;
-    inspection: Inspection | undefined; pending: boolean; inspector: ReactNode; toolbar: ReactNode; exitRedesign?: () => void;
+    inspection: Inspection | undefined; pending: boolean; inspector: ReactNode; toolbar: ReactNode;
+    exitInspection: () => void; exitLabel: string;
   };
   controller: SceneController; session: Session; artwork: Artwork; title: string;
   chat: (selected: string, canGenerate: boolean) => ReactNode; controls?: ReactNode;
@@ -23,6 +24,8 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   const select = production?.select ?? setLocal;
   const [solo, isolate] = useState(false);
   const [history, show] = useState(false);
+  const [layersOpen, setLayersOpen] = useState(true);
+  const [placementOpen, setPlacementOpen] = useState(true);
   const [review, compare] = useState<Review>();
   const { scene, conflict, error, dirty, offline, owner } = controller;
   const elements = scene.hierarchy.elements;
@@ -67,11 +70,13 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     isolate(false);
     show(false);
     compare(undefined);
+    setLayersOpen(true);
+    setPlacementOpen(true);
   }, [owner]);
   function escape(closeOverlay: () => boolean) {
     if (closeOverlay()) return true;
-    if (inspection && production?.exitRedesign) {
-      production.exitRedesign();
+    if (inspection && production) {
+      production.exitInspection();
       return 'review';
     }
     if (!editable || !selected) return false;
@@ -137,19 +142,22 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           select={id => { select(id); show(false); }}
           edit={change => controller.edit(change)} before={conflict ?? current?.target}
           comparison={conflict ? 'Saved / Local' : 'Snapshot / Current'} />}
-        sceneActions={inspection && production?.exitRedesign && <Button onClick={event => {
+        inspectorAttention={conflict ? 'conflict' : history ? 'history' : inspection ? 'inspection' : undefined}
+        sceneActions={inspection && production && <Button onClick={event => {
           event.currentTarget.closest('section')?.focus();
-          production.exitRedesign?.();
+          production.exitInspection();
         }}>
-          Keep original
+          {production.exitLabel}
         </Button>}
         inspector={<>
-          <WorkbenchSection label="Layers" count={elements.length}>{layers(scene.hierarchy.roots)}</WorkbenchSection>
+          <WorkbenchSection label="Layers" count={elements.length} open={layersOpen}
+            onToggle={() => setLayersOpen(!layersOpen)}>{layers(scene.hierarchy.roots)}</WorkbenchSection>
           {conflict ? <Conflict controller={controller} />
             : history ? <History controller={controller} api={session.api} review={current} compare={compare} />
             : inspection ? production?.inspector
-            : element ? <>{production?.inspector}<WorkbenchSection key={element.id} label="Placement">
-              <Inspector scene={scene} element={element} disabled={!editable}
+            : element ? <><h3 className="workbench-selected-layer">{element.name}</h3>{production?.inspector}
+              <WorkbenchSection label="Placement" open={placementOpen} onToggle={() => setPlacementOpen(!placementOpen)}>
+              <Inspector key={element.id} scene={scene} element={element} disabled={!editable}
                 edit={edit => controller.edit({ target: selected, edit })} />
             </WorkbenchSection></>
             : <p className="panel-copy">Select a layer or click the canvas to edit. Double-click to go deeper, Ctrl-click for a single layer and Escape to move up.</p>}

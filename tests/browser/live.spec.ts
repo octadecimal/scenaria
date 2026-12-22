@@ -89,6 +89,24 @@ async function withProject(page: Page, check: (server: ReturnType<typeof fork>, 
   }
 }
 
+test('narrow concept review and prompt Escape keep their controls and draft reachable', async ({ page }) => {
+  await withProject(page, async () => {
+    await button(page, 'Left lantern').click();
+    const prompt = page.getByLabel('Refinement prompt');
+    await prompt.fill('Keep this draft');
+    await prompt.press('Escape');
+    await expect(prompt).toBeFocused();
+    await expect(prompt).toHaveValue('Keep this draft');
+    await page.setViewportSize({ width: 1000, height: 720 });
+    await page.getByText('Tools', { exact: true }).click();
+    await button(page, 'Compare concept').click();
+    await expect(button(page, 'Done reviewing')).toBeVisible();
+    await page.getByRole('slider', { name: 'Zoom' }).press('Escape');
+    await expect(button(page, 'Done reviewing')).toBeHidden();
+    await expect(page.getByRole('region', { name: 'Scene canvas' })).toBeFocused();
+  });
+});
+
 test('History compares archive-only artwork without offering a restore', async ({ page }) => {
   await withProject(page, async () => {
     const canvas = page.locator('.scene-board canvas');

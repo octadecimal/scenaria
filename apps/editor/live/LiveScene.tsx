@@ -414,7 +414,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   return <SceneEditor controller={controller} title={project.name} session={document.session}
     artwork={document.artwork} controls={status} production={{
       selected, inspection, inspector, pending,
-      ...(redesign && { exitRedesign: closeReview }),
+      exitInspection: closeReview, exitLabel: redesign ? 'Keep original' : 'Done reviewing',
       select: id => {
         // A drag reselects its target even while the mask is suspended.
         if (id !== selected || mode?.kind !== 'mask') select(id);

@@ -158,8 +158,11 @@ Rules:
   preferred widths on return. Leave the pre-layer plan in its workspace.
 - Use the Chat and Inspector header, scroll body and footer slots.
   Keep a Scene action slot available when the Inspector closes.
-- Respect consumed Escape events. Close the overlay first, exit redesign
-  review through Keep original next, then move up the editable layer tree.
+- Reveal the Inspector for conflict recovery, History and artwork review.
+  Retain Placement's folded state across selection and review changes.
+- Let fields handle Escape. Outside fields, close the overlay first, exit
+  artwork review through its existing callback next, then move up the
+  editable layer tree.
 
 ### Slice 2: Reconstruct a long conversation from project data
 
