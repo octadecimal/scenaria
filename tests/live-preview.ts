@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { hash } from '@node-rs/argon2';
 import { preview } from 'vite';
 import { createApi } from '../apps/api/http.ts';
@@ -14,7 +15,7 @@ import { selectLayerWorkflow } from '../libs/provider/index.ts';
 import { liveProvider } from './live-provider.ts';
 import { lanternImages } from '../apps/editor/scene/fixture.ts';
 import { currentApproval } from '../libs/concepts/index.ts';
-import { JobPayload } from '../libs/contracts/index.ts';
+import { JobPayload, type ImageOperations } from '../libs/contracts/index.ts';
 import { appendChat, publishResult, reportIssue, submitJob } from '../libs/jobs/index.ts';
 import { openDatabase } from '../libs/persistence/src/index.ts';
 import { createProject, insertAccount } from '../libs/projects/index.ts';
@@ -73,8 +74,23 @@ db.write(tx => {
 });
 const resolveBuild = buildResolver(db, root, currentApproval);
 const resolveRefinement = refinementResolver(db, root);
-const provider = liveProvider(db, (job, operation, signal) =>
+const synthetic = liveProvider(db, (job, operation, signal) =>
   (JobPayload.parse(job.payload).kind === 'build' ? resolveBuild : resolveRefinement)(job, operation, signal));
+const showConceptProgress = process.argv.includes('--concept-progress');
+const conceptSteps = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
+const provider: ImageOperations = {
+  ...synthetic,
+  async run(input, signal, report) {
+    if (showConceptProgress && input.operation.kind === 'concept') {
+      for (const [index, step] of [3, 7, 10].entries()) {
+        await (process.send ? conceptSteps[index]!.promise : delay(2500, undefined, { signal }));
+        signal.throwIfAborted();
+        report?.({ step, total: 10 });
+      }
+    }
+    return synthetic.run(input, signal);
+  },
+};
 const refinements = refinementHandler(db, root);
 const build = buildHandler(db, root, currentApproval);
 const concepts = conceptHandler(db, root);
@@ -106,6 +122,9 @@ function finish() {
 // while a result is in flight. Standalone previews advance automatically.
 const worker = process.send && !plateFirst ? undefined : setInterval(finish, plateFirst ? 200 : 900);
 process.on('message', message => {
+  if (message === 'concept-step-1') return conceptSteps[0]!.resolve();
+  if (message === 'concept-step-2') return conceptSteps[1]!.resolve();
+  if (message === 'concept-finish') return conceptSteps[2]!.resolve();
   if (message === 'finish') return finish();
   if (message === 'summary') {
     db.write(tx => appendChat(tx, projectId, jobByRequest(tx, projectId, 'build')!.id,
@@ -177,6 +196,7 @@ async function close() {
   closing = true;
   clearInterval(timer);
   clearInterval(worker);
+  for (const { resolve } of conceptSteps) resolve();
   await work;
   await app.close();
   await server.close();

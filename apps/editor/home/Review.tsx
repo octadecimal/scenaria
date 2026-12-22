@@ -39,7 +39,7 @@ export default function Review(props: Props) {
 
 type Loaded = ReturnType<typeof useProject>;
 
-function ProjectReview({ session, signal, expire, status, state, sceneUpdates, offline, client, refresh, path }:
+function ProjectReview({ session, signal, expire, status, state, sceneUpdates, offline, client, refresh, path, liveProgress }:
   Props & Loaded & { state: NonNullable<Loaded['state']> }) {
   const csrf = session.csrfToken;
   const [edits, setEdits] = useState(new Map<string, Edit>());
@@ -160,6 +160,7 @@ function ProjectReview({ session, signal, expire, status, state, sceneUpdates, o
     </div>)}
     {snapshot.jobs.filter((job, index) => job.state !== 'completed' || index === snapshot.jobs.length - 1)
       .map(job => <JobStatus key={job.id} job={job} busy={busy || offline || !!session.generationDisabled}
+        conceptProgress={liveProgress?.find(update => update.jobId === job.id && update.attempt === job.attempt)}
         production={!!current?.job || snapshot.jobs.some(j => j.result?.kind === 'build')}
         control={(job, action) => run(() => controlJob(client, job, action))} />)}
   </div>;

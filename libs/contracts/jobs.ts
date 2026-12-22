@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Dimensions, Id, Point, Region } from './geometry.ts';
 import { ApprovedBreakdown } from './scene.ts';
-import { EventEnvelope, JobState } from './operations.ts';
+import { EventEnvelope, JobState, OperationSteps } from './operations.ts';
 
 export const buildDependencyUnavailable = 'The saved workflow or a required dependency is unavailable.';
 
@@ -93,6 +93,12 @@ export const JobView = z.strictObject({
   pauseRequested: z.boolean(), attempt, warning: z.string().nullable(), result: JobResult.nullable(),
 });
 export type JobView = z.infer<typeof JobView>;
+
+export const LiveJobProgress = z.strictObject({
+  projectId: Id,
+  jobs: z.array(z.strictObject({ jobId: Id, attempt, stage: z.literal('concept'), steps: OperationSteps.optional() })),
+});
+export type LiveJobProgress = z.infer<typeof LiveJobProgress>;
 
 const issue = { issueId: Id, elementId: Id, region: Region.optional(), text };
 export const ChatMessage = z.discriminatedUnion('kind', [

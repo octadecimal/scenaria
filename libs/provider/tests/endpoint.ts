@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { json, buffer } from 'node:stream/consumers';
@@ -10,10 +11,11 @@ type Submission = {
   prompt: Record<string, { class_type: string; inputs: Record<string, unknown> }>;
 };
 
-export async function endpoint(t: TestContext, png: Buffer, model: string) {
+export async function endpoint(t: TestContext, png: Buffer, model: string, progress = false) {
   const uploads: File[] = [];
   const requests: URL[] = [];
   const submitted = Promise.withResolvers<Submission>();
+  const polled = Promise.withResolvers<void>();
   const fake = {
     menus: {
       control_net_name: ['flux1-dev-controlnet-union-pro-2.0.safetensors'],
@@ -69,6 +71,7 @@ export async function endpoint(t: TestContext, png: Buffer, model: string) {
       }
       res.end(JSON.stringify({ prompt_id: fake.wrongPromptId ? '../other' : promptId, number: 2, node_errors: {} }));
     } else if (url.pathname === '/history/' + promptId) {
+      polled.resolve();
       const { client_id, prompt } = await submitted.promise;
       const filename = String(prompt['8']?.inputs.filename_prefix) + '_00001_.png';
       const image = { filename, type: 'output', subfolder: '', ...fake.output };
@@ -87,11 +90,30 @@ export async function endpoint(t: TestContext, png: Buffer, model: string) {
       res.end(fake.image);
     } else res.writeHead(404).end();
   });
+  const connected = Promise.withResolvers<{ clientId: string | null; send(value: unknown): void }>();
+  if (progress) server.on('upgrade', (req, socket) => {
+    const url = new URL(req.url!, 'http://localhost');
+    const key = req.headers['sec-websocket-key'];
+    if (url.pathname !== '/ws' || typeof key !== 'string') return socket.destroy();
+    const accept = createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
+      + 'Sec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+    socket.once('data', () => socket.end(Buffer.from([0x88, 0])));
+    t.after(() => { socket.destroy(); });
+    connected.resolve({ clientId: url.searchParams.get('clientId'), send(value) {
+      const bytes = Buffer.from(JSON.stringify(value));
+      assert.ok(bytes.length <= 65535);
+      const header = bytes.length < 126 ? Buffer.from([0x81, bytes.length])
+        : Buffer.from([0x81, 126, bytes.length >> 8, bytes.length & 255]);
+      socket.write(Buffer.concat([header, bytes]));
+    } });
+  });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => { server.close(); server.closeAllConnections(); });
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
   const origin = 'http://127.0.0.1:' + address.port;
-  return { origin, uploads, fake, requests, submitted: submitted.promise, provider: createComfyProvider(origin) };
+  return { origin, uploads, fake, requests, submitted: submitted.promise, polled: polled.promise, connected: connected.promise,
+    promptId, provider: createComfyProvider(origin) };
 }

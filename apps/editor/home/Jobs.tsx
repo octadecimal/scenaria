@@ -106,17 +106,21 @@ export function Chat({ snapshot, client, expire, renderIssue, comparisonCards = 
 
 export const GenerationReady = createContext(true);
 
-export function JobStatus({ job, busy, control, production }: {
+export function JobStatus({ job, busy, control, production, conceptProgress }: {
   production?: boolean;
+  conceptProgress?: { steps?: { step: number; total: number } | undefined } | undefined;
   job: JobView; busy: boolean; control: (job: JobView, command: JobControl) => void;
 }) {
   const canGenerate = useContext(GenerationReady);
   const { state, warning, attempt } = job;
   const active = ['waiting', 'queued', 'running', 'paused'].includes(state);
+  const concept = state === 'running' && conceptProgress;
+  const steps = concept ? concept.steps : undefined;
   return <div className="job">
-    <strong role="status">{production && state === 'waiting' ? 'Waiting for ComfyUI'
+    <strong role="status">{concept ? 'Generating concept' + (steps ? ` · Step ${steps.step} of ${steps.total}` : '')
+      : production && state === 'waiting' ? 'Waiting for ComfyUI'
       : state === 'queued' ? 'Pending' : state[0]!.toUpperCase() + state.slice(1)}</strong>
-    {active && <><progress value={job.progress} max={1} />
+    {active && <><progress value={concept ? steps?.step : job.progress} max={steps?.total ?? 1} />
       <div className="cr-row">
         <Button disabled={busy} onClick={() => control(job, { kind: 'cancel' })}>Cancel job</Button>
         {production && state !== 'paused' && <Button disabled={busy || job.pauseRequested}

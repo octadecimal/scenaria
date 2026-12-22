@@ -58,4 +58,16 @@ export const appMigrations = [
         WHERE job ->> '$.comparisonId' IS NOT NULL;
     `,
   },
+  {
+    id: 1904,
+    sql: `
+      ALTER TABLE worker_jobs ADD COLUMN live_steps TEXT CHECK (live_steps IS NULL OR json_valid(live_steps));
+      CREATE TRIGGER clear_live_steps AFTER UPDATE OF job ON worker_jobs
+      WHEN OLD.live_steps IS NOT NULL AND
+        (NEW.state != 'running' OR (NEW.job ->> '$.claim') IS NOT (OLD.job ->> '$.claim'))
+      BEGIN
+        UPDATE worker_jobs SET live_steps=NULL WHERE id=NEW.id;
+      END;
+    `,
+  },
 ] as const;

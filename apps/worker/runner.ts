@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { withStagedArtwork } from '../../libs/artwork/index.ts';
-import { OperationInput, type ImageOperations, type OperationResult, type Workflow } from '../../libs/contracts/index.ts';
+import { OperationInput, type ImageOperations, type OperationResult, type OperationSteps, type Workflow } from '../../libs/contracts/index.ts';
+import { writeLiveSteps } from '../../libs/jobs/progress.ts';
 import type { openDatabase } from '../../libs/persistence/src/index.ts';
 import {
   beginDispatch, currentClaim, releaseReservation, reserveNext, settle,
@@ -132,9 +133,22 @@ async function perform(
       runOperation({
         available: workflow => provider.available(workflow),
         async run(request, abort) {
-          const response = await provider.run(request, abort);
-          received = true;
-          return response;
+          let reporting = true;
+          const report = (steps: OperationSteps) => {
+            if (!reporting || signal.aborted) return;
+            try {
+              db.write(tx => writeLiveSteps(tx, job, steps));
+            } catch (error) {
+              if (!isBusy(error)) console.warn('Could not record live job progress');
+            }
+          };
+          try {
+            const response = await provider.run(request, abort, request.operation.kind === 'concept' ? report : undefined);
+            received = true;
+            return response;
+          } finally {
+            reporting = false;
+          }
         },
       }, input, signal));
   } catch (error) {

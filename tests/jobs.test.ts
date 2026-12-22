@@ -142,24 +142,95 @@ async function stream(f: Fixture, after: number, last?: number) {
   assert.match(response.headers.get('content-type')!, /text\/event-stream/);
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
   let data = '';
-  async function next() {
+  async function frameNext() {
     for (;;) {
       const end = data.indexOf('\n\n');
       if (end >= 0) {
         const frame = data.slice(0, end);
         data = data.slice(end + 2);
         if (frame.startsWith(':')) continue;
-        const item = ProjectEvent.parse(JSON.parse(frame.split('data: ')[1]!));
-        assert.equal(frame.split('\n')[0], 'id: ' + item.sequence);
-        return item;
+        return frame;
       }
       const chunk = await reader.read();
       if (chunk.done) return null;
       data += chunk.value;
     }
   }
-  return { next, close: () => reader.cancel() };
+  async function next() {
+    for (;;) {
+      const frame = await frameNext();
+      if (frame === null) return null;
+      if (frame.startsWith('event: job-progress\n')) continue;
+      const item = ProjectEvent.parse(JSON.parse(frame.split('data: ')[1]!));
+      assert.equal(frame.split('\n')[0], 'id: ' + item.sequence);
+      return item;
+    }
+  }
+  return { next, frameNext, close: () => reader.cancel() };
 }
+
+test('live concept steps are private, survive reconnect, and leave Chat unchanged', async t => {
+  const f = await fixture(t);
+  await artwork(f);
+  const job = (await f.request('/jobs', command)).json();
+  const queued = (await f.request('/jobs', { ...command, requestId: 'second' })).json();
+  const ready = Promise.withResolvers<void>();
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  type Report = (step: { step: number; total: number }) => void;
+  let late: Report | undefined;
+  const turn = runTurn(f.worker, { ...fakeOperations,
+    async run(input, signal, report?: Report) {
+      late = report;
+      ready.resolve();
+      await first.promise;
+      report?.({ step: 2, total: 7 });
+      await second.promise;
+      report?.({ step: 5, total: 7 });
+      await finish.promise;
+      return fakeOperations.run(input, signal);
+    },
+  }, handler);
+  await ready.promise;
+  const initial = JobSnapshot.parse((await f.request('/jobs')).json());
+  let live = await stream(f, initial.cursor);
+  async function expectProgress(steps: object[]) {
+    for (;;) {
+      const frame = await live.frameNext();
+      assert.ok(frame, 'stream ended before progress arrived');
+      if (!frame.startsWith('event: job-progress\n')) continue;
+      assert.deepEqual(JSON.parse(frame.split('data: ')[1]!), { projectId: f.projectId, jobs: steps });
+      return;
+    }
+  }
+  const stage = { jobId: job.id, attempt: 1, stage: 'concept' };
+  try {
+    assert.equal((await f.request('/events', undefined, f.other)).statusCode, 404);
+    assert.ok(late, 'the worker supplies a live progress callback');
+    await expectProgress([stage]);
+    first.resolve();
+    await expectProgress([{ ...stage, steps: { step: 2, total: 7 } }]);
+    assert.deepEqual(JobSnapshot.parse((await f.request('/jobs')).json()), initial);
+    assert.equal((await f.request('/jobs/' + queued.id)).json().state, 'queued');
+    await live.close();
+    live = await stream(f, initial.cursor);
+    await expectProgress([{ ...stage, steps: { step: 2, total: 7 } }]);
+    second.resolve();
+    await expectProgress([{ ...stage, steps: { step: 5, total: 7 } }]);
+    finish.resolve();
+    await turn;
+    late?.({ step: 7, total: 7 });
+    await expectProgress([]);
+    assert.equal((await f.request('/jobs/' + job.id)).json().state, 'completed');
+  } finally {
+    first.resolve();
+    second.resolve();
+    finish.resolve();
+    await live.close();
+    await turn;
+  }
+});
 
 test('worker crosses snapshot and API restart, replay joins live results without a second submission', async t => {
   const f = await fixture(t);

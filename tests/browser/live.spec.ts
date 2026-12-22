@@ -11,6 +11,35 @@ async function signIn(page: Page, username: string) {
   await button(page, 'Sign in').click();
 }
 
+test('concept progress advances in place and reappears after reload', async ({ page }) => {
+  const server = fork('tests/live-preview.ts', ['0', '--plate-first', '--concept-progress'], { execArgv: ['--import', 'tsx'] });
+  try {
+    const [url] = await Promise.race([once(server, 'message'), once(server, 'exit').then(() => { throw new Error('Preview failed'); })]);
+    await page.goto(url);
+    await signIn(page, 'artist');
+    await page.getByLabel('Scene prompt').fill('A paper garden with a blue arch');
+    await button(page, 'Generate concept').click();
+    await expect(page.getByText('Generating concept', { exact: true })).toBeVisible();
+    server.send('concept-step-1');
+    const first = page.getByText('Generating concept · Step 3 of 10', { exact: true });
+    await expect(first).toBeVisible();
+    await page.reload();
+    await expect(first).toBeVisible();
+    server.send('concept-step-2');
+    await expect(page.getByText('Generating concept · Step 7 of 10', { exact: true })).toBeVisible();
+    server.send('concept-finish');
+    await expect(page.getByRole('heading', { name: 'Concept review' })).toBeVisible();
+    await expect(page.getByText(/Generating concept · Step/)).toHaveCount(0);
+  } finally {
+    await page.close();
+    if (server.connected) {
+      const exit = once(server, 'exit');
+      server.disconnect();
+      await exit;
+    }
+  }
+});
+
 test('a confirmed concept builds independent editable layers and reopens with the saved prop visibility', async ({ page }) => {
   const server = fork('tests/live-preview.ts', ['0', '--plate-first'], { execArgv: ['--import', 'tsx'] });
   try {

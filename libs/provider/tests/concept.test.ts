@@ -119,6 +119,36 @@ test('negative zero is recorded as the same zero seed sent over JSON', async t =
   assert.equal(result.provenance?.seed, 0);
 });
 
+test('only sampler steps for the acknowledged prompt reach the reporter', { timeout: 5000 }, async t => {
+  const { provider, submitted, connected, polled, fake, promptId } = await serve(t, png, model, true);
+  fake.pending = true;
+  const seen: unknown[] = [];
+  const second = Promise.withResolvers<void>();
+  const running = provider.run(input, AbortSignal.timeout(4000), steps => {
+    seen.push(steps);
+    if (steps.step === 7) second.resolve();
+  });
+  const [{ client_id }, socket] = await Promise.all([submitted, connected, polled]);
+  assert.equal(socket.clientId, client_id);
+  const sample = (value: number, prompt_id = promptId, node = '6') =>
+    socket.send({ type: 'progress', data: { value, max: 20, prompt_id, node } });
+  sample(11, '8ad62902-0c64-466b-a3b2-90318731baf0');
+  sample(12, promptId, '7');
+  sample(21);
+  sample(3);
+  sample(7);
+  await second.promise;
+  fake.pending = false;
+  assert.deepEqual((await running).rgba, pixels);
+  assert.deepEqual(seen, [{ step: 3, total: 20 }, { step: 7, total: 20 }]);
+});
+
+test('a provider without a progress socket still returns its concept', async t => {
+  const { provider } = await endpoint(t);
+  const result = await provider.run(input, signal, () => assert.fail('unexpected provider progress'));
+  assert.deepEqual(result.rgba, pixels);
+});
+
 test('rejects graph, path and address injection, unsupported references and invalid sizes locally', async t => {
   const { provider, requests } = await endpoint(t);
   for (const extra of [{ graph: {} }, { endpoint: 'https://example.org' }, { filename: 'private.png' },
