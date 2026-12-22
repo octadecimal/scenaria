@@ -141,9 +141,11 @@ if the original control is gone.
 
 ### Slice 1: Make room for the scene
 
-- **Status:** proposed
+- **Status:** in progress
 - **Merge:** on green
 - **Depends on:** workspace/16, workspace/20
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/122 (2a477b00583eed29026299b8a46c3a4f4fd20a85) on 2026-12-21.
 
 Mockup: [A · Workbench, Dec 21 pane study](mockups/ui-revision-v2/1.html)
 
@@ -192,9 +194,11 @@ undo, History, conflict recovery and unaffected pre-scene screens.
 
 ### Slice 2: Reconstruct a long conversation from project data
 
-- **Status:** proposed
+- **Status:** in progress
 - **Merge:** on green
 - **Depends on:** workspace/13, prompted-redesign/5, prompted-redesign/7
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/122 (2a477b00583eed29026299b8a46c3a4f4fd20a85) on 2026-12-21.
 
 Mockup: [Workbench story and fixture states](mockups/ui-revision-v2/2.html)
 
@@ -255,9 +259,11 @@ Check the live label against the target's active variant even when unselected.
 
 ### Slice 3: Find and inspect prompts in Chat
 
-- **Status:** proposed
+- **Status:** in progress
 - **Merge:** on green
 - **Depends on:** Slice 1, Slice 2
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/122 (2a477b00583eed29026299b8a46c3a4f4fd20a85) on 2026-12-21.
 
 Mockup: [Workbench Chat and Find](mockups/ui-revision-v2/3.html)
 
@@ -335,9 +341,11 @@ and keep the assertion that there is no issue retry.
 
 ### Slice 4: Keep the review decision in view
 
-- **Status:** proposed
+- **Status:** in progress
 - **Merge:** on green
 - **Depends on:** Slice 3
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/122 (2a477b00583eed29026299b8a46c3a4f4fd20a85) on 2026-12-21.
 
 Mockup: [Workbench review and Inspector](mockups/ui-revision-v2/4.html)
 
@@ -382,9 +390,11 @@ the saved Original and the ability to restore it and compare again.
 
 ### Slice 5: Connect Chat, Layers and the active review
 
-- **Status:** proposed
+- **Status:** in progress
 - **Merge:** on green
 - **Depends on:** Slice 4
+
+Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/122 (2a477b00583eed29026299b8a46c3a4f4fd20a85) on 2026-12-21.
 
 Mockup: [Workbench integrated journey](mockups/ui-revision-v2/5.html)
 
