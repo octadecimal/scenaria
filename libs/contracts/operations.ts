@@ -146,9 +146,10 @@ export type ProbeResult = 'ready' | 'offline' | 'unknown_workflow' | 'missing_de
 export const OperationSteps = z.strictObject({ step: z.int().nonnegative(), total: z.int().positive() })
   .refine(({ step, total }) => step <= total);
 export type OperationSteps = z.infer<typeof OperationSteps>;
+export type ReportOperationSteps = (steps: OperationSteps | null) => void;
 
 export interface ImageOperations {
   probe?(workflow: Workflow, signal?: AbortSignal): Promise<ProbeResult>;
   available(workflow: Workflow): Promise<boolean>;
-  run(input: OperationInput, signal: AbortSignal, report?: (steps: OperationSteps) => void): Promise<OperationResult>;
+  run(input: OperationInput, signal: AbortSignal, report?: ReportOperationSteps): Promise<OperationResult>;
 }

@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { OperationInput, OperationResult, Workflow, type Dimensions, type ImageOperations, type OperationSteps, type ProbeResult } from '../contracts/index.ts';
+import { OperationInput, OperationResult, Workflow, type Dimensions, type ImageOperations, type ProbeResult, type ReportOperationSteps } from '../contracts/index.ts';
 import { prepareLayer, type LayerResolver } from './layers.ts';
 import { observeSampler } from './progress.ts';
 import { lookup, prepareConcept, ProviderError, segmenter } from './workflows.ts';
@@ -172,7 +172,7 @@ export function createComfyProvider(endpoint: string, {
   }
 
   async function execute(client: string, concept: Submission, size: Dimensions, cancellation: AbortSignal,
-    upload?: { image: string; bytes: Buffer }, report?: (steps: OperationSteps) => void) {
+    upload?: { image: string; bytes: Buffer }, report?: ReportOperationSteps) {
     cancellation.throwIfAborted();
     const signal = AbortSignal.any([cancellation, AbortSignal.timeout(timeoutMs)]);
     let dispatched = false;
@@ -227,7 +227,7 @@ export function createComfyProvider(endpoint: string, {
     }
   }
 
-  async function runWithProvenance(raw: unknown, signal: AbortSignal, report?: (steps: OperationSteps) => void) {
+  async function runWithProvenance(raw: unknown, signal: AbortSignal, report?: ReportOperationSteps) {
     signal.throwIfAborted();
     const client = randomUUID();
     const concept = prepareConcept(raw, 'scenerra_' + client);

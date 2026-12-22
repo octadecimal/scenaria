@@ -117,10 +117,11 @@ export function JobStatus({ job, busy, control, production, conceptProgress }: {
   const concept = state === 'running' && conceptProgress;
   const steps = concept ? concept.steps : undefined;
   return <div className="job">
-    <strong role="status">{concept ? 'Generating concept' + (steps ? ` · Step ${steps.step} of ${steps.total}` : '')
-      : production && state === 'waiting' ? 'Waiting for ComfyUI'
-      : state === 'queued' ? 'Pending' : state[0]!.toUpperCase() + state.slice(1)}</strong>
-    {active && <><progress value={concept ? steps?.step : job.progress} max={steps?.total ?? 1} />
+    {concept ? <strong><span role="status">Generating concept</span>{steps && ` · Step ${steps.step} of ${steps.total}`}</strong>
+      : <strong role="status">{production && state === 'waiting' ? 'Waiting for ComfyUI'
+      : state === 'queued' ? 'Pending' : state[0]!.toUpperCase() + state.slice(1)}</strong>}
+    {active && <><progress aria-label={concept ? 'Concept generation progress' : 'Job progress'}
+      value={concept ? steps?.step : job.progress} max={steps?.total ?? 1} />
       <div className="cr-row">
         <Button disabled={busy} onClick={() => control(job, { kind: 'cancel' })}>Cancel job</Button>
         {production && state !== 'paused' && <Button disabled={busy || job.pauseRequested}

@@ -2,14 +2,15 @@ import { OperationSteps, type LiveJobProgress } from '../contracts/index.ts';
 import type { Snapshot, Transaction } from '../persistence/src/index.ts';
 import type { Claim } from '../queue/index.ts';
 
-export function writeLiveSteps(tx: Transaction, job: Claim, value: OperationSteps) {
-  const parsed = OperationSteps.safeParse(value);
+export function writeLiveSteps(tx: Transaction, job: Claim, value: OperationSteps | null) {
+  const parsed = OperationSteps.nullable().safeParse(value);
   if (!parsed.success) return;
-  const { step, total } = parsed.data;
+  const steps = parsed.data;
   tx.run(`UPDATE worker_jobs SET live_steps=?
     WHERE project=? AND id=? AND state='running' AND job ->> '$.claim'=? AND job ->> '$.attempt'=?
-      AND (live_steps IS NULL OR (live_steps ->> '$.total'=? AND live_steps ->> '$.step'<?))`,
-    JSON.stringify(parsed.data), job.projectId, job.id, job.claim, job.attempt, total, step);
+      AND (live_steps IS NULL OR ? IS NULL OR (live_steps ->> '$.total'=? AND live_steps ->> '$.step'<?))`,
+    steps ? JSON.stringify(steps) : null, job.projectId, job.id, job.claim, job.attempt,
+    steps?.step ?? null, steps?.total ?? null, steps?.step ?? null);
 }
 
 export function readLiveProgress(tx: Snapshot, projectId: string): LiveJobProgress {

@@ -8,17 +8,20 @@ import test, { type TestContext } from 'node:test';
 import { hash } from '@node-rs/argon2';
 import sharp from 'sharp';
 import { runTurn, type Handler } from '../apps/worker/runner.ts';
+import { creativeWorker } from '../apps/worker/creative.ts';
 import { artworkStore } from '../libs/artwork/index.ts';
-import { ProjectEvent, JobSnapshot, JobPayload, ConfirmPlan, SelectCandidate } from '../libs/contracts/index.ts';
+import { ProjectEvent, JobSnapshot, JobPayload, ConfirmPlan, SelectCandidate, type ReportOperationSteps } from '../libs/contracts/index.ts';
 import { appendChat, MissingReference, publishResult, reportIssue, submitJob } from '../libs/jobs/index.ts';
+import { readLiveProgress, writeLiveSteps } from '../libs/jobs/progress.ts';
 import { appMigrations } from '../libs/migrations/index.ts';
 import { initialize } from '../libs/revisions/index.ts';
 import { seedArtwork } from './revision-fixture.ts';
 import { approval } from '../libs/testing/index.ts';
 import { fakeOperations } from '../libs/testing/operations.ts';
-import { retryWarning } from '../libs/queue/index.ts';
+import { claimNext, controlJob, enqueue, retryWarning, settle } from '../libs/queue/index.ts';
 import { openDatabase } from '../libs/persistence/src/index.ts';
-import { insertAccount } from '../libs/projects/index.ts';
+import { createProject, insertAccount } from '../libs/projects/index.ts';
+import { endpoint as comfyEndpoint } from '../libs/provider/tests/endpoint.ts';
 import 'tsx/esm';
 
 const { createApi } = await import('../apps/api/http.ts');
@@ -173,15 +176,13 @@ test('live concept steps are private, survive reconnect, and leave Chat unchange
   const f = await fixture(t);
   await artwork(f);
   const job = (await f.request('/jobs', command)).json();
-  const queued = (await f.request('/jobs', { ...command, requestId: 'second' })).json();
   const ready = Promise.withResolvers<void>();
   const first = Promise.withResolvers<void>();
   const second = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
-  type Report = (step: { step: number; total: number }) => void;
-  let late: Report | undefined;
+  let late: ReportOperationSteps | undefined;
   const turn = runTurn(f.worker, { ...fakeOperations,
-    async run(input, signal, report?: Report) {
+    async run(input, signal, report) {
       late = report;
       ready.resolve();
       await first.promise;
@@ -208,11 +209,26 @@ test('live concept steps are private, survive reconnect, and leave Chat unchange
   try {
     assert.equal((await f.request('/events', undefined, f.other)).statusCode, 404);
     assert.ok(late, 'the worker supplies a live progress callback');
+    f.worker.write(tx => {
+      const foreignOwner = insertAccount(tx, 'other-owner', 'synthetic');
+      const { projectId } = createProject(tx, foreignOwner, { name: 'Other', requestId: 'create' }).project;
+      const buildJob = enqueue(tx, f.projectId, 'build', { kind: 'build', approval, references: [] });
+      const build = claimNext(tx, Date.now())!;
+      assert.equal(build.id, buildJob.id);
+      writeLiveSteps(tx, build, { step: 6, total: 11 });
+      const otherJob = enqueue(tx, projectId, 'other-job', payload);
+      const otherClaim = claimNext(tx, Date.now())!;
+      assert.equal(otherClaim.id, otherJob.id);
+      writeLiveSteps(tx, otherClaim, { step: 8, total: 13 });
+      assert.deepEqual(readLiveProgress(tx, projectId).jobs,
+        [{ jobId: otherJob.id, attempt: 1, stage: 'concept', steps: { step: 8, total: 13 } }]);
+    });
     await expectProgress([stage]);
     first.resolve();
     await expectProgress([{ ...stage, steps: { step: 2, total: 7 } }]);
-    assert.deepEqual(JobSnapshot.parse((await f.request('/jobs')).json()), initial);
-    assert.equal((await f.request('/jobs/' + queued.id)).json().state, 'queued');
+    const during = JobSnapshot.parse((await f.request('/jobs')).json());
+    assert.deepEqual(during.chat, initial.chat);
+    assert.equal(during.cursor, initial.cursor + 2); // only the build's enqueue and dispatch
     await live.close();
     live = await stream(f, initial.cursor);
     await expectProgress([{ ...stage, steps: { step: 2, total: 7 } }]);
@@ -230,6 +246,62 @@ test('live concept steps are private, survive reconnect, and leave Chat unchange
     await live.close();
     await turn;
   }
+});
+
+test('progress from the production provider reaches the active queue claim', { timeout: 10000 }, async t => {
+  const f = await fixture(t);
+  const dimensions = { width: 320, height: 176 };
+  const png = await sharp({ create: { ...dimensions, channels: 4, background: 'red' } }).png().toBuffer();
+  const { origin, fake, connected, polled, promptId } = await comfyEndpoint(t, png, 'flux1-dev-fp8.safetensors', true);
+  const { handler, provider } = creativeWorker(f.worker, f.dir);
+  const job = (await f.request('/jobs', { ...command, payload: { ...payload, dimensions } })).json();
+  const initial = JobSnapshot.parse((await f.request('/jobs')).json());
+  const live = await stream(f, initial.cursor);
+  fake.pending = true;
+  const turn = runTurn(f.worker, provider(origin), handler);
+  try {
+    const [socket] = await Promise.race([Promise.all([connected, polled]), turn.then(() => {
+      throw new Error('Concept worker stopped before contacting the provider');
+    })]);
+    await socket.send({ type: 'progress', data: { value: 3, max: 20, prompt_id: promptId, node: '6' } });
+    for (;;) {
+      const frame = await live.frameNext();
+      assert.ok(frame);
+      if (!frame.startsWith('event: job-progress\n') || !frame.includes('"step":3')) continue;
+      assert.deepEqual(JSON.parse(frame.split('data: ')[1]!), { projectId: f.projectId,
+        jobs: [{ jobId: job.id, attempt: 1, stage: 'concept', steps: { step: 3, total: 20 } }] });
+      break;
+    }
+  } finally {
+    fake.pending = false;
+    await live.close();
+    await turn;
+  }
+  assert.equal((await f.request('/jobs/' + job.id)).json().state, 'completed');
+});
+
+test('redispatch clears steps and rejects stale claim, attempt and cancelled updates', async t => {
+  const f = await fixture(t);
+  const job = (await f.request('/jobs', command)).json();
+  f.worker.write(tx => {
+    const now = Date.now();
+    const first = claimNext(tx, now)!;
+    writeLiveSteps(tx, first, { step: 6, total: 10 });
+    const publisher = { canPublish: () => false, publish: () => undefined };
+    settle(tx, first, { kind: 'interrupted' }, publisher, now);
+    controlJob(tx, f.projectId, job.id, { kind: 'retry', attempt: 1, acknowledged: true });
+    assert.deepEqual(readLiveProgress(tx, f.projectId).jobs, []);
+    const next = claimNext(tx, now)!;
+    const stage = { jobId: job.id, attempt: next.attempt, stage: 'concept' };
+    writeLiveSteps(tx, { ...next, claim: first.claim }, { step: 7, total: 10 });
+    writeLiveSteps(tx, { ...next, attempt: first.attempt }, { step: 8, total: 10 });
+    assert.deepEqual(readLiveProgress(tx, f.projectId).jobs, [stage]);
+    writeLiveSteps(tx, next, { step: 2, total: 10 });
+    assert.deepEqual(readLiveProgress(tx, f.projectId).jobs, [{ ...stage, steps: { step: 2, total: 10 } }]);
+    controlJob(tx, f.projectId, job.id, { kind: 'cancel' });
+    writeLiveSteps(tx, next, { step: 9, total: 10 });
+    assert.equal(tx.get('SELECT live_steps FROM worker_jobs WHERE id=?', job.id)?.live_steps, null);
+  });
 });
 
 test('worker crosses snapshot and API restart, replay joins live results without a second submission', async t => {

@@ -28,7 +28,7 @@ export async function endpoint(t: TestContext, png: Buffer, model: string, progr
     ]),
     notFound: '',
     models: [model], image: png, status: 'success', missing: '', drop: false, redirect: false,
-    uploadStatus: 200, dropUpload: false, fileCount: 0,
+    uploadStatus: 200, dropUpload: false, fileCount: 0, ignoreClose: false,
     badUpload: false, weights: true, pending: false, output: {}, otherClient: false, otherGraph: false, otherId: false,
     rejection: 0, chunked: false, wrongPromptId: false, offline: false, probeStatus: 200, viewStatus: 200, dropView: false,
   };
@@ -90,7 +90,9 @@ export async function endpoint(t: TestContext, png: Buffer, model: string, progr
       res.end(fake.image);
     } else res.writeHead(404).end();
   });
-  const connected = Promise.withResolvers<{ clientId: string | null; send(value: unknown): void }>();
+  const connected = Promise.withResolvers<{
+    clientId: string | null; send(value: unknown): Promise<void>; drop(): void; disconnected: Promise<void>;
+  }>();
   if (progress) server.on('upgrade', (req, socket) => {
     const url = new URL(req.url!, 'http://localhost');
     const key = req.headers['sec-websocket-key'];
@@ -98,14 +100,21 @@ export async function endpoint(t: TestContext, png: Buffer, model: string, progr
     const accept = createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
     socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
       + 'Sec-WebSocket-Accept: ' + accept + '\r\n\r\n');
-    socket.once('data', () => socket.end(Buffer.from([0x88, 0])));
+    const disconnected = Promise.withResolvers<void>();
+    socket.once('end', () => {
+      disconnected.resolve();
+      socket.end();
+    });
+    socket.on('data', () => { if (!fake.ignoreClose) socket.end(Buffer.from([0x88, 0])); });
     t.after(() => { socket.destroy(); });
-    connected.resolve({ clientId: url.searchParams.get('clientId'), send(value) {
+    connected.resolve({ clientId: url.searchParams.get('clientId'), disconnected: disconnected.promise,
+      drop: () => socket.destroy(), send(value) {
       const bytes = Buffer.from(JSON.stringify(value));
       assert.ok(bytes.length <= 65535);
       const header = bytes.length < 126 ? Buffer.from([0x81, bytes.length])
         : Buffer.from([0x81, 126, bytes.length >> 8, bytes.length & 255]);
-      socket.write(Buffer.concat([header, bytes]));
+      return new Promise<void>((resolve, reject) =>
+        socket.write(Buffer.concat([header, bytes]), error => error ? reject(error) : resolve()));
     } });
   });
   server.listen(0, '127.0.0.1');

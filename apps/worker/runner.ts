@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { withStagedArtwork } from '../../libs/artwork/index.ts';
-import { OperationInput, type ImageOperations, type OperationResult, type OperationSteps, type Workflow } from '../../libs/contracts/index.ts';
+import { OperationInput, type ImageOperations, type OperationResult, type ReportOperationSteps, type Workflow } from '../../libs/contracts/index.ts';
 import { writeLiveSteps } from '../../libs/jobs/progress.ts';
 import type { openDatabase } from '../../libs/persistence/src/index.ts';
 import {
@@ -134,7 +134,7 @@ async function perform(
         available: workflow => provider.available(workflow),
         async run(request, abort) {
           let reporting = true;
-          const report = (steps: OperationSteps) => {
+          const report: ReportOperationSteps = steps => {
             if (!reporting || signal.aborted) return;
             try {
               db.write(tx => writeLiveSteps(tx, job, steps));
