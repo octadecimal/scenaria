@@ -447,7 +447,9 @@ test('sign-out in a second tab clears private Chat, artwork and streams, even af
   await expect(page.getByText(/for alice/)).toHaveCount(0);
   await page.goBack();
   await expect(page.getByText('Your first project will appear here.')).toBeVisible();
-  await expect(page.locator('img:not(.brand img), canvas')).toHaveCount(0);
+  const brandImage = '.brand img[src="/assets/scenerra-icon.svg"]';
+  await expect(page.locator(`img:not(${brandImage}), canvas`)).toHaveCount(0);
+  await expect(page.locator(brandImage)).toHaveCount(1);
   await tab.close();
 });
 

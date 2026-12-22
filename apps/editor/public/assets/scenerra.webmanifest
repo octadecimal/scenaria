@@ -1,5 +1,8 @@
 {
   "name": "Scenerra",
+  "short_name": "Scenerra",
+  "start_url": "/",
+  "display": "standalone",
   "theme_color": "#242120",
   "background_color": "#242120",
   "icons": [

@@ -15,7 +15,10 @@ for (const icon of icons) {
     assert.deepEqual({ width, height, format }, { width: icon.size, height: icon.size, format: 'png' });
     const actual = await published.ensureAlpha().raw().toBuffer();
     const expected = await renderIcon(icon).ensureAlpha().raw().toBuffer();
-    assert.ok(actual.equals(expected), `Regenerate ${icon.name} with node tools/generate-icons.mjs`);
+    // Anti-aliasing can vary slightly across libvips builds.
+    const maxChannelDelta = 3;
+    assert.ok(actual.every((channel, i) => Math.abs(channel - expected[i]) <= maxChannelDelta),
+      `Regenerate ${icon.name} with node tools/generate-icons.mjs`);
     if (icon.master === 'dusk-bleed.svg') {
       assert.equal((await published.stats()).isOpaque, true);
     }

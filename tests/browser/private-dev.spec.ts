@@ -96,11 +96,13 @@ test('packaged private dev serves Scenerra icons under its content security poli
       return {
         type: response.headers.get('content-type'),
         url: response.url,
-        data: await response.json() as { name: string; icons: { src: string }[] },
+        data: await response.json() as { icons: { src: string }[] },
       };
     });
     expect(manifest.type).toContain('application/manifest+json');
-    expect(manifest.data.name).toBe('Scenerra');
+    expect(manifest.data).toMatchObject({
+      name: 'Scenerra', short_name: 'Scenerra', start_url: '/', display: 'standalone',
+    });
     const iconLinks = await page.locator('link[rel="icon"], link[rel="apple-touch-icon"]')
       .evaluateAll(links => links.map(link => (link as HTMLLinkElement).href));
     expect(iconLinks).toHaveLength(3);
