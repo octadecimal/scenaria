@@ -9,7 +9,7 @@ import type { SceneController } from '../scene/controller.ts';
 import { SceneEditor } from '../scene/SceneEditor.tsx';
 import { Candidate, inspect, type Mark } from './inspection.tsx';
 import { Blocked, endedWithoutResult } from './Blocked.tsx';
-import { WorkbenchIcon } from '../Workbench.tsx';
+import { WorkbenchIcon, WorkbenchSection } from '../Workbench.tsx';
 import { useConversationChat } from './ConversationChat.tsx';
 import { projectConversation, type ComparisonMethod, type ConversationComparison } from './conversation.ts';
 import { Thumbnail, useThumbnails } from './Thumbnail.tsx';
@@ -28,6 +28,13 @@ type Mode = { kind: 'concept'; id: string; region?: Region }
 
 function methodName(member: Member) {
   return member.workflow.id === 'flux-control' ? 'Structure Control' : 'Kontext';
+}
+
+function methodStateLabel(method: ComparisonMethod) {
+  if (method.live) return 'In scene';
+  if (method.viewed) return 'Viewing';
+  const state = method.availability;
+  return state.charAt(0).toUpperCase() + state.slice(1);
 }
 
 // Marks are immutable and only appended or undone. Each last mark identifies
@@ -83,6 +90,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const ownGroup = selectedGroups.at(-1);
   const redesign = mode?.kind === 'candidate' ? mode.redesign : undefined;
   const [savedGroup, chooseGroup] = useState('');
+  const [detailsOpen, showDetails] = useState(false);
   const displayedGroup = redesign?.group ?? selectedGroups.find(group => group.request.actionId === savedGroup) ?? ownGroup;
   const confirmed = unconfirmed && groups.some(group => group.request.actionId === unconfirmed.actionId);
   const unverified = confirmed ? undefined : unconfirmed;
@@ -330,10 +338,14 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const thumbnails = useThumbnails(client, signal, expire, document);
   const displayedPair = displayedGroup && conversation.comparisons.get(displayedGroup.request.actionId);
   const reviewMethod = redesign && inspection && displayedPair?.methods.find(method => method.viewed);
+  const currentPairs = selectedGroups.flatMap(group => conversation.comparisons.get(group.request.actionId) ?? []);
+  const liveMethod = currentPairs.flatMap(pair => pair.methods).find(method => method.live);
+  const currentArtwork = liveMethod ? methodName(liveMethod.member) : currentPairs.some(pair => pair.original.live)
+    ? 'Original' : undefined;
   function warning(method: ComparisonMethod, reviewing = false) {
     if (!method.warnings.length) return null;
     return <div className="conversation-warning">
-      {reviewing && <strong>{methodName(method.member)}</strong>}
+      {reviewing && <strong><WorkbenchIcon name="warning" small />{methodName(method.member)}</strong>}
       <div id={'comparison-warnings-' + method.member.jobId}>
         {method.warnings.map(({ message }) => <p key={message.issueId}>{message.text}</p>)}
       </div>
@@ -344,7 +356,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       size={size ?? scene.variants.find(variant => variant.id === id)?.crop.output} />;
   }
   const outdated = item && (item.currentRevision !== scene.revisionId || item.current !== variant?.id);
-  const originalActive = variant?.id === displayedGroup?.request.variantId;
+  const originalActive = displayedPair?.original.live;
   function readyResult(member: Member) {
     const job = snapshot.jobs.find(job => job.id === member.jobId);
     return job?.state === 'completed' && job.result?.kind === 'candidate' ? job.result : undefined;
@@ -359,14 +371,33 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     const { member, job, candidate, viewed, live } = method;
     const group = pair.receipt;
     const name = methodName(member);
+    const label = live ? name + ' · In scene' : 'Compare ' + name;
+    function onCompare(event: React.MouseEvent<HTMLButtonElement>) {
+      compareInvoker.current = event.currentTarget;
+      keyboardPreview.current = event.detail === 0 ? member.jobId : undefined;
+      compareMethod(group, member);
+    }
+    const description = method.warnings.length ? 'comparison-warnings-' + member.jobId : undefined;
+    const unavailable = viewed || group.request.elementId !== selected || !pair.original.live;
+    if (!inChat) return <Button key={member.jobId} tone="quiet"
+      className={'conversation-method comparison-choice' + (live ? ' in-scene' : '') + (viewed ? ' viewed' : '') +
+        (candidate && !live && !pair.original.live ? ' requires-original' : '')}
+      aria-label={candidate ? label : name + ' · ' + methodStateLabel(method)} aria-pressed={viewed}
+      aria-describedby={description} disabled={!candidate || unavailable} onClick={onCompare}>
+      {thumb(candidate?.variantId, name)}
+      <span>{name}{method.warnings.length > 0 && <small>{method.warnings.length} {method.warnings.length === 1 ? 'warning' : 'warnings'}</small>}</span>
+      <span className={'conversation-chip' + (live ? ' live' : viewed ? ' viewing' :
+        method.availability === 'blocked' ? ' blocked' : description ? ' warning' : '')}>{methodStateLabel(method)}</span>
+    </Button>;
     return <div key={member.jobId} className={'conversation-method' + (live ? ' in-scene' : '') +
-      (viewed ? ' viewed' : '')} role={inChat ? 'group' : undefined} aria-label={inChat ? name : undefined}
-      data-chat-anchor={inChat && open ? 'method:' + member.jobId : undefined}
-      tabIndex={inChat && open ? -1 : undefined}>
+      (viewed ? ' viewed' : '')} role="group" aria-label={name}
+      data-chat-anchor={open ? 'method:' + member.jobId : undefined}
+      tabIndex={open ? -1 : undefined}>
       {open && <div className="conversation-method-art">{thumb(candidate?.variantId, name)}</div>}
       <div className="conversation-method-controls" hidden={!open}>
-        {inChat && <strong>{name}</strong>}
-        {inChat && (candidate ? <span className="conversation-chip conversation-method-status" role="status">Ready</span> : job
+        <strong>{name}</strong>
+        {candidate ? <span className={'conversation-chip conversation-method-status' + (viewed ? ' viewing' : live ? ' live' : '')}
+          role="status">{methodStateLabel(method)}</span> : job
           ? <JobStatus job={job} production busy={busy || offline || !!account.generationDisabled}
             control={async (target, action) => {
               wait(true);
@@ -375,34 +406,78 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
                 if (denied(error)) expire();
                 else fail('Job control was not confirmed. Check the current state.');
               } finally { wait(false); }
-            }} /> : <p>Unavailable</p>)}
-        {open && inChat && job?.state === 'blocked' && <Blocked path={document.path} jobId={job.id} jobs={snapshot.jobs}
+            }} /> : <p>Unavailable</p>}
+        {open && job?.state === 'blocked' && <Blocked path={document.path} jobId={job.id} jobs={snapshot.jobs}
           {...{ scene, signal, expire, send }} ready={false} />}
-        {inChat && job?.state === 'failed' && <p>No usable image returned. Check the local worker.</p>}
-        {inChat && job?.state === 'cancelled' && <p>Stopped without a result.</p>}
-        {inChat && reviewMethod !== method && warning(method)}
-        {candidate && <Button aria-pressed={viewed}
-          aria-describedby={method.warnings.length ? 'comparison-warnings-' + member.jobId : undefined}
-          disabled={viewed || group.request.elementId !== selected || !pair.original.live}
-          onClick={event => { compareInvoker.current = event.currentTarget; compareMethod(group, member); }}>{live ? name + ' · In scene' : 'Compare ' + name}</Button>}
+        {job?.state === 'failed' && <p>No usable image returned. Check the local worker.</p>}
+        {job?.state === 'cancelled' && <p>Stopped without a result.</p>}
+        {reviewMethod !== method && warning(method)}
+        {candidate && <Button aria-pressed={viewed} aria-describedby={description}
+          disabled={unavailable} onClick={onCompare}>{label}</Button>}
       </div>
     </div>;
   }
   const compareInvoker = useRef<HTMLButtonElement | undefined>(undefined);
+  const keyboardPreview = useRef<string | undefined>(undefined);
+  const reviewControlsNode = useRef<HTMLDivElement>(null);
+  const viewedJobId = reviewMethod ? reviewMethod.member.jobId : undefined;
+  function focusReviewControls() {
+    if (!viewedJobId || keyboardPreview.current !== viewedJobId) return;
+    keyboardPreview.current = undefined;
+    const invoker = compareInvoker.current;
+    const active = window.document.activeElement;
+    if (active === invoker || active === window.document.body) {
+      reviewControlsNode.current?.querySelector<HTMLButtonElement>('[data-keep-original]')?.focus({ preventScroll: true });
+    }
+  }
   const closeReview = () => {
+    const invoker = compareInvoker.current;
+    compareInvoker.current = undefined;
+    keyboardPreview.current = undefined;
     select(selected);
     requestAnimationFrame(() => {
-      if (compareInvoker.current?.getClientRects().length) compareInvoker.current.focus();
-      compareInvoker.current = undefined;
+      if (invoker?.getClientRects().length && !invoker.disabled) invoker.focus();
+      else if (window.document.activeElement === window.document.body) {
+        window.document.querySelector<HTMLElement>('.workbench-scene')?.focus({ preventScroll: true });
+      }
     });
   };
+  const reviewControls = redesign && inspection && item && <div className="comparison-controls" ref={reviewControlsNode}>
+    <div className="comparison-view-controls">
+      <div className="comparison-view-switch" role="group" aria-label="View">
+        <Button aria-pressed={isolated} onClick={() => isolate(true)}>Isolated</Button>
+        <Button aria-pressed={!isolated} onClick={() => isolate(false)}>In scene</Button>
+      </div>
+      <label>Zoom · {zoom}×<input type="range" min="1" max="5" step=".5" value={zoom}
+        aria-label="Zoom" onChange={event => scale(Number(event.target.value))} /></label>
+    </div>
+    {reviewMethod && warning(reviewMethod, true)}
+    {!originalActive ? <p>Restore Original and compare again to apply another result.</p>
+      : outdated ? <Button disabled={pending} onClick={() => compareCandidate(item.artwork.variant.id, item.jobId, selected, redesign)}>
+        Compare latest placement</Button>
+      : item.superseded && <p>Another version is selected. This candidate is preserved.</p>}
+    <div className="comparison-decision">
+      <Button tone="primary" disabled={!ready || pending || !originalActive || !!outdated || item.superseded || item.current === item.artwork.variant.id}
+        aria-describedby={reviewMethod?.warnings.length ? 'comparison-warnings-' + item.jobId : undefined}
+        onClick={event => {
+          event.currentTarget.closest('.workbench')?.querySelector<HTMLElement>('.workbench-scene')?.focus({ preventScroll: true });
+          compareInvoker.current = undefined;
+          keyboardPreview.current = undefined;
+          controller.applyCandidate(item.currentRevision, document.apply(item, false));
+          select(selected);
+        }}>Apply {redesign.method}</Button>
+      <Button data-keep-original onClick={closeReview}>Keep original</Button>
+    </div>
+  </div>;
   const inspector = <div className="scene-fields live-actions">
     {pending && <p role="status">Loading preview…</p>}
     {inspection && <>
-      <h3>{element?.name ?? 'Whole scene'}</h3>
+      <div className="comparison-target"><h3>{element?.name ?? 'Whole scene'}</h3>
+        {redesign && element && <span className="conversation-chip">{element.kind}</span>}
+      </div>
       {inspection.revealed && <p>Hidden artwork is visible only during review.</p>}
-      <label>Zoom · {zoom}×<input type="range" min="1" max="5" step=".5" value={zoom}
-        aria-label="Zoom" onChange={e => scale(Number(e.target.value))} /></label>
+      {!redesign && <label>Zoom · {zoom}×<input type="range" min="1" max="5" step=".5" value={zoom}
+        aria-label="Zoom" onChange={e => scale(Number(e.target.value))} /></label>}
       {mode?.kind === 'mask' && <>
         <div className="scene-row">{(['keep', 'remove'] as const).map(name =>
           <Button key={name} aria-pressed={tool === name} onClick={() => choose(name)}>
@@ -417,39 +492,55 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         </div>
         {!mode.drawing && submitted(mode) && <p>These marks were submitted. Change them to refine again.</p>}
       </>}
-      {item && <div className="scene-row">
+      {item && !redesign && <div className="scene-row">
         <Button aria-pressed={isolated} onClick={() => isolate(true)}>Isolated</Button>
         <Button aria-pressed={!isolated} onClick={() => isolate(false)}>In scene</Button>
       </div>}
-      {item && <>
-        {reviewMethod && warning(reviewMethod, true)}
-        {redesign && !originalActive
-          ? <p>Restore Original and compare again to apply another result. Ready results stay saved.</p>
-          : outdated ? <Button disabled={pending} onClick={() => compareCandidate(item.artwork.variant.id, item.jobId, selected, redesign)}>
+      {item && !redesign && <>
+        {outdated ? <Button disabled={pending} onClick={() => compareCandidate(item.artwork.variant.id, item.jobId, selected)}>
           Compare latest placement</Button>
           : item.superseded ? <p>Another version is selected. This candidate is preserved.</p>
           : <Button tone="primary" disabled={!ready || pending || item.current === item.artwork.variant.id}
-            aria-describedby={reviewMethod?.warnings.length ? 'comparison-warnings-' + item.jobId : undefined}
             onClick={() => {
-            controller.applyCandidate(item.currentRevision, document.apply(item, !redesign));
+            controller.applyCandidate(item.currentRevision, document.apply(item, true));
             select(selected);
-          }}>{redesign ? 'Apply ' + redesign.method : 'Apply candidate'}</Button>}
+          }}>Apply candidate</Button>}
       </>}
-      <Button onClick={closeReview}>{redesign ? 'Keep original' : 'Done reviewing'}</Button>
+      {!redesign && <Button onClick={closeReview}>Done reviewing</Button>}
     </>}
-    {displayedGroup && (!inspection || redesign) && <section className="live-issue" aria-label="Saved redesign artwork">
+    {displayedPair && (!inspection || redesign) && <section className="comparison-artwork" aria-label="Saved redesign artwork">
+      <h4>Artwork · comparison #{selectedGroups.indexOf(displayedPair.receipt) + 1}</h4>
       {!inspection && selectedGroups.length > 1 && <label>Saved comparisons
-        <select value={displayedGroup.request.actionId} onChange={e => chooseGroup(e.target.value)}>
+        <select value={displayedPair.receipt.request.actionId} onChange={e => chooseGroup(e.target.value)}>
           {selectedGroups.map((group, index) => <option key={group.request.actionId} value={group.request.actionId}>
             {index + 1} · {group.request.prompt.slice(0, 60)}
           </option>)}
         </select>
       </label>}
-      <p><strong>Original</strong> · {originalActive ? 'In scene' : 'Saved'}</p>
+      <blockquote>{displayedPair.receipt.request.prompt}</blockquote>
+      <div className={'comparison-original conversation-method' + (displayedPair.original.live ? ' in-scene' : '')}>
+        {thumb(displayedPair.original.variantId, 'Original')}
+        <strong>Original</strong>
+        <span className={'conversation-chip' + (displayedPair.original.live ? ' live' : '')}>
+          {displayedPair.original.live ? 'In scene' : 'Saved'}
+        </span>
+      </div>
       {!inspection && !originalActive && <Button disabled={!controller.editable} onClick={() =>
-        controller.edit({ target: selected, edit: { type: 'SelectVariant', variantId: displayedGroup.request.variantId } })
+        controller.edit({ target: selected, edit: { type: 'SelectVariant', variantId: displayedPair.original.variantId } })
       }>Restore Original</Button>}
-      {displayedPair?.methods.map(method => methodRow(displayedPair, method, false, true))}
+      {displayedPair.methods.map(method => methodRow(displayedPair, method, false, true))}
+      {!inspection && !originalActive && displayedPair.methods.length > 1 &&
+        <p>Restore Original and compare again to apply another result. Ready results stay saved.</p>}
+      <WorkbenchSection label="Method details" open={detailsOpen} onToggle={() => showDetails(!detailsOpen)}>
+        <div className="comparison-method-details">
+          {displayedPair.methods.map(method => <section key={method.member.jobId}
+            className={method.viewed ? 'viewed' : undefined} aria-label={methodName(method.member)}>
+            <strong>{methodName(method.member)}</strong>
+            <dl><dt>Workflow</dt><dd>{method.member.workflow.id} · {method.member.workflow.version}</dd>
+              <dt>Job</dt><dd>{method.member.jobId}</dd><dt>State</dt><dd>{methodStateLabel(method)}</dd></dl>
+          </section>)}
+        </div>
+      </WorkbenchSection>
     </section>}
     {mode?.kind === 'mask' && !inspection && <p role="alert">
       Artwork changed. Select {mode.id} to resume these marks, or start a new correction.
@@ -495,6 +586,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       const needsRecovery = jobs.some(endedWithoutResult);
       const readyCount = pair.methods.filter(method => method.candidate).length;
       const liveMethod = pair.methods.find(method => method.live);
+      const viewedMethod = pair.methods.find(method => method.viewed);
       const warningCount = pair.methods.reduce((count, method) => count + method.warnings.length, 0);
       const blocked = pair.methods.filter(method => method.availability === 'blocked').length;
       return <>
@@ -506,6 +598,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           <span className="conversation-chip">{readyCount} ready</span>
           {warningCount > 0 && <span className="conversation-chip warning"><WorkbenchIcon name="warning" small />{warningCount} {warningCount === 1 ? 'warning' : 'warnings'}</span>}
           {blocked > 0 && <span className="conversation-chip blocked">{blocked} blocked</span>}
+          {viewedMethod && <span className="conversation-chip viewing">Viewing {methodName(viewedMethod.member)}</span>}
         </div>
         {bothBlocked && <p className="conversation-card-prompt" role="status">Both methods are blocked. Original and your prompt are saved.</p>}
         <div className="conversation-card-body" hidden={!open && !actionable}>
@@ -531,7 +624,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   });
   return <SceneEditor controller={controller} title={project.name} session={document.session}
     artwork={document.artwork} controls={status} production={{
-      selected, inspection, inspector, pending,
+      selected, currentArtwork, inspection: redesign && inspection && element ? {
+        ...inspection,
+        sides: [originalActive ? 'Original' : 'Original · saved', redesign.method + (reviewMethod?.live ? ' · in scene' : ' · candidate')],
+        previewStatus: `Previewing ${redesign.method} on ${element.name} · ${reviewMethod?.live ? 'in scene' : 'not applied'}`,
+      } : inspection, inspector, pending, reviewControls, onReviewControlsReady: focusReviewControls,
       exitInspection: closeReview, exitLabel: redesign ? 'Keep original' : 'Done reviewing',
       exitInspectionOnEscape: mode?.kind !== 'mask', actionError: error,
       select: id => {
@@ -546,7 +643,9 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           onClick={() => compareIssue(issue, issue.jobId)}>!</Button>;
       },
       chatHeader: chat.header, chatTop: chat.top,
-      chatFooter: inspection || account.generationDisabled ? undefined : canGenerate => <div className="conversation-composer">
+      chatFooter: inspection && redesign ? () => <div className="conversation-composer">
+        <p>Reviewing a candidate. Apply it or keep the original to write a new prompt.</p>
+      </div> : inspection || account.generationDisabled ? undefined : canGenerate => <div className="conversation-composer">
       {!account.generationDisabled && element?.kind === 'prop' && variant && !inspection && <>
         <label>Refine {element.name}<textarea className="live-prompt" aria-label="Refinement prompt" rows={2}
           placeholder="Describe how the finished prop should look…"

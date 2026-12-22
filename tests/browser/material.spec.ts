@@ -50,7 +50,7 @@ test('empty Desktop trial builds independent artwork and keeps one material resu
   await using _app = { async [Symbol.asyncDispose]() { await page.close(); await app.stop(); } };
   await app.ready();
   const button = (name: string) => page.getByRole('button', { name, exact: true });
-  const saved = () => expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  const saved = () => expect(page.locator('.workbench-bar').getByText('Saved', { exact: true })).toBeVisible();
   const select = () => button('Left urn').click();
   await page.addInitScript(() => {
     // Delay the restore notification and preserve the stream order behind it.
@@ -184,6 +184,11 @@ test('empty Desktop trial builds independent artwork and keeps one material resu
   });
   expect(await scene()).toEqual(before);
   await card(1).click();
+  await expect(page.getByRole('region', { name: 'Inspector' }).locator('footer')
+    .getByRole('button', { name: 'Apply Structure Control' })).toBeVisible();
+  await button('Hide Inspector').click();
+  await expect(page.locator('footer[aria-label="Scene review controls"]')
+    .getByRole('slider', { name: 'Zoom' })).toBeVisible();
   await button('Isolated').click();
   await expect(button('Isolated')).toHaveAttribute('aria-pressed', 'true');
   await button('In scene').click();

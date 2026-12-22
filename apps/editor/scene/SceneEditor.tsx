@@ -1,5 +1,5 @@
 import { BrandMark } from '../BrandMark.tsx';
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Button, FieldError } from '../../../libs/ui/index.tsx';
 import { Workbench, WorkbenchSection } from '../Workbench.tsx';
 import '../workspace.css';
@@ -15,6 +15,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     chatHeader?: ReactNode; chatTop?: ReactNode; chatFooter?: ((canGenerate: boolean) => ReactNode) | undefined;
     selected: string; select: (id: string) => void; flag: (id: string) => ReactNode;
     inspection: Inspection | undefined; pending: boolean; inspector: ReactNode; toolbar: ReactNode;
+    reviewControls?: ReactNode; currentArtwork?: string | undefined; onReviewControlsReady?: () => void;
     exitInspection: () => void; exitLabel: string; exitInspectionOnEscape: boolean; actionError: string;
   };
   controller: SceneController; session: Session; artwork: Artwork; title: string;
@@ -27,6 +28,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   const [solo, isolate] = useState(false);
   const [history, show] = useState(false);
   const [layersOpen, setLayersOpen] = useState(true);
+  const layersPanel = useRef<HTMLDivElement>(null);
   const [placementOpen, setPlacementOpen] = useState(true);
   const [review, compare] = useState<Review>();
   const { scene, conflict, error, dirty, offline, owner } = controller;
@@ -35,6 +37,22 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   const current = review?.current.revisionId === scene.revisionId ? review : undefined;
   const inspection = !current && !conflict ? production?.inspection : undefined;
   const editable = controller.editable && !current && !inspection;
+  useLayoutEffect(() => {
+    const list = layersPanel.current?.querySelector<HTMLElement>(':scope > div');
+    const selection = list?.querySelector<HTMLElement>('.scene-layer > button:first-child[aria-pressed="true"]');
+    if (!list || !selection || !layersOpen) return;
+    function revealSelection() {
+      if (!list || !selection || list.scrollHeight <= list.clientHeight || !list.clientHeight) return;
+      const view = list.getBoundingClientRect();
+      const row = selection.getBoundingClientRect();
+      if (row.top < view.top) list.scrollTop += row.top - view.top;
+      else if (row.bottom > view.bottom) list.scrollTop += row.bottom - view.bottom;
+    }
+    revealSelection();
+    const observer = new ResizeObserver(revealSelection);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [selected, layersOpen, owner, elements]);
   useEffect(() => {
     if ((production?.pending || production?.inspection) && !conflict) {
       show(false);
@@ -143,20 +161,25 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           : <div className="chat-content"><strong>{element?.name ?? 'Whole scene'}</strong>
             {chat(selected, controller.ready && !current && !history)}</div>}
         canvas={<Canvas {...{ scene, artwork, selected, solo, editable, inspection }}
+          currentArtwork={production?.currentArtwork}
+          exitInspection={production?.exitInspection}
           localActions={controller.localActions}
           select={id => { select(id); show(false); }}
           edit={change => controller.edit(change)} before={conflict ?? current?.target}
           comparison={conflict ? 'Saved / Local' : 'Snapshot / Current'} />}
         inspectorAttention={conflict ? 'conflict' : history ? 'history' : inspection ? 'inspection' : undefined}
-        sceneActions={inspection && production && <Button onClick={event => {
-          event.currentTarget.closest('section')?.focus();
+        inspectorFooter={inspection && production?.reviewControls}
+        onReviewControlsReady={inspection ? production?.onReviewControlsReady : undefined}
+        sceneActions={inspection && production && (production.reviewControls ?? <Button onClick={() => {
           production.exitInspection();
         }}>
           {production.exitLabel}
-        </Button>}
+        </Button>)}
         inspector={<>
-          <WorkbenchSection label="Layers" count={elements.length} open={layersOpen}
-            onToggle={() => setLayersOpen(!layersOpen)}>{layers(scene.hierarchy.roots)}</WorkbenchSection>
+          <div className="workbench-layers" ref={layersPanel}>
+            <WorkbenchSection label="Layers" count={elements.length} open={layersOpen}
+              onToggle={() => setLayersOpen(!layersOpen)}>{layers(scene.hierarchy.roots)}</WorkbenchSection>
+          </div>
           {conflict ? <Conflict controller={controller} />
             : history ? <History controller={controller} api={session.api} review={current} compare={compare} />
             : inspection ? production?.inspector

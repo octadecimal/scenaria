@@ -222,52 +222,29 @@ Rules:
 
 ### Slice 4: Keep the review decision in view
 
-- **Status:** in progress
+- **Status:** merged in #132
 - **Merge:** on green
 - **Depends on:** Slice 3
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/122 (2a477b00583eed29026299b8a46c3a4f4fd20a85) on 2026-12-21.
-
-Mockup: [Workbench review and Inspector](mockups/ui-revision-v2/4.html)
-
-**Outcome** The Inspector and Scene slots from 1 keep the active comparison
-and its actions visible during inspection.
+The Scene labels Original and candidate artwork and names the target in
+the preview status. Inspector shows the saved comparisons, each method's
+state, and recorded workflow and job details. The review controls pin to
+Inspector and move to Scene when Inspector is hidden.
 
 **Changes for members** Scene labels distinguish current artwork from an
 unapplied preview. Method details open on demand. Apply and Keep original
 stay within reach even with the Inspector closed.
 
-Own the inspection controls and scene comparison presentation. Consume
-the shared method rows, Compare callback, thumbnails and movable warning
-from 3 in the slots from 1. Use the projection from 2 throughout.
-Name the target, Original, method and preview state on the canvas. Distinguish
-ready, viewing, saved, blocked and in-scene artwork, including a saved
-Original behind an applied result. Keep the saved comparison picker.
-Show workflow, job and state in Method details. Omit unavailable seeds,
-elapsed time and unverified crop data.
+Rules:
 
-Pin Zoom, Isolated/In scene, Apply with the method name and Keep original
-outside Inspector scrolling. Move this single action set to Scene when the
-Inspector closes. Keep the active method's full warning visible beside
-Apply even with Chat collapsed or filtered. When an overlay would cover
-the controls, reserve an unobscured strip for them and the warning.
-Preserve zoom, split, mode and reviewed target across
-method switches, details, resize and collapse. Keep a visible way back to
-the current scene. Use the Escape and focus handling from 1.
-
-**Verify** Compare steps 3–8 against Decision 2. In redesign and material
-tests change zoom, split and mode, switch methods, collapse both sides
-and reopen at wide and narrow widths. Assert unchanged values, visible
-actions and one visible Kontext warning beside Apply with its accessible
-description even after scrolling or hiding Chat. Test Escape from Zoom
-and the overlay without selection loss. Replace an applied result and
-verify all panes agree on the live artwork. Verify no write on
-preview, arrival or Keep. Preserve stale response rejection, revision,
-selection, Original and lock checks, explicit Restore Original before a
-sibling, uncertain submission recovery, undo and reopen. Exercise a blocked
-sibling and single material result without changing retry or trial policies.
-After reopening, check candidate and job IDs, the active artwork selection,
-the saved Original and the ability to restore it and compare again.
+- Derive saved, viewing, blocked and in-scene states from the shared
+  comparison projection. Show workflow and job identifiers from the receipt.
+- Keep one set of review controls and the active warning outside the
+  Inspector scroller. Reserve space below a narrow overlay when the
+  controls move to Scene.
+- Preserve review settings across method switches and pane changes. Keep
+  preview and Keep original read-only. Apply uses the guarded candidate
+  action and a sibling requires explicit Restore Original.
 
 ### Slice 5: Connect Chat, Layers and the active review
 
