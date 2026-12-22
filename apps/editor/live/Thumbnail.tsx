@@ -6,9 +6,9 @@ import type { Access, DocumentSession } from './session.ts';
 
 const edge = 58;
 const cacheSize = 64;
-type Request = { id: string; size?: Dimensions };
+type Request = { id: string; visible: () => boolean; size?: Dimensions };
 type Listener = (url: string | null) => void;
-type Task = { request: Request; listeners: Set<Listener>; controller?: AbortController };
+type Task = { request: Request; listeners: Map<Listener, () => boolean>; controller?: AbortController };
 
 function source({ client, signal, expire }: Pick<Access, 'client' | 'signal' | 'expire'>, session: DocumentSession) {
   const waiting = new Map<string, Task>();
@@ -38,7 +38,7 @@ function source({ client, signal, expire }: Pick<Access, 'client' | 'signal' | '
   function pump() {
     for (const [id, task] of waiting) {
       if (signal.aborted || running >= 2) break;
-      if (task.controller) continue;
+      if (task.controller || ![...task.listeners.values()].some(visible => visible())) continue;
       const controller = new AbortController();
       task.controller = controller;
       running++;
@@ -50,7 +50,7 @@ function source({ client, signal, expire }: Pick<Access, 'client' | 'signal' | '
         if (controller.signal.aborted || signal.aborted) return;
         cache.set(id, url);
         if (cache.size > cacheSize) cache.delete(cache.keys().next().value!);
-        for (const listener of task.listeners) listener(url);
+        for (const listener of task.listeners.keys()) listener(url);
       }).finally(() => {
         if (waiting.get(id) === task) waiting.delete(id);
         running--;
@@ -61,7 +61,7 @@ function source({ client, signal, expire }: Pick<Access, 'client' | 'signal' | '
   const clear = () => {
     for (const task of waiting.values()) {
       task.controller?.abort();
-      for (const listener of task.listeners) listener(null);
+      for (const listener of task.listeners.keys()) listener(null);
     }
     waiting.clear();
     cache.clear();
@@ -77,8 +77,8 @@ function source({ client, signal, expire }: Pick<Access, 'client' | 'signal' | '
         listener(url);
         return;
       }
-      const task = waiting.get(request.id) ?? { request, listeners: new Set<Listener>() };
-      task.listeners.add(listener);
+      const task = waiting.get(request.id) ?? { request, listeners: new Map<Listener, () => boolean>() };
+      task.listeners.set(listener, request.visible);
       waiting.set(request.id, task);
       pump();
       return () => {
@@ -110,10 +110,11 @@ export function Thumbnail({ thumbnails, id, size, label }: {
   const view = result?.id === id && result?.source === thumbnails ? result : undefined;
   useEffect(() => {
     if (!id || !element.current) return;
+    const node = element.current;
     let release: (() => void) | undefined;
     const observer = new IntersectionObserver(([entry]) => {
       if (entry?.isIntersecting) {
-        release ??= thumbnails.subscribe({ id, ...(size && { size }) }, url => setResult({ id, url, source: thumbnails }));
+        release ??= thumbnails.subscribe({ id, visible: () => !!node.getClientRects().length, ...(size && { size }) }, url => setResult({ id, url, source: thumbnails }));
       } else {
         release?.();
         release = undefined;

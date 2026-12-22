@@ -1,4 +1,4 @@
-import { createContext, Fragment, useContext, useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import type { ChatMessage, JobControl, JobSnapshot, JobView } from '../../../libs/contracts/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
 import { denied } from './http.ts';
@@ -32,6 +32,7 @@ export function useChatHistory(snapshot: JobSnapshot, client: Client, expire: ()
   const standalone = useState(snapshot.chat);
   const [history, setHistory] = useContext(History) ?? standalone;
   const [earlierFailed, setEarlierFailed] = useState(false);
+  const earlierPending = useRef(false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [batch, setBatch] = useState<JobSnapshot['chat']>();
   const [failed, fail] = useState(false);
@@ -69,7 +70,8 @@ export function useChatHistory(snapshot: JobSnapshot, client: Client, expire: ()
   }, [batch, last, client, expire, setHistory]);
 
   async function earlier() {
-    if (!before || loadingEarlier) return;
+    if (!before || earlierPending.current) return;
+    earlierPending.current = true;
     setLoadingEarlier(true);
     try {
       const page = await client.history(before);
@@ -80,19 +82,34 @@ export function useChatHistory(snapshot: JobSnapshot, client: Client, expire: ()
       if (denied(error)) expire();
       else setEarlierFailed(true);
     } finally {
+      earlierPending.current = false;
       setLoadingEarlier(false);
     }
   }
   return { history, earlier, loadingEarlier, earlierFailed, failed, retry: () => fail(false) };
 }
 
-export function HistoryControls({ reader, hideEarlier = false }: {
-  reader: ReturnType<typeof useChatHistory>; hideEarlier?: boolean;
+export function EarlierMessages({ reader, fallback }: {
+  reader: ReturnType<typeof useChatHistory>; fallback?: (() => HTMLElement | null) | undefined;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  // While a request is pending the button stays focusable. On the last page
+  // restore focus only if the artist is still using that button.
+  useLayoutEffect(() => {
+    const control = button.current;
+    return () => {
+      if (control && document.activeElement === control) fallback?.()?.focus({ preventScroll: true });
+    };
+  }, [fallback]);
+  return reader.history.before ? <button type="button" className="ember-button" ref={button} aria-disabled={reader.loadingEarlier}
+    aria-busy={reader.loadingEarlier} onClick={reader.earlier}>Earlier messages</button> : null;
+}
+
+export function HistoryControls({ reader, hideEarlier = false, earlierFallback }: {
+  reader: ReturnType<typeof useChatHistory>; hideEarlier?: boolean; earlierFallback?: (() => HTMLElement | null) | undefined;
 }) {
   return <>
-    {!hideEarlier && reader.history.before && <Button disabled={reader.loadingEarlier} onClick={reader.earlier}>
-      Earlier messages
-    </Button>}
+    {!hideEarlier && reader.history.before && <EarlierMessages reader={reader} fallback={earlierFallback} />}
     {reader.earlierFailed && <p role="alert">Could not load earlier messages. Try Earlier messages again.</p>}
     {reader.failed && <p role="alert">Could not load new messages.
       <Button onClick={reader.retry}>Retry Chat</Button>

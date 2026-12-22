@@ -5,6 +5,7 @@ import { LiveScene } from '../../apps/editor/live/LiveScene.tsx';
 import { openProject } from '../../apps/editor/live/session.ts';
 import { SceneController } from '../../apps/editor/scene/controller.ts';
 import { Button } from '../../libs/ui/index.tsx';
+import { ComparisonReceipt } from '../../libs/contracts/index.ts';
 import { jobClient } from '../../libs/job-client/index.ts';
 import { workbenchPage, workbenchStory } from '../workbench-fixture.ts';
 
@@ -37,11 +38,14 @@ for (const variant of story.scene.variants) {
   }
 }
 let failEarlier = false;
+let pendingEarlier: Promise<void> | undefined;
+let releaseEarlier: (() => void) | undefined;
 const rows = [...story.rows];
 const stop = new AbortController();
 const client = {
   ...jobClient(project.projectId, account.csrfToken, stop.signal),
   history: async (before: number) => {
+    await pendingEarlier;
     if (failEarlier) {
       failEarlier = false;
       throw new Error('Synthetic history interruption');
@@ -60,10 +64,35 @@ const controller = new SceneController(story.scene, session, () => false);
 const documentSession = { ...fixture, session, artwork: () => baseFiles };
 const refresh = async () => {};
 function Demo() {
-  const [snapshot, update] = useState(story.snapshot);
+  const [snapshot, update] = useState<typeof story.snapshot>(() => {
+    const state = new URLSearchParams(location.search).get('job');
+    if (state !== 'interrupted' && state !== 'paused' && state !== 'running' && state !== 'failed' && state !== 'cancelled') return story.snapshot;
+    return { ...story.snapshot, jobs: story.snapshot.jobs.map(job => job.id === story.snapshot.comparisons?.[3]?.members[0].jobId
+      ? { ...job, state: state as typeof job.state, result: null, warning: 'Synthetic interruption' } : job) };
+  });
   return <LiveScene {...{ account, project, client, controller, expire, snapshot, refresh }}
     document={documentSession} signal={stop.signal} offline={false} conceptId="harbor-concept"
     info={null} status={<>
+      <Button onClick={() => {
+        const delay = Promise.withResolvers<void>();
+        pendingEarlier = delay.promise;
+        releaseEarlier = delay.resolve;
+      }}>Hold history</Button>
+      <Button onClick={() => { releaseEarlier?.(); pendingEarlier = undefined; }}>Release history</Button>
+      <Button onClick={() => {
+        const previous = snapshot.comparisons![0]!;
+        const actionId = 'incoming-comparison';
+        const job = { ...snapshot.jobs[0]!, id: actionId + '-job', requestId: actionId, comparisonId: actionId, state: 'queued' as const, result: null };
+        const request = { ...previous.request, intent: 'material', actionId, prompt: 'Incoming comparison prompt' };
+        const receipt = ComparisonReceipt.parse({ request, members: [{ ...previous.members[0], jobId: job.id, requestId: actionId }] });
+        const sequence = rows.at(-1)!.sequence;
+        rows.push({ sequence: sequence + 1, jobId: 'ordinary', requestId: 'ordinary', attempt: 1,
+          message: { kind: 'prompt', prompt: 'Separate ordinary prompt' } });
+        rows.push({ sequence: sequence + 2, jobId: job.id, requestId: actionId, attempt: 1, comparisonId: actionId,
+          message: { kind: 'prompt', prompt: request.prompt } });
+        update({ ...snapshot, jobs: [...snapshot.jobs, job], comparisons: [...snapshot.comparisons!, receipt],
+          chat: workbenchPage(rows), cursor: sequence + 2 });
+      }}>Append a comparison</Button>
       <Button onClick={() => { failEarlier = true; }}>Interrupt history</Button>
       <Button onClick={() => {
         const last = rows.at(-1)!;

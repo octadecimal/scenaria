@@ -1,9 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import { build } from 'vite';
+import sharp from 'sharp';
 
 let script: string;
 let css: string;
+let thumbnail: Buffer;
 test.beforeAll(async () => {
+  thumbnail = await sharp({ create: { width: 58, height: 58, channels: 4, background: '#a74b36' } }).png().toBuffer();
   const bundle = await build({
     logLevel: 'error',
     build: { write: false, cssCodeSplit: false, rolldownOptions: { input: 'tests/browser/workbench-chat.tsx', output: { codeSplitting: false } } },
@@ -13,14 +16,14 @@ test.beforeAll(async () => {
   css = bundle.output.flatMap(file => file.type === 'asset' && file.fileName.endsWith('.css') ? [file.source] : []).join('\n');
 });
 
-async function open(page: Page, width = 1524, height = 840, fixtures = true) {
+async function open(page: Page, width = 1524, height = 840, fixtures = true, job = '') {
   await page.setViewportSize({ width, height });
   if (fixtures) await page.route('**/files/*', route => route.fulfill({
-    contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="58" height="58"><rect width="58" height="58" fill="#a74b36"/></svg>',
+    contentType: 'image/png', body: thumbnail,
   }));
   // Keep only the test adapter, without mounting the normal application.
-  await page.route('**/workbench-chat-fixture', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
-  await page.goto('/workbench-chat-fixture');
+  await page.route('**/workbench-chat-fixture*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
+  await page.goto('/workbench-chat-fixture' + (job ? '?job=' + job : ''));
   await page.addStyleTag({ content: css });
   await page.addScriptTag({ type: 'module', content: script });
 }
@@ -35,8 +38,9 @@ test('Find opens saved methods, then finds older prompts after retrying history'
   const results = page.getByRole('region', { name: 'Find results' });
   await results.getByRole('button', { name: /oxblood/ }).click();
   const group = page.getByRole('region', { name: 'Local comparison 1', exact: true });
-  await expect(group.getByRole('button', { name: 'Compare Struktur Control' })).toHaveCount(0);
+  await expect(group.getByRole('button', { name: 'Compare Structure Control' })).not.toHaveAccessibleDescription(/Tight crop/);
   await expect(group.getByRole('button', { name: 'Compare Structure Control' })).toBeVisible();
+  await expect(group.locator('img[alt="Structure Control"]')).toBeVisible();
   await expect(group.getByRole('button', { name: 'Compare Kontext' })).toHaveAccessibleDescription(
     'Tight crop. Inspect the shadow and glow at the edges.');
   await find.fill('moodier');
@@ -101,4 +105,84 @@ test('comparison thumbnails bound requests and release work when Chat closes', a
   } finally {
     release.resolve();
   }
+});
+
+test('Find anchors the expanded heading below the scroller edge and uses opaque phase and dashed fold styling', async ({ page }) => {
+  for (const width of [1524, 1000, 700]) {
+    await open(page, width);
+    await page.getByRole('searchbox', { name: 'Find in Chat' }).fill('oxblood');
+    await page.getByRole('region', { name: 'Find results' }).getByRole('button', { name: /oxblood/ }).click();
+    const heading = page.getByRole('button', { name: /Left lantern.*Local comparison #1/ });
+    await expect(heading).toBeFocused();
+    await expect.poll(async () => (await heading.boundingBox())!.y - (await page.locator('.conversation-timeline').locator('..').boundingBox())!.y).toBeGreaterThanOrEqual(30);
+    await expect(page.locator('.conversation-phase-heading').last()).toHaveCSS('background-color', 'rgb(42, 38, 36)');
+    await expect(page.locator('.conversation-fold').last()).toHaveCSS('border-top-style', 'dashed');
+  }
+});
+
+test('earlier request keeps keyboard focus while pending and moves it after the last page', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Hold history' }).click();
+  const earlier = page.getByRole('button', { name: 'Earlier messages' });
+  await earlier.focus();
+  await earlier.press('Enter');
+  await expect(earlier).toHaveAttribute('aria-disabled', 'true');
+  await expect(earlier).toBeFocused();
+  await page.getByRole('button', { name: 'Release history' }).dispatchEvent('click');
+  await expect(page.getByRole('searchbox', { name: 'Find in Chat' })).toBeFocused();
+});
+
+for (const [state, action] of [['interrupted', 'Retry anyway'], ['paused', 'Resume'], ['running', 'Cancel job'],
+  ['failed', 'No usable image returned'], ['cancelled', 'Stopped without a result']] as const) {
+  test('saved ' + state + ' comparison remains discoverable without selecting a prop', async ({ page }) => {
+    await open(page, 1524, 840, true, state);
+    const group = page.getByRole('region', { name: 'Local comparison 4', exact: true });
+    const recovery = action.endsWith('result') || state === 'failed'
+      ? group.getByText(new RegExp(action)) : group.getByRole('button', { name: action });
+    await expect(recovery).toHaveCount(1);
+    await expect(recovery).toBeVisible();
+  });
+}
+
+test('expanding the last card and collapsing a sticky phase keep the interaction in view', async ({ page }) => {
+  await open(page);
+  const scroller = page.locator('.conversation-timeline').locator('..');
+  const sign = page.getByRole('button', { name: /Title sign.*Local comparison #4/ });
+  await sign.scrollIntoViewIfNeeded();
+  await sign.click();
+  await expect(sign).toHaveAttribute('aria-expanded', 'true');
+  await expect.poll(async () => (await sign.boundingBox())!.y >= (await scroller.boundingBox())!.y).toBe(true);
+  await page.getByRole('button', { name: 'Earlier messages' }).click();
+  const build = page.getByRole('button', { name: /^Build .*entries$/ }).first();
+  await build.scrollIntoViewIfNeeded();
+  const before = (await build.boundingBox())!.y;
+  await build.click();
+  await expect(build).toHaveAttribute('aria-expanded', 'false');
+  await expect.poll(async () => Math.abs((await build.boundingBox())!.y - before)).toBeLessThanOrEqual(2);
+});
+
+test('an incoming comparison opens without transferring the old phase collapse', async ({ page }) => {
+  await open(page);
+  const last = page.getByRole('button', { name: /^Redesign .*entries$/ }).last();
+  await last.click();
+  const collapsed = page.getByRole('button', { name: /^Redesign .*entries$/ }).and(page.locator('[aria-expanded=false]'));
+  await expect(collapsed).toHaveCount(1);
+  await page.getByRole('button', { name: 'Append a comparison' }).dispatchEvent('click');
+  const incoming = page.getByRole('region', { name: 'Local comparison 5', exact: true });
+  await expect(incoming.getByText('Incoming comparison prompt')).toBeVisible();
+  await expect(incoming.getByRole('button', { name: /Local comparison #5/ })).toHaveAttribute('aria-expanded', 'true');
+  await expect(collapsed).toHaveCount(1);
+});
+
+test('a failed thumbnail has a fallback and access loss clears the active Chat', async ({ page }) => {
+  await page.route('**/files/*', route => route.fulfill({ status: 500 }));
+  await open(page, 1524, 840, false);
+  await expect(page.getByRole('img', { name: /Kontext unavailable/ }).first()).toBeVisible();
+  await page.unroute('**/files/*');
+  await page.route('**/files/*', route => route.fulfill({ status: 403 }));
+  await page.reload();
+  await page.addStyleTag({ content: css });
+  await page.addScriptTag({ type: 'module', content: script });
+  await expect(page.getByText('Account changed · paused')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Chat', exact: true })).toHaveCount(0);
 });

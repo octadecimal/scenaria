@@ -9,6 +9,7 @@ import type { SceneController } from '../scene/controller.ts';
 import { SceneEditor } from '../scene/SceneEditor.tsx';
 import { Candidate, inspect, type Mark } from './inspection.tsx';
 import { Blocked, endedWithoutResult } from './Blocked.tsx';
+import { WorkbenchIcon } from '../Workbench.tsx';
 import { useConversationChat } from './ConversationChat.tsx';
 import { projectConversation, type ComparisonMethod, type ConversationComparison } from './conversation.ts';
 import { Thumbnail, useThumbnails } from './Thumbnail.tsx';
@@ -317,9 +318,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   function renderIssue({ message, jobId }: IssueEntry) {
     const target = scene.hierarchy.elements.find(e => e.id === message.elementId);
     if (!target || !concept) return null;
-    return <Button disabled={!controller.editable} onClick={() => compareIssue(message, jobId)}>
-      Compare {target.name} · {message.text}
-    </Button>;
+    return <>
+      <strong className="conversation-issue-title"><WorkbenchIcon name="warning" small />{target.name} · {message.text}</strong>
+      <Button aria-label={'Compare ' + target.name + ' · ' + message.text}
+        disabled={!controller.editable} onClick={() => compareIssue(message, jobId)}>Compare {target.name}</Button>
+    </>;
   }
   const item = mode?.kind === 'candidate' ? mode.item : undefined;
   const conversation = projectConversation(snapshot, [reader.history], scene, item && redesign
@@ -363,7 +366,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       {open && <div className="conversation-method-art">{thumb(candidate?.variantId, name)}</div>}
       <div className="conversation-method-controls" hidden={!open}>
         {inChat && <strong>{name}</strong>}
-        {inChat && (candidate ? <p role="status">Ready</p> : job
+        {inChat && (candidate ? <span className="conversation-chip conversation-method-status" role="status">Ready</span> : job
           ? <JobStatus job={job} production busy={busy || offline || !!account.generationDisabled}
             control={async (target, action) => {
               wait(true);
@@ -484,29 +487,33 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     thumbnail: pair => <>{thumb(pair.original.variantId, 'Original')}
       {pair.methods.flatMap(method => method.candidate
         ? [thumb(method.candidate.variantId, methodName(method.member))] : [])}</>,
-    card: (pair, open) => {
+    card: (pair, open, actionable) => {
       const group = pair.receipt;
       const jobs = pair.methods.flatMap(method => method.job ? [method.job] : []);
       const single = group.request.intent === 'material';
       const bothBlocked = !single && jobs.length === pair.methods.length && jobs.every(job => job.state === 'blocked');
       const needsRecovery = jobs.some(endedWithoutResult);
       const readyCount = pair.methods.filter(method => method.candidate).length;
+      const liveMethod = pair.methods.find(method => method.live);
       const warningCount = pair.methods.reduce((count, method) => count + method.warnings.length, 0);
       const blocked = pair.methods.filter(method => method.availability === 'blocked').length;
       return <>
         <div className="conversation-chips">
-          <span>{readyCount} ready</span>
-          {warningCount > 0 && <span className="warning">{warningCount} {warningCount === 1 ? 'warning' : 'warnings'}</span>}
-          {blocked > 0 && <span className="blocked">{blocked} blocked</span>}
-          <span>{pair.original.live ? 'Original in scene' : 'Original saved'}</span>
+          <span className={'conversation-chip' + (liveMethod ? ' live' : '')}>
+            {pair.original.live ? 'Original in scene' : liveMethod
+              ? methodName(liveMethod.member) + ' in scene' : 'Original saved'}
+          </span>
+          <span className="conversation-chip">{readyCount} ready</span>
+          {warningCount > 0 && <span className="conversation-chip warning"><WorkbenchIcon name="warning" small />{warningCount} {warningCount === 1 ? 'warning' : 'warnings'}</span>}
+          {blocked > 0 && <span className="conversation-chip blocked">{blocked} blocked</span>}
         </div>
         {bothBlocked && <p className="conversation-card-prompt" role="status">Both methods are blocked. Original and your prompt are saved.</p>}
-        <div className="conversation-card-body" hidden={!open}>
-          <div className="conversation-method">
+        <div className="conversation-card-body" hidden={!open && !actionable}>
+          <div className={'conversation-method conversation-original' + (pair.original.live ? ' in-scene' : '')} hidden={!open}>
             {open && thumb(pair.original.variantId, 'Original')}
-            <div><strong>Original</strong><p>{pair.original.live ? 'In scene' : 'Saved original'}</p></div>
+            <strong>Original</strong><span className={'conversation-chip' + (pair.original.live ? ' live' : '')}>{pair.original.live ? 'In scene' : 'Saved original'}</span>
           </div>
-          {pair.methods.map(method => methodRow(pair, method, true, open))}
+          {pair.methods.map(method => methodRow(pair, method, true, open || (actionable && !method.candidate)))}
           {open && single && needsRecovery && <p>Original and your prompt are saved. Check the issue before trying a new prompt.</p>}
           {open && !single && group === displayedGroup && needsRecovery && advertisement?.intent === 'appearance' && <div>
             <p>Check the selected prop and Original after any local repair. A new comparison runs both methods
