@@ -242,6 +242,14 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   For an interactive synthetic API use `node tests/redesign-preview.ts 4493 comparison`
   and sign in as `artist` with password `test`. Use the HTTP action above.
   The editor button and real-model launcher belong to slice 5.
+- In the empty Desktop trial, the API and worker instead opt in separately
+  with `localControl: true`. GET `/comparisons` advertises `intent: "material"`
+  for this mode. POST the same target and prompt with that explicit intent.
+  The action ID is also the sole job's request ID. The receipt contains one
+  `flux-control/v1` member. Only identical payloads replay. A fresh action for
+  this prop waits for settlement. The two trial grants are mutually exclusive
+  and cannot authorize each other's jobs. Ordinary prompts stay on their
+  existing routes.
 - POST `/refinements` takes [SubmitRefinement](../../libs/contracts/jobs.ts).
   Use the selected instance, variant and current saved revision. For a mask
   send the variant's full `sourceId` and `maskId` alongside the payload.

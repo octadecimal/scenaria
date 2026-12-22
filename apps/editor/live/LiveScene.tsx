@@ -84,6 +84,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const unverified = confirmed ? undefined : unconfirmed;
   const eligible = advertisement?.eligible.some(target => target.revisionId === scene.revisionId
     && target.elementId === selected && target.variantId === variant?.id);
+  const material = advertisement?.intent === 'material';
   const pairsSettled = snapshot.jobs.every(job => !job.comparisonId ||
     !selectedGroups.some(group => group.request.actionId === job.comparisonId) ||
     job.state === 'completed' || endedWithoutResult(job));
@@ -175,12 +176,12 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     }, design ? 1 : 2, !!design && !!redesign);
   }
 
-  async function submitPair(text: string, replay?: SubmitComparison) {
+  async function submitComparison(text: string, replay?: SubmitComparison) {
     if (posting.current || !ready || signal.aborted || !variant || !text.trim()) return;
     if (replay && (replay.elementId !== selected || replay.variantId !== variant.id)) return;
     const token = generation.current;
     const command = replay ?? { actionId: crypto.randomUUID(), revisionId: scene.revisionId,
-      intent: 'appearance', elementId: selected, variantId: variant.id, prompt: text } as const;
+      intent: material ? 'material' : 'appearance', elementId: selected, variantId: variant.id, prompt: text } as const;
     posting.current = true;
     wait(true);
     fail('');
@@ -188,14 +189,22 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       const check = await client.comparisonReadiness();
       if (signal.aborted || token !== generation.current || !controller.ready) return;
       advertise(check);
-      if (!check.enabled || (!replay && (controller.scene.revisionId !== command.revisionId ||
+      if (!check.enabled || check.intent !== command.intent || (!replay && (controller.scene.revisionId !== command.revisionId ||
         !check.eligible.some(target => target.elementId === selected && target.variantId === variant.id)))) {
-        fail('Check the current prop and Original before running both methods.');
+        fail('Check the current prop and Original before submitting.');
         return;
       }
       remember(command);
       await client.compare(command);
       chooseGroup(command.actionId);
+      if (command.intent === 'material' && !replay) {
+        write(previous => {
+          if (previous.get(selected) !== draft) return previous;
+          const next = new Map(previous);
+          next.delete(selected);
+          return next;
+        });
+      }
     } catch (error) {
       if (denied(error)) expire();
       else if (error instanceof JobHttpError && [400, 404, 409].includes(error.status)) {
@@ -429,19 +438,28 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           }} /></label>
         <Button disabled={!ready || !canGenerate || !prompt.trim()}
           onClick={() => refine({ kind: 'prompt', prompt })}>Generate variant</Button>
-        {advertisement?.enabled && (eligible || ownGroup) && <div className="live-issue">
-          <strong>Local trial · Appearance only</strong>
-          <p>Run two jobs on the same prop, one with Structure Control and one with Kontext. {advertisement.limit}</p>
+        {advertisement?.enabled && (eligible || (!material && ownGroup)) && <div className="live-issue">
+          {material ? <>
+            <strong>Local trial · Material only</strong>
+            <p>Generate one candidate for this prop. The original stays in place until you apply the result.
+              Figures and structural edits are unsupported.</p>
+          </> : <>
+            <strong>Local trial · Appearance only</strong>
+            <p>Run two jobs on the same prop, one with Structure Control and one with Kontext. {advertisement.limit}</p>
+          </>}
           {unverified ? <Button disabled={!ready || !canGenerate || unverified.elementId !== selected
-            || unverified.variantId !== variant.id} onClick={() => submitPair(unverified.prompt, unverified)}>
+            || unverified.variantId !== variant.id} onClick={() => submitComparison(unverified.prompt, unverified)}>
             Recheck comparison submission</Button>
+            : material ? <Button disabled={!ready || !canGenerate || !eligible || !pairsSettled || !prompt.trim()}
+              onClick={() => submitComparison(prompt)}>Try Structure Control</Button>
             : !ownGroup && <Button disabled={!ready || !canGenerate || !eligible || !prompt.trim()}
-              onClick={() => submitPair(prompt)}>Compare both</Button>}
+              onClick={() => submitComparison(prompt)}>Compare both</Button>}
         </div>}
       </>}
       {groups.map((group, index) => {
         const jobs = group.members.map(member => snapshot.jobs.find(job => job.id === member.jobId)!);
-        const bothBlocked = jobs.every(job => job.state === 'blocked');
+        const single = group.request.intent === 'material';
+        const bothBlocked = !single && jobs.every(job => job.state === 'blocked');
         const needsRecovery = jobs.some(endedWithoutResult);
         return <section className="live-issue" aria-label={'Local comparison ' + (index + 1)} key={group.request.actionId}>
           <strong>Local comparison #{index + 1}</strong>
@@ -472,11 +490,12 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
             </div>;
           })}
           {bothBlocked && <p role="status">Both methods are blocked. Original and your prompt are saved.</p>}
-          {group === displayedGroup && needsRecovery && advertisement?.enabled && <div>
+          {single && needsRecovery && <p>Original and your prompt are saved. Check the issue before trying a new prompt.</p>}
+          {!single && group === displayedGroup && needsRecovery && advertisement?.intent === 'appearance' && <div>
             <p>Check the selected prop and Original after any local repair. A new comparison runs both methods
               with a fresh seed. This pair stays saved.</p>
             <Button disabled={!ready || !canGenerate || !!inspection || pending || !eligible || !!unverified ||
-              !pairsSettled || variant?.id !== group.request.variantId} onClick={() => submitPair(group.request.prompt)}>
+              !pairsSettled || variant?.id !== group.request.variantId} onClick={() => submitComparison(group.request.prompt)}>
               Start a new comparison</Button>
           </div>}
         </section>;

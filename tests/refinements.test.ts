@@ -50,12 +50,14 @@ function legacyAlpha(pad = 0) {
   return alpha;
 }
 
-async function fixture(t: TestContext, { nested = false, legacy = false, gray = false, localComparison = false, unmasked = false } = {}, localDesign?: LocalDesign) {
+async function fixture(t: TestContext, { nested = false, legacy = false, gray = false, localComparison = false,
+  localControl = false, unmasked = false } = {}, localDesign?: LocalDesign) {
   const dir = mkdtempSync(join(tmpdir(), 'refine-'));
   const artworkRoot = join(dir, 'art');
   const db = openDatabase(join(dir, 'scenerra.sqlite'));
-  const origin = localComparison || localDesign ? 'http://127.0.0.1:4200' : 'https://studio.example';
-  const app = await createApi({ db, origin, key: randomBytes(32), artworkRoot, localComparison, ...(localDesign && { localDesign }) });
+  const origin = localComparison || localControl || localDesign ? 'http://127.0.0.1:4200' : 'https://studio.example';
+  const app = await createApi({ db, origin, key: randomBytes(32), artworkRoot, localComparison, localControl,
+    ...(localDesign && { localDesign }) });
   t.after(async () => {
     await app.close();
     db.close();
@@ -2576,14 +2578,14 @@ test('comparison rejects a lost group before dispatch and during recovery', asyn
   assert.equal(db.read(tx => getJob(tx, scope.projectId, first.jobId))?.blockedReason, 'invalid_artwork');
 });
 
-for (const enabled of [true, false]) {
-  test('comparison opt-in ' + enabled + ' preserves ordinary v4 and offline direct color', async t => {
-    const { target, submit, get, post, db, scope, artworkRoot } = await comparisonFixture(t, enabled);
-    if (!enabled) {
-      assert.equal((await submit()).statusCode, 409);
+for (const mode of [{ localComparison: true }, { localControl: true }, {}]) {
+  test('trial ' + JSON.stringify(mode) + ' preserves ordinary v4 and offline direct color', async t => {
+    const { target, get, post, db, scope, artworkRoot } = await fixture(t, mode);
+    if (!mode.localComparison && !mode.localControl) {
+      assert.equal((await post('/comparisons', {})).statusCode, 409);
       assert.equal((await get('/comparisons')).json().enabled, false);
     }
-    const worker = creativeWorker(db, artworkRoot, { localComparison: enabled });
+    const worker = creativeWorker(db, artworkRoot, mode);
     for (const [prompt, id, version] of [['Make this red', 'guided-color', 'v1'], ['Hammered bronze', 'flux-variant', 'v4']]) {
       const job = (await post('/refinements', { requestId: randomUUID(), payload: {
         kind: 'refine', ...target, change: { kind: 'prompt', prompt },
@@ -2681,5 +2683,101 @@ test('comparison resumes acknowledged interruptions independently and groups pag
   assert.equal((await control(b.jobId, retry)).statusCode, 409);
   assert.equal((await control(a.jobId, { kind: 'cancel' })).json().state, 'cancelled');
   assert.equal((await get('/jobs')).json().comparisons.length, 2);
+  await backupPoint(dir, memoryStore());
+});
+
+test('material trial binds one explicit Control job and rejects cross-mode access before traffic', async t => {
+  const { db, artworkRoot, get, post, hosted, scope, target, stranger, dir } = await fixture(t, { localControl: true });
+  const action = { ...target, actionId: 'single', intent: 'material', prompt: 'Weathered bronze' };
+  const submit = (changes = {}) => post('/comparisons', { ...action, ...changes });
+  assert.equal((await get('/comparisons')).json().intent, 'material');
+  assert.equal((await post('/comparisons', action, stranger)).statusCode, 404);
+  assert.equal((await submit({ intent: 'appearance' })).statusCode, 409);
+  assert.equal((await submit({ family: 'flux-kontext' })).statusCode, 400);
+  assert.equal((await submit({ variantId: 'wrong' })).statusCode, 404);
+  const receipt = (await submit()).json();
+  assert.deepEqual(receipt.request, action);
+  assert.equal(receipt.members.length, 1);
+  const [{ jobId, workflow }] = receipt.members;
+  assert.deepEqual(workflow, { id: 'flux-control', version: 'v1' });
+  assert.deepEqual((await submit()).json(), receipt);
+  assert.equal((await submit({ prompt: 'Other' })).statusCode, 409);
+  assert.equal((await submit({ actionId: 'concurrent' })).statusCode, 409);
+  const ordinary = { requestId: action.actionId, payload: { kind: 'refine', ...target,
+    change: { kind: 'prompt', prompt: action.prompt } } };
+  assert.equal((await post('/refinements', ordinary)).statusCode, 409);
+  const deny = await hosted();
+  assert.equal((await deny('/comparisons', action)).statusCode, 409);
+  const path = '/jobs/' + jobId + '/control';
+  await post(path, { kind: 'pause' });
+  assert.equal((await deny(path, { kind: 'resume' })).statusCode, 409);
+  assert.equal((await post(path, { kind: 'resume' })).statusCode, 200);
+  const job = db.read(tx => getJob(tx, scope.projectId, jobId))!;
+  const control = creativeWorker(db, artworkRoot, { localControl: true });
+  assert.throws(() => control.provider('http://192.0.2.1:8188'), /loopback/);
+  assert.throws(() => creativeWorker(db, artworkRoot, { localControl: true, localComparison: true }), /one local/);
+  await assert.rejects(createApi({ db, artworkRoot, key: randomBytes(32), origin: 'https://hosted.example',
+    localControl: true }), /local API/);
+  await backupPoint(dir, memoryStore());
+  assert.ok('operation' in control.handler.input(job));
+  db.write(tx => tx.run('UPDATE comparison_groups SET seed=seed+1'));
+  assert.ok('local' in control.handler.input(job));
+  await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
+  db.write(tx => tx.run('UPDATE comparison_groups SET seed=seed-1'));
+  for (const options of [{}, { localRedesign: true }, { localComparison: true }]) {
+    assert.ok('local' in creativeWorker(db, artworkRoot, options).handler.input(job));
+  }
+  let traffic = 0;
+  const probe = async (): Promise<never> => { traffic++; throw new Error('unexpected traffic'); };
+  await runTurn(db, { probe, available: probe, run: probe }, creativeWorker(db, artworkRoot, { localComparison: true }).handler);
+  assert.equal(traffic, 0);
+  assert.equal((await get('/jobs/' + jobId)).json().state, 'blocked');
+  assert.equal((await get('/refinements/' + jobId)).json().canUpgrade, false);
+  assert.equal((await post('/refinements', { ...ordinary, requestId: 'upgrade', upgradeOf: jobId, workflow: 'latest' })).statusCode, 409);
+  assert.equal((await submit({ actionId: 'fresh', prompt: 'Copper' })).statusCode, 201);
+  assert.equal((await get('/jobs')).json().jobs.length, 2);
+});
+
+test('material trial reuses the interrupted seed, enforces locks and preserves selection receipts', async t => {
+  const { db, artworkRoot, get, post, hosted, scope, target, dir } = await fixture(t, { localControl: true });
+  const action = { ...target, actionId: 'material', intent: 'material', prompt: 'Weathered bronze' };
+  const receipt = (await post('/comparisons', action)).json();
+  const [{ jobId }] = receipt.members;
+  const worker = creativeWorker(db, artworkRoot, { localControl: true });
+  const fake = await redesignProvider(true);
+  t.after(fake.close);
+  const seed = db.read(tx => frozen(tx, scope.projectId, jobId)).designRun!.seed;
+  const path = '/jobs/' + jobId + '/control';
+  await runTurn(db, { available: async () => true, async run(input) {
+    assert.equal(input.seed, seed);
+    throw new Error('lost response');
+  } }, worker.handler);
+  assert.equal((await get('/jobs/' + jobId)).json().state, 'interrupted');
+  const deny = await hosted();
+  const retry = { kind: 'retry', attempt: 1, acknowledged: true };
+  assert.equal((await deny(path, retry)).statusCode, 409);
+  assert.equal((await post(path, retry)).statusCode, 200);
+  await runTurn(db, worker.provider(fake.origin), worker.handler);
+  assert.deepEqual(fake.seeds, [seed]);
+  const candidateId = (await get('/jobs/' + jobId)).json().result.variantId;
+  const apply = { ...target, requestId: 'apply', candidateId };
+  assert.equal((await deny('/candidates/apply', apply)).statusCode, 409);
+  async function lock(value: 'artwork' | null) {
+    const result = await post('/scene/commands', { command: { commandId: randomUUID(), target: 'left',
+      expectedRevision: apply.revisionId, edit: { type: 'SetLock', lock: value } } });
+    assert.equal(result.statusCode, 201);
+    return result.json().scene.revisionId;
+  }
+  const locked = await lock('artwork');
+  assert.equal((await post('/candidates/apply', apply)).json().code, 'conflict');
+  apply.revisionId = locked;
+  const denied = await post('/candidates/apply', apply);
+  assert.equal(denied.json().code, 'locked');
+  assert.equal((await post('/candidates/apply', { ...apply, confirmation: denied.json().confirmation })).statusCode, 409);
+  apply.revisionId = await lock(null);
+  const applied = await post('/candidates/apply', apply);
+  assert.equal(applied.statusCode, 201);
+  assert.deepEqual((await post('/candidates/apply', apply)).json(), applied.json());
+  assert.deepEqual((await post('/comparisons', action)).json(), receipt);
   await backupPoint(dir, memoryStore());
 });

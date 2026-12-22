@@ -8,6 +8,7 @@ import { getJob, InvalidTransition } from '../queue/index.ts';
 import { openRevision, openScene, RevisionConflict } from '../revisions/index.ts';
 import { freeze, frozen, refinementInputs, validateFrozenInputs } from './index.ts';
 
+export type Trial = SubmitComparison['intent'] | undefined;
 type Scope = { ownerId: string; projectId: string };
 const limit = 'Prop appearance only. Figures and structural edits are unsupported.';
 
@@ -20,12 +21,12 @@ function eligible(tx: Snapshot, scene: BuiltScene, elementId: string, variantId:
       .every(id => hasFile(tx, scene.projectId, id));
 }
 
-export function comparisonReadiness(tx: Snapshot, scope: Scope, enabled: boolean) {
+export function comparisonReadiness(tx: Snapshot, scope: Scope, intent: Trial) {
   const { scene } = openScene(tx, scope);
-  const targets = enabled && scene.state === 'built' ? scene.hierarchy.elements.flatMap(e =>
+  const targets = intent && scene.state === 'built' ? scene.hierarchy.elements.flatMap(e =>
     e.kind === 'prop' && eligible(tx, scene, e.id, e.variantId)
       ? [{ revisionId: scene.revisionId, elementId: e.id, variantId: e.variantId }] : []) : [];
-  return { enabled, eligible: targets, limit };
+  return { enabled: !!intent, ...(intent && { intent }), eligible: targets, limit };
 }
 
 function submission({ revisionId, elementId, variantId, prompt }: SubmitComparison, requestId: string) {
@@ -33,8 +34,8 @@ function submission({ revisionId, elementId, variantId, prompt }: SubmitComparis
     change: { kind: 'prompt', prompt } } } as const;
 }
 
-// Reconstruct both members from the historical revision. Current selection and
-// the process's current trial settings are never evidence of the original pair.
+// Reconstruct every member from the historical revision. Current selection and
+// the process's current trial settings are never evidence of the original action.
 export function validateComparison(tx: Snapshot, project: string, action: string) {
   const row = tx.get(`SELECT receipt, seed, owner_id FROM comparison_groups JOIN projects ON id=project
     WHERE project=? AND action=?`, project, action);
@@ -44,7 +45,7 @@ export function validateComparison(tx: Snapshot, project: string, action: string
   const scene = openRevision(tx, { projectId: project, ownerId: String(row.owner_id) }, request.revisionId);
   if (request.actionId !== action || !eligible(tx, scene, request.elementId, request.variantId)
     || tx.get(`SELECT count(*) AS n FROM worker_jobs WHERE project=? AND job ->> '$.comparisonId'=?`,
-      project, action)?.n !== 2) throw new MissingReference();
+      project, action)?.n !== members.length) throw new MissingReference();
   let lastOpening = 0;
   for (const { jobId, requestId, workflow } of members) {
     const job = getJob(tx, project, jobId);
@@ -67,27 +68,38 @@ export function validateComparison(tx: Snapshot, project: string, action: string
   return receipt;
 }
 
-export function requestComparison(tx: Transaction, scope: Scope, raw: unknown, enabled: boolean) {
-  if (!enabled) throw new InvalidTransition();
+export function authorizeComparison(tx: Snapshot, project: string, action: string, intent: Trial) {
+  if (!intent || validateComparison(tx, project, action).request.intent !== intent) throw new InvalidTransition();
+}
+
+export function requestComparison(tx: Transaction, scope: Scope, raw: unknown, intent: Trial) {
+  if (!intent) throw new InvalidTransition();
   const { projectId } = scope;
   const { actionId } = SubmitComparison.pick({ actionId: true }).strip().parse(raw);
   if (tx.get('SELECT 1 FROM comparison_groups WHERE project=? AND action=?', projectId, actionId)) {
     const saved = validateComparison(tx, projectId, actionId);
-    if (!equal(raw, saved.request)) throw new InvalidTransition();
+    if (saved.request.intent !== intent || !equal(raw, saved.request)) throw new InvalidTransition();
     return saved;
   }
-  // Losing the receipt must not turn a replay into two new jobs.
+  // Losing the receipt must not turn a replay into new jobs.
   if (tx.get("SELECT 1 FROM worker_jobs WHERE project=? AND job ->> '$.comparisonId'=?", projectId, actionId)) {
     throw new InvalidTransition();
   }
   const request = SubmitComparison.parse(raw);
+  if (request.intent !== intent) throw new InvalidTransition();
   const { scene } = openScene(tx, scope);
   if (scene.state !== 'built') throw new MissingReference();
   if (scene.revisionId !== request.revisionId) throw new RevisionConflict(scene);
   if (!eligible(tx, scene, request.elementId, request.variantId)) throw new MissingReference();
+  // Identical replay is safe above. A new material action must wait for settlement.
+  const single = intent === 'material';
+  if (single && tx.get(`SELECT 1 FROM worker_jobs WHERE project=? AND job ->> '$.comparisonId' IS NOT NULL
+    AND job ->> '$.payload.elementId'=? AND state NOT IN ('completed','failed','cancelled','blocked')`,
+  projectId, request.elementId)) throw new InvalidTransition();
   const seed = randomInt(2 ** 32);
-  const members = (['flux-control', 'flux-kontext'] as const).map(family => {
-    const input = submission(request, randomUUID());
+  const families = single ? ['flux-control'] as const : ['flux-control', 'flux-kontext'] as const;
+  const members = families.map(family => {
+    const input = submission(request, single ? actionId : randomUUID());
     const job = submitJob(tx, projectId, input.requestId, input.payload, null, actionId);
     const workflow = { id: family, version: 'v1' };
     const spec = refinementInputs(tx, scene, input, workflow);

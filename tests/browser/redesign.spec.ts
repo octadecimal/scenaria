@@ -473,12 +473,23 @@ test('compare both in the editor, preserve the split and reopen with three saved
     await expect(savedChoices.getByText('Original', { exact: true })).toBeVisible();
     await expect(savedChoices.getByText('Kontext · In scene')).toBeVisible();
     await expect(compare('Structure Control')).toBeDisabled();
+    // Restore is optimistic. Its revision event causes one more scene read
+    // during which the editor deliberately disables Apply. Keyboard activation
+    // does not wait for an enabled button, so finish that read first.
+    const restored = page.waitForResponse(async response => {
+      if (!response.url().endsWith('/scene') || response.request().method() !== 'GET' || !response.ok()) return false;
+      const { scene: saved } = await response.json() as { scene: BuiltScene };
+      return saved.hierarchy.elements.some(e => e.id === 'left' && e.kind === 'prop' && e.variantId === 'left-1');
+    });
     await button(page, 'Restore Original').click();
+    await restored;
     await expect(compare('Structure Control')).toBeEnabled();
     await compare('Structure Control').click();
     const applyStructure = button(page, 'Apply Structure Control');
     await expect(applyStructure).toBeEnabled();
+    const applied = page.waitForResponse(r => r.url().endsWith('/candidates/apply') && r.request().method() === 'POST');
     await applyStructure.press('Enter');
+    expect((await applied).status()).toBe(201);
     await expect(group.getByText('Structure Control · In scene')).toBeVisible();
     await button(page, 'Undo').click();
     await expect(compare('Structure Control')).toBeEnabled();
