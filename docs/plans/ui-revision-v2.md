@@ -1,6 +1,6 @@
 # UI Revision v2
 
-**Status:** proposed
+**Status:** complete
 
 On Dec 21, 2026 the owner chose Workbench in the pane layout study and
 directed the plan and all its slices to merge on green. This explicit
@@ -37,6 +37,33 @@ editor at shorter heights and verify persistence separately.
 2. **Visual fidelity** (owner, Dec 21, 2026). Give each builder the
    Workbench mockup as a reference and match it as closely as possible,
    aiming for a perfect visual match.
+3. **Conversation data** ([#124](https://github.com/octadecimal/scenerra/pull/124)).
+   Preserve raw Chat openings and cursors, order combined pages by sequence,
+   key comparisons by receipt action ID, and attach warnings by job and issue
+   ID. Use explicit project data to classify phases. Build approval closes
+   Concept, and later activity for that job belongs to Build. Candidate
+   responses use the frozen Original as the base and the completed result as
+   artwork. Track method availability, what the artist is viewing, saved
+   results, and the artwork in the scene independently. Derive the live
+   marker from the target's current variant.
+4. **Warning and thumbnail presentation** ([#130](https://github.com/octadecimal/scenerra/pull/130)).
+   Keep one warning description target per comparison method and move its
+   text to Apply during that method's review. Share thumbnails across panes
+   and Find. Load visible variants, deduplicate by variant, bound active
+   requests and cache retention, and cancel when the variant leaves view or
+   the session ends.
+5. **Review controls and focus** ([#132](https://github.com/octadecimal/scenerra/pull/132)).
+   Keep review actions and their single accessible warning outside the
+   scrolling Inspector, with space reserved beneath the narrow overlay.
+   Show what is viewed, the saved Original, and what is in the scene
+   independently. Display recorded method metadata. Keep the selected layer
+   visible when its list contracts. Move keyboard focus into review on
+   Compare and back to Scene on Apply while the save is pending.
+6. **Cross-pane navigation and coverage** ([#133](https://github.com/octadecimal/scenerra/pull/133)).
+   Navigate using saved action, layer and job IDs. Preserve active review and
+   draft state, and explain unavailable targets without choosing another
+   result. Keep both the Saffron Quay fixture and the independent paged-warning
+   regression as Workbench integration coverage.
 
 ## Workbench visual reference
 
