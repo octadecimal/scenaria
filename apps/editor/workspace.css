@@ -25,16 +25,6 @@ body:has(.scenerra) { margin: 0; }
   letter-spacing: -.2px;
   text-decoration: none;
 }
-.brand-mark {
-  width: 19px;
-  height: 19px;
-  border: 1px solid var(--line-strong);
-  border-radius: 5px;
-  background:
-    radial-gradient(circle at 70% 28%, var(--accent) 0 2px, transparent 2.5px),
-    linear-gradient(140deg, transparent 54%, var(--secondary) 55% 60%, transparent 61%),
-    var(--well);
-}
 .app-location { color: var(--secondary); border-left: 1px solid var(--line); padding-left: 14px; }
 .app-status { margin-left: auto; font-size: 12px; color: var(--muted); }
 .workspace-home {

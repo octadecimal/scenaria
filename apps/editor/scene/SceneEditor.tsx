@@ -1,3 +1,4 @@
+import { BrandMark } from '../BrandMark.tsx';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Button, FieldError } from '../../../libs/ui/index.tsx';
 import { Workspace } from '../Workspace.tsx';
@@ -97,7 +98,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
 
   return <main className="ember scenerra scene-editor">
     <header className="app-bar">
-      <a className="brand" href="/" aria-label="Scenerra Home"><span className="brand-mark" />Scenerra</a>
+      <a className="brand" href="/" aria-label="Scenerra Home"><BrandMark />Scenerra</a>
       {owner && <span className="app-location">{title}</span>}
       {owner && (error || controller.snapshotError) && <div className="scene-notices">
         {error && <FieldError id="save-error">{error}</FieldError>}

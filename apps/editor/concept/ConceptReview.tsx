@@ -1,3 +1,4 @@
+import { BrandMark } from '../BrandMark.tsx';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { frameOpeningFits, frameRailClearanceMessage } from '../../../libs/contracts/index.ts';
 import { Button, Comparison, FieldError } from '../../../libs/ui/index.tsx';
@@ -153,7 +154,7 @@ export function ConceptReview({ directions, project, prompt, onExplore, onChange
 
   return <main className="ember scenerra concept-review">
     <header className="app-bar">
-      <a className="brand" href="/" aria-label="Scenerra Home"><span className="brand-mark" />Scenerra</a>
+      <a className="brand" href="/" aria-label="Scenerra Home"><BrandMark />Scenerra</a>
       <span className="app-location">{title}</span><span className="app-status">{status}</span>
     </header>
     <Workspace

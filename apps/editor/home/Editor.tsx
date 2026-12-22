@@ -1,3 +1,4 @@
+import { BrandMark } from '../BrandMark.tsx';
 import { Activity, createContext, lazy, Suspense, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { Id } from '../../../libs/contracts/index.ts';
@@ -19,7 +20,7 @@ const loading = <p className="panel-copy" role="status">Connecting to Scenerraâ€
 export function Frame({ status, children }: { status?: ReactNode; children: ReactNode }) {
   return <main className="ember scenerra">
     <header className="app-bar">
-      <a className="brand" href="/" aria-label="Scenerra Home"><span className="brand-mark" />Scenerra</a>
+      <a className="brand" href="/" aria-label="Scenerra Home"><BrandMark />Scenerra</a>
       <div className="app-status">{status}</div>
     </header>
     {children}

@@ -1,3 +1,4 @@
+import { BrandMark } from './BrandMark.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { SceneDocument, type Element } from '../../libs/contracts/index.ts';
 import { approval, scene, syntheticImages } from '../../libs/testing/index.ts';
@@ -70,7 +71,7 @@ export function EmberApp() {
         event.preventDefault();
         returnHome.current = view !== 'home';
         setView('home');
-      }}><span className="brand-mark" aria-hidden="true" />Scenerra</a>
+      }}><BrandMark />Scenerra</a>
       {view !== 'home' && <span className="app-location">{title}</span>}
       <span className="app-status">Synthetic preview</span>
     </header>
