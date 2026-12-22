@@ -12,6 +12,7 @@ import { editScene, initialize, openScene } from '../libs/revisions/index.ts';
 import { scene } from '../libs/testing/scenes.ts';
 import type { Edit } from '../libs/scene/index.ts';
 import { seedArtwork } from './revision-fixture.ts';
+import { redesignProvider } from './redesign-provider.ts';
 import sharp from 'sharp';
 import { BuiltScene, JobSnapshot, RetryElement, type ImageOperations, type OperationResult } from '../libs/contracts/index.ts';
 import { drawScene, transformPoint } from '../libs/scene/index.ts';
@@ -2432,9 +2433,79 @@ test('comparison requires independent API and worker opt-ins including after res
     localComparison: true }), /local API/);
 });
 
+test('comparison owners can stop running work and dismiss interruptions without dispatch permission', async t => {
+  const { db, artworkRoot, submit, hosted, post, stranger, dir } = await comparisonFixture(t);
+  const [a, b] = (await submit()).json().members;
+  const withoutTrial = await hosted();
+  const path = (job: string) => '/jobs/' + job + '/control';
+  const worker = creativeWorker(db, artworkRoot, { localComparison: true });
+  const claim = () => db.write(tx => claimNext(tx, Date.now()))!;
+  const running = claim();
+  assert.equal(running.id, a.jobId);
+  assert.equal(claim().id, b.jobId);
+  assert.equal((await post(path(a.jobId), { kind: 'pause' }, stranger)).statusCode, 404);
+  const pause = await withoutTrial(path(a.jobId), { kind: 'pause' });
+  assert.equal(pause.statusCode, 200);
+  assert.equal(pause.json().pauseRequested, true);
+  assert.equal((await withoutTrial(path(b.jobId), { kind: 'cancel' })).json().state, 'cancelled');
+  assert.equal((await withoutTrial(path(a.jobId), { kind: 'resume' })).statusCode, 409);
+  assert.equal(db.write(tx => settle(tx, running, { kind: 'yield' }, worker.handler, Date.now()))?.state, 'paused');
+  assert.equal((await withoutTrial(path(a.jobId), { kind: 'resume' })).statusCode, 409);
+
+  // Only the opted-in API can resume the paused job. Simulate losing its worker.
+  assert.equal((await post(path(a.jobId), { kind: 'resume' })).statusCode, 200);
+  const resumed = claim();
+  db.write(tx => settle(tx, resumed, { kind: 'interrupted' }, worker.handler, Date.now()));
+  const retry = { kind: 'retry', acknowledged: true, attempt: 1 };
+  assert.equal((await withoutTrial(path(a.jobId), retry)).statusCode, 409);
+  assert.equal((await withoutTrial(path(a.jobId), { kind: 'dismiss', attempt: 2 })).statusCode, 409);
+  const dismissed = await withoutTrial(path(a.jobId), { kind: 'dismiss', attempt: 1 });
+  assert.equal(dismissed.json().state, 'cancelled');
+  assert.equal((await withoutTrial(path(a.jobId), { kind: 'pause' })).statusCode, 409);
+  let calls = 0;
+  const unexpected = async (): Promise<never> => { calls++; throw new Error('unexpected provider traffic'); };
+  assert.equal(await runTurn(db, { probe: unexpected, available: unexpected, run: unexpected }, worker.handler), false);
+  assert.equal(calls, 0);
+  await backupPoint(dir, memoryStore());
+});
+
+test('comparison worker rejects simultaneous single-family and paired modes', async t => {
+  const { db, artworkRoot } = await comparisonFixture(t);
+  assert.throws(() => creativeWorker(db, artworkRoot, { localRedesign: true, localComparison: true }),
+    /only one local design mode/);
+});
+
 function actionTarget({ revisionId, elementId, variantId }: { revisionId: string; elementId: string; variantId: string }) {
   return { revisionId, elementId, variantId };
 }
+
+test('comparison keeps receipt order when both succeed with Kontext first', async t => {
+  const { db, artworkRoot, submit, post, get, hosted, target, dir } = await comparisonFixture(t);
+  const receipt = (await submit()).json();
+  const [control, kontext] = receipt.members;
+  const path = '/jobs/' + control.jobId + '/control';
+  const worker = creativeWorker(db, artworkRoot, { localComparison: true });
+  const server = await redesignProvider(true);
+  t.after(server.close);
+  const turn = () => runTurn(db, worker.provider(server.origin), worker.handler);
+  assert.equal((await post(path, { kind: 'pause' })).statusCode, 200);
+  await turn();
+  const first = (await get('/jobs/' + kontext.jobId)).json();
+  assert.equal(first.state, 'completed');
+  assert.equal((await (await hosted())('/candidates/apply', {
+    ...target, requestId: 'denied', candidateId: first.result.variantId,
+  })).statusCode, 409);
+  assert.equal((await post(path, { kind: 'resume' })).statusCode, 200);
+  await turn();
+  const snapshot = JobSnapshot.parse((await get('/jobs')).json());
+  assert.deepEqual(snapshot.comparisons, [receipt]);
+  assert.deepEqual(snapshot.jobs.map(j => j.id), [control.jobId, kontext.jobId]);
+  assert.deepEqual(snapshot.jobs.map(j => j.state), ['completed', 'completed']);
+  assert.deepEqual(server.methods, ['ReferenceLatent', 'ControlNetApplyAdvanced']);
+  assert.deepEqual(snapshot.jobs[1]?.result, first.result);
+  assert.equal(await turn(), false);
+  await backupPoint(dir, memoryStore());
+});
 
 test('comparison publishes Kontext first, retains a tight result and never retries it as an issue', async t => {
   const { db, dir, scope, artworkRoot, submit, get, post, action } = await comparisonFixture(t);

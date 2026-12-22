@@ -229,11 +229,12 @@ belongs to slice 20. See the [HTTP and worker examples](../../tests/refinements.
   Keep both job openings in storage. Pass combined pages to
   [groupComparisonPrompts](../../libs/job-client/index.ts) for display.
   A `comparisonIssue` retains the warning without offering an element
-  retry. Job controls and candidate application are independent. A
-  terminal member cannot be replaced or upgraded.
+  retry. Owners can still pause, cancel or dismiss after the API opts out.
+  Resuming, retrying interrupted work and applying a candidate require the
+  API opt-in. A terminal member cannot be replaced or upgraded.
 - The API and creative worker each require their own `localComparison: true`.
-  The API requires loopback outside private dev and excludes the single-family
-  harness. The worker requires a loopback provider. Neither packaged server
+  Both exclude the single-family harness. The API requires loopback outside
+  private dev. The worker requires a loopback provider. Neither packaged server
   enables comparisons. To test without models or private data, run
   `node --test --test-name-pattern="comparison " tests/refinements.test.ts`.
   After `npm run build`, run `npm run test:browser -- redesign.spec.ts -g "paired API"`

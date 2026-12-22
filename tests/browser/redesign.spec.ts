@@ -405,7 +405,7 @@ test('paired API survives a lost response and reconnect without submitting again
     expect(restored.jobs.filter(job => job.comparisonId).map(job => job.id)).toEqual(receipt.members.map(m => m.jobId));
     expect(stack.fake.seeds).toHaveLength(2);
     expect(stack.fake.seeds[0]).toEqual(stack.fake.seeds[1]);
-    expect(new Set(stack.fake.methods).size).toBe(2);
+    expect(stack.fake.methods).toEqual(['ControlNetApplyAdvanced', 'ReferenceLatent']);
     expect(scene(stack).revisionId).toEqual(action.revisionId);
   } finally {
     await page.close();

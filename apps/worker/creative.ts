@@ -12,6 +12,7 @@ import type { Handler } from './runner.ts';
 type Database = ReturnType<typeof openDatabase>;
 
 export function creativeWorker(db: Database, root: string, { localRedesign = false, localComparison = false } = {}) {
+  if (localRedesign && localComparison) throw new Error('Use only one local design mode');
   const concept = conceptHandler(db, root);
   const build = buildHandler(db, root, currentApproval);
   const refine = refinementHandler(db, root, localRedesign, localComparison);

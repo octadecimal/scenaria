@@ -90,7 +90,7 @@ export function jobController(
       const action = parse(JobControl, req.body);
       return command(() => db.write(tx => {
         const ownerId = authorize(tx, req, project);
-        if (!localComparison) rejectComparisonSource(tx, project, id);
+        // An owner may still stop work or dismiss an interruption after opt-out.
         if (action.kind === 'retryElement') {
           rejectComparisonSource(tx, project, id);
           if (action.upgradeOf) rejectComparisonSource(tx, project, action.upgradeOf);
