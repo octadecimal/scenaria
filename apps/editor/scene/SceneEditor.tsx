@@ -1,7 +1,7 @@
 import { BrandMark } from '../BrandMark.tsx';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Button, FieldError } from '../../../libs/ui/index.tsx';
-import { Workbench, WorkbenchSection } from '../Workbench.tsx';
+import { Workbench, WorkbenchSection, type PaneDestination } from '../Workbench.tsx';
 import '../workspace.css';
 import { Canvas, type Artwork, type Inspection } from './Canvas.tsx';
 import { SceneController, type Session } from './controller.ts';
@@ -13,9 +13,12 @@ import './scene.css';
 export function SceneEditor({ controller, session, artwork, title, chat, controls, production }: {
   production?: {
     chatHeader?: ReactNode; chatTop?: ReactNode; chatFooter?: ((canGenerate: boolean) => ReactNode) | undefined;
+    chatRail?: { entries: number; attention: number };
     selected: string; select: (id: string) => void; flag: (id: string) => ReactNode;
     inspection: Inspection | undefined; pending: boolean; inspector: ReactNode; toolbar: ReactNode;
     reviewControls?: ReactNode; currentArtwork?: string | undefined; onReviewControlsReady?: () => void;
+    destination?: PaneDestination | undefined;
+    keepChatDuringReview?: boolean;
     exitInspection: () => void; exitLabel: string; exitInspectionOnEscape: boolean; actionError: string;
   };
   controller: SceneController; session: Session; artwork: Artwork; title: string;
@@ -53,6 +56,12 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     observer.observe(list);
     return () => observer.disconnect();
   }, [selected, layersOpen, owner, elements]);
+  useLayoutEffect(() => {
+    if (production?.destination?.side === 'Inspector' && !conflict) {
+      show(false);
+      compare(undefined);
+    }
+  }, [production?.destination?.side, conflict]);
   useEffect(() => {
     if ((production?.pending || production?.inspection) && !conflict) {
       show(false);
@@ -140,6 +149,8 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           {controls}
         </>}
         onEscape={escape}
+        destination={history && !conflict ? undefined : production?.destination}
+        keepChatDuringReview={production?.keepChatDuringReview}
         actionError={production?.actionError}
         onUndo={redo => {
           if (!editable) return false;
@@ -157,6 +168,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           {!conflict && !history && production?.toolbar}
         </>}
         chatHeader={production?.chatHeader} chatTop={production?.chatTop} chatFooter={production?.chatFooter?.(controller.ready && !current && !history)}
+        chatRail={production?.chatRail}
         chat={production ? chat(selected, controller.ready && !current && !history)
           : <div className="chat-content"><strong>{element?.name ?? 'Whole scene'}</strong>
             {chat(selected, controller.ready && !current && !history)}</div>}
@@ -188,7 +200,9 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
               <Inspector key={element.id} scene={scene} element={element} disabled={!editable}
                 edit={edit => controller.edit({ target: selected, edit })} />
             </WorkbenchSection></>
-            : <p className="panel-copy">Select a layer or click the canvas to edit. Double-click to go deeper, Ctrl-click for a single layer and Escape to move up.</p>}
+            : <>{production?.inspector}
+              <p className="panel-copy">Select a layer or click the canvas to edit. Double-click to go deeper, Ctrl-click for a single layer and Escape to move up.</p>
+            </>}
         </>}
       />}
   </main>;

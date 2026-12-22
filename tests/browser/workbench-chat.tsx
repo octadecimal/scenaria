@@ -4,37 +4,35 @@ import '../../apps/editor/live/live.css';
 import { LiveScene } from '../../apps/editor/live/LiveScene.tsx';
 import { openProject } from '../../apps/editor/live/session.ts';
 import { SceneController } from '../../apps/editor/scene/controller.ts';
+import { revisions } from '../../apps/editor/scene/revisions.ts';
 import { Button } from '../../libs/ui/index.tsx';
 import { ComparisonReceipt } from '../../libs/contracts/index.ts';
 import { jobClient } from '../../libs/job-client/index.ts';
 import { workbenchPage, workbenchStory } from '../workbench-fixture.ts';
+import atlasUrl from './fixtures/workbench-art.png?inline';
+import regions from './fixtures/workbench-art.json' with { type: 'json' };
 
 const story = workbenchStory();
-const project = { projectId: story.scene.projectId, sceneId: story.scene.sceneId, name: 'Harbor dusk' };
+const project = { projectId: story.scene.projectId, sceneId: story.scene.sceneId, name: 'Saffron Quay' };
 const account = { account: { id: 'demo', username: 'Demo' }, csrfToken: 'synthetic' };
 const baseFiles = new Map<string, Uint8Array>();
-const colors: Record<string, string> = {
-  plate: '#2c4655', frame: '#8b6234', left: '#c87524', right: '#d4903b', urn: '#907970', sign: '#935935',
-};
 const variants = [...story.scene.variants, ...Array.from(story.candidates.values(), item => item.artwork.variant)];
+// Raster layers from the approved offline study, rendered by the real scene editor.
+const atlas = new Image();
+atlas.src = atlasUrl;
+await atlas.decode();
+const surface = document.createElement('canvas');
+const context = surface.getContext('2d', { willReadFrequently: true })!;
+for (const [id, region] of Object.entries(regions)) {
+  const [x, y, width, height] = region as [number, number, number, number];
+  surface.width = width;
+  surface.height = height;
+  context.drawImage(atlas, x, y, width, height, 0, 0, width, height);
+  baseFiles.set(id, new Uint8Array(context.getImageData(0, 0, width, height).data.buffer));
+}
+baseFiles.set('painting', baseFiles.get('harbor-concept')!);
 for (const variant of variants) {
   const { width, height } = variant.crop.output;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d')!;
-  context.fillStyle = variant.id.includes('kontext') ? '#982f39' : variant.id.includes('control') ? '#783840'
-    : colors[variant.assetId] ?? '#49322a';
-  if (variant.assetId === 'frame') {
-    context.lineWidth = 26;
-    context.strokeStyle = context.fillStyle;
-    context.strokeRect(13, 13, width - 26, height - 26);
-  } else if (['left', 'right', 'urn'].includes(variant.assetId)) {
-    context.beginPath();
-    context.ellipse(width / 2, height / 2, width * .47, height * .48, 0, 0, Math.PI * 2);
-    context.fill();
-  } else context.fillRect(0, 0, width, height);
-  baseFiles.set(variant.id, new Uint8Array(context.getImageData(0, 0, width, height).data.buffer));
   for (const effect of Object.values(variant.effects ?? {})) {
     baseFiles.set(effect, new Uint8Array(width * height * 4));
   }
@@ -61,20 +59,35 @@ const fixture = openProject({ account, project, client, signal: stop.signal, exp
 const session = { ...fixture.session, api: {
   ...fixture.session.api,
   open: async () => story.scene,
+  // The atlas already holds all variants in both the current and archived scenes.
+  compare: revisions(path => fetch(fixture.path + '/scene' + path, { signal: stop.signal })).compare,
 } };
 const controller = new SceneController(story.scene, session, () => false);
-const documentSession = { ...fixture, session, artwork: () => baseFiles };
+const documentSession = { ...fixture, session, artwork: () => baseFiles,
+  image: async (id: string) => {
+    if (!baseFiles.has(id)) throw new Error('Synthetic artwork is missing: ' + id);
+  },
+  variant: async ({ id }: typeof variants[number]) => {
+    if (!baseFiles.has(id)) throw new Error('Synthetic candidate artwork is missing: ' + id);
+  },
+};
 const refresh = async () => {};
 function Demo() {
+  const standalone = location.pathname === '/';
   const [snapshot, update] = useState<typeof story.snapshot>(() => {
     const state = new URLSearchParams(location.search).get('job');
+    if (state === 'missing-layer') return { ...story.snapshot, comparisons: story.snapshot.comparisons!.map((pair, index) =>
+      index === 0 ? ComparisonReceipt.parse({ ...pair, request: { ...pair.request, elementId: 'missing-layer' } }) : pair) };
     if (state !== 'interrupted' && state !== 'paused' && state !== 'running' && state !== 'failed' && state !== 'cancelled') return story.snapshot;
     return { ...story.snapshot, jobs: story.snapshot.jobs.map(job => job.id === story.snapshot.comparisons?.[3]?.members[0].jobId
       ? { ...job, state: state as typeof job.state, result: null, warning: 'Synthetic interruption' } : job) };
   });
   return <LiveScene {...{ account, project, client, controller, expire, snapshot, refresh }}
     document={documentSession} signal={stop.signal} offline={false} conceptId="harbor-concept"
-    info={null} status={<>
+    info={null} status={standalone ? null : <div data-fixture-controls style={{
+      display: 'flex', flexWrap: 'wrap', gap: 4, maxWidth: '30vw', maxHeight: 36, overflow: 'auto',
+    }}>
+      <Button onClick={expire}>End demo session</Button>
       <Button onClick={() => {
         const delay = Promise.withResolvers<void>();
         pendingEarlier = delay.promise;
@@ -132,6 +145,6 @@ function Demo() {
         });
         update({ ...snapshot, chat: workbenchPage(rows), cursor: rows.at(-1)!.sequence });
       }}>Reconnect with 55 updates</Button>
-    </>} />;
+    </div>} />;
 }
 createRoot(document.body.appendChild(document.createElement('div'))).render(<Demo />);

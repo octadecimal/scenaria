@@ -2,6 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { Button, Divider, FieldError } from '../../libs/ui/index.tsx';
 
 type Side = 'Chat' | 'Inspector';
+
+export type PaneDestination = { side: Side; reveal: (pane: HTMLElement) => void };
 const sides = ['Chat', 'Inspector'] as const;
 
 export function WorkbenchIcon({ name, small }: {
@@ -40,9 +42,12 @@ type WorkbenchProps = {
   chatHeader?: ReactNode;
   chatTop?: ReactNode;
   chatFooter?: ReactNode;
+  chatRail?: { entries: number; attention: number } | undefined;
   canvas: ReactNode;
   inspector: ReactNode;
   inspectorAttention?: 'conflict' | 'history' | 'inspection' | undefined;
+  destination?: PaneDestination | undefined;
+  keepChatDuringReview?: boolean | undefined;
   inspectorFooter?: ReactNode;
   onReviewControlsReady?: (() => void) | undefined;
   actionError?: string | undefined;
@@ -58,8 +63,8 @@ function isField(target: EventTarget | null) {
 }
 
 export function Workbench({
-  identity, status, toolbar, chat, chatHeader, chatTop, chatFooter, canvas, inspector, inspectorAttention, inspectorFooter,
-  actionError, sceneActions, selection, onEscape, onUndo, onReviewControlsReady,
+  identity, status, toolbar, chat, chatHeader, chatTop, chatFooter, chatRail, canvas, inspector, inspectorAttention, inspectorFooter,
+  actionError, sceneActions, selection, onEscape, onUndo, onReviewControlsReady, destination, keepChatDuringReview,
 }: WorkbenchProps) {
   const prefix = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -113,13 +118,29 @@ export function Workbench({
   useLayoutEffect(() => {
     const previous = previousAttention.current;
     previousAttention.current = { reason: inspectorAttention, narrow };
-    if (inspectorAttention && !open.Inspector && (previous?.reason !== inspectorAttention || previous.narrow !== narrow)) {
+    const keepChat = inspectorAttention === 'inspection' && narrow && open.Chat && keepChatDuringReview;
+    if (inspectorAttention && !open.Inspector && !keepChat && !destination &&
+      (previous?.reason !== inspectorAttention || previous.narrow !== narrow)) {
       if (narrow) setCompact('Inspector');
       else setDesktop(panes => ({ ...panes, Inspector: true }));
       return;
     }
     // Focus the controls only after any automatic Inspector reveal has committed.
     onReviewControlsReady?.();
+  });
+
+  useLayoutEffect(() => {
+    if (!destination) return;
+    const { side, reveal } = destination;
+    setLastSide(side);
+    if (!open[side]) {
+      if (narrow) setCompact(side);
+      else setDesktop(panes => ({ ...panes, [side]: true }));
+      return;
+    }
+    if (!narrow) setCompact(undefined);
+    const pane = document.getElementById(prefix + side);
+    if (pane) reveal(pane);
   });
 
   function closeTools(menu: HTMLDetailsElement, restore: boolean) {
@@ -178,7 +199,7 @@ export function Workbench({
     }
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     function key(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.altKey ||
         !root.current?.contains(document.activeElement) && document.activeElement !== document.body ||
@@ -217,7 +238,7 @@ export function Workbench({
 
   function pane(side: Side, body: ReactNode, header?: ReactNode, footer?: ReactNode) {
     const left = side === 'Chat';
-    const context = left ? 'Conversation' : selection;
+    const context = left ? chatRail ? chatRail.entries + ' loaded entries' : 'Conversation' : selection;
     const id = prefix + side;
     const divider = open[side] && !overlay && <Divider axis="x" label={'Resize ' + side}
       controls={id} min={260}
@@ -252,8 +273,11 @@ export function Workbench({
         {footer && <footer className="workbench-footer">{footer}</footer>}
       </section>
       {!open[side] && <Button tone="quiet" className="workbench-rail" data-pane-rail={side} aria-label={'Open ' + side}
+        aria-description={left && chatRail ? context + ' · ' + chatRail.attention + ' need attention' : context}
         aria-expanded={false} aria-controls={id} onClick={event => toggle(side, event.currentTarget)}>
-        <WorkbenchIcon name={side} /><strong>{side}</strong>{context && <span>{context}</span>}
+        <WorkbenchIcon name={side} /><strong>{side}</strong>
+        {left && !!chatRail?.attention && <small className="workbench-rail-attention" aria-hidden="true">{chatRail.attention}</small>}
+        {context && <span>{context}</span>}
       </Button>}
       {left && divider}
     </div>;

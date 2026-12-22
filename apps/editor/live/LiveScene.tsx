@@ -22,6 +22,7 @@ type Props = Access & {
 };
 type Mask = { kind: 'mask'; id: string; marks: Mark[]; drawing?: boolean; confirmed?: Set<Mark> };
 type Member = ComparisonReceipt['members'][number];
+type ComparisonTarget = { actionId: string; elementId: string; jobId?: string };
 type Redesign = { group: ComparisonReceipt; method: string };
 type Mode = { kind: 'concept'; id: string; region?: Region }
   | { kind: 'candidate'; item: Candidate; redesign?: Redesign } | Mask;
@@ -90,7 +91,9 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const ownGroup = selectedGroups.at(-1);
   const redesign = mode?.kind === 'candidate' ? mode.redesign : undefined;
   const [savedGroup, chooseGroup] = useState('');
-  const [detailsOpen, showDetails] = useState(false);
+  const [openDetailsId, showDetails] = useState<string>();
+  const [detailsTarget, setDetailsTarget] = useState<ComparisonTarget>();
+  const [navigation, navigate] = useState<{ side: 'Chat' | 'Inspector'; target: ComparisonTarget }>();
   const displayedGroup = redesign?.group ?? selectedGroups.find(group => group.request.actionId === savedGroup) ?? ownGroup;
   const confirmed = unconfirmed && groups.some(group => group.request.actionId === unconfirmed.actionId);
   const unverified = confirmed ? undefined : unconfirmed;
@@ -147,6 +150,10 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     generation.current++;
     setPending(false);
     setSelected(id);
+    if (id !== selected || mode) {
+      setDetailsTarget(undefined);
+      showDetails(undefined);
+    }
     review(undefined);
     fail('');
     isolate(false);
@@ -225,7 +232,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       }
       remember(command);
       await client.compare(command);
-      chooseGroup(command.actionId);
+      if (generation.current === token) {
+        setDetailsTarget(undefined);
+        showDetails(undefined);
+        chooseGroup(command.actionId);
+      }
       if (command.intent === 'material' && !replay) {
         write(previous => {
           if (previous.get(selected) !== draft) return previous;
@@ -337,6 +348,27 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     ? { actionId: redesign.group.request.actionId, jobId: item.jobId } : undefined);
   const thumbnails = useThumbnails(client, signal, expire, document);
   const displayedPair = displayedGroup && conversation.comparisons.get(displayedGroup.request.actionId);
+  function resolveTarget({ actionId, elementId, jobId }: ComparisonTarget) {
+    const pair = conversation.comparisons.get(actionId);
+    if (pair?.receipt.request.elementId !== elementId || !scene.hierarchy.elements.some(layer => layer.id === elementId) ||
+      (jobId && !pair.methods.some(method => method.member.jobId === jobId && method.job))) return;
+    return pair;
+  }
+  function jump(side: 'Chat' | 'Inspector', pair: ConversationComparison, jobId?: string) {
+    const { actionId, elementId } = pair.receipt.request;
+    const target = { actionId, elementId, ...(jobId && { jobId }) };
+    if (!resolveTarget(target)) {
+      fail('This saved comparison or method is no longer available.');
+      return;
+    }
+    fail('');
+    if (side === 'Inspector') {
+      setDetailsTarget(target);
+      if (!redesign && elementId === selected) chooseGroup(actionId);
+      showDetails(actionId);
+    }
+    navigate({ side, target });
+  }
   const reviewMethod = redesign && inspection && displayedPair?.methods.find(method => method.viewed);
   const currentPairs = selectedGroups.flatMap(group => conversation.comparisons.get(group.request.actionId) ?? []);
   const liveMethod = currentPairs.flatMap(pair => pair.methods).find(method => method.live);
@@ -362,9 +394,15 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     return job?.state === 'completed' && job.result?.kind === 'candidate' ? job.result : undefined;
   }
   function compareMethod(group: ComparisonReceipt, member: Member) {
+    const { actionId, elementId } = group.request;
+    if (!resolveTarget({ actionId, elementId, jobId: member.jobId })) {
+      fail('This saved comparison or method is no longer available.');
+      return;
+    }
     const result = readyResult(member);
-    if (!result || group.request.elementId !== selected || group.request.variantId !== variant?.id) return;
-    chooseGroup(group.request.actionId);
+    if (!result || result.elementId !== selected || elementId !== selected || group.request.variantId !== variant?.id) return;
+    setDetailsTarget(undefined);
+    chooseGroup(actionId);
     compareCandidate(result.variantId, member.jobId, selected, { group, method: methodName(member) });
   }
   function methodRow(pair: ConversationComparison, method: ComparisonMethod, inChat: boolean, open: boolean) {
@@ -375,6 +413,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     function onCompare(event: React.MouseEvent<HTMLButtonElement>) {
       compareInvoker.current = event.currentTarget;
       keyboardPreview.current = event.detail === 0 ? member.jobId : undefined;
+      pointerChatPreview.current = inChat && event.detail !== 0;
       compareMethod(group, member);
     }
     const description = method.warnings.length ? 'comparison-warnings-' + member.jobId : undefined;
@@ -419,6 +458,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   }
   const compareInvoker = useRef<HTMLButtonElement | undefined>(undefined);
   const keyboardPreview = useRef<string | undefined>(undefined);
+  const pointerChatPreview = useRef(false);
   const reviewControlsNode = useRef<HTMLDivElement>(null);
   const viewedJobId = reviewMethod ? reviewMethod.member.jobId : undefined;
   function focusReviewControls() {
@@ -432,13 +472,20 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   }
   const closeReview = () => {
     const invoker = compareInvoker.current;
+    const workbench = reviewControlsNode.current?.closest('.workbench');
+    const pane = invoker?.closest('[aria-label="Chat"], [aria-label="Inspector"]')?.getAttribute('aria-label');
     compareInvoker.current = undefined;
     keyboardPreview.current = undefined;
     select(selected);
     requestAnimationFrame(() => {
+      const sceneHeading = workbench?.querySelector<HTMLElement>('.workbench-scene');
+      const active = window.document.activeElement;
+      // A shortcut or another control may already have moved focus after close.
+      if (active !== window.document.body && active !== sceneHeading) return;
       if (invoker?.getClientRects().length && !invoker.disabled) invoker.focus();
-      else if (window.document.activeElement === window.document.body) {
-        window.document.querySelector<HTMLElement>('.workbench-scene')?.focus({ preventScroll: true });
+      else {
+        const rail = pane && workbench?.querySelector<HTMLElement>(`[data-pane-rail="${pane}"]`);
+        (rail || sceneHeading)?.focus({ preventScroll: true });
       }
     });
   };
@@ -469,6 +516,31 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       <Button data-keep-original onClick={closeReview}>Keep original</Button>
     </div>
   </div>;
+  const targetDetails = detailsTarget && resolveTarget(detailsTarget);
+  function methodDetails(pair: ConversationComparison) {
+    const { actionId } = pair.receipt.request;
+    const open = openDetailsId === actionId;
+    return <div data-comparison-details={actionId}>
+      <WorkbenchSection label="Method details" open={open} onToggle={() => showDetails(open ? undefined : actionId)}>
+        <div className="comparison-method-details">
+          {pair.methods.map(method => <section key={method.member.jobId}
+            data-method-job={method.member.jobId} tabIndex={-1}
+            className={method.viewed ? 'viewed' : undefined}
+            aria-label={methodName(method.member)}>
+            <strong>{methodName(method.member)}</strong>
+            <dl><dt>Workflow</dt><dd>{method.member.workflow.id} · {method.member.workflow.version}</dd>
+              <dt>Job</dt><dd>{method.member.jobId}</dd><dt>State</dt><dd>{methodStateLabel(method)}</dd></dl>
+          </section>)}
+        </div>
+      </WorkbenchSection>
+    </div>;
+  }
+  function showInChat(pair: ConversationComparison) {
+    const jobId = pair.methods.find(method => method.viewed)?.member.jobId ??
+      (targetDetails === pair ? detailsTarget?.jobId : undefined);
+    return <Button tone="quiet" onClick={() => jump('Chat', pair, jobId)}>Show in Chat</Button>;
+  }
+  const showArtwork = displayedPair && (!inspection || redesign);
   const inspector = <div className="scene-fields live-actions">
     {pending && <p role="status">Loading preview…</p>}
     {inspection && <>
@@ -508,10 +580,23 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       </>}
       {!redesign && <Button onClick={closeReview}>Done reviewing</Button>}
     </>}
-    {displayedPair && (!inspection || redesign) && <section className="comparison-artwork" aria-label="Saved redesign artwork">
-      <h4>Artwork · comparison #{selectedGroups.indexOf(displayedPair.receipt) + 1}</h4>
+    {targetDetails && (!showArtwork || targetDetails !== displayedPair) &&
+      <section className="comparison-artwork" aria-label="Saved comparison details">
+        <div className="comparison-heading"><h4>{scene.hierarchy.elements.find(layer =>
+          layer.id === targetDetails.receipt.request.elementId)?.name}</h4>{showInChat(targetDetails)}</div>
+        <blockquote>{targetDetails.receipt.request.prompt}</blockquote>
+        {methodDetails(targetDetails)}
+      </section>}
+    {showArtwork && <section className="comparison-artwork" aria-label="Saved redesign artwork">
+      <div className="comparison-heading">
+        <h4>Artwork · comparison #{selectedGroups.indexOf(displayedPair.receipt) + 1}</h4>{showInChat(displayedPair)}
+      </div>
       {!inspection && selectedGroups.length > 1 && <label>Saved comparisons
-        <select value={displayedPair.receipt.request.actionId} onChange={e => chooseGroup(e.target.value)}>
+        <select value={displayedPair.receipt.request.actionId} onChange={e => {
+          setDetailsTarget(undefined);
+          showDetails(undefined);
+          chooseGroup(e.target.value);
+        }}>
           {selectedGroups.map((group, index) => <option key={group.request.actionId} value={group.request.actionId}>
             {index + 1} · {group.request.prompt.slice(0, 60)}
           </option>)}
@@ -531,16 +616,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       {displayedPair.methods.map(method => methodRow(displayedPair, method, false, true))}
       {!inspection && !originalActive && displayedPair.methods.length > 1 &&
         <p>Restore Original and compare again to apply another result. Ready results stay saved.</p>}
-      <WorkbenchSection label="Method details" open={detailsOpen} onToggle={() => showDetails(!detailsOpen)}>
-        <div className="comparison-method-details">
-          {displayedPair.methods.map(method => <section key={method.member.jobId}
-            className={method.viewed ? 'viewed' : undefined} aria-label={methodName(method.member)}>
-            <strong>{methodName(method.member)}</strong>
-            <dl><dt>Workflow</dt><dd>{method.member.workflow.id} · {method.member.workflow.version}</dd>
-              <dt>Job</dt><dd>{method.member.jobId}</dd><dt>State</dt><dd>{methodStateLabel(method)}</dd></dl>
-          </section>)}
-        </div>
-      </WorkbenchSection>
+      {methodDetails(displayedPair)}
     </section>}
     {mode?.kind === 'mask' && !inspection && <p role="alert">
       Artwork changed. Select {mode.id} to resume these marks, or start a new correction.
@@ -573,7 +649,14 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     </>}
   </div>;
   const chat = useConversationChat({
-    conversation, reader, selected, select, renderIssue,
+    conversation, reader, selected, renderIssue,
+    select: id => { if (!mode) select(id); },
+    available: (pair, jobId) => {
+      const { actionId, elementId } = pair.receipt.request;
+      if (resolveTarget({ actionId, elementId, ...(jobId && { jobId }) })) return true;
+      fail('This saved comparison or method is no longer available.');
+      return false;
+    },
     targetName: pair => scene.hierarchy.elements.find(layer => layer.id === pair.receipt.request.elementId)?.name ?? 'Saved prop',
     thumbnail: pair => <>{thumb(pair.original.variantId, 'Original')}
       {pair.methods.flatMap(method => method.candidate
@@ -619,12 +702,20 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
             </GenerationReady.Consumer>
           </div>}
         </div>
+        {open && <div className="conversation-card-links">
+          <Button tone="quiet" onClick={() => jump('Inspector', pair, viewedMethod?.member.jobId)}>Method details</Button>
+          {scene.hierarchy.elements.some(layer => layer.id === group.request.elementId) &&
+            <Button tone="quiet" onClick={() => {
+              if (selected !== group.request.elementId) select(group.request.elementId);
+            }}>Select {scene.hierarchy.elements.find(layer => layer.id === group.request.elementId)?.name}</Button>}
+        </div>}
       </>;
     },
   });
   return <SceneEditor controller={controller} title={project.name} session={document.session}
     artwork={document.artwork} controls={status} production={{
-      selected, currentArtwork, inspection: redesign && inspection && element ? {
+      selected, currentArtwork, keepChatDuringReview: !!redesign && pointerChatPreview.current,
+      inspection: redesign && inspection && element ? {
         ...inspection,
         sides: [originalActive ? 'Original' : 'Original · saved', redesign.method + (reviewMethod?.live ? ' · in scene' : ' · candidate')],
         previewStatus: `Previewing ${redesign.method} on ${element.name} · ${reviewMethod?.live ? 'in scene' : 'not applied'}`,
@@ -642,10 +733,11 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         return issue && <Button className="live-flag" aria-label={'Inspect ' + name} title={issue.text}
           onClick={() => compareIssue(issue, issue.jobId)}>!</Button>;
       },
-      chatHeader: chat.header, chatTop: chat.top,
-      chatFooter: inspection && redesign ? () => <div className="conversation-composer">
+      chatHeader: chat.header, chatTop: chat.top, chatRail: chat.rail,
+      chatFooter: chat.latest || (inspection ? redesign : !account.generationDisabled) ? canGenerate =>
+        <>{chat.latest}{inspection && redesign ? <div className="conversation-composer">
         <p>Reviewing a candidate. Apply it or keep the original to write a new prompt.</p>
-      </div> : inspection || account.generationDisabled ? undefined : canGenerate => <div className="conversation-composer">
+      </div> : !inspection && !account.generationDisabled && <div className="conversation-composer">
       {!account.generationDisabled && element?.kind === 'prop' && variant && !inspection && <>
         <label>Refine {element.name}<textarea className="live-prompt" aria-label="Refinement prompt" rows={2}
           placeholder="Describe how the finished prop should look…"
@@ -674,7 +766,29 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         </div>}
       </>}
         {!account.generationDisabled && element?.kind !== 'prop' && <p>Select a prop to refine it.</p>}
-      </div>,
+      </div>}</> : undefined,
+      destination: navigation && { side: navigation.side, reveal: pane => {
+        navigate(undefined);
+        const pair = resolveTarget(navigation.target);
+        if (!pair) {
+          fail('This saved comparison or method is no longer available.');
+          return;
+        }
+        const { jobId, actionId } = navigation.target;
+        if (navigation.side === 'Chat') {
+          chat.revealComparison(pair, jobId);
+          return;
+        }
+        const details = pane.querySelector(`[data-comparison-details="${CSS.escape(actionId)}"]`);
+        const destination = jobId
+          ? details?.querySelector<HTMLElement>(`[data-method-job="${CSS.escape(jobId)}"]`)
+          : details?.querySelector<HTMLButtonElement>('button');
+        if (destination) destination.focus();
+        else {
+          fail('Method details are unavailable in the current Inspector.');
+          pane.querySelector<HTMLButtonElement>('.workbench-collapse')?.focus();
+        }
+      }},
     }} chat={(_, canGenerate) => <>
       <div className="conversation-project"><GenerationReady value={ready && canGenerate}>{info}</GenerationReady></div>
       {!account.generationDisabled && snapshot.jobs.filter(job => job.state === 'blocked' && !job.comparisonId).map(job =>

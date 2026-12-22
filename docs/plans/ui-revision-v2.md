@@ -248,42 +248,27 @@ Rules:
 
 ### Slice 5: Connect Chat, Layers and the active review
 
-- **Status:** in progress
+- **Status:** merged in #133
 - **Merge:** on green
 - **Depends on:** Slice 4
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/122 (2a477b00583eed29026299b8a46c3a4f4fd20a85) on 2026-12-21.
+Saved comparisons link Chat and Inspector by their recorded action, layer, and
+method IDs. The Saffron Quay demo exercises the connected Workbench in the
+real editor with synthetic artwork and 66 projected Chat entries.
 
-Mockup: [Workbench integrated journey](mockups/ui-revision-v2/5.html)
+**Changes for members** Method details opens the matching comparison in
+Inspector. Show in Chat returns to the saved group or method. Both work when
+only one pane fits and preserve the active preview and draft.
 
-**Outcome** An artist can move between the actual timeline and Inspector
-from 3 and 4 without losing the comparison or their place.
+Rules:
 
-**Changes for members** Show in Chat and Method details connect the same
-saved comparison across panes, including when only one pane fits.
-
-Own the cross-pane state and focus wiring in the integrated scene, the
-synthetic demo entry in the test harness and its Playwright journey. Use
-the action, element and job IDs for navigation. Reveal the exact saved
-group and appropriate pane, expand its ancestors and focus the destination.
-Keep a search jump separate from applying or changing artwork. Respect
-selection and Original requirements before Compare. Restore the Chat
-anchor on return. A stale or unavailable target must explain the problem
-without redirecting an action to another result.
-
-**Verify** Run the 66-entry fixture through the real editor at all five
-sizes. Find the oxblood prompt, open once, inspect the Kontext warning,
-compare Kontext then Structure Control against Original, open and close
-details, hide and restore both panes, Keep original and return to latest.
-Repeat with keyboard only. Assert stable focus, draft, anchor, split, zoom
-and mode, one warning with correct accessible descriptions, and no clipped
-actions or horizontal page scroll. Confirm the urn's live result, blocked
-right method and two sign candidates. Check account change and reconnect.
-Record the full Decision 2 comparison and a short reproducible demo
-walkthrough. Verify disabled trials stay unavailable, including on hosted
-paths. Confirm typing shortcuts in a prompt leaves the draft and focus intact.
-Keep the Left lantern API regression with 50 later entries independent
-of the staged story.
+- Reveal the exact destination, open its ancestors and move focus to it.
+  Explain unavailable targets without redirecting to a different comparison.
+- Keep navigation read-only and preserve selection during review. Compare
+  requires the selected layer and Original, and Keep original leaves the
+  saved artwork in place.
+- Exercise the full Workbench journey across the supported viewport sizes.
+  Keep the API warning reload with 50 later messages independent of the demo.
 
 ## Considered and set aside
 

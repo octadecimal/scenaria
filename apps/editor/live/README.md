@@ -1,5 +1,30 @@
 # Live scene editor
 
+## Workbench comparison demo
+
+From the repository root, run `node --import tsx tests/workbench-preview.ts 4335`
+with an unused port. Open the URL labeled **Scenaria Workbench synthetic demo**.
+The demo bundles the real Workbench with the Saffron Quay fixture. It serves
+read-only fixture artwork, candidates, blocked workflow details, and scene history.
+It uses the study's raster artwork and starts with the fixture's saved Stone urn
+result. Its service has no database or generation worker.
+
+1. Press `/`, type `oxblood` and open the Left lantern match. Choose **Compare
+   Kontext** and check that its tight-crop warning accompanies **Apply Kontext**.
+2. Switch to **Compare Structure Control**, use **In scene** at 2× and move the
+   comparison divider. Open **Method details** from the pair, then use **Show in
+   Chat**. The same method and preview should remain active, including at widths
+   where one side pane fits.
+3. Collapse and reopen the panes using `[` and `]`. Check the zoom and divider,
+   choose **Keep original**, load **Earlier messages** to see 66 projected entries,
+   and choose **Back to latest**. The scene should still show the original Left
+   lantern and the saved Stone urn result.
+
+Stop with Ctrl+C or create the exact empty stop file printed at launch. If shared
+through the preview relay, unshare that port when the demo ends.
+
+## Live refinement demo
+
 Run `npm run build` and `node --import tsx tests/live-preview.ts 4320`
 from the repository root. Open [Scenerra](http://127.0.0.1:4320/) and
 sign in as `artist` with password `test`. Choose **Lantern garden**.
