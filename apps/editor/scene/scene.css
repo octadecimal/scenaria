@@ -1,3 +1,4 @@
+.scenaria.scene-editor { overflow: clip; }
 .scene-editor .ember-button:disabled { opacity: .5; cursor: default; }
 .scene-editor .app-location {
   overflow: hidden;

@@ -332,6 +332,34 @@ test('details for another comparison leave the active review and layer in place'
   await expect(page.getByText('Previewing Kontext on Left lantern · not applied', { exact: true })).toBeVisible();
 });
 
+test('deferred review focus does not interrupt a Find shortcut', async ({ page }) => {
+  await open(page, 700, 720);
+  const find = page.getByRole('searchbox', { name: 'Find in Chat' });
+  await find.fill('oxblood');
+  await page.getByRole('region', { name: 'Find results' }).getByRole('button', { name: /oxblood/ }).press('Enter');
+  await page.getByRole('region', { name: 'Local comparison 1', exact: true })
+    .getByRole('button', { name: 'Compare Kontext' }).click();
+  const keep = page.getByRole('button', { name: 'Keep original', exact: true });
+  await expect(keep).toBeVisible();
+  await keep.evaluate(button => {
+    const frame = window.requestAnimationFrame;
+    window.requestAnimationFrame = callback => {
+      window.requestAnimationFrame = frame;
+      window.addEventListener('release-review-focus', () => frame(callback), { once: true });
+      return 0;
+    };
+    (button as HTMLButtonElement).click();
+  });
+  await expect(keep).toBeHidden();
+  await page.keyboard.press('/');
+  await expect(find).toBeFocused();
+  await page.evaluate(async () => {
+    window.dispatchEvent(new Event('release-review-focus'));
+    await new Promise(requestAnimationFrame);
+  });
+  await expect(find).toBeFocused();
+});
+
 for (const [width, height] of [[1524, 840], [1440, 900], [1280, 720], [1000, 720], [700, 720], [1000, 840], [700, 840]] as const) {
   test(`Workbench comparison journey at ${width}×${height}`, async ({ page }, testInfo) => {
     const writes: string[] = [];
@@ -387,6 +415,7 @@ for (const [width, height] of [[1524, 840], [1440, 900], [1280, 720], [1000, 720
 
     await activate(group.getByRole('button', { name: 'Compare Kontext' }));
     await expect(button('Apply Kontext')).toHaveAccessibleDescription(tightCrop);
+    await expect(button('Apply Kontext')).toBeInViewport({ ratio: 1 });
     await expect(page.getByText(tightCrop, { exact: true })).toHaveCount(1);
     await expect(button('Keep original')).toBeFocused();
     if (!(await chat.isVisible())) await activate(inspector.getByRole('button', { name: 'Show in Chat', exact: true }));
@@ -400,7 +429,7 @@ for (const [width, height] of [[1524, 840], [1440, 900], [1280, 720], [1000, 720
     await step(3);
 
     await activate(group.getByRole('button', { name: 'Compare Structure Control' }));
-    await expect(button('Apply Structure Control')).toBeVisible();
+    await expect(button('Apply Structure Control')).toBeInViewport({ ratio: 1 });
     await expect(button('Apply Structure Control')).not.toHaveAccessibleDescription(tightCrop);
     await step(4);
     const split = page.getByRole('separator', { name: 'Compare scenes' });
@@ -424,7 +453,7 @@ for (const [width, height] of [[1524, 840], [1440, 900], [1280, 720], [1000, 720
     if (await inspector.isVisible()) await page.keyboard.press(']');
     await expect(chat).toBeHidden();
     await expect(inspector).toBeHidden();
-    await expect(button('Keep original')).toBeVisible();
+    await expect(button('Keep original')).toBeInViewport({ ratio: 1 });
     await step(7);
     await page.keyboard.press(']');
     await expect(inspector).toBeVisible();

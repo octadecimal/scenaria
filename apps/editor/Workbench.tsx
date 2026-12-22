@@ -199,7 +199,7 @@ export function Workbench({
     }
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     function key(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.altKey ||
         !root.current?.contains(document.activeElement) && document.activeElement !== document.body ||

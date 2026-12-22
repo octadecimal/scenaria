@@ -473,11 +473,14 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     keyboardPreview.current = undefined;
     select(selected);
     requestAnimationFrame(() => {
+      const sceneHeading = workbench?.querySelector<HTMLElement>('.workbench-scene');
+      const active = window.document.activeElement;
+      // A shortcut or another control may already have moved focus after close.
+      if (active !== window.document.body && active !== sceneHeading) return;
       if (invoker?.getClientRects().length && !invoker.disabled) invoker.focus();
-      else if (window.document.activeElement === window.document.body ||
-        window.document.activeElement === workbench?.querySelector('.workbench-scene')) {
+      else {
         const rail = pane && workbench?.querySelector<HTMLElement>(`[data-pane-rail="${pane}"]`);
-        (rail || workbench?.querySelector<HTMLElement>('.workbench-scene'))?.focus({ preventScroll: true });
+        (rail || sceneHeading)?.focus({ preventScroll: true });
       }
     });
   };
