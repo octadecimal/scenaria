@@ -194,68 +194,29 @@ undo, History, conflict recovery and unaffected pre-scene screens.
 
 ### Slice 2: Reconstruct a long conversation from project data
 
-- **Status:** in progress
+- **Status:** merged in #124
 - **Merge:** on green
 - **Depends on:** workspace/13, prompted-redesign/5, prompted-redesign/7
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/122 (2a477b00583eed29026299b8a46c3a4f4fd20a85) on 2026-12-21.
+The [conversation projection](../../apps/editor/live/conversation.ts) joins
+paged Chat, saved comparisons, and the target's current artwork. The
+[synthetic Workbench story](../../tests/workbench-fixture.ts) reproduces the
+offline study's prompt order, four targets, and initial and reviewed method
+states, with the study's layer bounds and three conversation phases.
+Tests cover 66 logical entries from 70 raw rows, 50 + 20 cursor paging,
+and a separate adjacent-opening boundary.
 
-Mockup: [Workbench story and fixture states](mockups/ui-revision-v2/2.html)
+Rules:
 
-**Outcome** A tested editor projection joins paged events with saved
-comparisons without losing earlier prompts or repeating warnings.
-
-Own a pure editor module and synthetic fixture with unit tests. Use
-[ChatPage and JobSnapshot](../../libs/contracts/jobs.ts) and the scene.
-Keep raw pages, cursors and both job openings intact. Order loaded entries
-by sequence, allowing gaps. Reuse `groupComparisonPrompts` from
-`libs/job-client` on the combined pages, as Home does. Key ordinary prompts
-by entry and comparisons by action ID. Retain receipt member order.
-Join activity and warnings by job, deduplicating the same issue across
-history and snapshot. Show receipts missing their opening in a labeled
-earlier comparisons group until paging places them in order. Preserve
-identity when they move. Never infer identity from prompt text.
-
-Provide one method state calculation to Chat, Inspector and Scene. Match
-the target element's current variant against the receipt Original and
-each completed result. Derive viewing from the reviewed action and job,
-and availability from each job's state. A previously applied result can
-remain saved after a different variant goes live. Report neither Original
-nor a sibling as live when none matches. Keep save progress separate.
-
-Model 66 logical entries before visual folding, including four comparison
-prompts, their activity, about 40 routine updates and two ordinary issues.
-Use the real `chatHistory` page rule in every fixture adapter. The story
-has 70 raw rows including three extra paired openings and one
-`comparisonIssue`. Return the newest 50 in sequence order, then the 20
-strictly before the first returned sequence. End with a null cursor.
-This puts “moodier” on the earlier page and “oxblood” on the latest.
-Count each pair once and attach the warning to its method.
-
-| Prop | Saved comparison and scene state |
-| --- | --- |
-| Left lantern | Oxblood paper and gold wave band. Both ready, Original live. Only Kontext warns “Tight crop. Inspect the shadow and glow at the edges.” |
-| Stone urn | Weathered bronze. Structure Control alone, applied and saved. Original available. |
-| Right lantern | Indigo paper. Structure Control ready, Kontext blocked. |
-| Title sign | Red lacquer. Two ready results and a clipped lettering issue. |
-
-Use contract-valid synthetic pages, receipts, jobs, scene and candidate
-responses for the editor harness. Mixing trial types and four props is
-fixture setup only. The study's repaired tassel and open lettering issue
-have no live resolution field. Retain both as reported issues without
-claiming either is resolved or counting open issues. Derive phase labels
-from explicit job results, actions and receipts. Leave ambiguous activity
-unclassified and in order. Keep synthetic annotations out of runtime code.
-
-**Verify** Compare prompts, order, targets and initial, viewed and saved
-states against the study per Decision 2. Assert 66 entries after paging,
-four distinct comparison keys, seven methods, one method warning and one
-blocked method. In a separate fixture put 49 later entries after two
-adjacent job openings to split the pair across a 50-row boundary. Check
-one stable group before and after paging. Also cover missing openings,
-repeated prompt text, out-of-order completion, updated snapshots and a
-later variant replacing an applied one.
-Check the live label against the target's active variant even when unselected.
+- Keep raw Chat openings and cursors intact. Order the combined pages by
+  sequence, key comparisons by receipt action ID, and attach warnings by
+  job and issue ID.
+- Keep method availability, viewed method, saved result, and the scene's
+  live artwork independent. Derive the live marker from the target's
+  current variant and classify phases only from explicit project data.
+- Close Concept with the build approval. Classify later activity from the
+  same job as Build. Candidate responses carry the frozen Original as
+  their base and the job result as their artwork.
 
 ### Slice 3: Find and inspect prompts in Chat
 
