@@ -497,11 +497,26 @@ test('compare both in the editor, preserve the split and reopen with three saved
     await expect(page.getByRole('slider', { name: 'Zoom' })).toHaveValue('5');
     await expect(button(page, 'Isolated')).toHaveAttribute('aria-pressed', 'true');
     await button(page, 'Keep original').click();
+    await expect(compare('Kontext')).toBeFocused();
     expect(scene(stack).revisionId).toBe(original.revisionId);
 
-    await compare('Kontext').click();
-    await button(page, 'Apply Kontext').click();
+    await compare('Kontext').press('Enter');
+    await expect(button(page, 'Keep original')).toBeFocused();
+    const sceneCanvas = page.getByRole('region', { name: 'Scene canvas' });
+    const pendingApply = Promise.withResolvers<void>();
+    await page.route('**/candidates/apply', async route => {
+      await pendingApply.promise;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await button(page, 'Apply Kontext').press('Enter');
+      await expect(sceneCanvas).toBeFocused();
+      expect(scene(stack).revisionId).toBe(original.revisionId);
+    } finally {
+      pendingApply.resolve();
+    }
     await expect.poll(() => scene(stack).revisionId).not.toBe(original.revisionId);
+    await expect(sceneCanvas).toBeFocused();
     await page.reload();
     await button(page, 'Left lantern').click();
     const savedChoices = page.getByRole('region', { name: 'Saved redesign artwork' });

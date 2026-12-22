@@ -374,12 +374,14 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     const label = live ? name + ' · In scene' : 'Compare ' + name;
     function onCompare(event: React.MouseEvent<HTMLButtonElement>) {
       compareInvoker.current = event.currentTarget;
+      keyboardPreview.current = event.detail === 0 ? member.jobId : undefined;
       compareMethod(group, member);
     }
     const description = method.warnings.length ? 'comparison-warnings-' + member.jobId : undefined;
     const unavailable = viewed || group.request.elementId !== selected || !pair.original.live;
     if (!inChat) return <Button key={member.jobId} tone="quiet"
-      className={'conversation-method comparison-choice' + (live ? ' in-scene' : '') + (viewed ? ' viewed' : '')}
+      className={'conversation-method comparison-choice' + (live ? ' in-scene' : '') + (viewed ? ' viewed' : '') +
+        (candidate && !live && !pair.original.live ? ' requires-original' : '')}
       aria-label={candidate ? label : name + ' · ' + methodStateLabel(method)} aria-pressed={viewed}
       aria-describedby={description} disabled={!candidate || unavailable} onClick={onCompare}>
       {thumb(candidate?.variantId, name)}
@@ -416,18 +418,31 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     </div>;
   }
   const compareInvoker = useRef<HTMLButtonElement | undefined>(undefined);
+  const keyboardPreview = useRef<string | undefined>(undefined);
+  const reviewControlsNode = useRef<HTMLDivElement>(null);
+  const viewedJobId = reviewMethod ? reviewMethod.member.jobId : undefined;
+  useEffect(() => {
+    if (!viewedJobId || keyboardPreview.current !== viewedJobId) return;
+    keyboardPreview.current = undefined;
+    const invoker = compareInvoker.current;
+    const active = window.document.activeElement;
+    if (active === invoker || active === window.document.body) {
+      reviewControlsNode.current?.querySelector<HTMLButtonElement>('[data-keep-original]')?.focus({ preventScroll: true });
+    }
+  }, [viewedJobId]);
   const closeReview = () => {
+    const invoker = compareInvoker.current;
+    compareInvoker.current = undefined;
+    keyboardPreview.current = undefined;
     select(selected);
     requestAnimationFrame(() => {
-      const invoker = compareInvoker.current;
       if (invoker?.getClientRects().length && !invoker.disabled) invoker.focus();
       else if (window.document.activeElement === window.document.body) {
         window.document.querySelector<HTMLElement>('.workbench-scene')?.focus({ preventScroll: true });
       }
-      compareInvoker.current = undefined;
     });
   };
-  const reviewControls = redesign && inspection && item && <div className="comparison-controls">
+  const reviewControls = redesign && inspection && item && <div className="comparison-controls" ref={reviewControlsNode}>
     <div className="comparison-view-controls">
       <div className="comparison-view-switch" role="group" aria-label="View">
         <Button aria-pressed={isolated} onClick={() => isolate(true)}>Isolated</Button>
@@ -444,11 +459,14 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     <div className="comparison-decision">
       <Button tone="primary" disabled={!ready || pending || !originalActive || !!outdated || item.superseded || item.current === item.artwork.variant.id}
         aria-describedby={reviewMethod?.warnings.length ? 'comparison-warnings-' + item.jobId : undefined}
-        onClick={() => {
+        onClick={event => {
+          event.currentTarget.closest('.workbench')?.querySelector<HTMLElement>('.workbench-scene')?.focus({ preventScroll: true });
+          compareInvoker.current = undefined;
+          keyboardPreview.current = undefined;
           controller.applyCandidate(item.currentRevision, document.apply(item, false));
-          closeReview();
+          select(selected);
         }}>Apply {redesign.method}</Button>
-      <Button onClick={closeReview}>Keep original</Button>
+      <Button data-keep-original onClick={closeReview}>Keep original</Button>
     </div>
   </div>;
   const inspector = <div className="scene-fields live-actions">
@@ -511,7 +529,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         controller.edit({ target: selected, edit: { type: 'SelectVariant', variantId: displayedPair.original.variantId } })
       }>Restore Original</Button>}
       {displayedPair.methods.map(method => methodRow(displayedPair, method, false, true))}
-      {!originalActive && displayedPair.methods.length > 1 &&
+      {!inspection && !originalActive && displayedPair.methods.length > 1 &&
         <p>Restore Original and compare again to apply another result. Ready results stay saved.</p>}
       <WorkbenchSection label="Method details" open={detailsOpen} onToggle={() => showDetails(!detailsOpen)}>
         <div className="comparison-method-details">
@@ -568,6 +586,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       const needsRecovery = jobs.some(endedWithoutResult);
       const readyCount = pair.methods.filter(method => method.candidate).length;
       const liveMethod = pair.methods.find(method => method.live);
+      const viewedMethod = pair.methods.find(method => method.viewed);
       const warningCount = pair.methods.reduce((count, method) => count + method.warnings.length, 0);
       const blocked = pair.methods.filter(method => method.availability === 'blocked').length;
       return <>
@@ -579,6 +598,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           <span className="conversation-chip">{readyCount} ready</span>
           {warningCount > 0 && <span className="conversation-chip warning"><WorkbenchIcon name="warning" small />{warningCount} {warningCount === 1 ? 'warning' : 'warnings'}</span>}
           {blocked > 0 && <span className="conversation-chip blocked">{blocked} blocked</span>}
+          {viewedMethod && <span className="conversation-chip viewing">Viewing {methodName(viewedMethod.member)}</span>}
         </div>
         {bothBlocked && <p className="conversation-card-prompt" role="status">Both methods are blocked. Original and your prompt are saved.</p>}
         <div className="conversation-card-body" hidden={!open && !actionable}>

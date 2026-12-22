@@ -28,6 +28,19 @@ async function open(page: Page, width = 1524, height = 840, fixtures = true, job
   await page.addScriptTag({ type: 'module', content: script });
 }
 
+test('selecting a saved comparison keeps a lower layer visible when the list contracts', async ({ page }) => {
+  await open(page);
+  const inspector = page.getByRole('region', { name: 'Inspector', exact: true });
+  const layers = inspector.locator('.workbench-layers');
+  const urn = layers.getByRole('button', { name: 'Stone urn', exact: true });
+  await expect(urn).toHaveAttribute('aria-pressed', 'false');
+  await urn.press('Enter');
+  await expect(urn).toHaveAttribute('aria-pressed', 'true');
+  await expect(urn).toBeInViewport({ ratio: 1 });
+  await expect(urn).toBeFocused();
+  await expect(inspector.locator('.workbench-scroll')).toHaveJSProperty('scrollTop', 0);
+});
+
 test('Find opens saved methods, then finds older prompts after retrying history', async ({ page }) => {
   await open(page);
   await expect(page.getByRole('button', { name: '2 need attention' })).toBeVisible();
