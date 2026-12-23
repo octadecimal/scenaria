@@ -47,6 +47,34 @@ and the rest of the scene intact. After reopening, verify that both variants
 remain available. Multi-element prompts, conversation branches and repeated
 autonomous refinement can follow later.
 
+Based on the [matched redesign comparison](#matched-prompted-redesign-evidence)
+and owner verdicts (21–22 December 2026), targeted prop refinement
+distinguishes four cases:
+
+- **Precise whole-prop color.** Route exact whole-prop color requests to the
+  offline direct color adjustment, which preserves silhouette coverage without
+  invoking a model. Retain direct color for whole props only; it cannot
+  isolate a garment inside a figure.
+- **Approved local surface changes (material).** Material changes on a
+  registered masked prop are approved for local **Structure Control**
+  (`flux-control/v1`, Union Pro 2.0 on FLUX.1 dev FP8), backed by two
+  owner-accepted matched results (Temple statue and held-out bird statue) and
+  one clean end-to-end courtyard trial. Show which method will run, keep
+  original and candidate artwork separate, and preserve both across reopen.
+- **Unpromoted surface and structural requests.** Rigid surface patterns
+  (Kontext passed 2/2 engineering checks on one prop, with artist acceptance
+  only on an earlier trial image), broad color changes (Structure Control
+  passed 2/2 with flatter shading on one prop), and structural additions or
+  reorientations remain outside the new default route and continue on the
+  existing `flux-variant/v4` path until further held-out evidence and artist
+  verdicts warrant promotion.
+- **Exclusions.** Garment-only recoloring on figures is unsupported in the
+  first milestone because no tested method preserved pose and changed cloth
+  color together (0/2 across all three methods). Hosted use of Structure
+  Control and Kontext remains disabled under D55 because both share the
+  FLUX.1 dev non-commercial license family; any hosted enablement requires
+  separate license review and authorization.
+
 **D42 · Save and reopen before export.** The first batch ends when the
 artist can reopen the project in Scenerra and continue editing with the
 same artwork, variants, hierarchy and placements. Keep scene data and
@@ -552,6 +580,59 @@ For prompted changes to already registered props, see the
 [comparison evidence and replay criteria](../plans/prompted-redesign.md#evidence-for-the-next-experiment).
 That record separates material, pattern, broad color, and garment results
 and links the measured runs and artist verdicts.
+
+### Matched prompted redesign evidence
+
+**Matched comparison (20–21 December 2026, Slice 3).** Thirty matched runs
+compared `flux-variant/v4`, `flux-control/v1` (Structure Control, Union Pro
+2.0) and `flux-kontext/v1` through Scenerra on five subjects using the same
+registered crops, masks, pivots, linked effects, 768-pixel long side,
+BiRefNet matting and seeds, with no hand fitting. Twelve original held-out
+slots were invalidated for appearance by a scratch instruction-mapping error
+and preserved; twelve corrective runs with verified instructions and identical
+guide bytes completed the 30-run matched set (18 original + 12 corrective;
+all 42 jobs published on their first attempt). Isolated scene copies restored
+archived placement and enabled one hidden target per scene; the figure used
+study RGB and its archived matte.
+
+| Change class | `flux-variant/v4` | `flux-control/v1` | `flux-kontext/v1` | Artist verdict |
+| --- | ---: | ---: | ---: | --- |
+| Material (2 statues) | 0/4 | 2/4 | 0/4 | Owner accepted both passing Control results (21 Dec 2026), noting room for refinement |
+| Rigid surface pattern (Beach prop) | 0/2 | 0/2 | 2/2 | Pending on matched runs (earlier Beach trial image accepted) |
+| Broad color (held-out leaf) | 0/2 | 2/2 | 0/2 | Pending |
+| Garment color (Aurora figure) | 0/2 | 0/2 | 0/2 | None (0/2 joint engineering passes) |
+| **Total** | **0/10** | **4/10** | **2/10** | |
+
+- **Isolation and geometry.** Every matched candidate held its world anchor,
+  visible contact anchor, linked effects and layouts, with zero changed pixels
+  outside the combined prop-and-effects footprint. Prop geometry required
+  registered IoU ≥ 0.90 and contact within ±2 px at alpha 128; the figure
+  required normalized IoU ≥ 0.855.
+- **Limits and trade-offs.** Structure Control produced the two accepted
+  material changes (Temple statue IoU 0.945, contact −2 px; bird statue IoU
+  0.964, contact −2 px), but also shifted plinth color on the Temple statue,
+  missed body detail on its second Temple seed, lost pedestal coverage on its
+  second bird seed (IoU 0.735), flattened shading on the leaf and suppressed
+  patterns. Kontext preserved fine detail and produced distinct bands on the
+  Beach prop (IoU 0.984 and 0.985), but lost plinths during matting on the
+  Temple statue, left a pedestal gap on the bird statue, redrew leaf lobes and
+  failed the pose gate when recoloring the figure's gown. Fresh matting can
+  still lose bases visible in raw RGB; prior-mask diagnostics recovered them
+  with edge defects and were excluded from pass counts.
+
+**End-to-end courtyard trial (21 December 2026, Slice 7, [#121](https://github.com/octadecimal/scenerra/pull/121)).**
+One separate material trial built a new plate-first scene from empty Home
+(`flux-concept/v1`, `flux-scenery/v1`, `flux-artwork/v2`) and ran one
+`flux-control/v1` weathered bronze redesign on a stone urn without repair,
+hand fitting, replacement seed or retry. The first resource check paused until
+an idle provider released its model cache. The Control job passed engineering
+inspection in one attempt (84.2 s): bronze highlights and green patina
+appeared on the body and foot (the square plinth also darkened from pale stone
+to dark brown), registered mask IoU was 0.99224 (0 restored pixels), crop and
+rendered bottom deltas were 0 px, zero of 53,408 changed pixels fell outside
+the combined prop-and-effects footprints, and Keep, Apply, Undo, Restore
+Original and restarts preserved both versions. Owner verdict remains pending.
+This trial is tracked with a separate denominator from Slice 3.
 
 **Study 1, Temple of the Sun.** One fixed 1152 × 672 FLUX.1 dev FP8 render
 on a 12 GB RTX 4070 Ti, seed 78219031, took about 172 seconds. Guided
