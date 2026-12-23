@@ -2,10 +2,12 @@
 
 **Status:** active
 
-The matched comparison and paired editor trial are complete.
-The next experiment follows one new scene from Home to a saved material
-redesign (Decision 9). Production routing, hosted access and deployment
-remain separate decisions.
+The matched comparison, paired editor trial and courtyard smoke are complete.
+The owner authorized Slice 4 (recording the supported redesign choices in
+D10 and D41 while keeping `flux-variant/v4` as the default) and Slice 6
+(routing approved local material changes to Structure Control by default)
+with merge on green (Decision 10). Hosted access and deployment remain
+separate decisions.
 
 [Planning index](../plans.md)
 
@@ -252,17 +254,26 @@ The frame, props and redesign used BiRefNet-general at 1024. Prop lighting used
    what other methods showed for later iterations. This supersedes work
    toward a material default. It leaves Decisions 6–8 and the production
    gates in force.
+10. **Authorized scope and merge-on-green for Slices 4 and 6** (22 Dec 2026).
+    The owner authorized proceeding with `prompted-redesign/4` and
+    `prompted-redesign/6` and explicitly instructed **merge on green**
+    (replacing the usual hands-on testing / approval pause for these PRs).
+    Slice 4 updates D10 and D41 to record the matched results, approve local
+    Structure Control for the owner-accepted **material** class on registered
+    masked props, keep pattern, broad color and structural changes outside
+    the new default pending further evidence, document the figure/garment
+    limitation while retaining offline direct color for whole props only,
+    and keep `flux-variant/v4` as the default until Slice 6 lands. Slice 6
+    implements that local default routing while keeping hosted use disabled
+    under D55 and the FLUX.1 dev non-commercial license family.
 
 ## Slices
 
-**Proposed sequence.** The local comparison in 4a and 5 is complete.
-Only 7 is proposed for this experiment. It uses the merged single-job
-and editor paths. Slices 4 and 6 remain paused with their gates intact.
-
-Slice 7 can reuse exported test helpers without copying or editing the
-journey fixtures. The [journey report](../journey-verification.md), existing
-smoke tests and both artist runs stay with `workspace/22`. Leave the hosted
-rehearsal in `workspace/21a` unchanged. Neither blocks 7. Keep D15 intact.
+**Proposed sequence.** Slices 1–3, 4a, 5 and 7 are merged. Slice 4 records
+the approved redesign choices in D10 and D41 while keeping `flux-variant/v4`
+as the default, and Slice 6 then enables local default routing for the
+approved material class. Both slices are authorized to merge on green
+(Decision 10). Keep D15 intact.
 
 ### Slice 1: Two versioned provider workflows
 
@@ -432,21 +443,26 @@ All graphs used 20 steps, CFG 1, Euler with the simple scheduler, a 768-pixel lo
 
 ### Slice 4: Record the supported redesign choices
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** on green
 - **Depends on:** Slice 3
-- **Gates:** The owner approves a change for specific request classes after reviewing Slice 3 and settles the figure limit.
 
-**Outcome** The [design brief](../design/README.md) explains which surface
-changes warrant a new route and why, before any production switch.
+Updated [D10](../design/README.md#d10--decomposition-evidence) and
+[D41](../design/README.md#first-milestone) with the matched Slice 3 results,
+manual interventions, limits, courtyard trial summary, approved local
+material scope, figure/garment exclusion and hosted exclusion. Kept
+`flux-variant/v4` as the production default until Slice 6 lands and left
+D15 intact.
 
-Use the comparison from 3 to update the design record.
+Rules:
 
-- Add the matched results, manual interventions and limits to D10.
-- Update D41 with the approved scope, rationale and exclusions (Decision 4).
-  Distinguish whole-prop color, surface changes and structural requests.
-
-**Verify** Trace each choice to the results and owner verdict. Confirm
-that v4 is still the default and D15 is intact.
+- Trace each routing choice and exclusion to the matched comparison results
+  and owner verdicts, keeping engineering checks separate from artist
+  acceptance.
+- Keep `flux-variant/v4` as the default in Slice 4; do not change production
+  routing until Slice 6.
+- Keep D15 intact and keep hosted use of Structure Control and Kontext
+  disabled under D55.
 
 ### Slice 4a: Submit a redesign as one action
 
@@ -500,19 +516,22 @@ Rules:
 ### Slice 6: Route approved surface changes by default
 
 - **Status:** proposed
+- **Merge:** on green
 - **Depends on:** Slice 4, Slice 5
-- **Gates:** The owner separately authorizes a production switch for named classes and approves its routing, candidate count and recovery mockup.
 
-**Outcome** Only classes documented in 4 can use a new local default.
-Extend the verified editor flow from 5 under that decision.
+**Outcome** Only classes documented in 4 (material changes on registered
+masked props) can use a new local default. Extend the verified editor flow
+from 5 and 7 under that decision.
 
-**Changes for members** Qualifying requests use the approved methods and
-show what will run. Other requests keep their existing behavior.
+**Changes for members** Qualifying requests use the approved method
+(`flux-control/v1` Structure Control) and show what will run. Precise
+offline color, structural, figure/garment and unclassified requests keep
+their existing behavior.
 
 **Verify** Check the approved routes with matched scenes and criteria
 from 3. Cover precise offline color, structural and unclassified v4
 requests, partial and total failure, saved choices and hosted exclusion.
-Obtain hands-on acceptance before merging.
+Merge on green per owner authorization (Decision 10).
 
 ### Slice 7: Redesign one prop in a new local scene
 
