@@ -443,7 +443,7 @@ All graphs used 20 steps, CFG 1, Euler with the simple scheduler, a 768-pixel lo
 
 ### Slice 4: Record the supported redesign choices
 
-- **Status:** in progress
+- **Status:** merged in #135
 - **Merge:** on green
 - **Depends on:** Slice 3
 
