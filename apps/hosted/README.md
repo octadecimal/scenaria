@@ -35,7 +35,10 @@ build under `/opt/scenerra/current` separate from persistent storage and
 credentials. Rehearse the same artifact in development before any separately
 approved promotion. The editor at `/` uses the packaged API and creative
 worker. The worker template runs `dist/node/apps/worker/server.js`.
-Slice 21a covers the packaged restore rehearsal separately.
+The
+[packaged recovery workflow](../../.github/workflows/packaged-recovery.yml)
+rehearses a restore of the built editor, API and worker on a disposable
+runner.
 
 Serve the static editor through a private IPv4 HTTPS proxy on the VPS.
 Forward same-origin API and SSE routes without buffering to 127.0.0.1:3000.
