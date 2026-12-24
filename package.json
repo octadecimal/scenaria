@@ -1,5 +1,5 @@
 {
-  "name": "scenerra",
+  "name": "scenaria",
   "private": true,
   "scripts": {
     "upshot": "npx --yes github:octadecimal/upshot#f0b00294a800ccd58d5906e6664e5f95c3aef538",
