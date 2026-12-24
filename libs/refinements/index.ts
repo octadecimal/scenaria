@@ -30,6 +30,8 @@ const Spec = z.strictObject({
   sourceBounds: Region.optional(),
   designInput: VariantRef.optional(),
   designRun: z.strictObject({ model: z.string(), processing: Id, seed: z.int().nonnegative() }).optional(),
+  // Set only when a material prompt was routed by default. Restored jobs without it never gain that grant.
+  routed: z.literal(true).optional(),
 });
 export type Spec = z.infer<typeof Spec>;
 
@@ -254,17 +256,18 @@ export function bindDesign(tx: Snapshot, project: string, spec: Spec): Spec {
   }
 }
 
-function requireDesignAccess(workflow: Workflow, local?: LocalDesign, defaultMaterialRouting = false) {
+function requireDesignAccess({ workflow, routed }: Pick<Spec, 'workflow' | 'routed'>,
+  local?: LocalDesign, defaultMaterialRouting = false) {
   if (!isTrialDesign(workflow.id)) return;
   if (local) return;
-  if (defaultMaterialRouting && workflow.id === 'flux-control') return;
+  if (defaultMaterialRouting && routed && workflow.id === 'flux-control') return;
   throw new InvalidTransition();
 }
 
 export function checkDesignAccess(tx: Snapshot, project: string, job: string, local?: LocalDesign,
   defaultMaterialRouting = false) {
   if (tx.get('SELECT 1 FROM refinements WHERE project=? AND job=?', project, job)) {
-    requireDesignAccess(frozen(tx, project, job).workflow, local, defaultMaterialRouting);
+    requireDesignAccess(frozen(tx, project, job), local, defaultMaterialRouting);
   }
 }
 
@@ -319,6 +322,10 @@ export function validateFrozenInputs(tx: Snapshot, job: Job, spec: Spec, row = t
     if (!bound.designInput) throw new MissingReference();
     bound.designRun = designRun(bound.workflow, spec.designRun.seed);
   }
+  if (spec.routed) {
+    if (job.comparisonId || spec.workflow.id !== 'flux-control') throw new MissingReference();
+    bound.routed = true;
+  }
   if (job.comparisonId) bound.comparisonId = job.comparisonId;
   if (!equal(spec, JSON.parse(JSON.stringify(bound)))) throw new MissingReference();
   return { inputId, maskInputId };
@@ -334,13 +341,13 @@ export function matchesDesignResult(spec: Spec, model: string, evidence: Record<
 
 export function freeze(tx: Transaction, project: string, job: string, request: Request | Retry, inputs: Spec,
   local?: LocalDesign, comparisonId?: string, defaultMaterialRouting = false) {
-  requireDesignAccess(inputs.workflow, local, defaultMaterialRouting);
+  requireDesignAccess(inputs, local, defaultMaterialRouting);
   const spec = bindDesign(tx, project, inputs);
   if (comparisonId) spec.comparisonId = comparisonId;
   validateUpgrade(tx, project, job, request, spec);
   OperationInput.parse({ requestId: job, workflow: spec.workflow, operation: spec.operation });
   z.literal(true).parse(brushFits(spec));
-  if (spec.designInput && (local || (defaultMaterialRouting && spec.workflow.id === 'flux-control'))) {
+  if (spec.designInput && (local || (defaultMaterialRouting && spec.routed))) {
     spec.designRun = designRun(spec.workflow, local ? local.seed(job) : randomInt(2 ** 32));
   }
   tx.run('INSERT INTO refinements(project, job, request, spec) VALUES (?, ?, ?, ?)',
@@ -367,7 +374,7 @@ export function requestRefinement(tx: Transaction, scope: Scope, request: Reques
   if (job.comparisonId) throw new InvalidTransition();
   const prior = tx.get('SELECT request FROM refinements WHERE project=? AND job=?', projectId, job.id);
   if (prior) {
-    requireDesignAccess(frozen(tx, projectId, job.id).workflow, local, defaultMaterialRouting);
+    requireDesignAccess(frozen(tx, projectId, job.id), local, defaultMaterialRouting);
     if (!equal(JSON.parse(String(prior.request)), request)) throw new InvalidTransition();
     return job;
   }
@@ -402,7 +409,9 @@ export function refinementInputs(tx: Snapshot, scene: BuiltScene, request: Reque
   if (request.upgradeOf && typeof family !== 'string') throw new InvalidTransition();
   if (operation.kind === 'regenerate' && (isTrialDesign(family) || (local && family === 'flux-variant'))) {
     const workflow = selectLayerWorkflow('regenerate', { id: family, version: 'v1' }, 'latest');
-    return { ...base, ...registrationBounds, operation, workflow };
+    // An explicit upgrade keeps the source job's grant.
+    const routed = request.upgradeOf ? frozen(tx, scene.projectId, request.upgradeOf).routed : undefined;
+    return { ...base, ...registrationBounds, operation, workflow, ...(routed && { routed }) };
   }
   if (operation.kind === 'regenerate' && (!family || family === colorWorkflow.id) && maskId && base.parent.effects
     && crop.region.width === crop.output.width && crop.region.height === crop.output.height) {
@@ -415,7 +424,7 @@ export function refinementInputs(tx: Snapshot, scene: BuiltScene, request: Reque
     const route = planRefinementRoute(operation.prompt, target(scene, elementId).name, base.parent, true);
     if (route.kind === 'material') {
       const selected = selectLayerWorkflow('regenerate', route.workflow, 'latest');
-      return { ...base, ...registrationBounds, operation, workflow: selected };
+      return { ...base, ...registrationBounds, operation, workflow: selected, routed: true };
     }
   }
   // A new prompt describes a new design, even on an older generated prop.
@@ -431,7 +440,7 @@ export function freezeRetry(tx: Transaction, scope: Scope, job: string, request:
   defaultMaterialRouting = false) {
   const { projectId } = scope;
   if (tx.get('SELECT 1 FROM refinements WHERE project=? AND job=?', projectId, job)) {
-    requireDesignAccess(frozen(tx, projectId, job).workflow, local, defaultMaterialRouting);
+    requireDesignAccess(frozen(tx, projectId, job), local, defaultMaterialRouting);
     return;
   }
   const spec = retryInputs(tx, scope, request);
@@ -507,15 +516,17 @@ export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision
   if (record.variant.assetId !== base.parent.assetId) throw new MissingReference();
   const saved = OperationInput.shape.operation.parse(record.settings.operation);
   const { strategy, workflow: choice } = request;
+  let routed: true | undefined;
   if (isTrialDesign(record.workflow.id)) {
     const spec = frozen(tx, projectId, request.jobId);
+    routed = spec.routed;
     if (!equal(record.workflow, spec.workflow) || !equal(saved, spec.operation)
       || spec.designInput?.id !== record.settings.designVariantId) throw new MissingReference();
     if (!lookupLayer(record.workflow)) {
       if (choice !== 'latest' || (strategy && strategy !== 'regenerate')) throw new MissingReference();
       const designInput = retiredReference(tx, projectId, record, spec);
       return { ...base, ...registrationBounds, prior: record.variant, operation: saved, designInput,
-        workflow: selectLayerWorkflow('regenerate', record.workflow, choice) };
+        ...(routed && { routed }), workflow: selectLayerWorkflow('regenerate', record.workflow, choice) };
     }
     if (!matchesDesignResult(spec, record.model, record.settings)) throw new MissingReference();
   }
@@ -550,7 +561,8 @@ export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision
   const maskInput = operation.kind === 'refine'
     ? getArtwork(tx, projectId, Id.parse(record.settings.maskVariantId ?? record.settings.inputVariantId)).variant
     : undefined;
-  return { ...base, ...registrationBounds, prior: record.variant, maskInput, workflow: selected, operation };
+  return { ...base, ...registrationBounds, prior: record.variant, maskInput, workflow: selected, operation,
+    ...(routed && selected.id === 'flux-control' && { routed }) };
 }
 
 // Restore retains registered variants but restores earlier pivot choices.

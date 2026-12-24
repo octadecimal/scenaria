@@ -303,7 +303,7 @@ export function refinementHandler(db: Database, artworkRoot: string, localRedesi
         return { async local() { return { kind: 'blocked', reason: 'invalid_artwork' }; } };
       }
       const trial = isTrialDesign(spec.workflow.id);
-      const controlDefault = localMaterialRouting && spec.workflow.id === 'flux-control';
+      const controlDefault = localMaterialRouting && spec.routed && spec.workflow.id === 'flux-control';
       const harnessDesign = trial || (spec.designRun && spec.workflow.id === 'flux-variant');
       const grouped = job.comparisonId || spec.comparisonId;
       if ((!grouped && trial && !localRedesign && !controlDefault) || (harnessDesign && !lookupLayer(spec.workflow))) {

@@ -74,7 +74,7 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
             canUpgrade = (spec.color ? colorWorkflow : bindDesign(tx, project, {
               ...spec, workflow: selectLayerWorkflow(operation.kind, workflow, 'latest'),
             }).workflow).version !== workflow.version;
-          } else if ((local || (defaultMaterialRouting && workflow.id === 'flux-control')) && job.state === 'blocked' && operation.kind === 'regenerate') {
+          } else if ((local || (defaultMaterialRouting && spec.routed)) && job.state === 'blocked' && operation.kind === 'regenerate') {
             try {
               const next = retry.success ? retryInputs(tx, owner, { ...retry.data, workflow: 'latest' })
                 : { ...spec, workflow: selectLayerWorkflow('regenerate', workflow, 'latest') };

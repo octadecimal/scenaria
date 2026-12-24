@@ -345,6 +345,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     </>;
   }
   const item = mode?.kind === 'candidate' ? mode.item : undefined;
+  const method = item?.artwork.workflow && workflowMethodLabel(item.artwork.workflow.id);
   const conversation = projectConversation(snapshot, [reader.history], scene, item && redesign
     ? { actionId: redesign.group.request.actionId, jobId: item.jobId } : undefined);
   const thumbnails = useThumbnails(client, signal, expire, document);
@@ -547,7 +548,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     {inspection && <>
       <div className="comparison-target"><h3>{element?.name ?? 'Whole scene'}</h3>
         {redesign && element && <span className="conversation-chip">{element.kind}</span>}
-        {!redesign && item?.artwork.workflow && <span className="conversation-chip">{workflowMethodLabel(item.artwork.workflow.id)}</span>}
+        {!redesign && method && <span className="conversation-chip">{method}</span>}
       </div>
       {inspection.revealed && <p>Hidden artwork is visible only during review.</p>}
       {!redesign && <label>Zoom · {zoom}×<input type="range" min="1" max="5" step=".5" value={zoom}
@@ -741,8 +742,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         <p>Reviewing a candidate. Apply it or keep the original to write a new prompt.</p>
       </div> : !inspection && !account.generationDisabled && <div className="conversation-composer">
       {!account.generationDisabled && element?.kind === 'prop' && variant && !inspection && (() => {
-        const plannedRoute = prompt.trim()
-          ? planRefinementRoute(prompt, element.name, variant, !!account.localMaterialRouting)
+        const plannedRoute = account.localMaterialRouting && prompt.trim()
+          ? planRefinementRoute(prompt, element.name, variant, true)
           : undefined;
         return <>
         <label>Refine {element.name}<textarea className="live-prompt" aria-label="Refinement prompt" rows={2}

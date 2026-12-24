@@ -145,8 +145,9 @@ Inspector. Use **Restore Original** to prepare to apply the other method.
 The launcher also routes material prompts to Structure Control by default. Enter
 a prompt such as “Give the lantern a weathered bronze finish” and check that
 the composer says **Will run: Structure Control**, then use **Generate variant**.
-Exact whole-prop colors run offline. Pattern, structural, figure and unclassified
-prompts stay on the standard variant. This needs the Union Pro 2.0 ControlNet in
+Exact whole-prop colors run offline. Routing needs the whole prompt to describe
+only a material. Added parts, other colors, lighting, patterns, figures and any
+unrecognized wording stay on the standard variant. This needs the Union Pro 2.0 ControlNet in
 the trial ComfyUI; without it, material jobs block and Original stays. The packaged
 API and worker servers never enable this routing.
 

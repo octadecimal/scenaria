@@ -14,8 +14,8 @@ import type { BuiltScene } from '../libs/contracts/index.ts';
 import { openDatabase } from '../libs/persistence/src/index.ts';
 import { insertAccount } from '../libs/projects/index.ts';
 import { getJob } from '../libs/queue/index.ts';
-import { frozen } from '../libs/refinements/index.ts';
-import { classifyRefinement, planRefinementRoute } from '../libs/refinements/routing.ts';
+import { checkDesignAccess, frozen } from '../libs/refinements/index.ts';
+import { classifyRefinement, planRefinementRoute, workflowMethodLabel } from '../libs/refinements/routing.ts';
 import { openScene } from '../libs/revisions/index.ts';
 import { seedRedesignScene } from '../tools/trial-scene.ts';
 import { redesignProvider } from './redesign-provider.ts';
@@ -35,8 +35,10 @@ test('classifyRefinement distinguishes offline color, approved material changes,
   assert.equal(classifyRefinement('Make the whole lantern gold', 'Left lantern').kind, 'color');
 
   for (const prompt of [
-    'Give this urn a green patinated bronze finish',
-    'Change the statue to veined ivory marble',
+    'Give this lantern a green patinated bronze finish',
+    'Coat the lantern in brushed bronze',
+    'Replace the stone finish with polished brass',
+    'Change the lantern to veined ivory marble with grey veins',
     'Make the lantern weathered bronze with green patina',
     'Turn this prop into polished brass',
     'Give it a brushed copper surface',
@@ -58,12 +60,23 @@ test('classifyRefinement distinguishes offline color, approved material changes,
     ['Give it a weathered bronze finish', 'Aurora figure', 'figure'],
     ['Make the leaf autumn red-orange with yellow veins', 'Held-out leaf', 'unclassified'],
     ['Make it darker and moodier', 'Left lantern', 'unclassified'],
+    ['Give the lantern a golden glow', 'Left lantern', 'unclassified'],
+    ['Paint the bronze lantern red and blue', 'Left lantern', 'unclassified'],
+    ['Make the bronze lantern red', 'Left lantern', 'unclassified'],
+    ['Turn the bronze lantern 90 degrees', 'Left lantern', 'unclassified'],
+    ['Give the lantern a bronze pedestal', 'Left lantern', 'unclassified'],
+    ['Replace the lantern with a stone one', 'Left lantern', 'structural'],
+    ['Make the stone urn look red', 'Stone urn', 'unclassified'],
   ] as const) {
     const route = classifyRefinement(prompt, name);
     assert.equal(route.kind, 'default', prompt);
     assert.equal(route.reason, reason, prompt);
     assert.deepEqual(route.workflow, { id: 'flux-variant', version: 'v4' }, prompt);
   }
+
+  assert.equal(workflowMethodLabel('flux-control'), 'Structure Control');
+  assert.equal(workflowMethodLabel('guided-mask'), undefined);
+  assert.equal(workflowMethodLabel('biref-cut'), undefined);
 
   const target = { maskId: 'm1', effects: { shadow: 's1', glow: 'g1' },
     crop: { region: { width: 40, height: 80 }, output: { width: 40, height: 80 } } };
@@ -220,6 +233,25 @@ test('a loopback API that did not opt in keeps material prompts on the standard 
   assert.equal(res.statusCode, 201);
   assert.deepEqual(db.read(tx => frozen(tx, scope.projectId, res.json().id)).workflow,
     { id: 'flux-variant', version: 'v4' });
+});
+
+test('the material grant covers only jobs routed by default', async t => {
+  const { artworkRoot, db, scope, submit } = await localFixture(t);
+  const routed = await submit('routed', 'Give it a weathered bronze finish');
+  const jobId = routed.json().id;
+  const spec = db.read(tx => frozen(tx, scope.projectId, jobId));
+  assert.equal(spec.routed, true);
+  // A restored fixed-family trial job has the same workflow but no grant.
+  const { routed: _, ...trial } = spec;
+  db.write(tx => tx.run('UPDATE refinements SET spec=? WHERE project=? AND job=?',
+    JSON.stringify(trial), scope.projectId, jobId));
+  assert.throws(() => db.write(tx => checkDesignAccess(tx, scope.projectId, jobId, undefined, true)));
+  const worker = creativeWorker(db, artworkRoot, { localMaterialRouting: true });
+  let calls = 0;
+  const spy = async (): Promise<never> => { calls++; throw new Error('unexpected provider traffic'); };
+  await runTurn(db, { available: spy, probe: spy, run: spy }, worker.handler);
+  assert.equal(calls, 0);
+  assert.equal(db.read(tx => getJob(tx, scope.projectId, jobId))?.blockedReason, 'unknown_workflow');
 });
 
 test('hosted API and hosted worker strictly exclude local material routing per D55', async t => {

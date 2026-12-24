@@ -14,24 +14,61 @@ const figurePrompt = /\b(?:gown|dress|robe|cloak|tunic|cape|coat|jacket|shirt|bl
 const figureName = /\b(?:figure|character|sorceress|person|woman|man|knight|wizard|hero|heroine)\b/;
 const structuralPrompt = /\b(?:add|adding|attach|remove|removing|delete|replace|replacing|swap|flip|mirror|rotate|reorient|tilt|taller|shorter|wider|narrower|bigger|smaller|larger|resize|reshape|ornate|finial|handle|wings?|horns?|spires?|spikes?|flames?|fire|smoke|flowers?|vines?|moss|ivy|grow|sprout)\b/;
 const patternPrompt = /\b(?:stripe[ds]?|striping|band(?:ed|s)?|checker(?:ed|board)?|plaid|tartan|polka\s*dots?|dotted|spotted|chevron|herringbone|paisley|damask|floral|pattern(?:ed|s)?|motif|zig-?zag|swirls?|spirals?|alternating)\b/;
-const materialPrompt = /\b(?:bronze|brass|copper|iron|steel|silver|gold(?:en)?|pewter|chrome|tin|titanium|alumin(?:i)?um|metallic|metal|patina(?:ted)?|verdigris|oxidiz(?:ed|ing)|oxidis(?:ed|ing)|rust(?:ed|y)?|tarnished|gilded|forged|stone|marble|granite|sandstone|limestone|slate|obsidian|jade|alabaster|basalt|quartz|terracotta|clay|ceramic|porcelain|ivory|bone|concrete|brick|stucco|plaster|veined|travertine|onyx|soapstone|wood(?:en)?|oak|walnut|mahogany|driftwood|bamboo|bark|leather|suede|parchment|woven|wicker|rattan|glass|crystal|enamel(?:ed)?|lacquer(?:ed)?|polished|brushed|weathered|aged|burnished|hammered)\b/;
+// Words that name a material or a material surface. A route needs at least one.
+const materials = new Set(('bronze brass copper iron steel silver gold golden pewter chrome tin titanium aluminum '
+  + 'aluminium metal metallic patina patinated verdigris rust rusted rusty gilded forged stone marble granite sandstone '
+  + 'limestone slate obsidian jade alabaster basalt quartz terracotta clay ceramic porcelain ivory bone concrete brick '
+  + 'stucco plaster travertine onyx soapstone wood wooden oak walnut mahogany driftwood bamboo bark leather suede '
+  + 'parchment woven wicker rattan glass crystal enamel enameled lacquer lacquered').split(' '));
+// Everything else a material-only instruction may say.
+const phrasing = new Set(('please give make turn change convert transform render recast refinish resurface redo replace '
+  + 'swap coat coating cover covered cast carve carved apply look looks like appear it its this that the a an my whole '
+  + 'entire selected prop object item element asset surface surfaces finish finished material texture to into from in of '
+  + 'with and as be so some subtle heavy dark darker deep soft rich fine slightly highly natural antique vintage old '
+  + 'worn aged weathered polished brushed burnished hammered tarnished oxidized oxidised oxidizing veined veins veining '
+  + 'highlights sheen matte glossy smooth rough').split(' '));
+// A color is part of the material only when it names one or its patina or veins.
+const colors = new Set('red blue green yellow orange purple violet pink black white grey gray brown cream teal cyan amber tan beige'.split(' '));
 
 function normalize(text: string) {
   return text.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+// Match the entire instruction, like offline color does. An unknown word can be
+// a second change (a color, light, turn or addition), so it keeps the variant.
+function materialOnly(text: string, label: string) {
+  const split = (value: string) => value.replace(/['’]s\b/g, '').split(/[^a-z0-9]+/).filter(Boolean);
+  const words = split(text);
+  const name = new Set(split(label));
+  // A prop's own name ("Stone urn") is not a requested material.
+  const requested = words.filter(word => !name.has(word));
+  if (!requested.some(word => materials.has(word))) return false;
+  // Swapping is a material change only when it swaps a surface.
+  if (words.some(word => word === 'replace' || word === 'swap')
+    && !words.some(word => /^(finish|surface|surfaces|material|texture)$/.test(word))) return false;
+  return words.every((word, i) => {
+    if (materials.has(word) || phrasing.has(word) || name.has(word)) return true;
+    if (!colors.has(word)) return false;
+    const next = words.slice(i + 1).find(value => !colors.has(value));
+    return !!next && (materials.has(next) || /^(veins|veining|highlights)$/.test(next));
+  });
+}
+
 /**
  * Classify a prop refinement prompt according to D41:
  * 1. Exact whole-prop color -> offline guided-color/v1.
- * 2. Figure/garment, structural, and rigid surface pattern requests -> flux-variant/v4.
- * 3. Material surface changes -> local Structure Control (flux-control/v1).
- * 4. Unclassified requests -> flux-variant/v4.
+ * 2. Figure props -> flux-variant/v4.
+ * 3. Instructions that only change the material -> local Structure Control (flux-control/v1).
+ * 4. Everything else -> flux-variant/v4, with the reason when one is recognized.
  */
 export function classifyRefinement(prompt: string, elementName: string): RefinementRoute {
   const hex = colorTarget(prompt, elementName);
   if (hex) return { kind: 'color', hex, method: 'Offline color', workflow: colorWorkflow };
   const text = normalize(prompt);
   const label = normalize(elementName);
+  if (!figureName.test(label) && materialOnly(text, label)) {
+    return { kind: 'material', method: 'Structure Control', workflow: materialWorkflow };
+  }
   if (figurePrompt.test(text) || figureName.test(label)) {
     return { kind: 'default', method: 'Standard variant', workflow: defaultWorkflow, reason: 'figure' };
   }
@@ -40,9 +77,6 @@ export function classifyRefinement(prompt: string, elementName: string): Refinem
   }
   if (patternPrompt.test(text)) {
     return { kind: 'default', method: 'Standard variant', workflow: defaultWorkflow, reason: 'pattern' };
-  }
-  if (materialPrompt.test(text)) {
-    return { kind: 'material', method: 'Structure Control', workflow: materialWorkflow };
   }
   return { kind: 'default', method: 'Standard variant', workflow: defaultWorkflow, reason: 'unclassified' };
 }
@@ -80,11 +114,12 @@ export function planRefinementRoute(
   return route;
 }
 
-export function workflowMethodLabel(workflowId: string): string {
+export function workflowMethodLabel(workflowId: string): string | undefined {
   switch (workflowId) {
     case 'flux-control': return 'Structure Control';
     case 'flux-kontext': return 'Kontext';
     case 'guided-color': return 'Offline color';
-    default: return 'Standard variant';
+    case 'flux-variant': return 'Standard variant';
+    default: return undefined;
   }
 }
