@@ -70,7 +70,7 @@ test('smoke preserves the original concept PNG before running the layer requests
 
 function smoke(args: string[], ci: string) {
   return spawnSync(process.execPath, ['libs/provider/layer-smoke.ts', ...args], {
-    encoding: 'utf8', env: { ...process.env, CI: ci, SCENERRA_COMFY_ORIGIN: ci ? 'http://127.0.0.1:1' : '' },
+    encoding: 'utf8', env: { ...process.env, CI: ci, SCENARIA_COMFY_ORIGIN: ci ? 'http://127.0.0.1:1' : '' },
   });
 }
 

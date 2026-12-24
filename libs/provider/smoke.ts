@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createComfyProvider, selectConceptWorkflow } from './index.ts';
 
-const origin = process.env.SCENERRA_COMFY_ORIGIN;
+const origin = process.env.SCENARIA_COMFY_ORIGIN;
 if (process.env.CI || !origin) throw new Error('Set a trusted local ComfyUI origin outside CI');
 const provider = createComfyProvider(origin);
 const workflow = selectConceptWorkflow();

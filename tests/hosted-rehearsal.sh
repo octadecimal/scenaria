@@ -64,9 +64,9 @@ sudo cp -R package.json dist node_modules /opt/scenaria/current/
 sudo chmod -R go-w /opt/scenaria/current
 sudo install -d -m 0700 /etc/scenaria
 key=$(openssl rand -hex 32)
-printf 'SCENERRA_ORIGIN=https://127.0.0.1:3443\nSCENERRA_SESSION_KEY=%s\n' "$key" \
+printf 'SCENARIA_ORIGIN=https://127.0.0.1:3443\nSCENARIA_SESSION_KEY=%s\n' "$key" \
   | sudo install -m 0600 /dev/stdin /etc/scenaria/api.env
-printf 'SCENERRA_COMFY_ORIGIN=http://100.90.80.70:8188\n' \
+printf 'SCENARIA_COMFY_ORIGIN=http://100.90.80.70:8188\n' \
   | sudo install -m 0600 /dev/stdin /etc/scenaria/provider.env
 printf '%s\n' '{"grants":[{"src":["tag:scenaria-vps"],"dst":["100.90.80.70"],"ip":["tcp:8188"]}]}' \
   | sudo install -m 0600 /dev/stdin /etc/scenaria/effective-grant.json

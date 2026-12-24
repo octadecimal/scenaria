@@ -56,7 +56,7 @@ URL and its private temporary directory. Stop with Ctrl+C or create a
 
 Use an isolated local Desktop preview with the existing loopback ComfyUI,
 the [curated workflow dependencies](../libs/provider/README.md), and the
-editor and API from the same revision. With `SCENERRA_COMFY_ORIGIN` set in
+editor and API from the same revision. With `SCENARIA_COMFY_ORIGIN` set in
 the process environment, run
 `node --import tsx tests/journey-preview.ts desktop`. Sign in as
 `artist` with password `test`. Keep the preview and its files private.

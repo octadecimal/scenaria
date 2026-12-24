@@ -100,7 +100,7 @@ export async function journeyPreview(port = 0, comfyOrigin?: string) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const mode = process.argv[2];
   if (mode !== 'synthetic' && mode !== 'desktop') throw new Error('Choose synthetic or desktop');
-  const comfy = mode === 'desktop' ? process.env.SCENERRA_COMFY_ORIGIN : undefined;
+  const comfy = mode === 'desktop' ? process.env.SCENARIA_COMFY_ORIGIN : undefined;
   if (mode === 'desktop' && (!comfy || new URL(comfy).hostname !== '127.0.0.1')) {
     throw new Error('Desktop acceptance requires the configured loopback ComfyUI origin');
   }

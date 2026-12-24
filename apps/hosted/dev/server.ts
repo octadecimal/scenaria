@@ -1,12 +1,14 @@
 import { openApiDatabase } from '../../api/database.ts';
 import { createApi } from '../../api/http.ts';
+import { refuseRetiredSettings } from '../../api/settings.ts';
 
+refuseRetiredSettings();
 const {
-  SCENERRA_ORIGIN: origin, SCENERRA_SESSION_KEY: secret, SCENERRA_DEV_GENERATION_USER: privateDevGenerationUser,
+  SCENARIA_ORIGIN: origin, SCENARIA_SESSION_KEY: secret, SCENARIA_DEV_GENERATION_USER: privateDevGenerationUser,
   LISTEN_PID, LISTEN_FDS,
 } = process.env;
 if (!origin?.startsWith('https://') || !secret || !/^[0-9a-f]{64}$/i.test(secret)) {
-  throw new Error('Set SCENERRA_ORIGIN (HTTPS) and SCENERRA_SESSION_KEY (32 random bytes in hex)');
+  throw new Error('Set SCENARIA_ORIGIN (HTTPS) and SCENARIA_SESSION_KEY (32 random bytes in hex)');
 }
 if (LISTEN_PID !== String(process.pid) || LISTEN_FDS !== '1') {
   throw new Error('Expected one systemd listener for private dev');

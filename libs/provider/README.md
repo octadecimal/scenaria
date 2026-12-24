@@ -49,7 +49,7 @@ five minutes, with a five-second probe and a bounded native decode.
 After `npm ci`, run `node --test libs/provider/tests/concept.test.ts`.
 The tests use only a loopback HTTP double and synthetic pixels.
 
-On an authorized machine outside CI, set `SCENERRA_COMFY_ORIGIN` in the
+On an authorized machine outside CI, set `SCENARIA_COMFY_ORIGIN` in the
 process environment and run `node libs/provider/smoke.ts` once. It checks
 for an idle queue, submits an original tea-garden prompt, verifies the
 record and prints the temporary PNG location. Inspect the blue teapot,
