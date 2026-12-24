@@ -39,14 +39,14 @@ class ReleaseTests(unittest.TestCase):
         return p.start()
 
     def release(self, sha="a"*40, order=1, artifact=12, extra=None, revision=None,
-                contract="d"*64):
+                contract="d"*64, repository="octadecimal/scenaria"):
         data = io.BytesIO()
         with zipfile.ZipFile(data, "w") as z:
             z.writestr("REVISION", revision or sha)
             if contract is not None:
                 z.writestr("MIGRATIONS.sha256", contract)
             z.writestr("PROVENANCE.json", json.dumps({
-                "repository": "octadecimal/scenerra", "sha": sha, "order": order,
+                "repository": repository, "sha": sha, "order": order,
                 "run": 22, "attempt": 1, "node": "v24.19.0",
             }))
             for name in activate.PAYLOAD:
@@ -59,6 +59,39 @@ class ReleaseTests(unittest.TestCase):
 
     def run_release(self, **kwargs):
         return activate.deploy(self.root, self.release(**kwargs))
+
+    def test_repository_provenance_requires_new_repository_on_fresh_activations(self):
+        rejected = ("octadecimal/scenerra", "other/scenaria", "octadecimal/other")
+        for repository in rejected:
+            with self.subTest(phase="initial", repository=repository), \
+                    self.assertRaisesRegex(ValueError, "provenance"):
+                self.run_release(repository=repository)
+            self.assertIsNone(activate.current(self.root))
+            self.assertEqual(list((self.root / "releases").iterdir()), [])
+        self.service.assert_not_called()
+
+        self.assertEqual(self.run_release(repository="octadecimal/scenaria"), "activated")
+        previous = activate.current(self.root)
+        self.assertIsNotNone(previous)
+        self.assertEqual(self.service.call_count, 1)
+
+        for repository in rejected:
+            with self.subTest(phase="upgrade", repository=repository), \
+                    self.assertRaisesRegex(ValueError, "provenance"):
+                self.run_release(sha="b"*40, order=2, artifact=13, repository=repository)
+            self.assertEqual(activate.current(self.root), previous)
+            self.assertEqual(
+                [entry.name for entry in (self.root / "releases").iterdir()],
+                [previous.removeprefix("releases/")],
+            )
+            self.assertEqual(self.service.call_count, 1)
+
+        self.assertEqual(
+            self.run_release(sha="b"*40, order=2, artifact=13, repository="octadecimal/scenaria"),
+            "activated",
+        )
+        self.assertNotEqual(activate.current(self.root), previous)
+        self.assertEqual(self.service.call_count, 2)
 
     def test_state_without_baseline_blocks_first_activation(self):
         for suffix in ("", "-wal", "-shm", "-journal"):

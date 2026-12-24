@@ -5,9 +5,9 @@ first milestone, mockups, and feasibility findings. Start planning work at the
 [planning index](docs/plans.md), then read the relevant plans and their
 dependencies.
 
-The product is Scenaria. The repository, machine identifiers and stored names
-still use `scenerra`. The [rename plan](docs/plans/scenaria-rename.md) records
-which names stay.
+The product is Scenaria and the repository is `octadecimal/scenaria`. Machine
+identifiers and stored names still use `scenerra` until the remaining work in
+the [rename plan](docs/plans/scenaria-rename.md).
 
 ## Backward compatibility
 
