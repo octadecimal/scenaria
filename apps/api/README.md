@@ -15,8 +15,8 @@ Other errors propagate immediately. Startup retries never repeat account
 creation or request handling.
 
 Run `node dist/node/apps/api/server.js` behind a same-origin HTTPS proxy. Set
-`SCENERRA_DATABASE` to the same file, `SCENERRA_ORIGIN` to the exact HTTPS
-origin without a trailing slash, and `SCENERRA_SESSION_KEY` to a persistent
+`SCENARIA_DATABASE` to the same file, `SCENARIA_ORIGIN` to the exact HTTPS
+origin without a trailing slash, and `SCENARIA_SESSION_KEY` to a persistent
 secret containing 32 random bytes encoded as hex. Listen on loopback using
 `PORT` (default 3000). Stop with Ctrl+C. The sign-in limits count attempts
 per minute per normalized name (6) and per direct peer (30). A reverse proxy
@@ -107,8 +107,14 @@ CLI and HTTP checks. The test loads the decorator compiler for Nest only.
 
 ## Jobs, Chat and reconnection
 
-Set `SCENERRA_ARTWORK_ROOT` to the worker's private artwork directory. It
-defaults to the database path with `.artwork` appended. Use the complete
+Set `SCENARIA_ARTWORK_ROOT` to the worker's private artwork directory. It
+defaults to the database path with `.artwork` appended. The API, hosted dev
+server and worker refuse to start while `ORIGIN`, `SESSION_KEY`,
+`DEV_GENERATION_USER`, `DATABASE`, `ARTWORK_ROOT` or `COMFY_ORIGIN` is still
+set with the `SCENERRA_` prefix, even beside the new name. Remove the old
+entry.
+
+Use the complete
 `appMigrations` list on every connection. The job repository is independent
 of Nest. In a transaction that already checked access and the relevant
 draft or revision, call `submitJob`. During guarded worker publication use
@@ -201,7 +207,7 @@ with the running job in the publication transaction. An absent approval
 means the claim or snapshot is stale. Never initialize twice.
 
 Run `node --test tests/concepts.test.ts` for synthetic coverage. Outside CI,
-with an authorized, idle loopback ComfyUI origin in `SCENERRA_COMFY_ORIGIN`,
+with an authorized, idle loopback ComfyUI origin in `SCENARIA_COMFY_ORIGIN`,
 `node tools/check-concept-recovery.mjs` submits one public tea-garden prompt,
 closes the API during generation, then verifies the same job, direction and
 original bytes on restart. It uses a disposable database and artwork root.

@@ -91,7 +91,7 @@ def check_schema(stage, previous):
         require(migration_contract(stage) == migration_contract(previous),
                 "migration contract changed, manual maintenance required")
     else:
-        require(not any(name.startswith("scenerra.sqlite") for name in os.listdir(STATE)),
+        require(not any(name.startswith("scenaria.sqlite") for name in os.listdir(STATE)),
                 "existing SQLite state has no release baseline, manual maintenance required")
 
 
@@ -159,7 +159,7 @@ def deploy(root, stream):
     request = re.fullmatch(rf"({SHA}) ({NUMBER}) ({NUMBER}) ({NUMBER}) ({NUMBER}) ({DIGEST})\n", header)
     require(request, "invalid activation request")
     sha, order, artifact, run, attempt, digest = request.groups()
-    provenance = dict(repository="octadecimal/scenerra", sha=sha, order=int(order),
+    provenance = dict(repository="octadecimal/scenaria", sha=sha, order=int(order),
                       run=int(run), attempt=int(attempt), node=NODE)
     target = f"releases/{order}-{sha}-{artifact}-{digest}"
     previous = current(root)

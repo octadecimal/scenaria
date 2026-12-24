@@ -3,15 +3,15 @@ Description=Scenaria private development queue
 Requires=scenaria-dev-egress.service
 After=scenaria-dev-egress.service network-online.target
 ConditionPathExists=!/var/lib/scenaria-dev/jobs.disabled
-ConditionPathExists=/var/lib/scenaria-dev/scenerra.sqlite
+ConditionPathExists=/var/lib/scenaria-dev/scenaria.sqlite
 
 [Service]
 User=scenaria-dev-worker
 Group=scenaria-dev-data
 WorkingDirectory=/opt/scenaria-dev/worker
 EnvironmentFile=/etc/scenaria-dev/provider.env
-Environment=SCENERRA_DATABASE=/var/lib/scenaria-dev/scenerra.sqlite
-Environment=SCENERRA_ARTWORK_ROOT=/var/lib/scenaria-dev/art
+Environment=SCENARIA_DATABASE=/var/lib/scenaria-dev/scenaria.sqlite
+Environment=SCENARIA_ARTWORK_ROOT=/var/lib/scenaria-dev/art
 ExecStartPre=/usr/bin/cmp --silent MIGRATIONS.sha256 /opt/scenaria-dev/current/MIGRATIONS.sha256
 # Reapply the root-owned rules atomically before every start. No packaged code runs privileged.
 ExecStartPre=+/usr/sbin/nft -f /etc/scenaria-dev/provider.nft

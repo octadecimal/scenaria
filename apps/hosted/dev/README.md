@@ -12,13 +12,13 @@ The release contains `REVISION` (full lowercase Git SHA), `dist/harness`,
 `dist/node`, the package manifest and runtime dependencies. Use a dedicated
 non-login `scenaria-dev-api` user and group with no supplementary access.
 Only that account needs write access to `/var/lib/scenaria-dev` (0700),
-including `scenerra.sqlite`, its sidecars and `art/`. Follow the
+including `scenaria.sqlite`, its sidecars and `art/`. Follow the
 [account provisioning guide](../../api/README.md) as that user with the
 same database and a private umask.
 
 The root-only `/etc/scenaria-dev/api.env` contains only
-`SCENERRA_ORIGIN=https://www.scenaria.app` and a persistent
-`SCENERRA_SESSION_KEY` of 32 random bytes encoded as hex. The edge redirects
+`SCENARIA_ORIGIN=https://www.scenaria.app` and a persistent
+`SCENARIA_SESSION_KEY` of 32 random bytes encoded as hex. The edge redirects
 the bare apex and earlier hostnames to the canonical origin before sending
 traffic to the application. Dedicate the canonical hostname to Scenaria since
 cookies span ports. See the [Cloudflare edge runbook](EDGE.md) for the dedicated
@@ -75,7 +75,7 @@ and refinement workflows. It has no local trial opt-ins.
    Keep this table intact through firewall reloads. Stop the worker before
    changing identities, routes or rules. Repeat these checks after changes.
 3. Under root-only `/etc/scenaria-dev`, write `provider.env` containing
-   only `SCENERRA_COMFY_ORIGIN=http://<Desktop IPv4>:8188`. Verify the
+   only `SCENARIA_COMFY_ORIGIN=http://<Desktop IPv4>:8188`. Verify the
    worker UID can probe the required installed workflows, and both the API
    UID and an unrelated UID fail to reach the same listening provider.
    Offline operation after setup is supported. The API retains its network sandbox.
@@ -100,7 +100,7 @@ and refinement workflows. It has no local trial opt-ins.
    Normal API activation does not restart or repoint the worker.
 6. Install [generation.conf](generation.conf) under
    `/etc/systemd/system/scenaria-dev-api.service.d/`. Set only
-   `SCENERRA_DEV_GENERATION_USER=<provisioned username>` in root-only
+   `SCENARIA_DEV_GENERATION_USER=<provisioned username>` in root-only
    `/etc/scenaria-dev/generation.env`. Run `systemctl daemon-reload`
    after changing units. Restart the API and verify SHA, session, data and
    artwork before opening ingress. Verify anonymous rejection and an
@@ -181,7 +181,8 @@ sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --sh
 sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin scenaria-dev-worker
 
 sudo install -d -m 0755 -o root -g root /opt/scenaria-dev
-sudo install -d -m 0700 -o root -g root /etc/scenaria-dev /etc/scenaria-edge
+sudo install -d -m 0700 -o root -g root /etc/scenaria-dev
+sudo install -d -m 0755 -o root -g root /etc/scenaria-edge
 sudo install -d -m 0700 -o root -g root /var/lib/scenaria-dev
 ```
 
@@ -204,29 +205,31 @@ copied cookies stop working (keep the old key with the backup), plus
 NEW_SESSION_KEY="$(openssl rand -hex 32)"
 sudo install -m 0600 -o root -g root /dev/null /etc/scenaria-dev/api.env
 sudo tee /etc/scenaria-dev/api.env >/dev/null <<EOF
-SCENERRA_ORIGIN=https://www.scenaria.app
-SCENERRA_SESSION_KEY=${NEW_SESSION_KEY}
+SCENARIA_ORIGIN=https://www.scenaria.app
+SCENARIA_SESSION_KEY=${NEW_SESSION_KEY}
 EOF
 unset NEW_SESSION_KEY
 
 # Only when enabling the private development worker:
 sudo install -m 0600 -o root -g root /dev/null /etc/scenaria-dev/provider.env
 sudo tee /etc/scenaria-dev/provider.env >/dev/null <<'EOF'
-SCENERRA_COMFY_ORIGIN=http://<DESKTOP_IP4>:8188
+SCENARIA_COMFY_ORIGIN=http://<DESKTOP_IP4>:8188
 EOF
 sudo install -m 0600 -o root -g root /dev/null /etc/scenaria-dev/generation.env
 sudo tee /etc/scenaria-dev/generation.env >/dev/null <<'EOF'
-SCENERRA_DEV_GENERATION_USER=<PROVISIONED_USER>
+SCENARIA_DEV_GENERATION_USER=<PROVISIONED_USER>
 EOF
 ```
 
 Copy the tunnel credential (keeping its UUID and credential intact) and write
 `/etc/scenaria-edge/config.yml` keeping both `www.scenaria.app` and the
-retained `scenerra.com` route plus the 404 fallback:
+retained `scenerra.com` route plus the 404 fallback. The tunnel runs as a
+dynamic user, so it must be able to read `config.yml`. Only the credential,
+which systemd passes to it, stays root-only:
 
 ```sh
 sudo install -m 0600 -o root -g root /etc/scenerra-edge/tunnel.json /etc/scenaria-edge/tunnel.json
-sudo install -m 0600 -o root -g root /dev/null /etc/scenaria-edge/config.yml
+sudo install -m 0644 -o root -g root /dev/null /etc/scenaria-edge/config.yml
 sudo tee /etc/scenaria-edge/config.yml >/dev/null <<'EOF'
 tunnel: <TUNNEL_UUID>
 credentials-file: /run/credentials/scenaria-tunnel.service/tunnel.json
@@ -256,6 +259,7 @@ sudo install -m 0600 -o root -g root '<STAGE_DIR>/provider-rollback.nft' /etc/sc
 
 sudo nft -c -f /etc/scenaria-dev/provider.nft
 sudo nft -c -f /etc/scenaria-dev/provider-switch.nft
+sudo nft -c -f /etc/scenaria-dev/provider-rollback.nft
 ```
 
 Install the new systemd units and generation drop-in, reload systemd, verify
@@ -317,7 +321,7 @@ Load the extensionless `activate` helper through `SourceFileLoader` with
 
 ```sh
 printf '%s  %s\n' '<DIGEST>' '<FINAL_RELEASE_ZIP>' | sudo sha256sum -c -
-sudo python3 -I -B - '<NEW_RECEIVER_HELPERS>' '<FINAL_RELEASE_ZIP>' \
+sudo python3 -I -B - /usr/local/lib/scenaria-dev '<FINAL_RELEASE_ZIP>' \
   '<ORDER>' '<SHA>' '<ARTIFACT>' '<RUN_ID>' '<ATTEMPT>' '<DIGEST>' <<'PY'
 import importlib.machinery, importlib.util, os, sys, tempfile
 from pathlib import Path
@@ -375,6 +379,7 @@ sudo systemctl stop scenerra-dev-api.service scenerra-dev-api.socket
 pgrep -af 'scenerra-dev|scenerra-tunnel' || true
 sudo ss -ltnp 'sport = :3190 or sport = :3191' || true
 sudo sh -eu -c '
+  command -v fuser >/dev/null || { echo "STOP: fuser (psmisc) is required" >&2; exit 1; }
   for p in /var/lib/scenerra-dev /var/lib/scenerra-dev/scenerra.sqlite \
     /var/lib/scenerra-dev/scenerra.sqlite-wal /var/lib/scenerra-dev/scenerra.sqlite-shm \
     /var/lib/scenerra-dev/scenerra.sqlite-journal; do
@@ -413,7 +418,9 @@ sudo sh -eu -c '
   fi
   cp -a "$(readlink -f /opt/scenerra-dev/current)" "$1/releases/api-current"
   if [ -d /opt/scenerra-dev/worker ]; then
-    cp -a /opt/scenerra-dev/worker "$1/releases/worker"
+    # The installed worker may be a link to a versioned directory.
+    readlink -f /opt/scenerra-dev/worker > "$1/releases/worker.path"
+    cp -a "$(readlink -f /opt/scenerra-dev/worker)" "$1/releases/worker"
   fi
 ' _ '<BACKUP_DIR>'
 ```
@@ -445,6 +452,7 @@ and `0700`:
 
 ```sh
 sudo sh -eu -c '
+  command -v fuser >/dev/null || { echo "STOP: fuser (psmisc) is required" >&2; exit 1; }
   for p in /var/lib/scenerra-dev /var/lib/scenerra-dev/scenerra.sqlite \
     /var/lib/scenerra-dev/scenerra.sqlite-wal /var/lib/scenerra-dev/scenerra.sqlite-shm \
     /var/lib/scenerra-dev/scenerra.sqlite-journal; do
@@ -487,8 +495,8 @@ them as a dependency, and reload systemd:
 ```sh
 sudo systemctl disable --now \
   scenerra-tunnel.service scenerra-dev-worker.service \
-  scenerra-dev-api.service scenerra-dev-api.socket \
-  scenerra-dev-egress.service
+  scenerra-dev-api.service scenerra-dev-egress.service
+sudo systemctl stop scenerra-dev-api.socket
 sudo sh -eu -c '
   dst="$1/retired-units"
   test ! -e "$dst"
@@ -568,27 +576,28 @@ is signed out, SSE arrives immediately and the owner can sign in:
 
 ```sh
 sudo systemctl start scenaria-tunnel.service
-curl -fsS http://127.0.0.1:3191/ready
+curl -fsS --retry 15 --retry-delay 2 --retry-all-errors http://127.0.0.1:3191/ready
 curl -fsS https://www.scenaria.app/healthz
 ```
 
-From the administrator's machine (keeping the Cloudflare account certificate
-off the VPS), rename the tunnel in place by UUID without deleting it:
-
-```sh
-cloudflared tunnel rename <TUNNEL_UUID> scenaria
-```
+From the administrator's machine, rename the tunnel in place to `scenaria`
+without deleting it. `cloudflared` has no rename command. Use the Cloudflare
+API: `PATCH /accounts/<ACCOUNT_ID>/cfd_tunnel/<TUNNEL_UUID>` with
+`{"name":"scenaria"}`. If you use the dashboard instead, don't accept an offer
+to migrate the tunnel, because this host keeps its own `config.yml`. The name
+is only a label: the UUID and credential stay the same, so a failed rename
+doesn't affect the site and can be done later.
 
 Update the Tailscale policy to replace the old deploy tag and grant with the
 new deploy tag limited to TCP 22 on this VPS. Enable the new units at boot
-(include `scenaria-dev-worker.service` only if generation is active), point
-backups at `/var/lib/scenaria-dev`, verify one new recovery point, and check
-the shared host's other services:
+(include `scenaria-dev-worker.service` only if generation is active). If R2
+backups are configured, point them at `/var/lib/scenaria-dev` and verify one
+new recovery point. Then check the shared host's other services:
 
 ```sh
 sudo systemctl enable \
-  scenaria-dev-api.socket scenaria-dev-api.service \
-  scenaria-dev-egress.service scenaria-tunnel.service
+  scenaria-dev-api.service scenaria-dev-egress.service \
+  scenaria-tunnel.service
 # Only when generation is active:
 # sudo systemctl enable scenaria-dev-worker.service
 ```
@@ -613,19 +622,22 @@ off and run these steps in order:
    ```sh
    sudo systemctl disable --now \
      scenaria-tunnel.service scenaria-dev-worker.service \
-     scenaria-dev-api.service scenaria-dev-api.socket \
-     scenaria-dev-egress.service
+     scenaria-dev-api.service scenaria-dev-egress.service
+   sudo systemctl stop scenaria-dev-api.socket
    pgrep -af 'scenaria-dev|scenaria-tunnel' || true
    sudo ss -ltnp 'sport = :3190 or sport = :3191' || true
    sudo sh -eu -c '
-     for p in /var/lib/scenaria-dev /var/lib/scenaria-dev/scenerra.sqlite \
-       /var/lib/scenaria-dev/scenerra.sqlite-wal /var/lib/scenaria-dev/scenerra.sqlite-shm \
-       /var/lib/scenaria-dev/scenerra.sqlite-journal; do
+     command -v fuser >/dev/null || { echo "STOP: fuser (psmisc) is required" >&2; exit 1; }
+     for p in /var/lib/scenaria-dev /var/lib/scenaria-dev/scenaria.sqlite \
+       /var/lib/scenaria-dev/scenaria.sqlite-wal /var/lib/scenaria-dev/scenaria.sqlite-shm \
+       /var/lib/scenaria-dev/scenaria.sqlite-journal; do
        if [ -e "$p" ] && fuser -v "$p"; then
          echo "STOP: process still has $p open" >&2
          exit 1
        fi
      done
+     # Step 5 may have failed before it created the backup directory.
+     install -d -m 0700 -o root -g root "$1"
      units_dst="$1/rolled-back-new-units"
      test ! -e "$units_dst"
      install -d -m 0700 -o root -g root "$units_dst"
@@ -665,6 +677,8 @@ off and run these steps in order:
      done
    ' _ '<BACKUP_DIR>'
    sudo systemctl daemon-reload
+   # Still enabled if the failure came before Step 6.
+   sudo systemctl disable --now scenerra-dev-worker.service
    sudo nft -c -f /etc/scenaria-dev/provider-rollback.nft
    sudo nft -f /etc/scenaria-dev/provider-rollback.nft
    sudo systemctl enable --now scenerra-dev-egress.service
@@ -674,12 +688,14 @@ off and run these steps in order:
 
 3. Restore `/etc/scenerra-dev` or `/opt/scenerra-dev` from `<BACKUP_DIR>` if
    either changed (leave `/var/lib/scenerra-dev` untouched unless its checks
-   fail, in which case restore from `<BACKUP_DIR>/state`). Confirm
-   `/var/lib/scenerra-dev/jobs.disabled` is still present (stop immediately
-   on `MISSING`), then start only the old API and socket:
+   fail, in which case restore from `<BACKUP_DIR>/state`). Create
+   `/var/lib/scenerra-dev/jobs.disabled` if Step 5 failed before writing it,
+   then start only the old API and socket:
 
    ```sh
-   sudo test -f /var/lib/scenerra-dev/jobs.disabled && echo present || { echo 'MISSING: stop and do not start the old API without jobs.disabled' >&2; false; }
+   sudo test -f /var/lib/scenerra-dev/jobs.disabled ||
+     sudo install -m 0640 -o scenerra-dev-api -g scenerra-dev-data /dev/null /var/lib/scenerra-dev/jobs.disabled
+   sudo test -f /var/lib/scenerra-dev/jobs.disabled
    sudo systemctl start scenerra-dev-api.service
    curl -fsS http://127.0.0.1:3190/healthz
    ```
@@ -702,22 +718,17 @@ off and run these steps in order:
    ```sh
    sudo systemctl start scenerra-tunnel.service
    sudo systemctl enable \
-     scenerra-dev-api.socket scenerra-dev-api.service \
-     scenerra-dev-egress.service scenerra-tunnel.service
+     scenerra-dev-api.service scenerra-dev-egress.service \
+     scenerra-tunnel.service
    # Only if generation was active before Switch 2, uncertain work has been
    # reviewed, and the owner explicitly approved resuming the old worker:
    # sudo rm /var/lib/scenerra-dev/jobs.disabled
    # sudo systemctl enable --now scenerra-dev-worker.service
-   curl -fsS http://127.0.0.1:3191/ready
+   curl -fsS --retry 15 --retry-delay 2 --retry-all-errors http://127.0.0.1:3191/ready
    curl -fsS https://www.scenaria.app/healthz
    ```
 
-   If the tunnel was renamed in Step 8, restore it from the administrator's
-   machine:
-
-   ```sh
-   cloudflared tunnel rename <TUNNEL_UUID> scenerra
-   ```
+   If the tunnel was renamed in Step 8, name it `scenerra` again the same way.
 
 ### Forward again after a rollback
 

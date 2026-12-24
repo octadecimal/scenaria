@@ -327,15 +327,15 @@ for (const name of ['courtyard', 'greenhouse', 'estuary']) {
       }
       if (mode === 'oracle') assert.ok(after.error < 12, evidence);
       images.push(base.pixels, result.rgba);
-      if (process.env.SCENERRA_PLATE_PROOF) console.log(name, mode, { before, after });
+      if (process.env.SCENARIA_PLATE_PROOF) console.log(name, mode, { before, after });
     }
-    if (process.env.SCENERRA_PLATE_PROOF) {
+    if (process.env.SCENARIA_PLATE_PROOF) {
       const raw = { ...dimensions, channels: 4 as const };
       for (let i = 3; i < guide.length; i += 4) guide[i] = 255;
       images.splice(2, 0, guide);
       await sharp({ create: { width: width * 2, height: height * 5, channels: 4, background: '#333' } })
         .composite(images.map((input, i) => ({ input: Buffer.from(input), raw, left: i % 2 * width, top: Math.floor(i / 2) * height })))
-        .png().toFile(join(process.env.SCENERRA_PLATE_PROOF, name + '.png'));
+        .png().toFile(join(process.env.SCENARIA_PLATE_PROOF, name + '.png'));
     }
   });
 }

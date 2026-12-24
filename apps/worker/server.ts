@@ -1,9 +1,11 @@
 import { openApiDatabase } from '../api/database.ts';
+import { refuseRetiredSettings } from '../api/settings.ts';
 import { creativeWorker } from './creative.ts';
 import { runWorker } from './runner.ts';
 
-const { SCENERRA_DATABASE: path, SCENERRA_COMFY_ORIGIN: origin, SCENERRA_ARTWORK_ROOT: root } = process.env;
-if (!path || !origin) throw new Error('Set SCENERRA_DATABASE and SCENERRA_COMFY_ORIGIN');
+refuseRetiredSettings();
+const { SCENARIA_DATABASE: path, SCENARIA_COMFY_ORIGIN: origin, SCENARIA_ARTWORK_ROOT: root } = process.env;
+if (!path || !origin) throw new Error('Set SCENARIA_DATABASE and SCENARIA_COMFY_ORIGIN');
 
 const db = await openApiDatabase(path);
 const stop = new AbortController();

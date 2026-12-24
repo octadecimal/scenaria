@@ -28,7 +28,7 @@ gets 404. The `scenerra.com` rule is retained from the earlier origin. While
 Cloudflare redirects that hostname, browser traffic does not reach the rule.
 
 The application accepts writes only from the origin in
-[`SCENERRA_ORIGIN`](README.md), so the retained rule does not make the old
+[`SCENARIA_ORIGIN`](README.md), so the retained rule does not make the old
 address a second working origin.
 
 A read-only check of the host on 23 December 2026 found these two routes and
@@ -59,7 +59,7 @@ apexes need proxied DNS records but do not need origin routes. Only
 
 ## Sessions
 
-The session cookies `__Host-scenerra` and `__Host-scenerra-guest` belong to
+The session cookies `__Host-scenaria` and `__Host-scenaria-guest` belong to
 the host that issued them. A session from `scenerra.com` does not carry to
 `www.scenaria.app`, so members sign in again there. Saved projects stay on
 the server.
@@ -67,7 +67,7 @@ the server.
 ## Fresh setup
 
 1. Install the [dev runtime](README.md) with
-   `SCENERRA_ORIGIN=https://www.scenaria.app` and the
+   `SCENARIA_ORIGIN=https://www.scenaria.app` and the
    [release receiver](../release/README.md).
 2. Install the tunnel credentials, the configuration and the service. A new
    installation needs only the `www.scenaria.app` rule and the 404 fallback.
@@ -113,6 +113,6 @@ offline while leaving the shared connector in service. Restore ingress
 only after the expected release and sign-in pass at loopback. For an
 app rollback, see the [release runbook](../release/README.md#activation-and-recovery).
 An app rollback leaves the tunnel, redirects and origin setting as they are.
-Changing the canonical origin again requires `SCENERRA_ORIGIN`, the ingress
+Changing the canonical origin again requires `SCENARIA_ORIGIN`, the ingress
 rules and the redirects to change together, followed by an API restart and
 new sign-ins.

@@ -60,7 +60,7 @@ artist inspects the result and observes the current locks at Apply.
 
 Run `node --test tests/build.test.ts tests/layer-publication.test.ts`
 with Node 24. To save the concept, registered composition, edited
-composition and review JSON, set `SCENERRA_BUILD_PROOF` to an existing
+composition and review JSON, set `SCENARIA_BUILD_PROOF` to an existing
 empty test directory. The fixture uses the actual layer processor and
 synthetic sampling and segmentation rasters with temporary SQLite and
 the private artwork store.

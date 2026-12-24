@@ -38,15 +38,15 @@ function launch(entry: 'api' | 'worker', env: NodeJS.ProcessEnv) {
 
 test('packaged API and worker route creative jobs against the loopback provider after an API process restart', async () => {
   test.setTimeout(90_000);
-  await using directory = await mkdtempDisposable(join(tmpdir(), 'scenerra-entrypoints-'));
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'scenaria-entrypoints-'));
   await using wire = await journeyWire();
   const port = await freePort();
   const origin = 'https://fixture.example';
   const local = 'http://127.0.0.1:' + port;
-  const env = { PORT: String(port), SCENERRA_ORIGIN: origin, SCENERRA_SESSION_KEY: randomBytes(32).toString('hex'),
-    SCENERRA_DATABASE: join(directory.path, 'entries.sqlite'), SCENERRA_ARTWORK_ROOT: join(directory.path, 'art'),
-    SCENERRA_COMFY_ORIGIN: wire.origin };
-  const db = openDatabase(env.SCENERRA_DATABASE);
+  const env = { PORT: String(port), SCENARIA_ORIGIN: origin, SCENARIA_SESSION_KEY: randomBytes(32).toString('hex'),
+    SCENARIA_DATABASE: join(directory.path, 'entries.sqlite'), SCENARIA_ARTWORK_ROOT: join(directory.path, 'art'),
+    SCENARIA_COMFY_ORIGIN: wire.origin };
+  const db = openDatabase(env.SCENARIA_DATABASE);
   try {
     db.migrate(appMigrations);
     const password = await hash('test');

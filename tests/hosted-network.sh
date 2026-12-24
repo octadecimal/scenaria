@@ -14,7 +14,7 @@ import { checkPolicy, hostRules } from './apps/hosted/policy.ts';
 
 const host = '100.90.80.70';
 const origin = 'http://' + host + ':8188';
-const grant = { grants: [{ src: ['tag:scenerra-vps'], dst: [host], ip: ['tcp:8188'] }] };
+const grant = { grants: [{ src: ['tag:scenaria-vps'], dst: [host], ip: ['tcp:8188'] }] };
 const api = 61001, worker = 61002;
 const rules = hostRules(origin, worker, 'lo');
 const read = tool => execFileSync(tool, ['-S', 'OUTPUT'], { encoding: 'utf8' });

@@ -30,6 +30,7 @@ export async function endpoint(t: TestContext, png: Buffer, model: string, progr
     models: [model], image: png, status: 'success', missing: '', drop: false, redirect: false,
     uploadStatus: 200, dropUpload: false, fileCount: 0, ignoreClose: false,
     badUpload: false, weights: true, pending: false, output: {}, otherClient: false, otherGraph: false, otherId: false,
+    oldPrefix: false, otherOutputClient: false, extraImage: false,
     rejection: 0, chunked: false, wrongPromptId: false, offline: false, probeStatus: 200, viewStatus: 200, dropView: false,
   };
   const server = createServer(async (req, res) => {
@@ -41,7 +42,7 @@ export async function endpoint(t: TestContext, png: Buffer, model: string, progr
       if (fake.offline) return req.socket.destroy();
       res.statusCode = fake.probeStatus;
       const name = url.pathname.split('/').at(-1)!;
-      const image = name === 'LoadImage' ? [Array(fake.fileCount).fill('scenerra_' + 'a'.repeat(38) + '.png')] : [];
+      const image = name === 'LoadImage' ? [Array(fake.fileCount).fill('scenaria_' + 'a'.repeat(38) + '.png')] : [];
       const required = { image, model: [['BiRefNet-general']], ckpt_name: [fake.models],
         sampler_name: [['euler']], scheduler: [['simple']],
         ...Object.fromEntries(Object.entries(fake.menus).map(([key, menu]) => [key, [menu]])) };
@@ -73,12 +74,15 @@ export async function endpoint(t: TestContext, png: Buffer, model: string, progr
     } else if (url.pathname === '/history/' + promptId) {
       polled.resolve();
       const { client_id, prompt } = await submitted.promise;
-      const filename = String(prompt['8']?.inputs.filename_prefix) + '_00001_.png';
+      const prefix = fake.oldPrefix ? 'scenerra_' + client_id
+        : fake.otherOutputClient ? 'scenaria_00000000-0000-4000-8000-000000000000'
+          : String(prompt['8']?.inputs.filename_prefix);
+      const filename = prefix + '_00001_.png';
       const image = { filename, type: 'output', subfolder: '', ...fake.output };
       const record = {
         prompt: [2, promptId, fake.otherGraph ? {} : prompt, { client_id: fake.otherClient ? 'other' : client_id }, ['8']],
         status: { completed: fake.status === 'success', status_str: fake.status },
-        outputs: { '8': { images: [image] } },
+        outputs: { '8': { images: fake.extraImage ? [image, image] : [image] } },
       };
       res.end(JSON.stringify(fake.pending ? {} : { [fake.otherId ? 'other' : promptId]: record }));
     } else if (url.pathname === '/view') {

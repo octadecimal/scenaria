@@ -38,6 +38,6 @@ jobs:
       - run: npm run build
       - name: Run packaged recovery with Chromium
         run: |
-          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/scenerra-chromium"
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/scenaria-chromium"
           npx playwright install --with-deps chromium --no-shell
           bash tests/hosted-rehearsal.sh

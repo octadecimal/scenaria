@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createComfyProvider, selectConceptWorkflow } from './index.ts';
 
-const origin = process.env.SCENERRA_COMFY_ORIGIN;
+const origin = process.env.SCENARIA_COMFY_ORIGIN;
 if (process.env.CI || !origin) throw new Error('Set a trusted local ComfyUI origin outside CI');
 const provider = createComfyProvider(origin);
 const workflow = selectConceptWorkflow();
@@ -29,6 +29,6 @@ assert.deepEqual(provenance, {
 });
 assert.deepEqual(result.dimensions, dimensions);
 assert.ok(result.rgba.some((value, i) => i % 4 === 0 && value !== result.rgba[0]));
-const path = join(await mkdtemp(join(tmpdir(), 'scenerra-concept-')), 'concept.png');
+const path = join(await mkdtemp(join(tmpdir(), 'scenaria-concept-')), 'concept.png');
 await writeFile(path, png, { flag: 'wx' });
 console.log('Verified', workflow, dimensions, 'seed', seed, 'Inspect', path);

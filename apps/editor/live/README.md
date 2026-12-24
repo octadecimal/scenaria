@@ -73,7 +73,7 @@ npm run trial:redesign -- --empty-start --api-trial --worker-trial --port 4495 -
 
 Match the provider port to the one you started. Sign in as `artist` with
 password `test`. This mode starts with empty Home in a separate marked
-`%LOCALAPPDATA%\Scenerra-MaterialTrial` directory. An absolute `--workspace`
+`%LOCALAPPDATA%\Scenaria-MaterialTrial` directory. An absolute `--workspace`
 must be new or created in this mode. Stop with `q` and Enter. Restart with
 the same arguments to reopen saved projects. Keep private artwork off relays.
 
@@ -97,7 +97,7 @@ cancelled and uncertain submissions need acknowledgement before retry.
 Use the trial with a dedicated ComfyUI process bound to IPv4 loopback. The
 launcher seeds **Redesign baseline**, a built synthetic scene with a registered
 masked **Left lantern**. Its database, session key and artwork live together
-in `%LOCALAPPDATA%\Scenerra-RedesignTrial` by default. To use another
+in `%LOCALAPPDATA%\Scenaria-RedesignTrial` by default. To use another
 workspace, supply an absolute `--workspace` path to a new directory or one
 created by this launcher. Keep the trial and ComfyUI ports on Desktop private.
 
@@ -108,7 +108,7 @@ and RMBG node with offline caches.
 
 ```powershell
 $comfy = 'C:\path\to\ComfyUI_windows_portable'
-$trial = Join-Path $env:LOCALAPPDATA 'Scenerra-RedesignComfy'
+$trial = Join-Path $env:LOCALAPPDATA 'Scenaria-RedesignComfy'
 foreach ($name in 'input', 'output', 'temp', 'user') {
   New-Item -ItemType Directory -Force (Join-Path $trial $name) | Out-Null
 }
@@ -163,3 +163,13 @@ Rerun the launcher with the same workspace to reopen your saved scene,
 comparison prompts and results, or resume an interrupted fixture setup. If
 startup was interrupted before the workspace key was written, pass a new
 `--workspace` path and keep the incomplete directory for inspection.
+
+To reopen an older trial directory directly without moving it, pass its
+absolute path with `--workspace`, for example
+`--workspace "$env:LOCALAPPDATA\Scenerra-RedesignTrial"` (or
+`"$env:LOCALAPPDATA\Scenerra-MaterialTrial"` with `--empty-start`). To carry an
+older trial directory over to the new default name, stop the launcher and its
+ComfyUI process, copy the directory to a new private directory with the new name
+(`Scenaria-RedesignTrial` or `Scenaria-MaterialTrial`), compare the files, and
+open the copy. Never rename it in place, and keep the original directory as a
+backup.

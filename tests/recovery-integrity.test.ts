@@ -17,8 +17,8 @@ import { initialize } from '../libs/revisions/index.ts';
 import { seedArtwork } from './revision-fixture.ts';
 
 async function fixture(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), 'scenerra-references-'));
-  const db = openDatabase(join(root, 'scenerra.sqlite'));
+  const root = await mkdtemp(join(tmpdir(), 'scenaria-references-'));
+  const db = openDatabase(join(root, 'scenaria.sqlite'));
   t.after(async () => {
     db.close();
     await rm(root, { recursive: true, force: true });
@@ -120,7 +120,7 @@ test('restore rechecks project references even for a point with matching hashes'
     change: { kind: 'prompt', prompt: 'synthetic' },
   }));
   const point = await f.backup();
-  const dbKey = point + '/scenerra.sqlite';
+  const dbKey = point + '/scenaria.sqlite';
   const marker = point + '/point.json';
   const path = join(f.root, 'damaged.sqlite');
   await f.store.get(dbKey, path);
@@ -149,7 +149,7 @@ test('recovery diagnostics discard object IDs, paths and underlying provider err
 });
 
 test('CLI distinguishes invalid configuration and occupied restore target without exposing input', async t => {
-  const target = await mkdtemp(join(tmpdir(), 'scenerra-private-'));
+  const target = await mkdtemp(join(tmpdir(), 'scenaria-private-'));
   t.after(() => rm(target, { recursive: true, force: true }));
   await writeFile(join(target, 'occupied'), 'fixture');
   const cli = (env: NodeJS.ProcessEnv) => spawnSync(process.execPath,
