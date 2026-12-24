@@ -361,26 +361,24 @@ directory and leaves an existing old one untouched.
 
 ### Slice 6: Rename the disposable hosting templates
 
-- **Status:** in progress
+- **Status:** merged in #147
 - **Merge:** on green
 
-Picked for a build by the user on 2026-12-23.
+Renamed the general hosting templates, [policy.ts](../../apps/hosted/policy.ts),
+[the hosting guide](../../apps/hosted/README.md), `hosted-network.sh`, the
+`hosted-rehearsal*` files, `hosting-policy.test.ts` and the CI Chromium
+directory to Scenaria names (`scenaria-api`, `scenaria-worker`, `scenaria-data`,
+`/opt/scenaria`, `/etc/scenaria`, `/var/lib/scenaria` and `tag:scenaria-vps`).
+Added policy test coverage proving the preflight refuses `tag:scenerra-vps`,
+an earlier accept rule and missing/invalid service UIDs, while leaving
+`SCENERRA_` runtime variables to Slice 4 and `scenerra.sqlite` to Slice 9.
 
-**Outcome** The general hosting templates and their rehearsals use Scenaria for
-unit files, accounts, group, `/opt`, `/etc` and `/var/lib` paths, namespaces,
-`tag:scenaria-vps`, descriptions, policy errors and the CI Chromium directory.
-Update [policy.ts](../../apps/hosted/policy.ts), the guide, `hosted-network.sh`,
-the `hosted-rehearsal*` files and the policy tests together. Leave the runtime
-variables to Slice 4 and `scenerra.sqlite` to Slice 9.
+Rules:
 
-First confirm that no installed host uses these templates and that the live
-tailnet policy doesn't use `tag:scenerra-vps`. Stop and tell the owner if either
-is in use. Never apply the dedicated-host firewall to the shared VPS.
-
-**Verify** Require the packaged recovery rehearsal and the disposable network
-test. Prove the preflight refuses the old tag, an earlier accept rule and a
-missing account. Search the template and rehearsal files for unassigned old
-names.
+- General hosting templates and rehearsals use `scenaria-api`,
+  `scenaria-worker`, `scenaria-data`, `/opt/scenaria`, `/etc/scenaria`,
+  `/var/lib/scenaria` and `tag:scenaria-vps`.
+- Never apply the dedicated-host firewall to the shared VPS.
 
 ### Slice 7: Carry old state and recovery points to the new layout
 
