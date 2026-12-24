@@ -100,35 +100,20 @@ if deployment is outside the approved window.
 
 ### Slice 1: Correct current guidance and the edge runbook
 
-- **Status:** in progress
+- **Status:** merged in #141
 - **Merge:** after testing
 
-Picked for a build by the user on 2026-12-23.
+Current guidance now names Scenaria and gives `https://www.scenaria.app` as
+the canonical origin. The [edge runbook](../../apps/hosted/dev/EDGE.md) records
+the tunnel routes, redirects, session effects and recovery checks, and the
+[release guide](../../apps/hosted/release/README.md) shows the immutable OIDC
+subject form.
 
-**Outcome** The documentation owner updates current product references in
-the root README, contributor guide, design introduction and hosted dev
-and release guides. In `apps/editor/live/README.md` and
-`libs/provider/README.md`, coordinate with the UI and provider owners and
-edit only current prose such as the preview link text, checkout name and
-upload description. Preserve trial paths, `scenerra_` filenames and all
-UI assets and copy.
+Rules:
 
-For decision 2 show `SCENERRA_ORIGIN=https://www.scenaria.app` in the dev
-README. In EDGE.md cover
-the dedicated tunnel to loopback 3190, retained route and 404 fallback,
-redirect matrix, session implications and recovery checks. Distinguish the
-observed configuration from desired future cleanup. Correct the release
-guide's [immutable OIDC subject](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims)
-example for the current slug with ID placeholders. Keep actual unit names,
-paths, commands and configuration keys. No DNS, trust, route or server edits.
-
-**Verify** Walk through fresh setup and rollback from the links. Compare the
-examples with the handoff, dev units and current GitHub metadata. Require
-exact-host TLS, path and query preservation, HTTP upgrade, connector
-readiness on 3191, loopback
-and public `/healthz` matching the installed SHA, guest session and the
-401/403 distinction in the operator checklist. Reserve authenticated
-sign-in, immediate SSE, save and reopen for an approved test account.
+- Call the product Scenaria in current prose. Write unit, path, command, key,
+  repository and stored file names as they exist, including `scenerra`.
+- Record dated observations in runbooks apart from possible later cleanup.
 
 ### Slice 2: Rename the private npm packages
 

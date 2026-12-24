@@ -1,5 +1,10 @@
-# scenerra
+# Scenaria
 Prompt-driven scene creation and art direction for slot games.
+
+The hosted development instance is at
+[www.scenaria.app](https://www.scenaria.app). The
+[edge runbook](apps/hosted/dev/EDGE.md) lists the earlier addresses that
+redirect there.
 
 The [first editable scene](docs/plans/workspace.md) is the proposed milestone.
 An artist generates a concept, builds an editable scene, refines a prop and
