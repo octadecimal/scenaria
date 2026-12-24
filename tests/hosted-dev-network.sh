@@ -237,12 +237,16 @@ async function assertOnlyWorkerReaches(allowedUid, blockedUid) {
   assert.equal(await probe(apiUid, '100.90.80.70', 8188), false);
   assert.equal(await probe(allowedUid, '100.90.80.70', 8189), false);
   assert.equal(await probe(allowedUid, 'fd7a:115c:a1e0::70', 8188), false);
+  assert.equal(await probe(apiUid, 'fd7a:115c:a1e0::70', 8188), false);
 }
 
 // Create an unrelated host table to prove Switch 2 never touches other services.
-execFileSync('nft', ['-f', '-'], {
-  input: 'table inet other_service {\n  chain output {\n    type filter hook output priority 0; policy accept;\n  }\n}\n',
-});
+const otherTableFile = join(tmpDir, 'other-service.nft');
+writeFileSync(
+  otherTableFile,
+  'table inet other_service {\n  chain output {\n    type filter hook output priority 0; policy accept;\n  }\n}\n',
+);
+execFileSync('nft', ['-f', otherTableFile]);
 
 // 1. Baseline: outgoing scenerra_dev table active.
 execFileSync('nft', ['-f', '/etc/scenerra-dev/provider.nft']);
