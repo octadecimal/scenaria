@@ -253,7 +253,8 @@ async function stageColor(store: Store, project: string, spec: Publication, inpu
   return { insert, variant, originalId, warnings: [], tight: clearance === 'tight' };
 }
 
-export function refinementHandler(db: Database, artworkRoot: string, localRedesign = false, intent?: Trial): Handler {
+export function refinementHandler(db: Database, artworkRoot: string, localRedesign = false, intent?: Trial,
+  localMaterialRouting = false): Handler {
   const store = artworkStore(db, artworkRoot);
   const prepared = new WeakMap<Advance, { claim: Job['claim']; spec: Publication; insert(tx: Transaction): void }>();
   async function prepare(job: Job, result?: OperationResult): Promise<Decision> {
@@ -302,9 +303,10 @@ export function refinementHandler(db: Database, artworkRoot: string, localRedesi
         return { async local() { return { kind: 'blocked', reason: 'invalid_artwork' }; } };
       }
       const trial = isTrialDesign(spec.workflow.id);
+      const controlDefault = localMaterialRouting && spec.routed && spec.workflow.id === 'flux-control';
       const harnessDesign = trial || (spec.designRun && spec.workflow.id === 'flux-variant');
       const grouped = job.comparisonId || spec.comparisonId;
-      if ((!grouped && trial && !localRedesign) || (harnessDesign && !lookupLayer(spec.workflow))) {
+      if ((!grouped && trial && !localRedesign && !controlDefault) || (harnessDesign && !lookupLayer(spec.workflow))) {
         return { async local() { return { kind: 'blocked', reason: 'unknown_workflow' }; } };
       }
       if (grouped || trial || spec.designRun) {

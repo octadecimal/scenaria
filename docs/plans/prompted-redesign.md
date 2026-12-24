@@ -515,23 +515,28 @@ Rules:
 
 ### Slice 6: Route approved surface changes by default
 
-- **Status:** proposed
+- **Status:** merged in #137
 - **Merge:** on green
 - **Depends on:** Slice 4, Slice 5
 
-**Outcome** Only classes documented in 4 (material changes on registered
-masked props) can use a new local default. Extend the verified editor flow
-from 5 and 7 under that decision.
+The local [Desktop launcher](../../apps/editor/live/README.md#desktop-redesign-trial)
+now sends a material-only prompt on a registered masked prop to Structure Control
+(`flux-control/v1`) with a fresh saved seed. The composer says which method will
+run, and a saved candidate shows its method. [Routing](../../libs/refinements/routing.ts)
+matches the whole instruction, so added parts, other colors, lighting, patterns,
+figures and unrecognized wording keep their earlier path. Checks use synthetic
+scenes and a provider double. No new real-model run or artist verdict was recorded.
 
-**Changes for members** Qualifying requests use the approved method
-(`flux-control/v1` Structure Control) and show what will run. Precise
-offline color, structural, figure/garment and unclassified requests keep
-their existing behavior.
+Rules:
 
-**Verify** Check the approved routes with matched scenes and criteria
-from 3. Cover precise offline color, structural and unclassified v4
-requests, partial and total failure, saved choices and hosted exclusion.
-Merge on green per owner authorization (Decision 10).
+- Route only when every word of the prompt is recognized material wording.
+  Widen the vocabulary deliberately, with a case for what it newly admits.
+- Require the routing opt-in in both the API and the worker, on a loopback
+  stack. Only the local launcher sets it. Packaged and hosted servers never do.
+- Grant dispatch only to jobs saved as routed, including their retries and
+  upgrades. A restored job of the same family gains no grant from it.
+- A missing Control dependency blocks only that material job. Original stays
+  and other routes keep working.
 
 ### Slice 7: Redesign one prop in a new local scene
 

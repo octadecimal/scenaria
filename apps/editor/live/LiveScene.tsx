@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { JobControl, JobView, SubmitRefinement, type ComparisonReceipt,
   type JobSnapshot, type Region, type SubmitComparison } from '../../../libs/contracts/index.ts';
 import { JobHttpError } from '../../../libs/job-client/index.ts';
+import { planRefinementRoute, workflowMethodLabel } from '../../../libs/refinements/routing.ts';
 import { Button } from '../../../libs/ui/index.tsx';
 import { controlJob, GenerationReady, JobStatus, useChatHistory, type IssueEntry } from '../home/Jobs.tsx';
 import { denied } from '../home/http.ts';
@@ -344,6 +345,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     </>;
   }
   const item = mode?.kind === 'candidate' ? mode.item : undefined;
+  const method = item?.artwork.workflow && workflowMethodLabel(item.artwork.workflow.id);
   const conversation = projectConversation(snapshot, [reader.history], scene, item && redesign
     ? { actionId: redesign.group.request.actionId, jobId: item.jobId } : undefined);
   const thumbnails = useThumbnails(client, signal, expire, document);
@@ -546,6 +548,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     {inspection && <>
       <div className="comparison-target"><h3>{element?.name ?? 'Whole scene'}</h3>
         {redesign && element && <span className="conversation-chip">{element.kind}</span>}
+        {!redesign && method && <span className="conversation-chip">{method}</span>}
       </div>
       {inspection.revealed && <p>Hidden artwork is visible only during review.</p>}
       {!redesign && <label>Zoom · {zoom}×<input type="range" min="1" max="5" step=".5" value={zoom}
@@ -738,13 +741,26 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         <>{chat.latest}{inspection && redesign ? <div className="conversation-composer">
         <p>Reviewing a candidate. Apply it or keep the original to write a new prompt.</p>
       </div> : !inspection && !account.generationDisabled && <div className="conversation-composer">
-      {!account.generationDisabled && element?.kind === 'prop' && variant && !inspection && <>
+      {!account.generationDisabled && element?.kind === 'prop' && variant && !inspection && (() => {
+        const plannedRoute = account.localMaterialRouting && prompt.trim()
+          ? planRefinementRoute(prompt, element.name, variant, true)
+          : undefined;
+        return <>
         <label>Refine {element.name}<textarea className="live-prompt" aria-label="Refinement prompt" rows={2}
           placeholder="Describe how the finished prop should look…"
           value={prompt} maxLength={8192} onChange={e => {
             const text = e.target.value;
             write(previous => new Map(previous).set(selected, { text }));
           }} /></label>
+        {plannedRoute && <p className="conversation-route" data-refinement-route={plannedRoute.workflow.id} aria-live="polite">
+          Will run: <strong>{plannedRoute.method}</strong>
+          {plannedRoute.kind === 'color' ? ' (offline whole-prop recolor)'
+            : plannedRoute.kind === 'material' ? ' (local material surface redesign)'
+            : plannedRoute.reason === 'figure' ? ' (figures and garments stay on standard variant)'
+            : plannedRoute.reason === 'pattern' ? ' (surface patterns stay on standard variant)'
+            : plannedRoute.reason === 'structural' ? ' (structural changes stay on standard variant)'
+            : ''}
+        </p>}
         <Button disabled={!ready || !canGenerate || !prompt.trim()}
           onClick={() => refine({ kind: 'prompt', prompt })}>Generate variant</Button>
         {advertisement?.enabled && (eligible || (!material && ownGroup)) && <div className="live-issue">
@@ -764,7 +780,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
             : !ownGroup && <Button disabled={!ready || !canGenerate || !eligible || !prompt.trim()}
               onClick={() => submitComparison(prompt)}>Compare both</Button>}
         </div>}
-      </>}
+      </>;
+      })()}
         {!account.generationDisabled && element?.kind !== 'prop' && <p>Select a prop to refine it.</p>}
       </div>}</> : undefined,
       destination: navigation && { side: navigation.side, reveal: pane => {

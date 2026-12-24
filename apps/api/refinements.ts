@@ -30,7 +30,8 @@ function respond<T>(work: () => T) {
 }
 
 export function refinementController(db: ReturnType<typeof openDatabase>,
-  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, local?: LocalDesign, trial?: Trial) {
+  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, local?: LocalDesign, trial?: Trial,
+  defaultMaterialRouting = false) {
   function scope(tx: Snapshot, req: FastifyRequest, projectId: string) {
     const ownerId = requireAccount(tx, req).id;
     if (!Id.safeParse(projectId).success || !ownedProject(tx, ownerId, projectId)) throw new NotFoundException();
@@ -53,7 +54,7 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
     submit(@Req() req: FastifyRequest, @Param('project') project: string) {
       db.read(tx => scope(tx, req, project));
       const input = respond(() => SubmitRefinement.parse(req.body));
-      return respond(() => db.write(tx => requestRefinement(tx, scope(tx, req, project), input, local)));
+      return respond(() => db.write(tx => requestRefinement(tx, scope(tx, req, project), input, local, defaultMaterialRouting)));
     }
 
     @Get('refinements/:id')
@@ -73,7 +74,7 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
             canUpgrade = (spec.color ? colorWorkflow : bindDesign(tx, project, {
               ...spec, workflow: selectLayerWorkflow(operation.kind, workflow, 'latest'),
             }).workflow).version !== workflow.version;
-          } else if (local && job.state === 'blocked' && operation.kind === 'regenerate') {
+          } else if ((local || (defaultMaterialRouting && spec.routed)) && job.state === 'blocked' && operation.kind === 'regenerate') {
             try {
               const next = retry.success ? retryInputs(tx, owner, { ...retry.data, workflow: 'latest' })
                 : { ...spec, workflow: selectLayerWorkflow('regenerate', workflow, 'latest') };
