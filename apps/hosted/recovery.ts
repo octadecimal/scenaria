@@ -150,7 +150,7 @@ async function recover(point: z.infer<typeof Point>, stage: string, store: Priva
 }
 
 export async function backupPoint(root: string, store: PrivateStore) {
-  const work = await mkdtemp(join(tmpdir(), 'scenerra-point-'));
+  const work = await mkdtemp(join(tmpdir(), 'scenaria-point-'));
   try {
     const path = join(work, database);
     const live = new DatabaseSync(join(root, database), { readOnly: true });

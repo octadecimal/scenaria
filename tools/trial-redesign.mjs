@@ -23,7 +23,7 @@ const { values } = parseArgs({ options: {
 
 const empty = values['empty-start'];
 values.workspace ??= join(process.env.LOCALAPPDATA ?? homedir(),
-  empty ? 'Scenerra-MaterialTrial' : 'Scenerra-RedesignTrial');
+  empty ? 'Scenaria-MaterialTrial' : 'Scenaria-RedesignTrial');
 const host = '127.0.0.1';
 const port = Number(values.port);
 if (!/^[0-9]+$/.test(values.port) || port < 1024 || port > 65535) throw new Error('Supply a local --port from 1024 to 65535.');

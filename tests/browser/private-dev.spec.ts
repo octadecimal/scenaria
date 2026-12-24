@@ -16,7 +16,7 @@ async function privateDevFixture(privateDevGenerationUser?: string) {
   const { createApi } = await import(apiModule.href) as { createApi: typeof CreateApi };
   const port = await freePort();
   const origin = 'http://127.0.0.1:' + port;
-  const root = await mkdtemp(join(tmpdir(), 'scenerra-dev-browser-'));
+  const root = await mkdtemp(join(tmpdir(), 'scenaria-dev-browser-'));
   const db = openDatabase(join(root, 'test.sqlite'));
   let app: Awaited<ReturnType<typeof createApi>> | undefined;
   try {

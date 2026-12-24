@@ -38,7 +38,7 @@ function launch(entry: 'api' | 'worker', env: NodeJS.ProcessEnv) {
 
 test('packaged API and worker route creative jobs against the loopback provider after an API process restart', async () => {
   test.setTimeout(90_000);
-  await using directory = await mkdtempDisposable(join(tmpdir(), 'scenerra-entrypoints-'));
+  await using directory = await mkdtempDisposable(join(tmpdir(), 'scenaria-entrypoints-'));
   await using wire = await journeyWire();
   const port = await freePort();
   const origin = 'https://fixture.example';

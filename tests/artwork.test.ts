@@ -12,7 +12,7 @@ import { syntheticImages } from '../libs/testing/images.ts';
 import { scene } from '../libs/testing/scenes.ts';
 
 async function fixture(t: TestContext) {
-  const dir = await mkdtemp(join(tmpdir(), 'scenerra-art-'));
+  const dir = await mkdtemp(join(tmpdir(), 'scenaria-art-'));
   const root = join(dir, 'images');
   const path = join(dir, 'test.sqlite');
   let db = openDatabase(path);

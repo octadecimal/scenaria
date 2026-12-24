@@ -31,7 +31,7 @@ const payload = { kind: 'concept', prompt, dimensions: approval.source, referenc
 const command = { requestId: 'first', payload };
 
 async function fixture(t: TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 'scenerra-jobs-'));
+  const dir = mkdtempSync(join(tmpdir(), 'scenaria-jobs-'));
   const path = join(dir, 'test.sqlite');
   const key = randomBytes(32);
   const worker = openDatabase(path);
