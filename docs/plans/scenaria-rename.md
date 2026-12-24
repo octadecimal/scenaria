@@ -236,8 +236,10 @@ Rules:
 
 ### Slice 3: Bind release checks to the new GitHub name
 
-- **Status:** proposed
+- **Status:** in progress
 - **Merge:** on green
+
+Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 the owner approves [Switch 1](#switch-1-the-github-repository),
@@ -279,9 +281,11 @@ follow [Switch 1](#switch-1-the-github-repository) to merge and verify it.
 
 ### Slice 4: Rename application and proof environment variables
 
-- **Status:** proposed
+- **Status:** in progress
 - **Merge:** on green
 - **Depends on:** Slice 3
+
+Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 the owner approves the [Switch 2](#switch-2-the-hosted-installation) window,
@@ -328,8 +332,10 @@ Keep live providers out of CI.
 
 ### Slice 5: Rename local and test-only names
 
-- **Status:** proposed
+- **Status:** in progress
 - **Merge:** on green
+
+Picked for a build by the user on 2026-12-23.
 
 **Outcome** Local tools, tests and the renderer use Scenaria names. Nothing
 the hosted instance stores or exchanges changes. The slice covers:
@@ -355,8 +361,10 @@ directory and leaves an existing old one untouched.
 
 ### Slice 6: Rename the disposable hosting templates
 
-- **Status:** proposed
+- **Status:** in progress
 - **Merge:** on green
+
+Picked for a build by the user on 2026-12-23.
 
 **Outcome** The general hosting templates and their rehearsals use Scenaria for
 unit files, accounts, group, `/opt`, `/etc` and `/var/lib` paths, namespaces,
@@ -376,8 +384,10 @@ names.
 
 ### Slice 7: Carry old state and recovery points to the new layout
 
-- **Status:** proposed
+- **Status:** in progress
 - **Merge:** on green
+
+Picked for a build by the user on 2026-12-23.
 
 **Outcome** An offline command under `apps/hosted` copies a stopped old state
 directory into an empty private directory with the new database name. The
@@ -422,8 +432,10 @@ exist yet, so Switch 2's rehearsal proves the whole chain with both.
 
 ### Slice 8: Rename session cookies and provider files
 
-- **Status:** proposed
+- **Status:** in progress
 - **Merge:** on green
+
+Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 the owner approves the [Switch 2](#switch-2-the-hosted-installation) window,
@@ -448,8 +460,10 @@ session, provider and synthetic journey tests.
 
 ### Slice 9: Rename the stored database and new recovery objects
 
-- **Status:** proposed
+- **Status:** in progress
 - **Merge:** on green
+
+Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 the owner approves the [Switch 2](#switch-2-the-hosted-installation) window,
@@ -471,8 +485,10 @@ no release baseline exists.
 
 ### Slice 10: Rename the dev installation
 
-- **Status:** proposed
+- **Status:** in progress
 - **Merge:** on green
+
+Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 the owner approves the [Switch 2](#switch-2-the-hosted-installation) window,
@@ -508,8 +524,10 @@ paused-mode and single listener checks.
 
 ### Slice 11: Rename the delivery path
 
-- **Status:** proposed
+- **Status:** in progress
 - **Merge:** on green
+
+Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 the owner approves the [Switch 2](#switch-2-the-hosted-installation) window,
@@ -551,9 +569,11 @@ and new roots.
 
 ### Slice 12: Close the rename
 
-- **Status:** proposed
+- **Status:** in progress
 - **Merge:** on green
 - **Depends on:** Slice 4, Slice 5, Slice 6, Slice 7, Slice 8, Slice 9, Slice 10, Slice 11
+
+Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 Switch 2 is verified on the host and the owner approves turning on
