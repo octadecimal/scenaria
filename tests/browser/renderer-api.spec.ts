@@ -45,9 +45,15 @@ test('a canvas admits one initialization even when calls overlap or the renderer
     } catch (error) {
       afterDestroy = String(error);
     }
-    return { attempts: attempts.map(a => a.status), reuse, afterDestroy };
+    return {
+      attempts: attempts.map(a => a.status),
+      claimed: Symbol.for('scenaria.sceneRenderer.canvas') in canvas,
+      reuse,
+      afterDestroy,
+    };
   }, scene());
   expect(result.attempts).toEqual(['fulfilled', 'rejected']);
+  expect(result.claimed).toBe(true);
   expect(result.reuse).toMatch(/fresh canvas/i);
   expect(result.afterDestroy).toMatch(/renderer has been destroyed/i);
 });

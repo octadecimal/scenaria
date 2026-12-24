@@ -235,7 +235,7 @@ test('registered assembly publishes grouped artwork and exact reels before revie
   assert.ok(!issues.some(i => i.elementId === 'frame' || i.text.includes('smooth')));
   assert.equal(new Set(issues.map(i => i.issueId)).size, issues.length);
   assert.ok(!issues.some(i => i.text.includes('Visible difference')));
-  const proof = process.env.SCENERRA_BUILD_PROOF;
+  const proof = process.env.SCENARIA_BUILD_PROOF;
   if (proof) {
     await writeFile(join(proof, 'concept.png'), painting);
     await sharp(pixels.rgba, { raw: { ...source, channels: 4 } }).png().toFile(join(proof, 'build.png'));

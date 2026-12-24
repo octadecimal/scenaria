@@ -17,7 +17,7 @@ import { initialize } from '../libs/revisions/index.ts';
 import { seedArtwork } from './revision-fixture.ts';
 
 async function fixture(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), 'scenerra-references-'));
+  const root = await mkdtemp(join(tmpdir(), 'scenaria-references-'));
   const db = openDatabase(join(root, 'scenerra.sqlite'));
   t.after(async () => {
     db.close();
@@ -149,7 +149,7 @@ test('recovery diagnostics discard object IDs, paths and underlying provider err
 });
 
 test('CLI distinguishes invalid configuration and occupied restore target without exposing input', async t => {
-  const target = await mkdtemp(join(tmpdir(), 'scenerra-private-'));
+  const target = await mkdtemp(join(tmpdir(), 'scenaria-private-'));
   t.after(() => rm(target, { recursive: true, force: true }));
   await writeFile(join(target, 'occupied'), 'fixture');
   const cli = (env: NodeJS.ProcessEnv) => spawnSync(process.execPath,

@@ -217,7 +217,7 @@ test('a transient output download error interrupts the attempt', async t => {
 test('the queue never resubmits a completed generation after a gateway timeout fetching its PNG', async t => {
   const { provider, fake, requests } = await endpoint(t);
   fake.viewStatus = 504;
-  const root = mkdtempDisposableSync(join(tmpdir(), 'scenerra-download-'));
+  const root = mkdtempDisposableSync(join(tmpdir(), 'scenaria-download-'));
   const db = openDatabase(join(root.path, 'queue.sqlite'));
   t.after(() => { db.close(); root.remove(); });
   db.migrate(queueMigrations);

@@ -31,7 +31,7 @@ R2 access need separate authorization.
 
 Follow the release and Litestream practices referenced in
 [the design brief](../../docs/design/README.md). Keep a versioned, root-owned
-build under `/opt/scenerra/current` separate from persistent storage and
+build under `/opt/scenaria/current` separate from persistent storage and
 credentials. Rehearse the same artifact in development before any separately
 approved promotion. The editor at `/` uses the packaged API and creative
 worker. The worker template runs `dist/node/apps/worker/server.js`.
@@ -46,15 +46,15 @@ Use a private browser grant and a loopback proxy such as tailnet Serve.
 Expose neither the data directory nor a proxy route to the provider.
 The browser never calls Desktop. Opening and saving need only the API.
 
-Review [the API unit](scenerra-api.service) and [the single worker unit](scenerra-worker.service)
+Review [the API unit](scenaria-api.service) and [the single worker unit](scenaria-worker.service)
 independently. Use dedicated non-login users with distinct stable UIDs and
-only the shared `scenerra-data` group. Both need group read/write access to
-local `/var/lib/scenerra` (2770), its `scenerra.sqlite` with WAL sidecars and
+only the shared `scenaria-data` group. Both need group read/write access to
+local `/var/lib/scenaria` (2770), its `scenerra.sqlite` with WAL sidecars and
 `art/` directory. Use the shared app migrations. Give neither user access
 to the other's secrets or permission to change code, policy or units.
-Root-only `/etc/scenerra/api.env` contains just SCENERRA_ORIGIN and
-SCENERRA_SESSION_KEY as specified in [the API guide](../api/README.md).
-The worker reads SCENERRA_COMFY_ORIGIN from its own environment. SIGTERM
+Root-only `/etc/scenaria/api.env` contains just SCENARIA_ORIGIN and
+SCENARIA_SESSION_KEY as specified in [the API guide](../api/README.md).
+The worker reads SCENARIA_COMFY_ORIGIN from its own environment. SIGTERM
 must signal the worker loop, allow the current turn to settle and then
 close SQLite. Never restart the worker with the API or kill it on a short
 stop timer. Investigate a stuck writer before forcing shutdown.
@@ -70,12 +70,12 @@ The recovery command deliberately creates private files.
    contains only its own database, sidecars and artwork. Keep a restored
    `jobs.disabled` marker in place.
 2. Set the group of the data directory, database and artwork tree to
-   `scenerra-data`. Set the directory and artwork subdirectories to
+   `scenaria-data`. Set the directory and artwork subdirectories to
    `2770` so new entries inherit the group. Give restored artwork files
    mode `0660`.
 3. Set `scenerra.sqlite` to mode `0660` explicitly. If
    `scenerra.sqlite-wal` or `scenerra.sqlite-shm` exists, set its group
-   to `scenerra-data` and mode to `0660` too. Never remove sidecars to
+   to `scenaria-data` and mode to `0660` too. Never remove sidecars to
    repair permissions. Verify the group and mode when SQLite recreates them.
 4. In the packaged rehearsal (21a), use disposable data to commit a test
    write as each service identity and read it back as the other. Repeat
@@ -84,22 +84,22 @@ The recovery command deliberately creates private files.
 ## Egress preflight
 
 Use a dedicated IPv4 tailnet address for Desktop. The following example
-is synthetic. Root-only `/etc/scenerra/provider.env` contains one line.
+is synthetic. Root-only `/etc/scenaria/provider.env` contains one line.
 
 ```text
-SCENERRA_COMFY_ORIGIN=http://100.90.80.70:8188
+SCENARIA_COMFY_ORIGIN=http://100.90.80.70:8188
 ```
 
 The only effective outgoing grant for the dedicated VPS tag must be
 exactly the following, substituting the configured address and port.
 
 ```json
-{"grants":[{"src":["tag:scenerra-vps"],"dst":["100.90.80.70"],"ip":["tcp:8188"]}]}
+{"grants":[{"src":["tag:scenaria-vps"],"dst":["100.90.80.70"],"ip":["tcp:8188"]}]}
 ```
 
 Check all additive grants, ACLs, tags and wildcard defaults in the control
 plane. Only after verification, supply that effective subset as a root-owned
-`/etc/scenerra/effective-grant.json`. Invalidate it on policy changes. It
+`/etc/scenaria/effective-grant.json`. Invalidate it on policy changes. It
 is an operator attestation, not a live control-plane query. Keep both units
 stopped if the effective policy cannot be verified.
 
@@ -137,7 +137,7 @@ Use AWS CLI v2 with conditional PutObject support in /usr/local/bin or
 After separate operational authorization, the commands from a built release are
 
 ```sh
-node dist/node/apps/hosted/r2.js backup /var/lib/scenerra
+node dist/node/apps/hosted/r2.js backup /var/lib/scenaria
 node dist/node/apps/hosted/r2.js restore "$EMPTY_PRIVATE_DIRECTORY" "$POINT_ID"
 ```
 
@@ -207,3 +207,9 @@ candidate checkpoint with refinement provenance, also identifies a lost spec.
 Before migration 1901, a plain pending job with a missing spec can look
 identical to a legitimate job from before migration 1900. Recovery retains
 these unmarked jobs without inventing inputs. Inspect them before resuming.
+
+### Carrying old state and older recovery points
+
+To copy a stopped old-layout state directory into an empty private target with
+`scenaria.sqlite`, or to restore and translate an older recovery point without
+modifying the stored point, follow [the old-state carry guide](carry-state.md).

@@ -17,8 +17,8 @@ including `scenerra.sqlite`, its sidecars and `art/`. Follow the
 same database and a private umask.
 
 The root-only `/etc/scenerra-dev/api.env` contains only
-`SCENERRA_ORIGIN=https://www.scenaria.app` and a persistent
-`SCENERRA_SESSION_KEY` of 32 random bytes encoded as hex. The edge redirects
+`SCENARIA_ORIGIN=https://www.scenaria.app` and a persistent
+`SCENARIA_SESSION_KEY` of 32 random bytes encoded as hex. The edge redirects
 the bare apex and earlier hostnames to the canonical origin before sending
 traffic to the application. Dedicate the canonical hostname to Scenaria since
 cookies span ports. See the [Cloudflare edge runbook](EDGE.md) for the dedicated
@@ -75,7 +75,7 @@ and refinement workflows. It has no local trial opt-ins.
    Keep this table intact through firewall reloads. Stop the worker before
    changing identities, routes or rules. Repeat these checks after changes.
 3. Under root-only `/etc/scenerra-dev`, write `provider.env` containing
-   only `SCENERRA_COMFY_ORIGIN=http://<Desktop IPv4>:8188`. Verify the
+   only `SCENARIA_COMFY_ORIGIN=http://<Desktop IPv4>:8188`. Verify the
    worker UID can probe the required installed workflows, and both the API
    UID and an unrelated UID fail to reach the same listening provider.
    Offline operation after setup is supported. The API retains its network sandbox.
@@ -100,7 +100,7 @@ and refinement workflows. It has no local trial opt-ins.
    Normal API activation does not restart or repoint the worker.
 6. Install [generation.conf](generation.conf) under
    `/etc/systemd/system/scenerra-dev-api.service.d/`. Set only
-   `SCENERRA_DEV_GENERATION_USER=<provisioned username>` in root-only
+   `SCENARIA_DEV_GENERATION_USER=<provisioned username>` in root-only
    `/etc/scenerra-dev/generation.env`. Run `systemctl daemon-reload`
    after changing units. Restart the API and verify SHA, session, data and
    artwork before opening ingress. Verify anonymous rejection and an

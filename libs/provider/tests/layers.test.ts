@@ -325,7 +325,7 @@ test('transient source failures wait without spending retries while invalid conf
     const provider = createComfyProvider(origin, mode === 'missing' ? {} : {
       resolve: async () => { throw Object.assign(Error('database is locked'), { errcode: 5 }); },
     });
-    const root = mkdtempDisposableSync(join(tmpdir(), 'scenerra-layers-'));
+    const root = mkdtempDisposableSync(join(tmpdir(), 'scenaria-layers-'));
     const db = openDatabase(join(root.path, 'queue.sqlite'));
     t.after(() => { db.close(); root.remove(); });
     db.migrate(queueMigrations);

@@ -59,7 +59,7 @@ function buildLayer(view: View, images: Images, texture: (bytes: Uint8Array, siz
 }
 
 // Pixi loses the WebGL context on destroy. Keep the reservation across module reloads.
-const claimed = Symbol.for('scenerra.sceneRenderer.canvas');
+const claimed = Symbol.for('scenaria.sceneRenderer.canvas');
 
 /** Each initialization requires a fresh canvas, even after failure or destruction. */
 export async function createSceneRenderer(canvas: HTMLCanvasElement) {

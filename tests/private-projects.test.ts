@@ -20,7 +20,7 @@ const password = 'synthetic only fixture';
 const command = { name: 'Moon Garden', requestId: 'first' };
 
 function temporaryDatabase(t: TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 'scenerra-accounts-'));
+  const dir = mkdtempSync(join(tmpdir(), 'scenaria-accounts-'));
   const path = join(dir, 'projects.sqlite');
   const db = openDatabase(path);
   t.after(() => {

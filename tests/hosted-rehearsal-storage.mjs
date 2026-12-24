@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 
 const [path, identity, previous] = process.argv.slice(2);
-const identities = ['scenerra-api', 'scenerra-worker'];
+const identities = ['scenaria-api', 'scenaria-worker'];
 if (identity) {
   process.umask(0o007);
   const db = new DatabaseSync(path);

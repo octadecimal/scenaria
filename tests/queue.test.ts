@@ -17,7 +17,7 @@ import { fakeOperations } from '../libs/testing/operations.ts';
 import { runTurn, runWorker, type Handler } from '../apps/worker/runner.ts';
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), 'scenerra-queue-'));
+  const root = mkdtempSync(join(tmpdir(), 'scenaria-queue-'));
   const path = join(root, 'queue.sqlite');
   const db = openDatabase(path);
   db.migrate(appMigrations);

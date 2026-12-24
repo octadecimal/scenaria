@@ -9,7 +9,7 @@ import { openScene } from '../libs/revisions/index.ts';
 import { seedRedesignScene } from '../tools/trial-scene.ts';
 
 test('restart finishes the trial fixture after interruption between artwork commits', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'scenerra-trial-recovery-'));
+  const directory = await mkdtemp(join(tmpdir(), 'scenaria-trial-recovery-'));
   const db = await openApiDatabase(join(directory, 'trial.sqlite'));
   try {
     await migrateApiDatabase(db);

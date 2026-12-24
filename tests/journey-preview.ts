@@ -33,7 +33,7 @@ export async function journeyPreview(port = 0, comfyOrigin?: string) {
   const apiModule = new URL('../dist/node/apps/api/http.js', import.meta.url);
   const { createApi } = await import(apiModule.href) as { createApi: typeof CreateApi };
   const origin = 'http://127.0.0.1:' + (port || await freePort());
-  const path = await mkdtemp(join(tmpdir(), 'scenerra-journey-'));
+  const path = await mkdtemp(join(tmpdir(), 'scenaria-journey-'));
   const database = join(path, 'scenerra.sqlite');
   const artworkRoot = join(path, 'art');
   const stop = new AbortController();
@@ -100,7 +100,7 @@ export async function journeyPreview(port = 0, comfyOrigin?: string) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const mode = process.argv[2];
   if (mode !== 'synthetic' && mode !== 'desktop') throw new Error('Choose synthetic or desktop');
-  const comfy = mode === 'desktop' ? process.env.SCENERRA_COMFY_ORIGIN : undefined;
+  const comfy = mode === 'desktop' ? process.env.SCENARIA_COMFY_ORIGIN : undefined;
   if (mode === 'desktop' && (!comfy || new URL(comfy).hostname !== '127.0.0.1')) {
     throw new Error('Desktop acceptance requires the configured loopback ComfyUI origin');
   }
