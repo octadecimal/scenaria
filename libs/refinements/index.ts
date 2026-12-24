@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { z } from 'zod';
 import { findArtwork, getArtwork, type Artwork } from '../artwork/index.ts';
@@ -14,6 +15,7 @@ import { getJob, InvalidTransition, type Job } from '../queue/index.ts';
 import { editScene, openRevision, openScene, RevisionConflict } from '../revisions/index.ts';
 import { EditCommand } from '../scene/index.ts';
 import { ColorEdit, colorTarget, colorWorkflow } from './color.ts';
+import { planRefinementRoute } from './routing.ts';
 
 type Scope = { ownerId: string; projectId: string };
 type Request = z.infer<typeof SubmitRefinement>;
@@ -252,13 +254,17 @@ export function bindDesign(tx: Snapshot, project: string, spec: Spec): Spec {
   }
 }
 
-function requireDesignAccess(workflow: Workflow, local?: LocalDesign) {
-  if (isTrialDesign(workflow.id) && !local) throw new InvalidTransition();
+function requireDesignAccess(workflow: Workflow, local?: LocalDesign, defaultMaterialRouting = false) {
+  if (!isTrialDesign(workflow.id)) return;
+  if (local) return;
+  if (defaultMaterialRouting && workflow.id === 'flux-control') return;
+  throw new InvalidTransition();
 }
 
-export function checkDesignAccess(tx: Snapshot, project: string, job: string, local?: LocalDesign) {
+export function checkDesignAccess(tx: Snapshot, project: string, job: string, local?: LocalDesign,
+  defaultMaterialRouting = false) {
   if (tx.get('SELECT 1 FROM refinements WHERE project=? AND job=?', project, job)) {
-    requireDesignAccess(frozen(tx, project, job).workflow, local);
+    requireDesignAccess(frozen(tx, project, job).workflow, local, defaultMaterialRouting);
   }
 }
 
@@ -327,14 +333,16 @@ export function matchesDesignResult(spec: Spec, model: string, evidence: Record<
 }
 
 export function freeze(tx: Transaction, project: string, job: string, request: Request | Retry, inputs: Spec,
-  local?: LocalDesign, comparisonId?: string) {
-  requireDesignAccess(inputs.workflow, local);
+  local?: LocalDesign, comparisonId?: string, defaultMaterialRouting = false) {
+  requireDesignAccess(inputs.workflow, local, defaultMaterialRouting);
   const spec = bindDesign(tx, project, inputs);
   if (comparisonId) spec.comparisonId = comparisonId;
   validateUpgrade(tx, project, job, request, spec);
   OperationInput.parse({ requestId: job, workflow: spec.workflow, operation: spec.operation });
   z.literal(true).parse(brushFits(spec));
-  if (local && spec.designInput) spec.designRun = designRun(spec.workflow, local.seed(job));
+  if (spec.designInput && (local || (defaultMaterialRouting && spec.workflow.id === 'flux-control'))) {
+    spec.designRun = designRun(spec.workflow, local ? local.seed(job) : randomInt(2 ** 32));
+  }
   tx.run('INSERT INTO refinements(project, job, request, spec) VALUES (?, ?, ?, ?)',
     project, job, JSON.stringify(request), JSON.stringify(Spec.parse(spec)));
 }
@@ -350,25 +358,29 @@ function workflow(kind: Parameters<typeof selectLayerWorkflow>[0], record: Artwo
   return selectLayerWorkflow(kind, record.workflow.id === latest.id ? record.workflow : undefined, choice);
 }
 
-export function requestRefinement(tx: Transaction, scope: Scope, request: Request, local?: LocalDesign) {
+export function requestRefinement(tx: Transaction, scope: Scope, request: Request, local?: LocalDesign,
+  defaultMaterialRouting = false) {
   const { projectId } = scope;
   const { payload, requestId } = request;
   if (request.upgradeOf) rejectComparisonSource(tx, projectId, request.upgradeOf);
   const job = submitJob(tx, projectId, requestId, payload);
+  if (job.comparisonId) throw new InvalidTransition();
   const prior = tx.get('SELECT request FROM refinements WHERE project=? AND job=?', projectId, job.id);
   if (prior) {
-    requireDesignAccess(frozen(tx, projectId, job.id).workflow, local);
+    requireDesignAccess(frozen(tx, projectId, job.id).workflow, local, defaultMaterialRouting);
     if (!equal(JSON.parse(String(prior.request)), request)) throw new InvalidTransition();
     return job;
   }
   const { scene } = openScene(tx, scope);
   if (scene.state !== 'built') throw new MissingReference();
-  freeze(tx, projectId, job.id, request, refinementInputs(tx, scene, request, undefined, local), local);
+  freeze(tx, projectId, job.id, request,
+    refinementInputs(tx, scene, request, undefined, local, defaultMaterialRouting),
+    local, undefined, defaultMaterialRouting);
   return job;
 }
 
 export function refinementInputs(tx: Snapshot, scene: BuiltScene, request: Request, recorded?: Workflow,
-  local?: LocalDesign): Spec {
+  local?: LocalDesign, defaultMaterialRouting = false): Spec {
   const { payload } = request;
   const { change, elementId } = payload;
   if (scene.revisionId !== payload.revisionId) throw new RevisionConflict(scene);
@@ -399,6 +411,13 @@ export function refinementInputs(tx: Snapshot, scene: BuiltScene, request: Reque
     if (hex) return { ...base, ...registrationBounds, operation, workflow: selected,
       color: { variantId: id, hex, toneSourceId: toneSource(tx, scene.projectId, record) } };
   }
+  if (operation.kind === 'regenerate' && !family && defaultMaterialRouting) {
+    const route = planRefinementRoute(operation.prompt, target(scene, elementId).name, base.parent, true);
+    if (route.kind === 'material') {
+      const selected = selectLayerWorkflow('regenerate', route.workflow, 'latest');
+      return { ...base, ...registrationBounds, operation, workflow: selected };
+    }
+  }
   // A new prompt describes a new design, even on an older generated prop.
   // Existing request IDs replay above and issue retries use retryInputs.
   const selected = operation.kind === 'regenerate' && maskId
@@ -408,14 +427,15 @@ export function refinementInputs(tx: Snapshot, scene: BuiltScene, request: Reque
 
 // Called in the same transaction as the authenticated issue retry. An old
 // report always points at its saved artwork, even if the live scene moved on.
-export function freezeRetry(tx: Transaction, scope: Scope, job: string, request: Retry, local?: LocalDesign) {
+export function freezeRetry(tx: Transaction, scope: Scope, job: string, request: Retry, local?: LocalDesign,
+  defaultMaterialRouting = false) {
   const { projectId } = scope;
   if (tx.get('SELECT 1 FROM refinements WHERE project=? AND job=?', projectId, job)) {
-    requireDesignAccess(frozen(tx, projectId, job).workflow, local);
+    requireDesignAccess(frozen(tx, projectId, job).workflow, local, defaultMaterialRouting);
     return;
   }
   const spec = retryInputs(tx, scope, request);
-  if (spec) freeze(tx, projectId, job, request, spec, local);
+  if (spec) freeze(tx, projectId, job, request, spec, local, undefined, defaultMaterialRouting);
   else if (request.upgradeOf) throw new InvalidTransition();
 }
 

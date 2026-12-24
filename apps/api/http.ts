@@ -77,6 +77,7 @@ interface ApiOptions {
   localDesign?: LocalDesign;
   localComparison?: boolean;
   localControl?: boolean;
+  localMaterialRouting?: boolean;
   privateDevRoot?: string;
   privateDevGenerationUser?: string | undefined;
   buildEnabled?: boolean;
@@ -88,13 +89,13 @@ interface ApiOptions {
 
 export async function createApi({
   db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, privateDevGenerationUser,
-  localDesign, localComparison = false, localControl = false,
+  localDesign, localComparison = false, localControl = false, localMaterialRouting = false,
 }: ApiOptions) {
   const privateDev = privateDevRoot !== undefined;
   const generationUser = privateDev ? Username.safeParse(privateDevGenerationUser).data : undefined;
   const canGenerate = (name: string | undefined) => generationUser !== undefined && generationUser === name;
   function capabilities(name?: string) {
-    if (!privateDev) return {};
+    if (!privateDev) return localMaterialRouting ? { localMaterialRouting: true as const } : {};
     // Guests only see a pause notice when generation is paused for the whole site.
     const enabled = name === undefined ? generationUser !== undefined : canGenerate(name);
     return enabled ? {} : { generationDisabled: true as const };
@@ -116,6 +117,9 @@ export async function createApi({
   if ([localDesign, localComparison, localControl].filter(Boolean).length > 1) throw new Error('Use only one local design mode');
   if ((localDesign || trial) && (privateDev || url.hostname !== '127.0.0.1')) {
     throw new Error('Design tests require a local API');
+  }
+  if (localMaterialRouting && (privateDev || url.hostname !== '127.0.0.1')) {
+    throw new Error('Material routing requires a local API');
   }
   await migrateApiDatabase(db);
   const adapter = new FastifyAdapter({ bodyLimit: 16 * 1024 });
@@ -232,9 +236,9 @@ export async function createApi({
 
   @Module({ controllers: [
     SessionController, ProjectsController, revisionController(db, requireAccount),
-    jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial),
+    jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting),
     conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount),
-    refinementController(db, requireCreativeAccount, localDesign, trial),
+    refinementController(db, requireCreativeAccount, localDesign, trial, localMaterialRouting),
   ] })
   class ApiModule {}
 

@@ -69,14 +69,16 @@ try {
   });
   if (!empty) await seedRedesignScene(db, workspace, ownerId);
   api = await createApi({ db, origin, key: Buffer.from(rawKey, 'hex'), artworkRoot,
-    buildEnabled: empty, localControl: empty && values['api-trial'], localComparison: !empty && values['api-trial'] });
+    buildEnabled: empty, localMaterialRouting: true, localControl: empty && values['api-trial'], localComparison: !empty && values['api-trial'] });
   await api.listen(0, host);
   ui = await preview({
     configFile: false, build: { outDir: 'dist/harness' },
     preview: { host, port, strictPort: true, cors: false,
       proxy: { '^/(projects|session|concepts)(/|$)': { target: await api.getUrl() } } },
   });
+  // Material prompts route to Structure Control in this loopback-only launcher.
   const worker = creativeWorker(db, artworkRoot, {
+    localMaterialRouting: true,
     localControl: empty && values['worker-trial'], localComparison: !empty && values['worker-trial'],
   });
   console.log('Redesign trial: ' + origin);

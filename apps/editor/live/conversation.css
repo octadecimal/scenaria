@@ -159,3 +159,5 @@
 .conversation-original { align-items: center; }
 .conversation-original .conversation-chip { margin-left: auto; }
 .conversation-composer label { font-weight: 600; }
+.conversation-route { margin: 0; font-size: 12px; color: var(--muted); }
+.conversation-route strong { color: var(--text); }

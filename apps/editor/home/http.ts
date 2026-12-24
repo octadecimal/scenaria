@@ -6,6 +6,7 @@ export const Session = z.strictObject({
   account: z.strictObject({ id: Id, username: z.string() }).nullable(),
   csrfToken: z.string().min(1),
   generationDisabled: z.literal(true).optional(),
+  localMaterialRouting: z.literal(true).optional(),
 });
 export type Session = z.infer<typeof Session>;
 export const Project = SceneIdentity.extend({ name: z.string() });

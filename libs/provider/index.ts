@@ -111,17 +111,21 @@ async function waitForOutput(origin: URL, id: string, client: string, concept: S
 /** Worker configuration only. Never accept a service address from an operation. */
 export function createComfyProvider(endpoint: string, {
   timeoutMs = 300_000, resolve, localRedesign = false,
-}: { timeoutMs?: number; resolve?: LayerResolver; localRedesign?: boolean } = {}) {
+}: { timeoutMs?: number; resolve?: LayerResolver; localRedesign?: boolean | 'control' } = {}) {
   const origin = new URL(endpoint);
   if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password
     || origin.pathname !== '/' || origin.search || origin.hash) throw new Error('Expected a ComfyUI origin');
   z.int().positive().max(900_000).parse(timeoutMs);
 
+  function allowsLocalRedesign(workflow: Workflow) {
+    return localRedesign === true || (localRedesign === 'control' && workflow.id === 'flux-control');
+  }
+
   async function probe(workflow: Workflow, cancellation?: AbortSignal): Promise<ProbeResult> {
     cancellation?.throwIfAborted();
     const parsed = Workflow.safeParse(workflow);
     const entry = parsed.success && lookup(parsed.data);
-    if (!entry || (entry.localRedesign && !localRedesign)) return 'unknown_workflow';
+    if (!entry || (entry.localRedesign && !allowsLocalRedesign(parsed.data))) return 'unknown_workflow';
     const deadline = AbortSignal.timeout(Math.min(timeoutMs, 5000));
     const signal = cancellation ? AbortSignal.any([deadline, cancellation]) : deadline;
     try {

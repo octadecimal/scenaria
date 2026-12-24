@@ -44,6 +44,7 @@ export function command<T>(work: () => T) {
 export function jobController(
   db: ReturnType<typeof openDatabase>, artworkRoot: string | undefined,
   requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, local?: LocalDesign, trial?: Trial,
+  defaultMaterialRouting = false,
 ) {
   const store = artworkRoot && artworkStore(db, artworkRoot);
   const streams = new Set<() => void>();
@@ -100,12 +101,12 @@ export function jobController(
         if (action.kind === 'retry' || action.kind === 'resume') {
           const group = getJob(tx, project, id)?.comparisonId;
           if (group) authorizeComparison(tx, project, group, trial);
-          else checkDesignAccess(tx, project, id, local);
+          else checkDesignAccess(tx, project, id, local, defaultMaterialRouting);
         }
         const job = changeJob(tx, project, id, action);
         if (action.kind === 'retryElement') {
           const { requestId: _, ...retry } = action;
-          freezeRetry(tx, { ownerId, projectId: project }, job.id, { ...retry, jobId: id }, local);
+          freezeRetry(tx, { ownerId, projectId: project }, job.id, { ...retry, jobId: id }, local, defaultMaterialRouting);
         }
         return job;
       }));
