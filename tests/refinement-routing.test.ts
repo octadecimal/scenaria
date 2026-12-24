@@ -11,10 +11,11 @@ import { creativeWorker } from '../apps/worker/creative.ts';
 import { runTurn } from '../apps/worker/runner.ts';
 import { getArtwork } from '../libs/artwork/index.ts';
 import type { BuiltScene } from '../libs/contracts/index.ts';
+import { MissingReference } from '../libs/jobs/index.ts';
 import { openDatabase } from '../libs/persistence/src/index.ts';
 import { insertAccount } from '../libs/projects/index.ts';
 import { getJob } from '../libs/queue/index.ts';
-import { checkDesignAccess, frozen } from '../libs/refinements/index.ts';
+import { checkDesignAccess, frozen, validateFrozenInputs } from '../libs/refinements/index.ts';
 import { classifyRefinement, planRefinementRoute, workflowMethodLabel } from '../libs/refinements/routing.ts';
 import { openScene } from '../libs/revisions/index.ts';
 import { seedRedesignScene } from '../tools/trial-scene.ts';
@@ -37,6 +38,7 @@ test('classifyRefinement distinguishes offline color, approved material changes,
   for (const prompt of [
     'Give this lantern a green patinated bronze finish',
     'Coat the lantern in brushed bronze',
+    'Give the left lantern a dark bronze finish',
     'Replace the stone finish with polished brass',
     'Change the lantern to veined ivory marble with grey veins',
     'Make the lantern weathered bronze with green patina',
@@ -66,6 +68,10 @@ test('classifyRefinement distinguishes offline color, approved material changes,
     ['Turn the bronze lantern 90 degrees', 'Left lantern', 'unclassified'],
     ['Give the lantern a bronze pedestal', 'Left lantern', 'unclassified'],
     ['Replace the lantern with a stone one', 'Left lantern', 'structural'],
+    ['Turn the bronze lantern left', 'Left lantern', 'unclassified'],
+    ['Make the bronze lantern darker', 'Left lantern', 'unclassified'],
+    ['Make the bronze lantern dark', 'Left lantern', 'unclassified'],
+    ['Give the bronze lantern blue highlights', 'Left lantern', 'unclassified'],
     ['Make the stone urn look red', 'Stone urn', 'unclassified'],
   ] as const) {
     const route = classifyRefinement(prompt, name);
@@ -252,6 +258,17 @@ test('the material grant covers only jobs routed by default', async t => {
   await runTurn(db, { available: spy, probe: spy, run: spy }, worker.handler);
   assert.equal(calls, 0);
   assert.equal(db.read(tx => getJob(tx, scope.projectId, jobId))?.blockedReason, 'unknown_workflow');
+});
+
+test('a saved grant must match how the job was submitted', async t => {
+  const { db, scope, submit } = await localFixture(t);
+  const jobId = (await submit('stripes', 'Add bronze stripes')).json().id;
+  const spec = db.read(tx => frozen(tx, scope.projectId, jobId));
+  assert.equal(spec.routed, undefined);
+  const control = { ...spec, workflow: { id: 'flux-control', version: 'v1' },
+    designRun: { model: 'flux1-dev-fp8.safetensors', processing: 'design-control-v1', seed: 1 } };
+  const job = db.read(tx => getJob(tx, scope.projectId, jobId))!;
+  assert.throws(() => db.read(tx => validateFrozenInputs(tx, job, { ...control, routed: true })), MissingReference);
 });
 
 test('hosted API and hosted worker strictly exclude local material routing per D55', async t => {

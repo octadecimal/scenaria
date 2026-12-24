@@ -24,11 +24,12 @@ const materials = new Set(('bronze brass copper iron steel silver gold golden pe
 const phrasing = new Set(('please give make turn change convert transform render recast refinish resurface redo replace '
   + 'swap coat coating cover covered cast carve carved apply look looks like appear it its this that the a an my whole '
   + 'entire selected prop object item element asset surface surfaces finish finished material texture to into from in of '
-  + 'with and as be so some subtle heavy dark darker deep soft rich fine slightly highly natural antique vintage old '
+  + 'with and as be so some subtle heavy rich fine slightly highly natural antique vintage old '
   + 'worn aged weathered polished brushed burnished hammered tarnished oxidized oxidised oxidizing veined veins veining '
   + 'highlights sheen matte glossy smooth rough').split(' '));
-// A color is part of the material only when it names one or its patina or veins.
-const colors = new Set('red blue green yellow orange purple violet pink black white grey gray brown cream teal cyan amber tan beige'.split(' '));
+// A color or shade is part of the material only when it names one or its patina or veins.
+const shades = new Set(('red blue green yellow orange purple violet pink black white grey gray brown cream teal cyan amber '
+  + 'tan beige dark light pale deep').split(' '));
 
 function normalize(text: string) {
   return text.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -38,19 +39,25 @@ function normalize(text: string) {
 // a second change (a color, light, turn or addition), so it keeps the variant.
 function materialOnly(text: string, label: string) {
   const split = (value: string) => value.replace(/['’]s\b/g, '').split(/[^a-z0-9]+/).filter(Boolean);
+  // The prop's name counts only as a whole, with or without its side, or as its
+  // last noun. Its words are not a requested material or direction on their own.
+  const name = split(label);
+  const unsided = /^(left|right)$/.test(name[0] ?? '') ? name.slice(1) : name;
+  const phrases = [name, unsided, name.slice(-1)].filter(phrase => phrase.length);
   const words = split(text);
-  const name = new Set(split(label));
-  // A prop's own name ("Stone urn") is not a requested material.
-  const requested = words.filter(word => !name.has(word));
-  if (!requested.some(word => materials.has(word))) return false;
+  for (let i = 0; i < words.length; i++) {
+    const phrase = phrases.find(value => value.every((word, j) => words[i + j] === word));
+    if (phrase) words.splice(i, phrase.length, 'prop');
+  }
+  if (!words.some(word => materials.has(word))) return false;
   // Swapping is a material change only when it swaps a surface.
   if (words.some(word => word === 'replace' || word === 'swap')
     && !words.some(word => /^(finish|surface|surfaces|material|texture)$/.test(word))) return false;
   return words.every((word, i) => {
-    if (materials.has(word) || phrasing.has(word) || name.has(word)) return true;
-    if (!colors.has(word)) return false;
-    const next = words.slice(i + 1).find(value => !colors.has(value));
-    return !!next && (materials.has(next) || /^(veins|veining|highlights)$/.test(next));
+    if (materials.has(word) || phrasing.has(word)) return true;
+    if (!shades.has(word)) return false;
+    const next = words.slice(i + 1).find(value => !shades.has(value));
+    return !!next && (materials.has(next) || /^(veins|veining)$/.test(next));
   });
 }
 

@@ -15,7 +15,7 @@ import { getJob, InvalidTransition, type Job } from '../queue/index.ts';
 import { editScene, openRevision, openScene, RevisionConflict } from '../revisions/index.ts';
 import { EditCommand } from '../scene/index.ts';
 import { ColorEdit, colorTarget, colorWorkflow } from './color.ts';
-import { planRefinementRoute } from './routing.ts';
+import { classifyRefinement, planRefinementRoute } from './routing.ts';
 
 type Scope = { ownerId: string; projectId: string };
 type Request = z.infer<typeof SubmitRefinement>;
@@ -323,7 +323,13 @@ export function validateFrozenInputs(tx: Snapshot, job: Job, spec: Spec, row = t
     bound.designRun = designRun(bound.workflow, spec.designRun.seed);
   }
   if (spec.routed) {
-    if (job.comparisonId || spec.workflow.id !== 'flux-control') throw new MissingReference();
+    // The grant must come from the source job or from a direct material prompt.
+    const { operation } = expected;
+    const direct = 'payload' in request && !request.upgradeOf && operation.kind === 'regenerate'
+      && classifyRefinement(operation.prompt, target(scene, spec.elementId).name).kind === 'material';
+    if (job.comparisonId || spec.workflow.id !== 'flux-control' || !(expected.routed || direct)) {
+      throw new MissingReference();
+    }
     bound.routed = true;
   }
   if (job.comparisonId) bound.comparisonId = job.comparisonId;
