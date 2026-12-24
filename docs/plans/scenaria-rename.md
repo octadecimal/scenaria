@@ -236,57 +236,38 @@ Rules:
 
 ### Slice 3: Bind release checks to the new GitHub name
 
-- **Status:** in progress
+- **Status:** merged in #146
 - **Merge:** on green
-
-Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 the owner approves [Switch 1](#switch-1-the-github-repository),
 `SCENERRA_DEV_DEPLOY_ENABLED` is off and deployments are drained.
 
-**Outcome** For Decision 4, the release owner prepares one PR changing the exact
-`github.repository` guard in [Plans](../../.github/workflows/plans.yml),
-the expected repository in [activate.py](../../apps/hosted/release/activate.py),
-the synthetic archive in `test_release.py` and the [release runbook](../../apps/hosted/release/README.md).
-`package_release.py` continues recording `GITHUB_REPOSITORY` in
-`PROVENANCE.json`. Keep the master push, current-head, check, recovery,
-environment, digest, order, attempt and migration checks intact. Update the
-repository naming note in `AGENTS.md`.
+Updated the `deploy_dev` repository guard in [Plans](../../.github/workflows/plans.yml),
+the receiver provenance check in [activate.py](../../apps/hosted/release/activate.py),
+the synthetic archive and provenance regressions in `test_release.py`, the
+[release runbook](../../apps/hosted/release/README.md) and the repository naming
+note in `AGENTS.md` to `octadecimal/scenaria`. Added `tests/release-workflow.test.ts`
+in CI to read and evaluate the checked-in `deploy_dev` condition directly.
 
-Keep the following delivery names stable through this switch, so that a failure
-has one cause. Slice 11 renames them.
+Rules:
 
-- Repository variable `SCENERRA_DEV_DEPLOY_ENABLED`, dev variables
-  `SCENERRA_DEV_DEPLOY_HOST`, `SCENERRA_DEV_DEPLOY_KNOWN_HOSTS`,
-  `TS_OIDC_CLIENT_ID`, `TS_OIDC_AUDIENCE` and dev secret
-  `SCENERRA_DEV_DEPLOY_SSH_KEY`. Verify names and scopes without exposing values.
-- Artifact `scenerra-dev-<sha>-<attempt>`, `scenerra-dev.zip` in packaging,
-  upload, digest check, `deploy.sh` and `test-deploy.sh`, and concurrency group
-  `scenerra-dev`.
-- `tag:scenerra-dev-deploy`, the `scenerra-dev-deploy` account, pinned host
-  key, restricted authorized key, `activate` forced command, no-argument sudo
-  rule and root-owned helpers under `/usr/local/lib/scenerra-dev`.
-
-**Verify** Add a regression proving the new repository succeeds and old
-and unrelated repository provenance fail on fresh activations before any
-switch. Same-SHA retries can skip unpacking. No test covers the workflow guard
-yet. Add one to CI that reads the checked-in `deploy_dev` condition, not a copy,
-and evaluates it for the right case and for a wrong repository, pull request,
-wrong branch, failed check, failed recovery and switch that is off. After build,
-run `python3 -B apps/hosted/release/test_release.py`, ShellCheck and
-`bash apps/hosted/release/test-deploy.sh`. Require packaging, rollback,
-egress and synthetic recovery checks. The PR cannot verify live trust, so
-follow [Switch 1](#switch-1-the-github-repository) to merge and verify it.
+- Release provenance and the `deploy_dev` workflow guard accept only
+  `octadecimal/scenaria` on fresh activations; same-SHA retries may skip
+  unpacking.
+- Keep `SCENERRA_DEV_DEPLOY_*`, `TS_OIDC_*`, `scenerra-dev` archive, artifact
+  and concurrency names, `tag:scenerra-dev-deploy`, `scenerra-dev-deploy`, and
+  `/usr/local/lib/scenerra-dev` stable until Slice 11.
+- Keep `tests/release-workflow.test.ts` reading and evaluating the checked-in
+  `deploy_dev` condition directly; extend its context and denied cases in
+  Slice 11 when switching to `SCENARIA_DEV_DEPLOY_ENABLED`.
 
 ### Slice 4: Rename application and proof environment variables
 
-- **Status:** in progress
+- **Status:** merged in #154
 - **Merge:** on green
 - **Depends on:** Slice 3
 
-Picked for a build by the user on 2026-12-23.
-
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 the owner approves the [Switch 2](#switch-2-the-hosted-installation) window,
 `SCENERRA_DEV_DEPLOY_ENABLED` is off, `SCENARIA_DEV_DEPLOY_ENABLED` is unset,
@@ -294,148 +275,103 @@ deployments are drained and the combined held group passes its tests. Then
 update this PR from master, require its checks again and merge it in its turn.
 Install only the final artifact built after Slice 11 merges.
 
-**Outcome** The runtime owner replaces `SCENERRA_` with `SCENARIA_` once
-for exactly these suffixes (Decision 5). Preserve values, validation, required
-settings and optional defaults. Slice 11 renames the Actions
-`SCENERRA_DEV_DEPLOY_*` names.
+Renamed the application, smoke and proof settings from `SCENERRA_` to
+`SCENARIA_` across the servers, service templates, the egress policy parser,
+rehearsals, tools and current guides. The API, hosted dev server and worker now
+[refuse the old runtime names](../../apps/api/settings.ts) before opening
+SQLite, and the packaged rehearsal reads a new worker result again after
+restore.
 
-- `ORIGIN`, `SESSION_KEY`, `DEV_GENERATION_USER`, `DATABASE`,
-  `ARTWORK_ROOT` and `COMFY_ORIGIN` in API, hosted dev and worker servers,
-  diagnostics, service templates, `policy.ts` parser, env examples, hosted
-  rehearsal, journey entrypoints and preview.
-- `COMFY_ORIGIN` in provider smoke commands and tests, layer proofs,
-  `tools/check-concept-recovery.mjs` and the current setup and checklist in the
-  journey report. Its dated results stay as written.
-  Update `BUILD_PROOF` and `PLATE_PROOF` in build and provider tests and
-  their guides. Coordinate shared fixtures and the
-  [journey report](../journey-verification.md) with the owner of
-  [workspace](workspace.md) Slice 22.
+Rules:
 
-Reject stale runtime keys, including optional ones, before opening SQLite
-or writing files. Check for their presence without reading them as aliases.
-Keep this check after the rename, since a stale artwork root would otherwise
-split artwork between two directories without an error.
-The general API and worker may default to `<database>.artwork` only when
-the root is intentionally omitted. The hosted dev API uses a fixed artwork
-path. Require an explicit matching worker root there.
-
-**Verify** Test new-only startup, intentional defaults, missing required
-settings and old-only rejection. With valid new required keys and stale
-`SCENERRA_ARTWORK_ROOT`, prove startup fails even if both root names are
-set, leaving the database and artwork untouched. In a disposable rehearsal,
-have the worker produce a new synthetic result, read it through the API,
-back it up and reopen it after restore. Check paused and single-user
-generation, exact origin and secret redaction. Check proof output in disposable
-directories, offline smoke, synthetic entrypoint journeys, network denial
-and packaged restore. Run lint, type checking, unit tests and the build.
-Keep live providers out of CI.
+- Read application, smoke and proof settings only under `SCENARIA_` names.
+  Never read an old name as an alias.
+- Every server calls `refuseRetiredSettings()` before opening SQLite or
+  writing files. Keep the check after the rename.
+- Give the hosted dev worker an explicit `SCENARIA_ARTWORK_ROOT` that matches
+  the dev API's fixed artwork path.
 
 ### Slice 5: Rename local and test-only names
 
-- **Status:** in progress
+- **Status:** merged in #148
 - **Merge:** on green
 
-Picked for a build by the user on 2026-12-23.
+Renamed the renderer's `Symbol.for('scenaria.sceneRenderer.canvas')` key,
+disposable directory prefixes across tests, smoke tools, and recovery staging,
+and the `Scenaria-MaterialTrial` and `Scenaria-RedesignTrial` trial launcher
+defaults along with the `Scenaria-RedesignComfy` editor guide examples. Added
+browser test coverage for the renderer key, default trial directories leaving
+old directories untouched, and reopening old or copied workspaces via
+`--workspace`.
 
-**Outcome** Local tools, tests and the renderer use Scenaria names. Nothing
-the hosted instance stores or exchanges changes. The slice covers:
+Rules:
 
-- `Symbol.for('scenaria.sceneRenderer.canvas')`. The key lives only as long as
-  a page, so reload open local previews after updating.
-- Disposable directory prefixes in tests, smoke tools and recovery staging.
-- `Scenaria-MaterialTrial` and `Scenaria-RedesignTrial` defaults in
-  [the trial launcher](../../tools/trial-redesign.mjs) and
-  `Scenaria-RedesignComfy` in the editor guide.
-
-Add no fallback to an old trial directory. The guide shows how to reopen one
-with an absolute `--workspace` path. To carry one over, stop the launcher and its
-ComfyUI process, copy the directory to a new private one with the new name,
-compare the files and open the copy. Never rename it in place. Keep the original
-as the backup. The operator does this on both machines in Switch 2.
-
-**Verify** Run lint, typecheck, unit tests, build and the affected browser
-tests. Prove a second renderer on the same canvas is still refused. Reopen a
-synthetic trial from an old-named directory through `--workspace` and from a
-verified copy with the new name. Prove a default start creates only the new
-directory and leaves an existing old one untouched.
+- Claim canvases with `Symbol.for('scenaria.sceneRenderer.canvas')` and reload
+  open local previews after updating.
+- Use `scenaria-` prefixes for new disposable test, smoke, and staging
+  directories.
+- Never fall back to `Scenerra-MaterialTrial` or `Scenerra-RedesignTrial` on
+  a default trial start. Reopen an older trial directory via `--workspace`, or
+  carry it over with the steps in the
+  [editor guide](../../apps/editor/live/README.md). Stop the launcher and its
+  ComfyUI process first, compare the copied files, never rename the directory in
+  place and keep the original as the backup.
 
 ### Slice 6: Rename the disposable hosting templates
 
-- **Status:** in progress
+- **Status:** merged in #147
 - **Merge:** on green
 
-Picked for a build by the user on 2026-12-23.
+Renamed the general hosting templates, [policy.ts](../../apps/hosted/policy.ts),
+[the hosting guide](../../apps/hosted/README.md), `hosted-network.sh`, the
+`hosted-rehearsal*` files, `hosting-policy.test.ts` and the CI Chromium
+directory to Scenaria names (`scenaria-api`, `scenaria-worker`, `scenaria-data`,
+`/opt/scenaria`, `/etc/scenaria`, `/var/lib/scenaria` and `tag:scenaria-vps`).
+Added policy test coverage proving the preflight refuses `tag:scenerra-vps`,
+an earlier accept rule and missing/invalid service UIDs, while leaving
+`SCENERRA_` runtime variables to Slice 4 and `scenerra.sqlite` to Slice 9.
 
-**Outcome** The general hosting templates and their rehearsals use Scenaria for
-unit files, accounts, group, `/opt`, `/etc` and `/var/lib` paths, namespaces,
-`tag:scenaria-vps`, descriptions, policy errors and the CI Chromium directory.
-Update [policy.ts](../../apps/hosted/policy.ts), the guide, `hosted-network.sh`,
-the `hosted-rehearsal*` files and the policy tests together. Leave the runtime
-variables to Slice 4 and `scenerra.sqlite` to Slice 9.
+Rules:
 
-First confirm that no installed host uses these templates and that the live
-tailnet policy doesn't use `tag:scenerra-vps`. Stop and tell the owner if either
-is in use. Never apply the dedicated-host firewall to the shared VPS.
-
-**Verify** Require the packaged recovery rehearsal and the disposable network
-test. Prove the preflight refuses the old tag, an earlier accept rule and a
-missing account. Search the template and rehearsal files for unassigned old
-names.
+- General hosting templates and rehearsals use `scenaria-api`,
+  `scenaria-worker`, `scenaria-data`, `/opt/scenaria`, `/etc/scenaria`,
+  `/var/lib/scenaria` and `tag:scenaria-vps`.
+- Never apply the dedicated-host firewall to the shared VPS.
 
 ### Slice 7: Carry old state and recovery points to the new layout
 
-- **Status:** in progress
+- **Status:** merged in #152
 - **Merge:** on green
 
-Picked for a build by the user on 2026-12-23.
+Added the offline command `apps/hosted/carry-state.ts` (built to
+`dist/node/apps/hosted/carry-state.js`), which copies a stopped old-layout
+state directory into an empty private target with `scenaria.sqlite`, reuses
+recovery's job handling after verifying integrity, migrations, row counts and
+artwork digests, and publishes only after writing `jobs.disabled`. Checked in a
+synthetic old-layout fixture under `tests/fixtures/old-state/` with WAL-only
+committed work, masks, history and jobs in every state, and documented how to
+restore and translate older recovery points in
+[the old-state carry guide](../../apps/hosted/carry-state.md).
 
-**Outcome** An offline command under `apps/hosted` copies a stopped old state
-directory into an empty private directory with the new database name. The
-operator uses it for the live move in Switch 2 and for any older recovery point.
-The API, worker and backup code never call it. The command must:
+Rules:
 
-- Accept a source and an empty target. Refuse a non-empty target, links or
-  special files, a missing `scenerra.sqlite`, or a source with both names.
-- Stage a private copy of the database with its WAL and SHM or journal files.
-  Open only that copy and use SQLite's backup function to write
-  `scenaria.sqlite`. Never rename a database away from its sidecars, because
-  committed work can be lost.
-- Copy `art/`. Compare artwork digests, schema migrations and per-table row
-  counts. Run SQLite integrity and foreign-key checks.
-- Write `jobs.disabled` in the target before publishing the database, even when
-  the source has none, so no worker can start on an unchecked copy.
-- After the comparison, apply the job handling that recovery already uses to the
-  copy: pause queued and waiting jobs and mark running ones interrupted. A
-  copied running job would otherwise stay stuck, because the worker only takes
-  queued and waiting work. Report every job changed.
-- Publish only after every check passes. Leave the source bytes, ownership and
-  modes unchanged.
-
-Document how to restore an old point. Run the archived old release's restore
-command on the untouched point, translate the result, then open it with the
-new release while offline. Check coverage of every retained format. If the
-last old reader cannot restore one, retain its matching reader and verify
-the offline upgrade on a copy before switching. Actions artifacts expire
-after 14 days, so Switch 2 archives that release before the first held merge.
-Restored work stays disabled. Never replay it automatically. Keep this command
-while any old point is retained.
-
-**Verify** Check in a small synthetic old-layout fixture with artwork, committed
-work only in the WAL, history, masks, jobs in every state and its expected
-digests. It keeps the old name as data, so Slice 9 can't change it. Prove the
-copy matches before job handling and the worker takes nothing afterward. An
-interrupted job needs an acknowledged retry and a paused one an explicit resume.
-Test each refusal, a corrupt database, a missing artwork file and an
-interruption before publish. Each must leave the source intact and no
-usable-looking target. The archived old reader and the final new build don't
-exist yet, so Switch 2's rehearsal proves the whole chain with both.
+- Run `node dist/node/apps/hosted/carry-state.js <SOURCE_DIR> <TARGET_DIR>`
+  only offline against a stopped old-layout state directory; never call it from
+  the API, worker or online backup/restore code.
+- Never rename an old SQLite database away from its `-wal`, `-shm` or
+  `-journal` sidecars; always stage a private copy and use SQLite's backup
+  function to produce `scenaria.sqlite`.
+- Keep `apps/hosted/carry-state.ts` available while any old-format recovery
+  point is retained, and keep `tests/fixtures/old-state/` using
+  `scenerra.sqlite` as fixture data so Slice 9 does not rewrite it.
+- Before switching, check that the archived old reader covers every retained
+  recovery point format; if any point requires an earlier reader, retain that
+  matching reader and verify the offline upgrade on a copy first.
 
 ### Slice 8: Rename session cookies and provider files
 
-- **Status:** in progress
+- **Status:** merged in #145
 - **Merge:** on green
-
-Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 the owner approves the [Switch 2](#switch-2-the-hosted-installation) window,
@@ -444,26 +380,26 @@ deployments are drained and the combined held group passes its tests. Then
 update this PR from master, require its checks again and merge it in its turn.
 Install only the final artifact built after Slice 11 merges.
 
-**Outcome** The API uses `__Host-scenaria`, `__Host-scenaria-guest` and the
-`scenaria-guest` key label, including the rewriting in `tests/live-preview.ts`.
-The [provider](../../libs/provider/index.ts) and every wire fixture use
-`scenaria_` upload and output names. Keep the strict single-prefix check.
-Cleanup guidance names the old prefix only for files created before the switch,
-which stay private and are not deleted.
+Renamed the API session cookies to `__Host-scenaria` and
+`__Host-scenaria-guest` with the `scenaria-guest` HKDF key label, updated the
+cookie rewriting in `tests/live-preview.ts`, and switched
+[the provider](../../libs/provider/index.ts), its wire fixtures, and cleanup
+guidance to `scenaria_` upload and output names. Added regression tests proving
+old cookies are treated as signed out and outputs with the old prefix, another
+client's ID, or an extra image are rejected.
 
-**Changes for members** After Switch 2, everyone signs in again.
+Rules:
 
-**Verify** Prove an old cookie is treated as signed out, guest and signed-in
-sessions stay separate, and CSRF and origin checks still hold. Prove an output
-with the old prefix, another client's ID or an extra image is rejected. Run the
-session, provider and synthetic journey tests.
+- Use `__Host-scenaria`, `__Host-scenaria-guest`, and the `scenaria-guest`
+  key label for all API sessions, with no fallback to old cookies.
+- Use `scenaria_<client>` for ComfyUI uploads and outputs and keep the strict
+  single-prefix, single-image output check.
+- Pre-switch `scenerra_` provider files remain private and are not deleted.
 
 ### Slice 9: Rename the stored database and new recovery objects
 
-- **Status:** in progress
+- **Status:** merged in #149
 - **Merge:** on green
-
-Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 the owner approves the [Switch 2](#switch-2-the-hosted-installation) window,
@@ -472,23 +408,22 @@ deployments are drained and the combined held group passes its tests. Then
 update this PR from master, require its checks again and merge it in its turn.
 Install only the final artifact built after Slice 11 merges.
 
-**Outcome** Every current reader and writer uses `scenaria.sqlite` with its
-sidecars, including [recovery](../../apps/hosted/recovery.ts), new
-`<point>/scenaria.sqlite` objects, both hosting layouts, their guides and the
-receiver's check for existing state, with the file name only. Artwork paths,
-`point.json` and `jobs.disabled` keep their names. Add no second lookup.
+Every current reader and writer, [recovery](../../apps/hosted/recovery.ts), new
+`<point>/scenaria.sqlite` objects, both hosting layouts, their guides, and the
+release receiver's baseline check now use `scenaria.sqlite` and its sidecars
+without a second lookup.
 
-**Verify** Back up and restore a new-format point through the packaged
-rehearsal. Prove the new restore refuses an old-format point without partial
-output. Prove the receiver refuses `scenaria.sqlite` or any of its sidecars when
-no release baseline exists.
+Rules:
+
+- Read and write only `scenaria.sqlite` and its sidecars in current hosted,
+  dev, recovery, and receiver paths; add no second lookup.
+- Keep `point.json`, `jobs.disabled`, and `art/` paths unchanged, and refuse
+  old-format `<point>/scenerra.sqlite` recovery points without partial output.
 
 ### Slice 10: Rename the dev installation
 
-- **Status:** in progress
+- **Status:** merged in #151
 - **Merge:** on green
-
-Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 the owner approves the [Switch 2](#switch-2-the-hosted-installation) window,
@@ -497,30 +432,28 @@ deployments are drained and the combined held group passes its tests. Then
 update this PR from master, require its checks again and merge it in its turn.
 Install only the final artifact built after Slice 11 merges.
 
-**Outcome** The [dev files](../../apps/hosted/dev/README.md) define a complete
-new installation: `scenaria-dev-*` and `scenaria-tunnel` units with their
-descriptions, `scenaria-dev-api` and `scenaria-dev-worker` accounts, the
-`scenaria-dev-data` group, the generation drop-in, the `inet scenaria_dev`
-table, `/etc/scenaria-edge`, and `scenaria-dev` trees under `/etc`, `/opt` and
-`/var/lib`. The hosted dev server uses the matching state and artwork paths.
-Loopback ports, sandboxing and the egress rules don't change.
+Renamed the dev systemd units (`scenaria-dev-*`, `scenaria-tunnel`),
+descriptions, accounts (`scenaria-dev-api`, `scenaria-dev-worker`), shared
+group (`scenaria-dev-data`), generation drop-in, `inet scenaria_dev` table,
+`/etc/scenaria-edge`, `scenaria-dev` trees under `/etc`, `/opt` and `/var/lib`,
+and the hosted dev server's state and artwork directories. Added the one-time
+forward and rollback firewall transition files (`provider-switch.nft` and
+`provider-rollback.nft`), updated [EDGE.md](../../apps/hosted/dev/EDGE.md),
+documented the ordered Switch 2 and rollback operator commands in
+[the dev guide](../../apps/hosted/dev/README.md), and added unit,
+`systemd-analyze verify` and disposable network namespace swap checks.
 
-This slice also owns the exact commands for
-[Switch 2](#switch-2-the-hosted-installation) and its rollback, including two
-one-time firewall files. `provider.nft` destroys only its own table and the
-egress unit has no stop action, so stopping the old unit leaves its table
-loaded. Each one-time file destroys the outgoing table and loads the rendered
-incoming one in a single `nft -f` transaction, one for the move and one for
-rollback. Update [EDGE.md](../../apps/hosted/dev/EDGE.md) to the new names and
-keep its two routes, redirects and 404 fallback.
+Rules:
 
-**Verify** Extend the unit tests to the worker, egress and tunnel files so every
-account, directory and unit dependency this slice owns refers to the new
-installation. Check rendered units with `systemd-analyze verify` in a disposable
-environment. In a disposable network namespace, apply each one-time file and
-prove that only the incoming table remains, only its worker account reaches the
-provider, and a failed load leaves the outgoing table in place. Keep the
-paused-mode and single listener checks.
+- Keep loopback ports (`127.0.0.1:3190`, `127.0.0.1:3191`), API network
+  sandboxing, worker-only provider egress over `tailscale0`, both tunnel
+  routes (`www.scenaria.app` and retained `scenerra.com`), redirects and the
+  404 fallback intact.
+- Replace only the `inet scenerra_dev` and `inet scenaria_dev` nftables tables
+  atomically via `provider-switch.nft` or `provider-rollback.nft`, never
+  touching unrelated services or tables on the shared host.
+- Keep the old installation, state, configuration, retired unit files and
+  locked accounts intact until separately approved removal.
 
 ### Slice 11: Rename the delivery path
 
@@ -755,7 +688,7 @@ until step 5.
    in.
 
    From the administrator's machine, rename the tunnel
-   [in place by ID](https://developers.cloudflare.com/tunnel/reference/useful-commands/),
+   in place by ID through the Cloudflare API (`cloudflared` has no rename command),
    keeping its UUID and credential. Never delete it. No configuration uses the
    name, so a failed rename doesn't end the window, but fix it before Slice 12.
    Replace the old deploy tag and its grant with the new tag, limited to TCP 22

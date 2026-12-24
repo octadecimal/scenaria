@@ -71,7 +71,7 @@ test('a side crop reaching the canvas edge keeps the baseboard and the floor und
     return (await job.finish(sample)).result.rgba;
   }
   const current = await echo();
-  const proof = process.env.SCENERRA_PLATE_PROOF;
+  const proof = process.env.SCENARIA_PLATE_PROOF;
   if (proof) {
     for (const [name, data] of Object.entries({ truth, source, current })) {
       await sharp(data, { raw: { ...dimensions, channels: 4 } }).png().toFile(join(proof, name + '.png'));

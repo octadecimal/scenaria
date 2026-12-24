@@ -36,7 +36,7 @@ export async function redesignPreview(port = 0, plannedSeeds?: readonly number[]
   const apiModule = new URL('../dist/node/apps/api/http.js', import.meta.url);
   const { createApi } = await import(apiModule.href) as { createApi: typeof CreateApi };
   const origin = 'http://127.0.0.1:' + (port || await freePort());
-  const path = mkdtempSync(join(tmpdir(), 'scenerra-redesign-'));
+  const path = mkdtempSync(join(tmpdir(), 'scenaria-redesign-'));
   const artworkRoot = join(path, 'art');
   const stop = new AbortController();
   let db: Awaited<ReturnType<typeof openApiDatabase>> | undefined;

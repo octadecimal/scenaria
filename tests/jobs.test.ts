@@ -31,7 +31,7 @@ const payload = { kind: 'concept', prompt, dimensions: approval.source, referenc
 const command = { requestId: 'first', payload };
 
 async function fixture(t: TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 'scenerra-jobs-'));
+  const dir = mkdtempSync(join(tmpdir(), 'scenaria-jobs-'));
   const path = join(dir, 'test.sqlite');
   const key = randomBytes(32);
   const worker = openDatabase(path);
@@ -70,8 +70,8 @@ async function fixture(t: TestContext) {
     assert.equal(response.statusCode, 200);
     const signedIn = headers(response);
     const anonymous = headers(guest);
-    assert.match(anonymous.cookie, /^__Host-scenerra-guest=/);
-    assert.match(signedIn.cookie, /^__Host-scenerra=/);
+    assert.match(anonymous.cookie, /^__Host-scenaria-guest=/);
+    assert.match(signedIn.cookie, /^__Host-scenaria=/);
     return { ...signedIn, cookie: signedIn.cookie + '; ' + anonymous.cookie };
   }
   const owner = await signIn('ada');

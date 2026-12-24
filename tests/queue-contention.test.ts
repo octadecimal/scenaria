@@ -11,7 +11,7 @@ import { approval } from '../libs/testing/index.ts';
 import { fakeOperations } from '../libs/testing/operations.ts';
 
 function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), 'scenerra-settle-'));
+  const root = mkdtempSync(join(tmpdir(), 'scenaria-settle-'));
   const db = openDatabase(join(root, 'queue.sqlite'));
   t.after(() => {
     db.close();

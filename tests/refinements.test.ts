@@ -54,7 +54,7 @@ async function fixture(t: TestContext, { nested = false, legacy = false, gray = 
   localControl = false, unmasked = false } = {}, localDesign?: LocalDesign) {
   const dir = mkdtempSync(join(tmpdir(), 'refine-'));
   const artworkRoot = join(dir, 'art');
-  const db = openDatabase(join(dir, 'scenerra.sqlite'));
+  const db = openDatabase(join(dir, 'scenaria.sqlite'));
   const origin = localComparison || localControl || localDesign ? 'http://127.0.0.1:4200' : 'https://studio.example';
   const app = await createApi({ db, origin, key: randomBytes(32), artworkRoot, localComparison, localControl,
     ...(localDesign && { localDesign }) });
@@ -358,7 +358,7 @@ test('a 1900 extraction retry follows its saved report across an unrelated live 
   const destination = join(dir, 'legacy-color');
   await mkdir(destination);
   await restorePoint(point, destination, store);
-  const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+  const restored = openDatabase(join(destination, 'scenaria.sqlite'));
   try {
     restored.read(tx => {
       assert.deepEqual(candidate(tx, scope, id).artwork, legacy.artwork);
@@ -405,7 +405,7 @@ test('a Keep expansion and another color use pre-color tones with current covera
   const destination = join(dir, 'pending');
   await mkdir(destination);
   await restorePoint(pending, destination, store);
-  const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+  const restored = openDatabase(join(destination, 'scenaria.sqlite'));
   try {
     restored.write(tx => controlJob(tx, scope.projectId, job.id, { kind: 'resume' }));
     await runTurn(restored, undefined, refinementHandler(restored, join(destination, 'art')));
@@ -512,7 +512,7 @@ test('whole-prop color runs offline, preserves registration and lighting, and su
   const destination = join(dir, 'color-restore');
   await mkdir(destination);
   await restorePoint(point, destination, store);
-  const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+  const restored = openDatabase(join(destination, 'scenaria.sqlite'));
   try {
     restored.read(tx => {
       assert.deepEqual(openScene(tx, scope).scene, final);
@@ -697,7 +697,7 @@ async function checkRestoredDesign(dir: string, project: string, saved: (id: str
   const destination = join(dir, 'design');
   await mkdir(destination);
   await restorePoint(point, destination, store);
-  const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+  const restored = openDatabase(join(destination, 'scenaria.sqlite'));
   try {
     for (const id of ids) assert.deepEqual(restored.read(tx => frozen(tx, project, id)), saved(id));
     if (published) {
@@ -947,7 +947,7 @@ test('the 1900 writer can chain two correction retries and recover both reports'
   const destination = join(dir, 'retry-chain');
   await mkdir(destination);
   await restorePoint(point, destination, store);
-  const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+  const restored = openDatabase(join(destination, 'scenaria.sqlite'));
   try {
     restored.read(tx => {
       const last = String(tx.get('SELECT candidate FROM refinements WHERE job=?', jobId)!.candidate);
@@ -963,7 +963,7 @@ test('the 1900 writer can chain two correction retries and recover both reports'
 
 test('recovery distinguishes legacy jobs from refinements across the 1900 and 1901 upgrades', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'legacy-refine-'));
-  const db = openDatabase(join(dir, 'scenerra.sqlite'));
+  const db = openDatabase(join(dir, 'scenaria.sqlite'));
   t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
   db.migrate(appMigrations.filter(m => m.id < 1900));
   const ownerId = db.write(tx => insertAccount(tx, 'artist', 'unused'));
@@ -1016,7 +1016,7 @@ test('recovery distinguishes legacy jobs from refinements across the 1900 and 19
   await assert.rejects(backupPoint(dir, memoryStore()), /refinement/i);
   db.write(tx => tx.run(`UPDATE worker_jobs SET job=json_remove(job,'$.payload.strategy')
     WHERE request='legacy-retry'`));
-  const worker = openDatabase(join(dir, 'scenerra.sqlite'));
+  const worker = openDatabase(join(dir, 'scenaria.sqlite'));
   worker.migrate(appMigrations);
   // The already-open 1900 writer does not rerun migrations. Its retries
   // include a prior only for a mask replay, and have no maskInput field.
@@ -1043,7 +1043,7 @@ test('recovery distinguishes legacy jobs from refinements across the 1900 and 19
   const destination = join(dir, 'mixed');
   await mkdir(destination);
   await restorePoint(point, destination, store);
-  const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+  const restored = openDatabase(join(destination, 'scenaria.sqlite'));
   try {
     assert.equal(restored.read(tx => getJob(tx, projectId, late.id))?.state, 'completed');
   } finally { restored.close(); }
@@ -1182,7 +1182,7 @@ test('an edge correction and a new design follow the moved anchor and survive re
   const destination = join(dir, 'restored');
   await mkdir(destination);
   await restorePoint(point, destination, store);
-  const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+  const restored = openDatabase(join(destination, 'scenaria.sqlite'));
   try {
     // Replaying Apply must find the original receipt, including the mapped
     // initial pivot, even though the artist later selected different art.
@@ -1382,7 +1382,7 @@ for (const route of ['recolor', 'correction', 'both']) {
     const destination = join(dir, 'restored');
     await mkdir(destination);
     await restorePoint(point, destination, store);
-    const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+    const restored = openDatabase(join(destination, 'scenaria.sqlite'));
     try {
       assert.deepEqual(restored.read(tx => candidate(tx, scope, id).pivot), automatic);
       assert.deepEqual(restored.write(tx => applyCandidate(tx, scope, input)), applied);
@@ -1607,7 +1607,7 @@ test('only an explicit upgrade of the same blocked mask replaces its warning acr
   const destination = join(dir, 'restored');
   await mkdir(destination);
   await restorePoint(point, destination, store);
-  const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+  const restored = openDatabase(join(destination, 'scenaria.sqlite'));
   try {
     assert.equal(restored.read(tx => upgradedBy(tx, scope.projectId, original.id)), id);
     assert.equal(restored.read(tx => upgradedBy(tx, 'another-project', original.id)), null);
@@ -2191,7 +2191,7 @@ for (const family of ['flux-control', 'flux-kontext'] as const) {
     const destination = join(dir, 'restored');
     await mkdir(destination);
     await restorePoint(point, destination, store);
-    const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+    const restored = openDatabase(join(destination, 'scenaria.sqlite'));
     try {
       assert.equal(restored.read(tx => getJob(tx, projectId, job.id))?.state, 'paused');
       // Simulate requeue outside the API after restore. The worker still has its own boundary.
@@ -2416,7 +2416,7 @@ test('comparison requires independent API and worker opt-ins including after res
   const destination = join(dir, 'restored');
   await mkdir(destination);
   await restorePoint(point, destination, store);
-  const restored = openDatabase(join(destination, 'scenerra.sqlite'));
+  const restored = openDatabase(join(destination, 'scenaria.sqlite'));
   let traffic = 0;
   const probe = async (): Promise<never> => { traffic++; throw new Error('unexpected traffic'); };
   try {

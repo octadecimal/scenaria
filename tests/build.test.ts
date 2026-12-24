@@ -49,7 +49,7 @@ const painting = await sharp(concept, { raw: { ...source, channels: 4 } }).png()
 async function fixture(t: TestContext, change?: (plan: typeof approval) => void, artwork = painting, direction = artDirection) {
   const directory = await mkdtemp(join(tmpdir(), 'build-'));
   const root = join(directory, 'art');
-  const path = join(directory, 'scenerra.sqlite');
+  const path = join(directory, 'scenaria.sqlite');
   const db = openDatabase(path);
   db.migrate(appMigrations);
   t.after(async () => { db.close(); await rm(directory, { recursive: true, force: true }); });
@@ -128,7 +128,7 @@ async function recovered(f: Fixture) {
   const restored = join(f.directory, 'restored');
   await mkdir(restored);
   await restorePoint(point, restored, files);
-  return { root: join(restored, 'art'), db: openDatabase(join(restored, 'scenerra.sqlite')) };
+  return { root: join(restored, 'art'), db: openDatabase(join(restored, 'scenaria.sqlite')) };
 }
 
 function worker(f: Fixture, guardOverride?: Parameters<typeof buildHandler>[2],
@@ -235,7 +235,7 @@ test('registered assembly publishes grouped artwork and exact reels before revie
   assert.ok(!issues.some(i => i.elementId === 'frame' || i.text.includes('smooth')));
   assert.equal(new Set(issues.map(i => i.issueId)).size, issues.length);
   assert.ok(!issues.some(i => i.text.includes('Visible difference')));
-  const proof = process.env.SCENERRA_BUILD_PROOF;
+  const proof = process.env.SCENARIA_BUILD_PROOF;
   if (proof) {
     await writeFile(join(proof, 'concept.png'), painting);
     await sharp(pixels.rgba, { raw: { ...source, channels: 4 } }).png().toFile(join(proof, 'build.png'));

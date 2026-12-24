@@ -18,7 +18,7 @@ test.use({ viewport: { width: 1680, height: 1000 } });
 
 test('empty Desktop trial builds independent artwork and keeps one material result through restart', async ({ page }) => {
   test.setTimeout(120_000);
-  await using root = await mkdtempDisposable(join(tmpdir(), 'scenerra-material-'));
+  await using root = await mkdtempDisposable(join(tmpdir(), 'scenaria-material-'));
   await using fake = await materialWire();
   const port = await freePort();
   const origin = 'http://127.0.0.1:' + port;

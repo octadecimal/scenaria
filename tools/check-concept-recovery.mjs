@@ -7,7 +7,7 @@ import { artworkStore } from '../libs/artwork/index.ts';
 import { ConceptState, JobSnapshot, StartedConcept } from '../libs/contracts/index.ts';
 import { createComfyProvider } from '../libs/provider/index.ts';
 
-const origin = process.env.SCENERRA_COMFY_ORIGIN;
+const origin = process.env.SCENARIA_COMFY_ORIGIN;
 if (process.env.CI || !origin || new URL(origin).hostname !== '127.0.0.1') {
   throw new Error('Set a trusted loopback ComfyUI origin outside CI');
 }

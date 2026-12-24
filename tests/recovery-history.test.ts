@@ -31,7 +31,7 @@ async function roundTrip(root: string, store = memoryStore()) {
   const target = join(root, 'restored');
   await mkdir(target);
   await restorePoint(id, target, store);
-  return { id, restored: openDatabase(join(target, 'scenerra.sqlite')) };
+  return { id, restored: openDatabase(join(target, 'scenaria.sqlite')) };
 }
 
 function completeNext(tx: Transaction, id: string) {
@@ -83,9 +83,9 @@ async function seed(root: string, path: string, initialBuild: boolean | null) {
 
 for (const reconfirm of [false, true]) {
   test(`recover an unsubmitted approval after editing${reconfirm ? ' and reconfirming' : ''}`, async t => {
-    const root = await mkdtemp(join(tmpdir(), 'scenerra-approval-'));
+    const root = await mkdtemp(join(tmpdir(), 'scenaria-approval-'));
     t.after(() => rm(root, { recursive: true, force: true }));
-    const { db, project, replacement } = await seed(root, join(root, 'scenerra.sqlite'), false);
+    const { db, project, replacement } = await seed(root, join(root, 'scenaria.sqlite'), false);
     try {
       if (reconfirm) db.write(tx => confirm(tx, project, replacement, true));
     } finally { db.close(); }
@@ -104,9 +104,9 @@ for (const reconfirm of [false, true]) {
 }
 
 test('a superseded unsubmitted approval needs a newer draft with a different approval ID', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'scenerra-superseded-'));
+  const root = await mkdtemp(join(tmpdir(), 'scenaria-superseded-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const { db, project, replacement } = await seed(root, join(root, 'scenerra.sqlite'), false);
+  const { db, project, replacement } = await seed(root, join(root, 'scenaria.sqlite'), false);
   try {
     const draft = db.read(tx => concepts(tx, project.projectId)).directions[0]!;
     const setPlan = (plan: typeof draft.plan) => db.write(tx => tx.run('UPDATE concept_drafts SET draft=?',
@@ -124,9 +124,9 @@ test('a superseded unsubmitted approval needs a newer draft with a different app
 
 for (const kind of ['retryElement', 'refine'] as const) {
   test(`${kind} respects reserved approval IDs and replays existing collisions after recovery`, async t => {
-    const root = await mkdtemp(join(tmpdir(), 'scenerra-reserved-'));
+    const root = await mkdtemp(join(tmpdir(), 'scenaria-reserved-'));
     t.after(() => rm(root, { recursive: true, force: true }));
-    const { db, scope, project, replacement, command } = await seed(root, join(root, 'scenerra.sqlite'), false);
+    const { db, scope, project, replacement, command } = await seed(root, join(root, 'scenaria.sqlite'), false);
     const { projectId } = project;
     const requestId = 'initial';
     let original: string;
@@ -173,9 +173,9 @@ for (const kind of ['retryElement', 'refine'] as const) {
 }
 
 test('recover a completed concept job from before concept requests were recorded', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'scenerra-legacy-'));
+  const root = await mkdtemp(join(tmpdir(), 'scenaria-legacy-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const db = openDatabase(join(root, 'scenerra.sqlite'));
+  const db = openDatabase(join(root, 'scenaria.sqlite'));
   let projectId: string;
   let jobId: string;
   try {
@@ -201,9 +201,9 @@ function removeOpening(tx: Transaction, request: string) {
 }
 
 test('recovery reads partial edits and nested sibling order from the original parent', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'scenerra-undo-'));
+  const root = await mkdtemp(join(tmpdir(), 'scenaria-undo-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const { db, foreign, other, foreignRevision } = await seed(root, join(root, 'scenerra.sqlite'), null);
+  const { db, foreign, other, foreignRevision } = await seed(root, join(root, 'scenaria.sqlite'), null);
   const scope = { ownerId: other, projectId: foreign.projectId };
   let expectedRevision = foreignRevision;
   let beforeRestore: string;
@@ -259,9 +259,9 @@ test('recovery reads partial edits and nested sibling order from the original pa
 });
 
 test('recover a disabled approval submitted later without changing the saved revision', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'scenerra-delayed-'));
+  const root = await mkdtemp(join(tmpdir(), 'scenaria-delayed-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const { db, project, replacement } = await seed(root, join(root, 'scenerra.sqlite'), false);
+  const { db, project, replacement } = await seed(root, join(root, 'scenaria.sqlite'), false);
   let build: string;
   try {
     const disabled = db.write(tx => confirm(tx, project, replacement, false));
@@ -280,9 +280,9 @@ test('recover a disabled approval submitted later without changing the saved rev
 });
 
 test('a contiguous journal must still reflect the current job, result and edited draft', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'scenerra-tail-'));
+  const root = await mkdtemp(join(tmpdir(), 'scenaria-tail-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const { db, project, foreign, foreignJob, foreignRevision } = await seed(root, join(root, 'scenerra.sqlite'), null);
+  const { db, project, foreign, foreignJob, foreignRevision } = await seed(root, join(root, 'scenaria.sqlite'), null);
   const { projectId } = project;
   // Initial publication emits a result, but no concept event until the first change.
   const draft = db.read(tx => concepts(tx, projectId)).directions[0]!;
@@ -345,9 +345,9 @@ test('a contiguous journal must still reflect the current job, result and edited
 });
 
 test('recovery checks history, event, retry and concept ownership on both paths', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'scenerra-history-'));
+  const root = await mkdtemp(join(tmpdir(), 'scenaria-history-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const path = join(root, 'scenerra.sqlite');
+  const path = join(root, 'scenaria.sqlite');
   const { db, project, scope, command, foreign, other, foreignJob, foreignRevision, replacement } = await seed(root, path, true);
   const { projectId } = project;
   const objects = new Map<string, Buffer>();
@@ -491,9 +491,9 @@ test('recovery checks history, event, retry and concept ownership on both paths'
 
 async function checkDamage(t: TestContext, root: string, objects: Map<string, Buffer>, id: string,
   cases: Record<string, (tx: Transaction) => { changes: number | bigint }>) {
-  const path = join(root, 'scenerra.sqlite');
+  const path = join(root, 'scenaria.sqlite');
   const store = memoryStore(objects);
-  const dbKey = id + '/scenerra.sqlite';
+  const dbKey = id + '/scenaria.sqlite';
   const marker = id + '/point.json';
   const original = objects.get(dbKey)!;
   const empty = join(root, 'empty');

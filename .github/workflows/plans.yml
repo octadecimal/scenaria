@@ -100,7 +100,7 @@ jobs:
   deploy_dev:
     needs: [check, recovery]
     if: >-
-      github.repository == 'octadecimal/scenerra' &&
+      github.repository == 'octadecimal/scenaria' &&
       github.event_name == 'push' && github.ref == 'refs/heads/master' &&
       needs.check.result == 'success' && needs.recovery.result == 'success' &&
       vars.SCENARIA_DEV_DEPLOY_ENABLED == 'true'
