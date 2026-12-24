@@ -783,6 +783,7 @@ test('Desktop launcher defaults to Scenaria directories without touching old one
     expect(await readdir(oldRedesignDir)).toEqual(['sentinel.txt']);
     expect(await readFile(join(oldRedesignDir, 'sentinel.txt'), 'utf8')).toBe('keep-old');
     expect(await readdir(newRedesignDir)).toContain('redesign-trial.key');
+    expect((await readdir(localAppData)).sort()).toEqual(['Scenaria-RedesignTrial', 'Scenerra-MaterialTrial', 'Scenerra-RedesignTrial']);
     await stop?.();
 
     // Default empty start creates only Scenaria-MaterialTrial and leaves Scenerra-MaterialTrial untouched.
@@ -790,6 +791,7 @@ test('Desktop launcher defaults to Scenaria directories without touching old one
     expect(await readdir(oldMaterialDir)).toEqual(['sentinel.txt']);
     expect(await readFile(join(oldMaterialDir, 'sentinel.txt'), 'utf8')).toBe('keep-old-material');
     expect(await readdir(newMaterialDir)).toContain('material-trial.key');
+    expect((await readdir(localAppData)).sort()).toEqual(['Scenaria-MaterialTrial', 'Scenaria-RedesignTrial', 'Scenerra-MaterialTrial', 'Scenerra-RedesignTrial']);
     await stop?.();
 
     // Seed and reopen a synthetic trial from an old-named directory through --workspace.

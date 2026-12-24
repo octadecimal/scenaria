@@ -350,9 +350,11 @@ Rules:
 - Use `scenaria-` prefixes for new disposable test, smoke, and staging
   directories.
 - Never fall back to `Scenerra-MaterialTrial` or `Scenerra-RedesignTrial` on
-  a default trial start; reopen older trial directories via `--workspace` or
-  carry them over by copying to a new private directory while keeping the
-  original as a backup.
+  a default trial start. Reopen an older trial directory via `--workspace`, or
+  carry it over with the steps in the
+  [editor guide](../../apps/editor/live/README.md). Stop the launcher and its
+  ComfyUI process first, compare the copied files, never rename the directory in
+  place and keep the original as the backup.
 
 ### Slice 6: Rename the disposable hosting templates
 
