@@ -432,10 +432,8 @@ exist yet, so Switch 2's rehearsal proves the whole chain with both.
 
 ### Slice 8: Rename session cookies and provider files
 
-- **Status:** in progress
+- **Status:** merged in #145
 - **Merge:** on green
-
-Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 the owner approves the [Switch 2](#switch-2-the-hosted-installation) window,
@@ -444,19 +442,21 @@ deployments are drained and the combined held group passes its tests. Then
 update this PR from master, require its checks again and merge it in its turn.
 Install only the final artifact built after Slice 11 merges.
 
-**Outcome** The API uses `__Host-scenaria`, `__Host-scenaria-guest` and the
-`scenaria-guest` key label, including the rewriting in `tests/live-preview.ts`.
-The [provider](../../libs/provider/index.ts) and every wire fixture use
-`scenaria_` upload and output names. Keep the strict single-prefix check.
-Cleanup guidance names the old prefix only for files created before the switch,
-which stay private and are not deleted.
+Renamed the API session cookies to `__Host-scenaria` and
+`__Host-scenaria-guest` with the `scenaria-guest` HKDF key label, updated the
+cookie rewriting in `tests/live-preview.ts`, and switched
+[the provider](../../libs/provider/index.ts), its wire fixtures, and cleanup
+guidance to `scenaria_` upload and output names. Added regression tests proving
+old cookies are treated as signed out and outputs with the old prefix, another
+client's ID, or an extra image are rejected.
 
-**Changes for members** After Switch 2, everyone signs in again.
+Rules:
 
-**Verify** Prove an old cookie is treated as signed out, guest and signed-in
-sessions stay separate, and CSRF and origin checks still hold. Prove an output
-with the old prefix, another client's ID or an extra image is rejected. Run the
-session, provider and synthetic journey tests.
+- Use `__Host-scenaria`, `__Host-scenaria-guest`, and the `scenaria-guest`
+  key label for all API sessions, with no fallback to old cookies.
+- Use `scenaria_<client>` for ComfyUI uploads and outputs and keep the strict
+  single-prefix, single-image output check.
+- Pre-switch `scenerra_` provider files remain private and are not deleted.
 
 ### Slice 9: Rename the stored database and new recovery objects
 
