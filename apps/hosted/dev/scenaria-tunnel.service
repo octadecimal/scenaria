@@ -1,12 +1,12 @@
 [Unit]
-Description=Scenerra Cloudflare Tunnel
+Description=Scenaria Cloudflare Tunnel
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 DynamicUser=yes
-LoadCredential=tunnel.json:/etc/scenerra-edge/tunnel.json
-ExecStart=/usr/local/bin/cloudflared tunnel --config /etc/scenerra-edge/config.yml --no-autoupdate --metrics 127.0.0.1:3191 run
+LoadCredential=tunnel.json:/etc/scenaria-edge/tunnel.json
+ExecStart=/usr/local/bin/cloudflared tunnel --config /etc/scenaria-edge/config.yml --no-autoupdate --metrics 127.0.0.1:3191 run
 Restart=on-failure
 RestartSec=5s
 NoNewPrivileges=yes

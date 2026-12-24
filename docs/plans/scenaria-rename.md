@@ -418,10 +418,8 @@ Rules:
 
 ### Slice 10: Rename the dev installation
 
-- **Status:** in progress
+- **Status:** merged in #151
 - **Merge:** on green
-
-Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 the owner approves the [Switch 2](#switch-2-the-hosted-installation) window,
@@ -430,30 +428,28 @@ deployments are drained and the combined held group passes its tests. Then
 update this PR from master, require its checks again and merge it in its turn.
 Install only the final artifact built after Slice 11 merges.
 
-**Outcome** The [dev files](../../apps/hosted/dev/README.md) define a complete
-new installation: `scenaria-dev-*` and `scenaria-tunnel` units with their
-descriptions, `scenaria-dev-api` and `scenaria-dev-worker` accounts, the
-`scenaria-dev-data` group, the generation drop-in, the `inet scenaria_dev`
-table, `/etc/scenaria-edge`, and `scenaria-dev` trees under `/etc`, `/opt` and
-`/var/lib`. The hosted dev server uses the matching state and artwork paths.
-Loopback ports, sandboxing and the egress rules don't change.
+Renamed the dev systemd units (`scenaria-dev-*`, `scenaria-tunnel`),
+descriptions, accounts (`scenaria-dev-api`, `scenaria-dev-worker`), shared
+group (`scenaria-dev-data`), generation drop-in, `inet scenaria_dev` table,
+`/etc/scenaria-edge`, `scenaria-dev` trees under `/etc`, `/opt` and `/var/lib`,
+and the hosted dev server's state and artwork directories. Added the one-time
+forward and rollback firewall transition files (`provider-switch.nft` and
+`provider-rollback.nft`), updated [EDGE.md](../../apps/hosted/dev/EDGE.md),
+documented the ordered Switch 2 and rollback operator commands in
+[the dev guide](../../apps/hosted/dev/README.md), and added unit,
+`systemd-analyze verify` and disposable network namespace swap checks.
 
-This slice also owns the exact commands for
-[Switch 2](#switch-2-the-hosted-installation) and its rollback, including two
-one-time firewall files. `provider.nft` destroys only its own table and the
-egress unit has no stop action, so stopping the old unit leaves its table
-loaded. Each one-time file destroys the outgoing table and loads the rendered
-incoming one in a single `nft -f` transaction, one for the move and one for
-rollback. Update [EDGE.md](../../apps/hosted/dev/EDGE.md) to the new names and
-keep its two routes, redirects and 404 fallback.
+Rules:
 
-**Verify** Extend the unit tests to the worker, egress and tunnel files so every
-account, directory and unit dependency this slice owns refers to the new
-installation. Check rendered units with `systemd-analyze verify` in a disposable
-environment. In a disposable network namespace, apply each one-time file and
-prove that only the incoming table remains, only its worker account reaches the
-provider, and a failed load leaves the outgoing table in place. Keep the
-paused-mode and single listener checks.
+- Keep loopback ports (`127.0.0.1:3190`, `127.0.0.1:3191`), API network
+  sandboxing, worker-only provider egress over `tailscale0`, both tunnel
+  routes (`www.scenaria.app` and retained `scenerra.com`), redirects and the
+  404 fallback intact.
+- Replace only the `inet scenerra_dev` and `inet scenaria_dev` nftables tables
+  atomically via `provider-switch.nft` or `provider-rollback.nft`, never
+  touching unrelated services or tables on the shared host.
+- Keep the old installation, state, configuration, retired unit files and
+  locked accounts intact until separately approved removal.
 
 ### Slice 11: Rename the delivery path
 

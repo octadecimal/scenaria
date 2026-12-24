@@ -1,14 +1,14 @@
 [Unit]
-Description=Scenerra private development editor and API
-Requires=scenerra-dev-api.socket
-After=scenerra-dev-api.socket
+Description=Scenaria private development editor and API
+Requires=scenaria-dev-api.socket
+After=scenaria-dev-api.socket
 
 [Service]
-User=scenerra-dev-api
-Group=scenerra-dev-api
-WorkingDirectory=/opt/scenerra-dev/current
-EnvironmentFile=/etc/scenerra-dev/api.env
-ExecStart=/opt/scenerra-dev/node/bin/node dist/node/apps/hosted/dev/server.js
+User=scenaria-dev-api
+Group=scenaria-dev-api
+WorkingDirectory=/opt/scenaria-dev/current
+EnvironmentFile=/etc/scenaria-dev/api.env
+ExecStart=/opt/scenaria-dev/node/bin/node dist/node/apps/hosted/dev/server.js
 Restart=on-failure
 UMask=0077
 NoNewPrivileges=yes
@@ -17,7 +17,7 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
-ReadWritePaths=/var/lib/scenerra-dev
+ReadWritePaths=/var/lib/scenaria-dev
 PrivateNetwork=yes
 SystemCallArchitectures=native
 RestrictAddressFamilies=AF_INET

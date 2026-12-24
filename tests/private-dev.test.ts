@@ -274,18 +274,103 @@ test('only hosted loopback sign-ins use one valid Cloudflare address, never X-Fo
 });
 
 test('the private dev socket is the only host listener and the service has its own network', () => {
-  const unit = (suffix: string) =>
-    readFileSync('apps/hosted/dev/scenerra-dev-api.' + suffix, 'utf8').replaceAll('\r', '');
-  const socket = unit('socket');
+  const readDev = (name: string) =>
+    readFileSync('apps/hosted/dev/' + name, 'utf8').replaceAll('\r', '');
+  const oldOwnedNames =
+    /(?:\/(?:etc|opt|var\/lib)\/scenerra-(?:dev|edge)\b|scenerra-(?:dev|tunnel)|scenerra_dev\b|Description=.*Scenerra)/;
+
+  const socket = readDev('scenaria-dev-api.socket');
+  assert.match(socket, /^Description=Scenaria loopback ingress$/m);
   assert.deepEqual(socket.match(/^Listen.*$/gm), ['ListenStream=127.0.0.1:3190']);
-  assert.match(socket, /^PartOf=scenerra-dev-api.service$/m);
-  const service = unit('service');
+  assert.match(socket, /^PartOf=scenaria-dev-api.service$/m);
+  assert.doesNotMatch(socket, oldOwnedNames);
+
+  const service = readDev('scenaria-dev-api.service');
+  assert.match(service, /^Description=Scenaria private development editor and API$/m);
+  assert.match(service, /^Requires=scenaria-dev-api.socket$/m);
+  assert.match(service, /^After=scenaria-dev-api.socket$/m);
+  assert.match(service, /^User=scenaria-dev-api$/m);
+  assert.match(service, /^Group=scenaria-dev-api$/m);
+  assert.match(service, /^WorkingDirectory=\/opt\/scenaria-dev\/current$/m);
+  assert.match(service, /^EnvironmentFile=\/etc\/scenaria-dev\/api.env$/m);
+  assert.match(service, /^ExecStart=\/opt\/scenaria-dev\/node\/bin\/node dist\/node\/apps\/hosted\/dev\/server.js$/m);
+  assert.match(service, /^ReadWritePaths=\/var\/lib\/scenaria-dev$/m);
   assert.match(service, /^PrivateNetwork=yes$/m);
   assert.match(service, /^SystemCallArchitectures=native$/m);
   assert.match(service, /^RestrictAddressFamilies=AF_INET$/m);
   assert.match(service, /^SystemCallFilter=~connect$/m);
-  assert.match(service, /^User=scenerra-dev-api$/m);
-  assert.match(service, /^Requires=scenerra-dev-api.socket$/m);
-  assert.match(service, /^ExecStart=\/opt\/scenerra-dev\/node\/bin\/node dist\/node\/apps\/hosted\/dev\/server.js$/m);
   assert.doesNotMatch(service, /policy\.js|iptables|worker|provider\.env/);
+  assert.doesNotMatch(service, oldOwnedNames);
+
+  const dropIn = readDev('generation.conf');
+  assert.match(dropIn, /^Group=scenaria-dev-data$/m);
+  assert.match(dropIn, /^UMask=0007$/m);
+  assert.match(dropIn, /^EnvironmentFile=\/etc\/scenaria-dev\/generation.env$/m);
+  assert.doesNotMatch(dropIn, oldOwnedNames);
+
+  const egress = readDev('scenaria-dev-egress.service');
+  assert.match(egress, /^Description=Restrict the Scenaria Desktop provider route$/m);
+  assert.match(egress, /^Type=oneshot$/m);
+  assert.match(egress, /^RemainAfterExit=yes$/m);
+  assert.match(egress, /^ExecStart=\/usr\/sbin\/nft -f \/etc\/scenaria-dev\/provider.nft$/m);
+  assert.doesNotMatch(egress, oldOwnedNames);
+
+  const worker = readDev('scenaria-dev-worker.service');
+  assert.match(worker, /^Description=Scenaria private development queue$/m);
+  assert.match(worker, /^Requires=scenaria-dev-egress.service$/m);
+  assert.match(worker, /^After=scenaria-dev-egress.service network-online.target$/m);
+  assert.match(worker, /^ConditionPathExists=!\/var\/lib\/scenaria-dev\/jobs.disabled$/m);
+  assert.match(worker, /^ConditionPathExists=\/var\/lib\/scenaria-dev\/[^/\n]+\.sqlite$/m);
+  assert.match(worker, /^User=scenaria-dev-worker$/m);
+  assert.match(worker, /^Group=scenaria-dev-data$/m);
+  assert.match(worker, /^WorkingDirectory=\/opt\/scenaria-dev\/worker$/m);
+  assert.match(worker, /^EnvironmentFile=\/etc\/scenaria-dev\/provider.env$/m);
+  assert.match(worker, /^Environment=[A-Z0-9_]+_DATABASE=\/var\/lib\/scenaria-dev\/[^/\n]+\.sqlite$/m);
+  assert.match(worker, /^Environment=[A-Z0-9_]+_ARTWORK_ROOT=\/var\/lib\/scenaria-dev\/art$/m);
+  assert.match(worker, /^ExecStartPre=\/usr\/bin\/cmp --silent MIGRATIONS.sha256 \/opt\/scenaria-dev\/current\/MIGRATIONS.sha256$/m);
+  assert.match(worker, /^ExecStartPre=\+\/usr\/sbin\/nft -f \/etc\/scenaria-dev\/provider.nft$/m);
+  assert.match(worker, /^ExecStart=\/opt\/scenaria-dev\/node\/bin\/node dist\/node\/apps\/worker\/server.js$/m);
+  assert.match(worker, /^ReadWritePaths=\/var\/lib\/scenaria-dev$/m);
+  assert.match(worker, /^RestrictAddressFamilies=AF_INET$/m);
+  assert.match(worker, /^IPAddressDeny=any$/m);
+  assert.match(worker, /^IPAddressAllow=@DESKTOP4@\/32$/m);
+  assert.doesNotMatch(worker, oldOwnedNames);
+
+  const tunnel = readDev('scenaria-tunnel.service');
+  assert.match(tunnel, /^Description=Scenaria Cloudflare Tunnel$/m);
+  assert.match(tunnel, /^LoadCredential=tunnel.json:\/etc\/scenaria-edge\/tunnel.json$/m);
+  assert.match(tunnel, /^ExecStart=\/usr\/local\/bin\/cloudflared tunnel --config \/etc\/scenaria-edge\/config.yml --no-autoupdate --metrics 127.0.0.1:3191 run$/m);
+  assert.doesNotMatch(tunnel, oldOwnedNames);
+
+  const firewall = readDev('provider.nft');
+  assert.match(firewall, /^destroy table inet scenaria_dev$/m);
+  assert.match(firewall, /^table inet scenaria_dev \{$/m);
+  assert.match(firewall, /^\s*meta skuid "scenaria-dev-worker" oifname "tailscale0" ip daddr @DESKTOP4@ tcp dport 8188 accept$/m);
+  assert.match(firewall, /^\s*meta skuid "scenaria-dev-worker" drop$/m);
+  assert.match(firewall, /^\s*ip daddr @DESKTOP4@ tcp dport 8188 drop$/m);
+  assert.match(firewall, /^\s*ip6 daddr @DESKTOP6@ tcp dport 8188 drop$/m);
+  assert.doesNotMatch(firewall, oldOwnedNames);
+
+  const forwardSwap = readDev('provider-switch.nft');
+  assert.match(forwardSwap, /^destroy table inet scenerra_dev$/m);
+  assert.match(forwardSwap, /^include "\/etc\/scenaria-dev\/provider\.nft"$/m);
+
+  const rollbackSwap = readDev('provider-rollback.nft');
+  assert.match(rollbackSwap, /^destroy table inet scenaria_dev$/m);
+  assert.match(rollbackSwap, /^include "\/etc\/scenerra-dev\/provider\.nft"$/m);
+
+  const server = readDev('server.ts');
+  assert.match(server, /openApiDatabase\('\/var\/lib\/scenaria-dev\/[^'/]+\.sqlite'\)/);
+  assert.match(server, /artworkRoot:\s*'\/var\/lib\/scenaria-dev\/art'/);
+  assert.doesNotMatch(server, /\/var\/lib\/scenerra-dev/);
+
+  const edge = readDev('EDGE.md');
+  assert.match(edge, /\[systemd service\]\(scenaria-tunnel\.service\)/);
+  assert.match(edge, /\/etc\/scenaria-edge\/tunnel\.json/);
+  assert.match(edge, /\/etc\/scenaria-edge\/config\.yml/);
+  assert.match(edge, /credentials-file: \/run\/credentials\/scenaria-tunnel\.service\/tunnel\.json/);
+  assert.match(edge, /hostname: www\.scenaria\.app\n\s+service: http:\/\/127\.0\.0\.1:3190/);
+  assert.match(edge, /hostname: scenerra\.com\n\s+service: http:\/\/127\.0\.0\.1:3190/);
+  assert.match(edge, /service: http_status:404/);
+  assert.match(edge, /stop just `scenaria-tunnel\.service`/);
 });
