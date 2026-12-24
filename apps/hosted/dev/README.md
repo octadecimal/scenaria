@@ -12,7 +12,7 @@ The release contains `REVISION` (full lowercase Git SHA), `dist/harness`,
 `dist/node`, the package manifest and runtime dependencies. Use a dedicated
 non-login `scenerra-dev-api` user and group with no supplementary access.
 Only that account needs write access to `/var/lib/scenerra-dev` (0700),
-including `scenerra.sqlite`, its sidecars and `art/`. Follow the
+including `scenaria.sqlite`, its sidecars and `art/`. Follow the
 [account provisioning guide](../../api/README.md) as that user with the
 same database and a private umask.
 

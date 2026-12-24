@@ -7,7 +7,7 @@ User=scenaria-api
 Group=scenaria-data
 WorkingDirectory=/opt/scenaria/current
 EnvironmentFile=/etc/scenaria/api.env
-Environment=SCENARIA_DATABASE=/var/lib/scenaria/scenerra.sqlite
+Environment=SCENARIA_DATABASE=/var/lib/scenaria/scenaria.sqlite
 Environment=SCENARIA_ARTWORK_ROOT=/var/lib/scenaria/art
 Environment=PORT=3000
 ExecStartPre=+/usr/bin/node /opt/scenaria/current/dist/node/apps/hosted/policy.js

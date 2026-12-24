@@ -14,7 +14,7 @@ if (LISTEN_PID !== String(process.pid) || LISTEN_FDS !== '1') {
   throw new Error('Expected one systemd listener for private dev');
 }
 
-const db = await openApiDatabase('/var/lib/scenerra-dev/scenerra.sqlite');
+const db = await openApiDatabase('/var/lib/scenerra-dev/scenaria.sqlite');
 try {
   const app = await createApi({ db, origin, key: Buffer.from(secret, 'hex'),
     privateDevRoot: process.cwd(), privateDevGenerationUser, artworkRoot: '/var/lib/scenerra-dev/art' });

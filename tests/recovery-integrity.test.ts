@@ -18,7 +18,7 @@ import { seedArtwork } from './revision-fixture.ts';
 
 async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'scenaria-references-'));
-  const db = openDatabase(join(root, 'scenerra.sqlite'));
+  const db = openDatabase(join(root, 'scenaria.sqlite'));
   t.after(async () => {
     db.close();
     await rm(root, { recursive: true, force: true });
@@ -120,7 +120,7 @@ test('restore rechecks project references even for a point with matching hashes'
     change: { kind: 'prompt', prompt: 'synthetic' },
   }));
   const point = await f.backup();
-  const dbKey = point + '/scenerra.sqlite';
+  const dbKey = point + '/scenaria.sqlite';
   const marker = point + '/point.json';
   const path = join(f.root, 'damaged.sqlite');
   await f.store.get(dbKey, path);

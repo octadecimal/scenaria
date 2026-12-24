@@ -14,7 +14,7 @@ import { syntheticImages } from '../libs/testing/images.ts';
 import { seedArtwork } from './revision-fixture.ts';
 
 const [phase, source, target, metadata] = process.argv.slice(2);
-const database = root => join(root, 'scenerra.sqlite');
+const database = root => join(root, 'scenaria.sqlite');
 if (phase === 'seed') {
   await mkdir(source);
   const db = openDatabase(database(source));

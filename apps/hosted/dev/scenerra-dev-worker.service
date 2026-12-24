@@ -3,14 +3,14 @@ Description=Scenerra private development queue
 Requires=scenerra-dev-egress.service
 After=scenerra-dev-egress.service network-online.target
 ConditionPathExists=!/var/lib/scenerra-dev/jobs.disabled
-ConditionPathExists=/var/lib/scenerra-dev/scenerra.sqlite
+ConditionPathExists=/var/lib/scenerra-dev/scenaria.sqlite
 
 [Service]
 User=scenerra-dev-worker
 Group=scenerra-dev-data
 WorkingDirectory=/opt/scenerra-dev/worker
 EnvironmentFile=/etc/scenerra-dev/provider.env
-Environment=SCENARIA_DATABASE=/var/lib/scenerra-dev/scenerra.sqlite
+Environment=SCENARIA_DATABASE=/var/lib/scenerra-dev/scenaria.sqlite
 Environment=SCENARIA_ARTWORK_ROOT=/var/lib/scenerra-dev/art
 ExecStartPre=/usr/bin/cmp --silent MIGRATIONS.sha256 /opt/scenerra-dev/current/MIGRATIONS.sha256
 # Reapply the root-owned rules atomically before every start. No packaged code runs privileged.

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -17,7 +18,7 @@ import { archivedBuild, seedArtwork } from './revision-fixture.ts';
 
 test('rehearse a consistent private point, including the file used only by an older revision', async t => {
   const root = await mkdtemp(join(tmpdir(), 'scenaria-recovery-'));
-  const path = join(root, 'scenerra.sqlite');
+  const path = join(root, 'scenaria.sqlite');
   const db = openDatabase(path);
   const worker = openDatabase(path);
   t.after(async () => {
@@ -99,7 +100,7 @@ test('rehearse a consistent private point, including the file used only by an ol
   await restorePoint(point, target, store);
   assert.equal(await readFile(join(target, 'jobs.disabled'), 'utf8'), point);
   await assert.rejects(restorePoint(point, target, store), /empty/);
-  const restored = openDatabase(join(target, 'scenerra.sqlite'));
+  const restored = openDatabase(join(target, 'scenaria.sqlite'));
   try {
     restored.migrate(appMigrations);
     checkComparison(restored);
@@ -147,4 +148,39 @@ test('rehearse a consistent private point, including the file used only by an ol
   // Pausing queued work and interrupting a dispatch during restore must
   // produce a consistent journal for the next recovery point.
   await backupPoint(target, store);
+});
+
+test('restore refuses an old-format point without partial output', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'scenerra-recovery-old-'));
+  const source = join(root, 'source.sqlite');
+  const db = openDatabase(source);
+  t.after(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+  try {
+    db.migrate(appMigrations);
+  } finally {
+    db.close();
+  }
+  const id = randomUUID();
+  const bytes = await readFile(source);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const objects = new Map<string, Buffer>([
+    [`${id}/scenerra.sqlite`, bytes],
+    [`${id}/point.json`, Buffer.from(JSON.stringify({
+      version: 1, id, captured: new Date().toISOString(), sha256, files: 0,
+    }))],
+  ]);
+  const store = {
+    async put(key: string, file: string) { objects.set(key, await readFile(file)); },
+    async get(key: string, file: string) {
+      const data = objects.get(key);
+      if (!data) throw new Error(`missing object: ${key}`);
+      await writeFile(file, data, { flag: 'wx' });
+    },
+  };
+  const target = join(root, 'restored');
+  await mkdir(target);
+  await assert.rejects(restorePoint(id, target, store), /missing object: .*\/scenaria\.sqlite/);
+  assert.deepEqual(await readdir(target), []);
 });
