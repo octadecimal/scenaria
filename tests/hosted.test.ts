@@ -16,7 +16,7 @@ import { backupPoint, restorePoint } from '../apps/hosted/recovery.ts';
 import { archivedBuild, seedArtwork } from './revision-fixture.ts';
 
 test('rehearse a consistent private point, including the file used only by an older revision', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'scenerra-recovery-'));
+  const root = await mkdtemp(join(tmpdir(), 'scenaria-recovery-'));
   const path = join(root, 'scenerra.sqlite');
   const db = openDatabase(path);
   const worker = openDatabase(path);

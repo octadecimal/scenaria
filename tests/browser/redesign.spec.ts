@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -674,7 +674,7 @@ test('a saved redesign warning stays with its own method during review and after
 
 test('Desktop launcher uses independent opt-ins and recovers the workspace on restart', async ({ page }) => {
   test.setTimeout(60_000);
-  const workspace = await mkdtemp(join(tmpdir(), 'scenerra-trial-launch-'));
+  const workspace = await mkdtemp(join(tmpdir(), 'scenaria-trial-launch-'));
   const fake = await redesignProvider(true);
   const port = await freePort();
   const origin = 'http://127.0.0.1:' + port;
@@ -740,6 +740,88 @@ test('Desktop launcher uses independent opt-ins and recovers the workspace on re
     try { await stop?.(); } finally {
       await fake.close();
       await rm(workspace, { force: true, recursive: true });
+    }
+  }
+});
+
+test('Desktop launcher defaults to Scenaria directories without touching old ones and reopens old or copied workspaces', async ({ page }) => {
+  test.setTimeout(90_000);
+  const localAppData = await mkdtemp(join(tmpdir(), 'scenaria-trial-appdata-'));
+  const oldRedesignDir = join(localAppData, 'Scenerra-RedesignTrial');
+  const newRedesignDir = join(localAppData, 'Scenaria-RedesignTrial');
+  const oldMaterialDir = join(localAppData, 'Scenerra-MaterialTrial');
+  const newMaterialDir = join(localAppData, 'Scenaria-MaterialTrial');
+  await mkdir(oldRedesignDir);
+  await writeFile(join(oldRedesignDir, 'sentinel.txt'), 'keep-old');
+  await mkdir(oldMaterialDir);
+  await writeFile(join(oldMaterialDir, 'sentinel.txt'), 'keep-old-material');
+  const fake = await redesignProvider(true);
+  const port = await freePort();
+  const origin = 'http://127.0.0.1:' + port;
+  let stop: (() => Promise<void>) | undefined;
+  async function launch(...flags: string[]) {
+    const child = spawn(process.execPath, ['--import', 'tsx', 'tools/trial-redesign.mjs',
+      '--port', String(port), '--comfy', fake.origin, ...flags],
+    { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, LOCALAPPDATA: localAppData } });
+    const exit = once(child, 'exit');
+    let diagnostics = '';
+    child.stderr.setEncoding('utf8').on('data', text => { diagnostics += text; });
+    child.stdout.resume();
+    stop = async () => {
+      if (child.exitCode === null) child.stdin.end('q\n');
+      const [code] = await exit;
+      expect(code, diagnostics).toBe(0);
+    };
+    await expect.poll(async () => {
+      if (child.exitCode !== null) throw new Error(diagnostics || 'Trial exited before startup');
+      return (await fetch(origin + '/session').catch(() => undefined))?.status;
+    }, { timeout: 12_000 }).toBe(200);
+  }
+  try {
+    // Default redesign start creates only Scenaria-RedesignTrial and leaves Scenerra-RedesignTrial untouched.
+    await launch();
+    expect(await readdir(oldRedesignDir)).toEqual(['sentinel.txt']);
+    expect(await readFile(join(oldRedesignDir, 'sentinel.txt'), 'utf8')).toBe('keep-old');
+    expect(await readdir(newRedesignDir)).toContain('redesign-trial.key');
+    expect((await readdir(localAppData)).sort()).toEqual(['Scenaria-RedesignTrial', 'Scenerra-MaterialTrial', 'Scenerra-RedesignTrial']);
+    await stop?.();
+
+    // Default empty start creates only Scenaria-MaterialTrial and leaves Scenerra-MaterialTrial untouched.
+    await launch('--empty-start');
+    expect(await readdir(oldMaterialDir)).toEqual(['sentinel.txt']);
+    expect(await readFile(join(oldMaterialDir, 'sentinel.txt'), 'utf8')).toBe('keep-old-material');
+    expect(await readdir(newMaterialDir)).toContain('material-trial.key');
+    expect((await readdir(localAppData)).sort()).toEqual(['Scenaria-MaterialTrial', 'Scenaria-RedesignTrial', 'Scenerra-MaterialTrial', 'Scenerra-RedesignTrial']);
+    await stop?.();
+
+    // Seed and reopen a synthetic trial from an old-named directory through --workspace.
+    await rm(oldRedesignDir, { recursive: true });
+    await launch('--workspace', oldRedesignDir);
+    await openProject(page, { origin });
+    await expect(button(page, 'Generate variant')).toBeVisible();
+    const projectUrl = page.url();
+    await stop?.();
+
+    await launch('--workspace', oldRedesignDir);
+    await page.goto(projectUrl);
+    await button(page, 'Left lantern').click();
+    await expect(button(page, 'Generate variant')).toBeVisible();
+    await stop?.();
+
+    // Copy the old directory to a new private one with the new name, verify files, and reopen the copy.
+    const copiedDir = join(localAppData, 'Scenaria-RedesignTrial-copy');
+    await cp(oldRedesignDir, copiedDir, { recursive: true });
+    expect(await readdir(copiedDir)).toEqual(await readdir(oldRedesignDir));
+    await launch('--workspace', copiedDir);
+    await page.goto(projectUrl);
+    await button(page, 'Left lantern').click();
+    await expect(button(page, 'Generate variant')).toBeVisible();
+    await stop?.();
+  } finally {
+    await page.close();
+    try { await stop?.(); } finally {
+      await fake.close();
+      await rm(localAppData, { force: true, recursive: true });
     }
   }
 });

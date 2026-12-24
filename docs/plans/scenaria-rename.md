@@ -332,32 +332,29 @@ Keep live providers out of CI.
 
 ### Slice 5: Rename local and test-only names
 
-- **Status:** in progress
+- **Status:** merged in #148
 - **Merge:** on green
 
-Picked for a build by the user on 2026-12-23.
+Renamed the renderer's `Symbol.for('scenaria.sceneRenderer.canvas')` key,
+disposable directory prefixes across tests, smoke tools, and recovery staging,
+and the `Scenaria-MaterialTrial` and `Scenaria-RedesignTrial` trial launcher
+defaults along with the `Scenaria-RedesignComfy` editor guide examples. Added
+browser test coverage for the renderer key, default trial directories leaving
+old directories untouched, and reopening old or copied workspaces via
+`--workspace`.
 
-**Outcome** Local tools, tests and the renderer use Scenaria names. Nothing
-the hosted instance stores or exchanges changes. The slice covers:
+Rules:
 
-- `Symbol.for('scenaria.sceneRenderer.canvas')`. The key lives only as long as
-  a page, so reload open local previews after updating.
-- Disposable directory prefixes in tests, smoke tools and recovery staging.
-- `Scenaria-MaterialTrial` and `Scenaria-RedesignTrial` defaults in
-  [the trial launcher](../../tools/trial-redesign.mjs) and
-  `Scenaria-RedesignComfy` in the editor guide.
-
-Add no fallback to an old trial directory. The guide shows how to reopen one
-with an absolute `--workspace` path. To carry one over, stop the launcher and its
-ComfyUI process, copy the directory to a new private one with the new name,
-compare the files and open the copy. Never rename it in place. Keep the original
-as the backup. The operator does this on both machines in Switch 2.
-
-**Verify** Run lint, typecheck, unit tests, build and the affected browser
-tests. Prove a second renderer on the same canvas is still refused. Reopen a
-synthetic trial from an old-named directory through `--workspace` and from a
-verified copy with the new name. Prove a default start creates only the new
-directory and leaves an existing old one untouched.
+- Claim canvases with `Symbol.for('scenaria.sceneRenderer.canvas')` and reload
+  open local previews after updating.
+- Use `scenaria-` prefixes for new disposable test, smoke, and staging
+  directories.
+- Never fall back to `Scenerra-MaterialTrial` or `Scenerra-RedesignTrial` on
+  a default trial start. Reopen an older trial directory via `--workspace`, or
+  carry it over with the steps in the
+  [editor guide](../../apps/editor/live/README.md). Stop the launcher and its
+  ComfyUI process first, compare the copied files, never rename the directory in
+  place and keep the original as the backup.
 
 ### Slice 6: Rename the disposable hosting templates
 

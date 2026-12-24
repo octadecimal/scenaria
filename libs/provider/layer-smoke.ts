@@ -55,7 +55,7 @@ const themes = [
   },
 ];
 
-const directory = live ? await mkdtemp(join(tmpdir(), 'scenerra-layers-')) : undefined;
+const directory = live ? await mkdtemp(join(tmpdir(), 'scenaria-layers-')) : undefined;
 if (directory) console.log('Private proof output', directory);
 const { signal } = new AbortController();
 type Assets = Awaited<ReturnType<LayerResolver>>;

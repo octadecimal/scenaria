@@ -11,7 +11,7 @@ import 'tsx/esm';
 const { createApi } = await import('../apps/api/http.ts');
 
 export async function conceptFixture(buildEnabled = true) {
-  const dir = mkdtempSync(join(tmpdir(), 'scenerra-concepts-'));
+  const dir = mkdtempSync(join(tmpdir(), 'scenaria-concepts-'));
   const path = join(dir, 'db.sqlite');
   const artworkRoot = join(dir, 'artwork');
   const worker = openDatabase(path);
