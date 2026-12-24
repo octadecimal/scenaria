@@ -152,9 +152,9 @@ services without modifying anything:
 
 ```sh
 df -h /opt /var/lib /etc
-readlink -f /opt/scenerra-dev/current
-cat /opt/scenerra-dev/current/REVISION
-cat /opt/scenerra-dev/current/MIGRATIONS.sha256
+sudo readlink -f /opt/scenerra-dev/current
+sudo cat /opt/scenerra-dev/current/REVISION
+sudo cat /opt/scenerra-dev/current/MIGRATIONS.sha256
 sudo systemctl status --no-pager \
   scenerra-dev-api.socket scenerra-dev-api.service \
   scenerra-dev-worker.service scenerra-dev-egress.service \
@@ -168,16 +168,21 @@ and rename the tunnel in place without placing the account certificate on the
 VPS), Tailscale policy, GitHub settings and any R2 bucket access, and list
 local launchers that set old variables. Stop if anything is missing.
 
-Create the new accounts, group and directory trees beside the old ones:
+Create the new accounts, group and directory trees beside the old ones.
+Create only `/opt/scenaria-dev` here and let the release bootstrap installer
+create `/opt/scenaria-dev/releases` (the installer refuses if `releases`
+already exists). Leave `/var/lib/scenaria-dev` as an empty root-owned `0700`
+directory until Step 6 runs `carry-state.js` and applies the runtime
+ownership:
 
 ```sh
 sudo groupadd --system scenaria-dev-data
 sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin scenaria-dev-api
 sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin scenaria-dev-worker
 
-sudo install -d -m 0755 -o root -g root /opt/scenaria-dev /opt/scenaria-dev/releases
+sudo install -d -m 0755 -o root -g root /opt/scenaria-dev
 sudo install -d -m 0700 -o root -g root /etc/scenaria-dev /etc/scenaria-edge
-sudo install -d -m 0700 -o scenaria-dev-api -g scenaria-dev-api /var/lib/scenaria-dev
+sudo install -d -m 0700 -o root -g root /var/lib/scenaria-dev
 ```
 
 Install the pinned Node runtime under `/opt/scenaria-dev/node` under root
@@ -185,6 +190,7 @@ ownership (copying the verified pinned runtime tree without mutating the old
 copy) and verify its version:
 
 ```sh
+sudo test ! -e /opt/scenaria-dev/node || { echo 'STOP: /opt/scenaria-dev/node already exists' >&2; false; }
 sudo cp -a /opt/scenerra-dev/node /opt/scenaria-dev/node
 sudo chown -R root:root /opt/scenaria-dev/node
 /opt/scenaria-dev/node/bin/node --version
@@ -234,15 +240,19 @@ EOF
 ```
 
 From a root-owned staging directory `<STAGE_DIR>` containing the reviewed
-`apps/hosted/dev` files, render and validate the firewall files without
-applying them yet:
+`apps/hosted/dev` files, render and validate the firewall files as root
+without applying them yet. Confirm the rendered `provider.nft` contains the
+`table inet scenaria_dev` header and no unrendered `@DESKTOP` placeholder:
 
 ```sh
-sudo install -m 0600 -o root -g root /dev/null /etc/scenaria-dev/provider.nft
-sed -e 's/@DESKTOP4@/<DESKTOP_IP4>/g' -e 's/@DESKTOP6@/<DESKTOP_IP6>/g' \
-  <STAGE_DIR>/provider.nft | sudo tee /etc/scenaria-dev/provider.nft >/dev/null
-sudo install -m 0600 -o root -g root <STAGE_DIR>/provider-switch.nft /etc/scenaria-dev/provider-switch.nft
-sudo install -m 0600 -o root -g root <STAGE_DIR>/provider-rollback.nft /etc/scenaria-dev/provider-rollback.nft
+sudo sh -eu -c '
+  install -m 0600 -o root -g root /dev/null /etc/scenaria-dev/provider.nft
+  sed -e "s/@DESKTOP4@/$2/g" -e "s/@DESKTOP6@/$3/g" "$1/provider.nft" > /etc/scenaria-dev/provider.nft
+  grep -q "^table inet scenaria_dev {\$" /etc/scenaria-dev/provider.nft
+  ! grep -q "@DESKTOP" /etc/scenaria-dev/provider.nft
+' _ '<STAGE_DIR>' '<DESKTOP_IP4>' '<DESKTOP_IP6>'
+sudo install -m 0600 -o root -g root '<STAGE_DIR>/provider-switch.nft' /etc/scenaria-dev/provider-switch.nft
+sudo install -m 0600 -o root -g root '<STAGE_DIR>/provider-rollback.nft' /etc/scenaria-dev/provider-rollback.nft
 
 sudo nft -c -f /etc/scenaria-dev/provider.nft
 sudo nft -c -f /etc/scenaria-dev/provider-switch.nft
@@ -252,17 +262,20 @@ Install the new systemd units and generation drop-in, reload systemd, verify
 the rendered units, and leave every new unit stopped and disabled:
 
 ```sh
-sudo install -m 0644 -o root -g root <STAGE_DIR>/scenaria-dev-api.socket /etc/systemd/system/scenaria-dev-api.socket
-sudo install -m 0644 -o root -g root <STAGE_DIR>/scenaria-dev-api.service /etc/systemd/system/scenaria-dev-api.service
-sudo install -m 0644 -o root -g root <STAGE_DIR>/scenaria-dev-egress.service /etc/systemd/system/scenaria-dev-egress.service
-sed 's/@DESKTOP4@/<DESKTOP_IP4>/g' <STAGE_DIR>/scenaria-dev-worker.service \
-  | sudo tee /etc/systemd/system/scenaria-dev-worker.service >/dev/null
-sudo chmod 0644 /etc/systemd/system/scenaria-dev-worker.service
-sudo install -m 0644 -o root -g root <STAGE_DIR>/scenaria-tunnel.service /etc/systemd/system/scenaria-tunnel.service
+sudo install -m 0644 -o root -g root '<STAGE_DIR>/scenaria-dev-api.socket' /etc/systemd/system/scenaria-dev-api.socket
+sudo install -m 0644 -o root -g root '<STAGE_DIR>/scenaria-dev-api.service' /etc/systemd/system/scenaria-dev-api.service
+sudo install -m 0644 -o root -g root '<STAGE_DIR>/scenaria-dev-egress.service' /etc/systemd/system/scenaria-dev-egress.service
+sudo sh -eu -c '
+  install -m 0644 -o root -g root /dev/null /etc/systemd/system/scenaria-dev-worker.service
+  sed "s/@DESKTOP4@/$2/g" "$1/scenaria-dev-worker.service" > /etc/systemd/system/scenaria-dev-worker.service
+  grep -q "^IPAddressAllow=$2/32\$" /etc/systemd/system/scenaria-dev-worker.service
+  ! grep -q "@DESKTOP" /etc/systemd/system/scenaria-dev-worker.service
+' _ '<STAGE_DIR>' '<DESKTOP_IP4>'
+sudo install -m 0644 -o root -g root '<STAGE_DIR>/scenaria-tunnel.service' /etc/systemd/system/scenaria-tunnel.service
 
 # Only when enabling the private development worker:
 sudo install -d -m 0755 -o root -g root /etc/systemd/system/scenaria-dev-api.service.d
-sudo install -m 0644 -o root -g root <STAGE_DIR>/generation.conf /etc/systemd/system/scenaria-dev-api.service.d/generation.conf
+sudo install -m 0644 -o root -g root '<STAGE_DIR>/generation.conf' /etc/systemd/system/scenaria-dev-api.service.d/generation.conf
 
 sudo systemctl daemon-reload
 sudo systemd-analyze verify \
@@ -271,30 +284,51 @@ sudo systemd-analyze verify \
   scenaria-tunnel.service
 ```
 
+Back up the host's SSH server configuration into a fresh root-only directory
+`<SSH_BACKUP_DIR>` **before** making any SSH changes:
+
+```sh
+sudo sh -eu -c '
+  test ! -e "$1"
+  install -d -m 0700 -o root -g root "$1"
+  cp -a /etc/ssh/sshd_config "$1/"
+  if [ -d /etc/ssh/sshd_config.d ]; then
+    cp -a /etc/ssh/sshd_config.d "$1/"
+  fi
+' _ '<SSH_BACKUP_DIR>'
+```
+
 Run the reviewed bootstrap installer from [the release guide](../release/README.md)
-once with a fresh dedicated Ed25519 key pair, compare effective `sshd`
-settings for the old and new deploy accounts with `sudo sshd -T -C`, back up
-SSH config before any edit while keeping an administrator session open, check
-`sudo sshd -t`, reload SSH only if changed, and verify both the new forced
-command and an existing administrator login (restoring saved SSH files if
-either fails). Create the new GitHub variables and store the new private key
-as the new dev secret, keeping automatic deployment off/unset.
+once with a fresh dedicated Ed25519 key pair (this creates
+`/opt/scenaria-dev/releases` and the root helper directory). Compare
+effective `sshd` settings for the old and new deploy accounts with
+`sudo sshd -T -C`. Keep an administrator session open before editing SSH
+configuration, check `sudo sshd -t`, reload SSH only if changed, and verify
+both the new forced command and an existing administrator login (restoring
+from `<SSH_BACKUP_DIR>` if either fails). Create the new GitHub variables
+and store the new private key as the new dev secret, keeping automatic
+deployment off/unset.
 
 Stage and publish the verified final release archive `<FINAL_RELEASE_ZIP>` by
 hand under `/opt/scenaria-dev` using the new receiver's `lock`, `unpack` and
-`current` checks (the receiver refuses first activation once state exists):
+`current` checks (the receiver refuses first activation once state exists).
+Load the extensionless `activate` helper through `SourceFileLoader` with
+`python3 -I -B` so no `__pycache__` is written into the helper directory:
 
 ```sh
-printf '%s  %s\n' '<DIGEST>' '<FINAL_RELEASE_ZIP>' | sha256sum -c -
-sudo python3 -I - '<NEW_RECEIVER_HELPERS>' '<FINAL_RELEASE_ZIP>' \
+printf '%s  %s\n' '<DIGEST>' '<FINAL_RELEASE_ZIP>' | sudo sha256sum -c -
+sudo python3 -I -B - '<NEW_RECEIVER_HELPERS>' '<FINAL_RELEASE_ZIP>' \
   '<ORDER>' '<SHA>' '<ARTIFACT>' '<RUN_ID>' '<ATTEMPT>' '<DIGEST>' <<'PY'
-import importlib.util, os, sys, tempfile
+import importlib.machinery, importlib.util, os, sys, tempfile
 from pathlib import Path
 
 helpers, archive, order, sha, artifact, run_id, attempt, digest = sys.argv[1:]
-spec = importlib.util.spec_from_file_location("activate", Path(helpers) / "activate")
+helper_path = Path(helpers) / "activate"
+loader = importlib.machinery.SourceFileLoader("activate", str(helper_path))
+spec = importlib.util.spec_from_loader("activate", loader)
+assert spec is not None, "could not load receiver helper"
 activate = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(activate)
+loader.exec_module(activate)
 
 os.umask(0o022)
 root = Path("/opt/scenaria-dev")
@@ -320,7 +354,8 @@ with activate.lock(root):
     print("staged", target)
 PY
 
-diff -u /opt/scenerra-dev/current/MIGRATIONS.sha256 /opt/scenaria-dev/current/MIGRATIONS.sha256
+sudo diff -u /opt/scenerra-dev/current/MIGRATIONS.sha256 /opt/scenaria-dev/current/MIGRATIONS.sha256
+sudo test ! -e /opt/scenaria-dev/worker || { echo 'STOP: /opt/scenaria-dev/worker already exists' >&2; false; }
 sudo cp -a /opt/scenaria-dev/current/. /opt/scenaria-dev/worker
 sudo chown -R root:root /opt/scenaria-dev/worker
 ```
@@ -330,7 +365,8 @@ sudo chown -R root:root /opt/scenaria-dev/worker
 If R2 backups are configured, take and verify an online recovery point with
 the old release first. In the app, pause or cancel queued and waiting jobs.
 Then close ingress, let the worker finish its current turn, stop the old
-runtime units and confirm no writer remains:
+worker, API and socket, and confirm no process still listens on 3190/3191 or
+has the old database open before copying:
 
 ```sh
 sudo systemctl stop scenerra-tunnel.service
@@ -338,39 +374,55 @@ sudo systemctl stop scenerra-dev-worker.service
 sudo systemctl stop scenerra-dev-api.service scenerra-dev-api.socket
 pgrep -af 'scenerra-dev|scenerra-tunnel' || true
 sudo ss -ltnp 'sport = :3190 or sport = :3191' || true
+sudo sh -eu -c '
+  for p in /var/lib/scenerra-dev /var/lib/scenerra-dev/scenerra.sqlite \
+    /var/lib/scenerra-dev/scenerra.sqlite-wal /var/lib/scenerra-dev/scenerra.sqlite-shm \
+    /var/lib/scenerra-dev/scenerra.sqlite-journal; do
+    if [ -e "$p" ] && fuser -v "$p"; then
+      echo "STOP: process still has $p open" >&2
+      exit 1
+    fi
+  done
+  echo "Confirmed: no process has /var/lib/scenerra-dev or its database files open."
+'
 ```
 
-Record any job not yet finished, paused or cancelled. Take a private
-root-owned cold copy `<BACKUP_DIR>` (mode `0700`) of the whole old state
-(preserving ownership, modes, sidecars and artwork), configuration, units,
-SSH configuration and both release targets:
+Record any job not yet finished, paused or cancelled. Choose a **new**
+private root-owned directory `<BACKUP_DIR>` for each attempt (never reuse an
+earlier attempt's directory) and copy the whole old state (preserving
+ownership, modes, sidecars and artwork), configuration, units, SSH
+configuration and both release targets:
 
 ```sh
-sudo install -d -m 0700 -o root -g root <BACKUP_DIR>
-sudo cp -a /var/lib/scenerra-dev <BACKUP_DIR>/state
-sudo cp -a /etc/scenerra-dev <BACKUP_DIR>/etc-dev
-sudo cp -a /etc/scenerra-edge <BACKUP_DIR>/etc-edge
-sudo install -d -m 0700 -o root -g root <BACKUP_DIR>/units <BACKUP_DIR>/releases
-sudo cp -a /etc/systemd/system/scenerra-dev-api.socket \
-  /etc/systemd/system/scenerra-dev-api.service \
-  /etc/systemd/system/scenerra-dev-worker.service \
-  /etc/systemd/system/scenerra-dev-egress.service \
-  /etc/systemd/system/scenerra-tunnel.service \
-  <BACKUP_DIR>/units/
-if [ -d /etc/systemd/system/scenerra-dev-api.service.d ]; then
-  sudo cp -a /etc/systemd/system/scenerra-dev-api.service.d <BACKUP_DIR>/units/
-fi
-sudo cp -a /etc/ssh/sshd_config /etc/ssh/sshd_config.d <BACKUP_DIR>/ 2>/dev/null || true
-sudo cp -a "$(readlink -f /opt/scenerra-dev/current)" <BACKUP_DIR>/releases/api-current
-if [ -d /opt/scenerra-dev/worker ]; then
-  sudo cp -a /opt/scenerra-dev/worker <BACKUP_DIR>/releases/worker
-fi
+sudo sh -eu -c '
+  test ! -e "$1"
+  install -d -m 0700 -o root -g root "$1" "$1/units" "$1/releases" "$1/ssh"
+  cp -a /var/lib/scenerra-dev "$1/state"
+  cp -a /etc/scenerra-dev "$1/etc-dev"
+  cp -a /etc/scenerra-edge "$1/etc-edge"
+  for u in scenerra-dev-api.socket scenerra-dev-api.service \
+    scenerra-dev-worker.service scenerra-dev-egress.service \
+    scenerra-tunnel.service scenerra-dev-api.service.d; do
+    if [ -e "/etc/systemd/system/$u" ]; then
+      cp -a "/etc/systemd/system/$u" "$1/units/"
+    fi
+  done
+  cp -a /etc/ssh/sshd_config "$1/ssh/"
+  if [ -d /etc/ssh/sshd_config.d ]; then
+    cp -a /etc/ssh/sshd_config.d "$1/ssh/"
+  fi
+  cp -a "$(readlink -f /opt/scenerra-dev/current)" "$1/releases/api-current"
+  if [ -d /opt/scenerra-dev/worker ]; then
+    cp -a /opt/scenerra-dev/worker "$1/releases/worker"
+  fi
+' _ '<BACKUP_DIR>'
 ```
 
 Restore `<BACKUP_DIR>/state` into a fresh empty private verification directory
-`<VERIFY_COPY_DIR>` and verify integrity, foreign keys and readability with
-the old release before continuing. Do not proceed without a verified copy.
-Then disable jobs in the stopped old state:
+`<VERIFY_COPY_DIR>` (guarded with `sudo test ! -e '<VERIFY_COPY_DIR>'`) and
+verify integrity, foreign keys and readability with the old release before
+continuing. Do not proceed without a verified copy. Then disable jobs in the
+stopped old state:
 
 ```sh
 sudo install -m 0640 -o scenerra-dev-api -g scenerra-dev-data /dev/null /var/lib/scenerra-dev/jobs.disabled
@@ -380,12 +432,35 @@ sudo install -m 0640 -o scenerra-dev-api -g scenerra-dev-data /dev/null /var/lib
 
 ### Step 6: Move
 
-Run the offline state copy procedure (from Slice 7, which reads the stopped
-`/var/lib/scenerra-dev`, copies the database via SQLite's backup API and
-`art/`, compares digests, schema migrations and per-table row counts, checks
-integrity and foreign keys, writes `jobs.disabled`, and pauses queued/waiting
-jobs while marking running ones interrupted) into an empty private staging
-directory, then move its verified contents into `/var/lib/scenaria-dev`.
+Confirm the old socket, API and worker remain stopped and nothing has the old
+database open (`carry-state.js` refuses a source that changes during the copy
+or contains unknown top-level entries). Then run `carry-state.js` from the
+new release using the pinned Node by absolute path against the existing empty
+private `/var/lib/scenaria-dev` directory. `carry-state.js` copies the
+database via SQLite's backup API and `art/`, compares digests, schema
+migrations and per-table row counts, checks integrity and foreign keys,
+writes `jobs.disabled` and pauses queued/waiting jobs while marking running
+ones interrupted, writing files owned by the invoking user with modes `0600`
+and `0700`:
+
+```sh
+sudo sh -eu -c '
+  for p in /var/lib/scenerra-dev /var/lib/scenerra-dev/scenerra.sqlite \
+    /var/lib/scenerra-dev/scenerra.sqlite-wal /var/lib/scenerra-dev/scenerra.sqlite-shm \
+    /var/lib/scenerra-dev/scenerra.sqlite-journal; do
+    if [ -e "$p" ] && fuser -v "$p"; then
+      echo "STOP: process still has $p open" >&2
+      exit 1
+    fi
+  done
+  test -d /var/lib/scenaria-dev
+  [ "$(stat -c "%u:%a" /var/lib/scenaria-dev)" = "0:700" ]
+  [ -z "$(ls -A /var/lib/scenaria-dev)" ]
+  cd /opt/scenaria-dev/current
+  exec /opt/scenaria-dev/node/bin/node dist/node/apps/hosted/carry-state.js \
+    /var/lib/scenerra-dev /var/lib/scenaria-dev
+'
+```
 
 Apply the new ownership and modes to `/var/lib/scenaria-dev` while keeping
 `jobs.disabled` in place:
@@ -414,16 +489,18 @@ sudo systemctl disable --now \
   scenerra-tunnel.service scenerra-dev-worker.service \
   scenerra-dev-api.service scenerra-dev-api.socket \
   scenerra-dev-egress.service
-sudo install -d -m 0700 -o root -g root <BACKUP_DIR>/retired-units
-sudo mv /etc/systemd/system/scenerra-dev-api.socket \
-  /etc/systemd/system/scenerra-dev-api.service \
-  /etc/systemd/system/scenerra-dev-worker.service \
-  /etc/systemd/system/scenerra-dev-egress.service \
-  /etc/systemd/system/scenerra-tunnel.service \
-  <BACKUP_DIR>/retired-units/
-if [ -d /etc/systemd/system/scenerra-dev-api.service.d ]; then
-  sudo mv /etc/systemd/system/scenerra-dev-api.service.d <BACKUP_DIR>/retired-units/
-fi
+sudo sh -eu -c '
+  dst="$1/retired-units"
+  test ! -e "$dst"
+  install -d -m 0700 -o root -g root "$dst"
+  for u in scenerra-dev-api.socket scenerra-dev-api.service \
+    scenerra-dev-worker.service scenerra-dev-egress.service \
+    scenerra-tunnel.service scenerra-dev-api.service.d; do
+    if [ -e "/etc/systemd/system/$u" ]; then
+      mv "/etc/systemd/system/$u" "$dst/"
+    fi
+  done
+' _ '<BACKUP_DIR>'
 sudo systemctl daemon-reload
 ```
 
@@ -442,12 +519,13 @@ sudo nft list table inet scenaria_dev
 
 ### Step 7: Validate before any job runs
 
-Confirm `/var/lib/scenaria-dev/jobs.disabled` is present and ingress
-(`scenaria-tunnel.service`) is stopped. Start only the API (which requires
-and starts its socket) and verify loopback health against the exact SHA:
+Confirm `/var/lib/scenaria-dev/jobs.disabled` is present (stop immediately
+on `MISSING`) and ingress (`scenaria-tunnel.service`) is stopped. Start only
+the API (which requires and starts its socket) and verify loopback health
+against the exact SHA:
 
 ```sh
-test -f /var/lib/scenaria-dev/jobs.disabled
+sudo test -f /var/lib/scenaria-dev/jobs.disabled && echo present || { echo 'MISSING: stop and do not start the API without jobs.disabled' >&2; false; }
 sudo systemctl is-active scenaria-tunnel.service || true
 sudo systemctl start scenaria-dev-api.service
 curl -fsS http://127.0.0.1:3190/healthz
@@ -518,16 +596,19 @@ sudo systemctl enable \
 ### Step 9: Retain
 
 Keep `/opt/scenerra-dev`, `/var/lib/scenerra-dev`, `/etc/scenerra-dev`,
-`/etc/scenerra-edge`, `<BACKUP_DIR>` and the locked old accounts private and
-unused. Update local launchers on both machines and carry over local trial
-directories as described in the rename plan.
+`/etc/scenerra-edge`, `<BACKUP_DIR>`, `<SSH_BACKUP_DIR>` and the locked old
+accounts private and unused. Update local launchers on both machines and
+carry over local trial directories as described in the rename plan.
 
 ### Rollback
 
 At any failure from Step 5 onward, keep both automatic deployment switches
 off and run these steps in order:
 
-1. Stop and disable all new units and confirm no new writer remains:
+1. Stop and disable all new units, confirm no new writer remains, move the
+   new unit files and drop-in aside so nothing can start them as a
+   dependency, and preserve `/var/lib/scenaria-dev` separately if it was
+   populated or accepted writes (never delete state):
 
    ```sh
    sudo systemctl disable --now \
@@ -536,17 +617,53 @@ off and run these steps in order:
      scenaria-dev-egress.service
    pgrep -af 'scenaria-dev|scenaria-tunnel' || true
    sudo ss -ltnp 'sport = :3190 or sport = :3191' || true
+   sudo sh -eu -c '
+     for p in /var/lib/scenaria-dev /var/lib/scenaria-dev/scenerra.sqlite \
+       /var/lib/scenaria-dev/scenerra.sqlite-wal /var/lib/scenaria-dev/scenerra.sqlite-shm \
+       /var/lib/scenaria-dev/scenerra.sqlite-journal; do
+       if [ -e "$p" ] && fuser -v "$p"; then
+         echo "STOP: process still has $p open" >&2
+         exit 1
+       fi
+     done
+     units_dst="$1/rolled-back-new-units"
+     test ! -e "$units_dst"
+     install -d -m 0700 -o root -g root "$units_dst"
+     for u in scenaria-dev-api.socket scenaria-dev-api.service \
+       scenaria-dev-worker.service scenaria-dev-egress.service \
+       scenaria-tunnel.service scenaria-dev-api.service.d; do
+       if [ -e "/etc/systemd/system/$u" ]; then
+         mv "/etc/systemd/system/$u" "$units_dst/"
+       fi
+     done
+     if [ -d /var/lib/scenaria-dev ] && [ -n "$(ls -A /var/lib/scenaria-dev)" ]; then
+       state_dst="$1/rolled-back-new-state"
+       test ! -e "$state_dst"
+       cp -a /var/lib/scenaria-dev "$state_dst"
+     fi
+   ' _ '<BACKUP_DIR>'
+   sudo systemctl daemon-reload
    ```
 
-2. Restore the old unit files and drop-in from `<BACKUP_DIR>/retired-units/`
-   (or `<BACKUP_DIR>/units/` if Step 6 did not move them yet), reload systemd,
-   atomically swap the firewall back with
+2. Restore the old unit files and drop-in by explicit name from
+   `<BACKUP_DIR>/retired-units/` (or `<BACKUP_DIR>/units/` if Step 6 did not
+   move them yet), reload systemd, atomically swap the firewall back with
    [provider-rollback.nft](provider-rollback.nft), enable and start
    `scenerra-dev-egress.service`, and confirm only `inet scenerra_dev`
    remains while unrelated host tables are unchanged:
 
    ```sh
-   sudo cp -a <BACKUP_DIR>/retired-units/scenerra-* /etc/systemd/system/
+   sudo sh -eu -c '
+     src="$1/retired-units"
+     [ -d "$src" ] || src="$1/units"
+     for u in scenerra-dev-api.socket scenerra-dev-api.service \
+       scenerra-dev-worker.service scenerra-dev-egress.service \
+       scenerra-tunnel.service scenerra-dev-api.service.d; do
+       if [ -e "$src/$u" ]; then
+         cp -a "$src/$u" /etc/systemd/system/
+       fi
+     done
+   ' _ '<BACKUP_DIR>'
    sudo systemctl daemon-reload
    sudo nft -c -f /etc/scenaria-dev/provider-rollback.nft
    sudo nft -f /etc/scenaria-dev/provider-rollback.nft
@@ -558,35 +675,39 @@ off and run these steps in order:
 3. Restore `/etc/scenerra-dev` or `/opt/scenerra-dev` from `<BACKUP_DIR>` if
    either changed (leave `/var/lib/scenerra-dev` untouched unless its checks
    fail, in which case restore from `<BACKUP_DIR>/state`). Confirm
-   `/var/lib/scenerra-dev/jobs.disabled` is still in place, then start only
-   the old API and socket:
+   `/var/lib/scenerra-dev/jobs.disabled` is still present (stop immediately
+   on `MISSING`), then start only the old API and socket:
 
    ```sh
-   test -f /var/lib/scenerra-dev/jobs.disabled
+   sudo test -f /var/lib/scenerra-dev/jobs.disabled && echo present || { echo 'MISSING: stop and do not start the old API without jobs.disabled' >&2; false; }
    sudo systemctl start scenerra-dev-api.service
    curl -fsS http://127.0.0.1:3190/healthz
    ```
 
-4. Compare jobs in `/var/lib/scenerra-dev` against `/var/lib/scenaria-dev`.
-   In the old app, pause or cancel every queued or waiting job; with the
-   owner's approval, cancel any stuck running job without retrying it;
-   reconcile any newer writes before reopening. Keep
-   `scenerra-dev-worker.service` disabled until uncertain work is reviewed,
-   and never restart a worker that was paused before Switch 2 without approval.
+4. Compare jobs in `/var/lib/scenerra-dev` against `/var/lib/scenaria-dev`
+   (and `<BACKUP_DIR>/rolled-back-new-state` if preserved). In the old app,
+   pause or cancel every queued or waiting job; with the owner's approval,
+   cancel any stuck running job without retrying it; reconcile any newer
+   writes before reopening. Keep `scenerra-dev-worker.service` disabled until
+   uncertain work is reviewed, and never restart a worker that was paused
+   before Switch 2 without approval.
 
 5. Restore `/etc/scenerra-edge` if modified, start `scenerra-tunnel.service`
    last, restore the old tunnel name from the administrator's machine and the
-   backup schedule if changed, restore saved SSH settings if new ones caused
-   the failure, re-enable the old units at boot, and verify the old SHA,
-   sign-in, projects, artwork, egress and edge recovery checks:
+   backup schedule if changed, restore saved SSH settings from
+   `<SSH_BACKUP_DIR>` (or `<BACKUP_DIR>/ssh`) if new ones caused the failure,
+   re-enable the old units at boot, and verify the old SHA, sign-in,
+   projects, artwork, egress and edge recovery checks:
 
    ```sh
    sudo systemctl start scenerra-tunnel.service
    sudo systemctl enable \
      scenerra-dev-api.socket scenerra-dev-api.service \
      scenerra-dev-egress.service scenerra-tunnel.service
-   # Only if generation was active and the owner approved resuming it:
-   # sudo systemctl enable scenerra-dev-worker.service
+   # Only if generation was active before Switch 2, uncertain work has been
+   # reviewed, and the owner explicitly approved resuming the old worker:
+   # sudo rm /var/lib/scenerra-dev/jobs.disabled
+   # sudo systemctl enable --now scenerra-dev-worker.service
    curl -fsS http://127.0.0.1:3191/ready
    curl -fsS https://www.scenaria.app/healthz
    ```
@@ -597,3 +718,35 @@ off and run these steps in order:
    ```sh
    cloudflared tunnel rename <TUNNEL_UUID> scenerra
    ```
+
+### Forward again after a rollback
+
+To attempt Switch 2 again after a rollback, never delete state and never
+reuse an earlier attempt's `<BACKUP_DIR>`:
+
+1. Pick a fresh `<RETAINED_NEW_STATE_DIR>` and a fresh `<BACKUP_DIR>` for the
+   new attempt. Move the rolled-back `/var/lib/scenaria-dev` to the retained
+   path and recreate `/var/lib/scenaria-dev` as an empty root-owned `0700`
+   directory ready for `carry-state.js`:
+
+   ```sh
+   sudo sh -eu -c '
+     test ! -e "$1"
+     mv /var/lib/scenaria-dev "$1"
+     install -d -m 0700 -o root -g root /var/lib/scenaria-dev
+   ' _ '<RETAINED_NEW_STATE_DIR>'
+   ```
+
+2. Skip creating `scenaria-dev-api`, `scenaria-dev-worker` and
+   `scenaria-dev-data`, and skip re-running `install.sh` (the bootstrap
+   installer refuses existing accounts, helper directories, sudo policy and
+   `/opt/scenaria-dev/releases`).
+3. Reinstall the new systemd unit files and drop-in from `<STAGE_DIR>` (using
+   the Step 4 unit-installation commands, or from the prior attempt's
+   `<PREVIOUS_BACKUP_DIR>/rolled-back-new-units` if unchanged), run
+   `sudo systemctl daemon-reload` and `sudo systemd-analyze verify`, and
+   leave all new units stopped and disabled. Confirm `/etc/scenaria-dev/*`,
+   `/etc/scenaria-edge/*`, `/opt/scenaria-dev/current` and
+   `/opt/scenaria-dev/worker` match the exact rehearsed artifact (re-stage
+   only if a new artifact was built and rehearsed).
+4. Run Steps 5–9 from the top using the new `<BACKUP_DIR>`.
