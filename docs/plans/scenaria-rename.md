@@ -236,48 +236,31 @@ Rules:
 
 ### Slice 3: Bind release checks to the new GitHub name
 
-- **Status:** in progress
+- **Status:** merged in #146
 - **Merge:** on green
-
-Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 the owner approves [Switch 1](#switch-1-the-github-repository),
 `SCENERRA_DEV_DEPLOY_ENABLED` is off and deployments are drained.
 
-**Outcome** For Decision 4, the release owner prepares one PR changing the exact
-`github.repository` guard in [Plans](../../.github/workflows/plans.yml),
-the expected repository in [activate.py](../../apps/hosted/release/activate.py),
-the synthetic archive in `test_release.py` and the [release runbook](../../apps/hosted/release/README.md).
-`package_release.py` continues recording `GITHUB_REPOSITORY` in
-`PROVENANCE.json`. Keep the master push, current-head, check, recovery,
-environment, digest, order, attempt and migration checks intact. Update the
-repository naming note in `AGENTS.md`.
+Updated the `deploy_dev` repository guard in [Plans](../../.github/workflows/plans.yml),
+the receiver provenance check in [activate.py](../../apps/hosted/release/activate.py),
+the synthetic archive and provenance regressions in `test_release.py`, the
+[release runbook](../../apps/hosted/release/README.md) and the repository naming
+note in `AGENTS.md` to `octadecimal/scenaria`. Added `tests/release-workflow.test.ts`
+in CI to read and evaluate the checked-in `deploy_dev` condition directly.
 
-Keep the following delivery names stable through this switch, so that a failure
-has one cause. Slice 11 renames them.
+Rules:
 
-- Repository variable `SCENERRA_DEV_DEPLOY_ENABLED`, dev variables
-  `SCENERRA_DEV_DEPLOY_HOST`, `SCENERRA_DEV_DEPLOY_KNOWN_HOSTS`,
-  `TS_OIDC_CLIENT_ID`, `TS_OIDC_AUDIENCE` and dev secret
-  `SCENERRA_DEV_DEPLOY_SSH_KEY`. Verify names and scopes without exposing values.
-- Artifact `scenerra-dev-<sha>-<attempt>`, `scenerra-dev.zip` in packaging,
-  upload, digest check, `deploy.sh` and `test-deploy.sh`, and concurrency group
-  `scenerra-dev`.
-- `tag:scenerra-dev-deploy`, the `scenerra-dev-deploy` account, pinned host
-  key, restricted authorized key, `activate` forced command, no-argument sudo
-  rule and root-owned helpers under `/usr/local/lib/scenerra-dev`.
-
-**Verify** Add a regression proving the new repository succeeds and old
-and unrelated repository provenance fail on fresh activations before any
-switch. Same-SHA retries can skip unpacking. No test covers the workflow guard
-yet. Add one to CI that reads the checked-in `deploy_dev` condition, not a copy,
-and evaluates it for the right case and for a wrong repository, pull request,
-wrong branch, failed check, failed recovery and switch that is off. After build,
-run `python3 -B apps/hosted/release/test_release.py`, ShellCheck and
-`bash apps/hosted/release/test-deploy.sh`. Require packaging, rollback,
-egress and synthetic recovery checks. The PR cannot verify live trust, so
-follow [Switch 1](#switch-1-the-github-repository) to merge and verify it.
+- Release provenance and the `deploy_dev` workflow guard accept only
+  `octadecimal/scenaria` on fresh activations; same-SHA retries may skip
+  unpacking.
+- Keep `SCENERRA_DEV_DEPLOY_*`, `TS_OIDC_*`, `scenerra-dev` archive, artifact
+  and concurrency names, `tag:scenerra-dev-deploy`, `scenerra-dev-deploy`, and
+  `/usr/local/lib/scenerra-dev` stable until Slice 11.
+- Keep `tests/release-workflow.test.ts` reading and evaluating the checked-in
+  `deploy_dev` condition directly; extend its context and denied cases in
+  Slice 11 when switching to `SCENARIA_DEV_DEPLOY_ENABLED`.
 
 ### Slice 4: Rename application and proof environment variables
 
