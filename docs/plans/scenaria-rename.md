@@ -398,10 +398,8 @@ Rules:
 
 ### Slice 9: Rename the stored database and new recovery objects
 
-- **Status:** in progress
+- **Status:** merged in #149
 - **Merge:** on green
-
-Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 the owner approves the [Switch 2](#switch-2-the-hosted-installation) window,
@@ -410,16 +408,17 @@ deployments are drained and the combined held group passes its tests. Then
 update this PR from master, require its checks again and merge it in its turn.
 Install only the final artifact built after Slice 11 merges.
 
-**Outcome** Every current reader and writer uses `scenaria.sqlite` with its
-sidecars, including [recovery](../../apps/hosted/recovery.ts), new
-`<point>/scenaria.sqlite` objects, both hosting layouts, their guides and the
-receiver's check for existing state, with the file name only. Artwork paths,
-`point.json` and `jobs.disabled` keep their names. Add no second lookup.
+Every current reader and writer, [recovery](../../apps/hosted/recovery.ts), new
+`<point>/scenaria.sqlite` objects, both hosting layouts, their guides, and the
+release receiver's baseline check now use `scenaria.sqlite` and its sidecars
+without a second lookup.
 
-**Verify** Back up and restore a new-format point through the packaged
-rehearsal. Prove the new restore refuses an old-format point without partial
-output. Prove the receiver refuses `scenaria.sqlite` or any of its sidecars when
-no release baseline exists.
+Rules:
+
+- Read and write only `scenaria.sqlite` and its sidecars in current hosted,
+  dev, recovery, and receiver paths; add no second lookup.
+- Keep `point.json`, `jobs.disabled`, and `art/` paths unchanged, and refuse
+  old-format `<point>/scenerra.sqlite` recovery points without partial output.
 
 ### Slice 10: Rename the dev installation
 

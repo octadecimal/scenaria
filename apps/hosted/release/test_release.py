@@ -95,7 +95,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_state_without_baseline_blocks_first_activation(self):
         for suffix in ("", "-wal", "-shm", "-journal"):
-            file = self.state / ("scenerra.sqlite" + suffix)
+            file = self.state / ("scenaria.sqlite" + suffix)
             file.write_bytes(b"preserve")
             with self.subTest(suffix=suffix), self.assertRaisesRegex(ValueError, "baseline"):
                 self.run_release()
@@ -126,7 +126,7 @@ class ReleaseTests(unittest.TestCase):
     def test_changed_missing_or_malformed_migrations_never_restart(self):
         self.run_release()
         previous = activate.current(self.root)
-        db = self.state / "scenerra.sqlite"
+        db = self.state / "scenaria.sqlite"
         db.write_bytes(b"untouched")
         for contract in ("e"*64, None, "unknown"):
             with self.subTest(contract=contract), self.assertRaises(ValueError):
