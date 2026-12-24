@@ -408,6 +408,9 @@ Rules:
 - Keep `apps/hosted/carry-state.ts` available while any old-format recovery
   point is retained, and keep `tests/fixtures/old-state/` using
   `scenerra.sqlite` as fixture data so Slice 9 does not rewrite it.
+- Before switching, check that the archived old reader covers every retained
+  recovery point format; if any point requires an earlier reader, retain that
+  matching reader and verify the offline upgrade on a copy first.
 
 ### Slice 8: Rename session cookies and provider files
 

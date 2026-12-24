@@ -22,10 +22,14 @@ node dist/node/apps/hosted/carry-state.js <SOURCE_DIR> <TARGET_DIR>
 
 The command:
 
-1. Validates that `<SOURCE_DIR>` is a directory containing `scenerra.sqlite`
-   and no `scenaria.sqlite` or `scenaria.sqlite-*` files, that `<TARGET_DIR>`
-   is an existing empty directory not overlapping `<SOURCE_DIR>`, and that
-   neither contains symbolic links, hard links or special files.
+1. Validates that `<SOURCE_DIR>` is a directory containing `scenerra.sqlite`,
+   no `scenaria.sqlite` or `scenaria.sqlite-*` files, and no unexpected
+   top-level entries beyond `scenerra.sqlite`, its sidecars, `art/` and
+   `jobs.disabled`; that `<TARGET_DIR>` is an existing empty directory not
+   overlapping `<SOURCE_DIR>`; and that neither contains symbolic links, hard
+   links or special files. It snapshots every source entry's metadata before
+   copying and rechecks it immediately before publishing, refusing if the
+   source changed during the copy.
 2. Stages a private copy of `scenerra.sqlite` together with any present
    `-wal`, `-shm` or `-journal` files inside a hidden staging directory under
    `<TARGET_DIR>`. It opens only that private staged copy and uses SQLite's
@@ -34,6 +38,8 @@ The command:
    source.
 3. Copies `art/` while verifying every file's SHA-256 digest against the source
    and checking every `artwork_files` record and decoded image dimensions.
+   Standard output reports both the artwork files referenced by the database
+   and the total artwork files copied so any unreferenced files are visible.
 4. Runs `PRAGMA integrity_check` and `PRAGMA foreign_key_check`, checks
    `schema_migrations` against the release's migration history, and compares
    `schema_migrations`, `sqlite_schema`, per-table row counts and artwork
@@ -47,7 +53,13 @@ The command:
 6. Checkpoints and closes `scenaria.sqlite` cleanly with no leftover sidecars,
    then publishes only after every check succeeds: writes `jobs.disabled` into
    `<TARGET_DIR>` first (even when the source had none), renames `art/` into
-   place, and renames `scenaria.sqlite` last.
+   place and syncs `<TARGET_DIR>`, and renames `scenaria.sqlite` last.
+
+The published files and directories belong to the invoking user with private
+modes (`0600` for files and `0700` for directories). Before starting any
+service against `<TARGET_DIR>`, apply the target installation's group and
+permissions following
+[shared storage preparation](README.md#prepare-shared-storage-before-either-unit-starts).
 
 On any refusal, verification failure or interruption before publish, the source
 bytes, ownership and modes stay unchanged and no usable `scenaria.sqlite` is

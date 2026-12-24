@@ -443,6 +443,25 @@ test('carryState refuses non-empty target, invalid paths, missing DB, both names
     assert.deepEqual(await readdir(target), []);
   });
 
+  await t.test('unknown top-level source entries are refused and named in the error', async () => {
+    for (const [label, name, isDir] of [
+      ['file', 'stray-notes.txt', false],
+      ['dir', 'unexpected-dir', true],
+    ] as const) {
+      const dir = join(work, 'unknown-' + label);
+      const source = await copyFixtureState(dir);
+      const extra = join(source, name);
+      if (isDir) await mkdir(extra);
+      else await writeFile(extra, 'unexpected');
+      const target = join(dir, 'target');
+      await mkdir(target);
+      const beforeSource = await snapshotTree(source);
+      await assert.rejects(carryState(source, target), new RegExp(name.replace('.', '\\.')));
+      assert.deepEqual(await snapshotTree(source), beforeSource);
+      assert.deepEqual(await readdir(target), []);
+    }
+  });
+
   if (process.platform !== 'win32') {
     await t.test('special file (FIFO) inside source is refused on Linux', async () => {
       const dir = join(work, 'fifo');
@@ -564,6 +583,89 @@ test('interruption before publish leaves source intact and no usable-looking tar
     await assert.rejects(carryState(source, target), /empty/i);
   });
 
+  await t.test('writes jobs.disabled before scenaria.sqlite appears when artwork rename fails', async () => {
+    const dir = join(work, 'marker-before-db');
+    const source = await copyFixtureState(dir);
+    const target = join(dir, 'target');
+    await mkdir(target);
+    const beforeSource = await snapshotTree(source);
+
+    await assert.rejects(
+      carryState(source, target, {
+        async beforePublish() {
+          await mkdir(join(target, 'art'));
+          await writeFile(join(target, 'art', 'blocker'), 'occupied');
+        },
+      }),
+    );
+
+    assert.deepEqual(await snapshotTree(source), beforeSource);
+    const entries = await readdir(target);
+    assert.ok(entries.includes('jobs.disabled'), 'jobs.disabled must exist before scenaria.sqlite rename');
+    assert.ok(!entries.includes('scenaria.sqlite'), 'scenaria.sqlite must not appear when artwork publish fails');
+  });
+
+  await t.test('refuses to publish when a late commit changes source before publish', async () => {
+    const manifest = await readManifest();
+    const dir = join(work, 'late-commit');
+    const source = await copyFixtureState(dir);
+    const target = join(dir, 'target');
+    await mkdir(target);
+
+    await assert.rejects(
+      carryState(source, target, {
+        beforePublish() {
+          const live = openDatabase(join(source, 'scenerra.sqlite'));
+          try {
+            live.write(tx => enqueue(tx, manifest.projectId, 'late-commit-job', { step: 'late' }));
+          } finally {
+            live.close();
+          }
+        },
+      }),
+      /source.*changed/i,
+    );
+    assert.deepEqual(await readdir(target), []);
+  });
+
+  await t.test('refuses a torn copy when source checkpoints between reading main DB and WAL', async () => {
+    const dir = join(work, 'torn-copy');
+    const source = join(dir, 'source');
+    const target = join(dir, 'target');
+    await mkdir(source, { recursive: true });
+    await mkdir(target);
+
+    const dbPath = join(source, 'scenerra.sqlite');
+    const db = openDatabase(dbPath);
+    const raw = new DatabaseSync(dbPath);
+    try {
+      db.migrate(appMigrations);
+      const owner = db.write(tx => insertAccount(tx, 'torn-artist', 'unused'));
+      const projectId = db.write(tx => createProject(tx, owner, {
+        requestId: 'create-torn', name: 'Torn Test',
+      }).project.projectId);
+      raw.exec('PRAGMA wal_autocheckpoint = 0');
+      raw.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      // Commit WAL-only work while holding connections open so -wal is non-empty.
+      db.write(tx => enqueue(tx, projectId, 'wal-before-checkpoint', { step: 'wal' }));
+
+      await assert.rejects(
+        carryState(source, target, {
+          afterStageFile(name: string) {
+            if (name === 'scenerra.sqlite') {
+              raw.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+            }
+          },
+        }),
+        /source.*changed/i,
+      );
+      assert.deepEqual(await readdir(target), []);
+    } finally {
+      raw.close();
+      db.close();
+    }
+  });
+
   if (process.platform !== 'win32') {
     await t.test('preserves source file modes and writes private target permissions on Linux', async () => {
       const dir = join(work, 'modes');
@@ -622,6 +724,28 @@ test('carryState translates an older schema without running new migrations', asy
   }
 });
 
+test('carryState and CLI report both referenced and copied artwork counts when unreferenced files exist', async t => {
+  const manifest = await readManifest();
+  const work = await makeTempDir(t);
+  const source = await copyFixtureState(work);
+  await mkdir(join(source, 'art', 'quarantine-extra'), { recursive: true });
+  await writeFile(join(source, 'art', 'quarantine-extra', '0'), Buffer.from('unreferenced-bytes'));
+
+  const target1 = join(work, 'target1');
+  await mkdir(target1);
+  const report = await carryState(source, target1);
+  const expectedReferenced = Object.keys(manifest.artworkDigests).length;
+  assert.equal(report.artworkFiles, expectedReferenced);
+  assert.equal(report.artworkFilesCopied, expectedReferenced + 1);
+
+  const target2 = join(work, 'target2');
+  await mkdir(target2);
+  const cli = spawnSync(process.execPath, ['apps/hosted/carry-state.ts', source, target2], { encoding: 'utf8' });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.ok(cli.stdout.includes(`Artwork files referenced: ${expectedReferenced}`), cli.stdout);
+  assert.ok(cli.stdout.includes(`Artwork files copied: ${expectedReferenced + 1}`), cli.stdout);
+});
+
 test('carryState works on a minimal database with a read-only source directory', async t => {
   const work = await makeTempDir(t);
   const source = await copyFixtureState(work);
@@ -632,14 +756,17 @@ test('carryState works on a minimal database with a read-only source directory',
     await chmod(join(source, 'scenerra.sqlite'), 0o444);
     await chmod(join(source, 'scenerra.sqlite-wal'), 0o444);
     await chmod(source, 0o555);
-    t.after(async () => {
+  }
+  try {
+    const beforeSource = await snapshotTree(source);
+    const report = await carryState(source, target);
+    assert.deepEqual(await snapshotTree(source), beforeSource);
+    assert.equal(report.database, 'scenaria.sqlite');
+  } finally {
+    if (process.platform !== 'win32') {
       await chmod(source, 0o755);
       await chmod(join(source, 'scenerra.sqlite'), 0o644);
       await chmod(join(source, 'scenerra.sqlite-wal'), 0o644);
-    });
+    }
   }
-  const beforeSource = await snapshotTree(source);
-  const report = await carryState(source, target);
-  assert.deepEqual(await snapshotTree(source), beforeSource);
-  assert.equal(report.database, 'scenaria.sqlite');
 });

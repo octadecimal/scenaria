@@ -20,6 +20,7 @@ const TARGET_DB = 'scenaria.sqlite';
 const SIDECARS = ['-wal', '-shm', '-journal'] as const;
 const SOURCE_DB_FILES = new Set<string>([SOURCE_DB, ...SIDECARS.map(suffix => SOURCE_DB + suffix)]);
 const TARGET_DB_FILES = new Set<string>([TARGET_DB, ...SIDECARS.map(suffix => TARGET_DB + suffix)]);
+const ALLOWED_SOURCE_ENTRIES = new Set<string>([...SOURCE_DB_FILES, 'art', 'jobs.disabled']);
 
 export interface TableCount {
   readonly table: string;
@@ -27,6 +28,7 @@ export interface TableCount {
 }
 
 export interface CarryOptions {
+  readonly afterStageFile?: (name: string) => Promise<void> | void;
   readonly beforePublish?: () => Promise<void> | void;
 }
 
@@ -35,8 +37,23 @@ export interface CarryReport {
   readonly migrations: readonly number[];
   readonly tables: readonly TableCount[];
   readonly artworkFiles: number;
+  readonly artworkFilesCopied: number;
   readonly artworkDigests: Readonly<Record<string, string>>;
   readonly jobsChanged: readonly DisabledJob[];
+}
+
+interface SourceEntryFingerprint {
+  readonly path: string;
+  readonly kind: 'dir' | 'file';
+  readonly ino: bigint;
+  readonly size: bigint;
+  readonly mtimeNs: bigint;
+  readonly ctimeNs: bigint;
+}
+
+interface SourceSnapshot {
+  readonly rootIno: bigint;
+  readonly entries: readonly SourceEntryFingerprint[];
 }
 
 interface DatabaseSnapshot {
@@ -100,18 +117,39 @@ async function copyRegularFile(src: string, dst: string): Promise<string> {
   return targetHash;
 }
 
-async function assertNoLinksOrSpecialFiles(dir: string) {
+async function snapshotSourceEntries(dir: string, base = dir): Promise<SourceEntryFingerprint[]> {
+  const out: SourceEntryFingerprint[] = [];
   const entries = (await readdir(dir)).toSorted();
   for (const name of entries) {
     const full = join(dir, name);
-    const stat = await lstat(full);
-    if (stat.isSymbolicLink() || (stat.isFile() && stat.nlink > 1) || (!stat.isFile() && !stat.isDirectory())) {
+    const stat = await lstat(full, { bigint: true });
+    if (stat.isSymbolicLink() || (stat.isFile() && stat.nlink > 1n) || (!stat.isFile() && !stat.isDirectory())) {
       throw new RecoveryError('Source contains a link or special file');
     }
-    if (stat.isDirectory()) {
-      await assertNoLinksOrSpecialFiles(full);
+    const kind = stat.isDirectory() ? 'dir' : 'file';
+    out.push({
+      path: relative(base, full).replaceAll('\\', '/'),
+      kind,
+      ino: stat.ino,
+      size: stat.size,
+      mtimeNs: stat.mtimeNs,
+      ctimeNs: stat.ctimeNs,
+    });
+    if (kind === 'dir') {
+      out.push(...await snapshotSourceEntries(full, base));
     }
   }
+  return out;
+}
+
+async function snapshotSource(source: string): Promise<SourceSnapshot> {
+  const rootStat = await lstat(source, { bigint: true });
+  if (rootStat.isSymbolicLink()) throw new RecoveryError('Source must not be a link or special file');
+  if (!rootStat.isDirectory()) throw new RecoveryError('Source must be a directory');
+  return {
+    rootIno: rootStat.ino,
+    entries: await snapshotSourceEntries(source),
+  };
 }
 
 async function validateSourceAndTarget(source: string, target: string) {
@@ -121,7 +159,7 @@ async function validateSourceAndTarget(source: string, target: string) {
 
   let sourceStat;
   try {
-    sourceStat = await lstat(source);
+    sourceStat = await lstat(source, { bigint: true });
   } catch (error) {
     if (isEnoent(error)) throw new RecoveryError('Source directory does not exist');
     throw error;
@@ -148,9 +186,12 @@ async function validateSourceAndTarget(source: string, target: string) {
     throw new RecoveryError('Target directory must be empty');
   }
 
-  await assertNoLinksOrSpecialFiles(source);
+  const sourceSnapshot: SourceSnapshot = {
+    rootIno: sourceStat.ino,
+    entries: await snapshotSourceEntries(source),
+  };
 
-  const entries = await readdir(source);
+  const entries = (await readdir(source)).toSorted();
   const entrySet = new Set(entries);
   if (!entrySet.has(SOURCE_DB)) {
     throw new RecoveryError('Source is missing scenerra.sqlite');
@@ -158,6 +199,11 @@ async function validateSourceAndTarget(source: string, target: string) {
   for (const forbidden of TARGET_DB_FILES) {
     if (entrySet.has(forbidden)) {
       throw new RecoveryError('Source contains both old and new database names');
+    }
+  }
+  for (const name of entries) {
+    if (!ALLOWED_SOURCE_ENTRIES.has(name)) {
+      throw new RecoveryError(`Unexpected entry in source directory: ${name}`);
     }
   }
   for (const dbFile of SOURCE_DB_FILES) {
@@ -173,8 +219,9 @@ async function validateSourceAndTarget(source: string, target: string) {
   }
 
   return {
-    dbFiles: entries.filter(name => SOURCE_DB_FILES.has(name)).toSorted(),
+    dbFiles: entries.filter(name => SOURCE_DB_FILES.has(name)),
     hasArt: entrySet.has('art'),
+    sourceSnapshot,
   };
 }
 
@@ -279,7 +326,7 @@ export async function carryState(
   target: string,
   options?: CarryOptions,
 ): Promise<CarryReport> {
-  const { dbFiles, hasArt } = await validateSourceAndTarget(source, target);
+  const { dbFiles, hasArt, sourceSnapshot: initialSourceSnapshot } = await validateSourceAndTarget(source, target);
 
   const stage = await mkdtemp(join(target, '.carry-'));
   try {
@@ -294,6 +341,7 @@ export async function carryState(
     // Stage a private copy of the old database with any WAL, SHM, or journal sidecars.
     for (const file of dbFiles) {
       await copyRegularFile(join(source, file), join(stageSource, file));
+      await options?.afterStageFile?.(file);
     }
     await syncDirectory(stageSource);
 
@@ -415,11 +463,18 @@ export async function carryState(
 
     await options?.beforePublish?.();
 
-    // Publish only after every check passes. Write jobs.disabled before scenaria.sqlite.
+    // Recheck the entire source tree immediately before publishing to catch torn copies or late writes.
+    const currentSourceSnapshot = await snapshotSource(source);
+    if (!isDeepStrictEqual(currentSourceSnapshot, initialSourceSnapshot)) {
+      throw new RecoveryError('Source directory changed during copy');
+    }
+
+    // Publish only after every check passes. Write jobs.disabled and art/ before scenaria.sqlite.
     await writeFile(join(target, 'jobs.disabled'), 'disabled by carry-state\n', {
       flag: 'wx', mode: 0o600, flush: true,
     });
     await rename(stageArt, join(target, 'art'));
+    await syncDirectory(target);
     await rename(stagedTargetPath, join(target, TARGET_DB));
     await syncDirectory(target);
 
@@ -432,6 +487,7 @@ export async function carryState(
       migrations: targetSnapshot.migrations.map(m => m.id),
       tables: targetSnapshot.tables,
       artworkFiles: targetSnapshot.artworkFiles.length,
+      artworkFilesCopied: copiedArtDigests.size,
       artworkDigests,
       jobsChanged,
     };
@@ -452,7 +508,8 @@ if (import.meta.main) {
     console.log(`Carried state to ${report.database} with jobs disabled.`);
     console.log(`Migrations: ${report.migrations.length} (latest ${latestMigration})`);
     console.log(`Tables verified: ${report.tables.length}`);
-    console.log(`Artwork files verified: ${report.artworkFiles}`);
+    console.log(`Artwork files referenced: ${report.artworkFiles}`);
+    console.log(`Artwork files copied: ${report.artworkFilesCopied}`);
     console.log(`Jobs changed: ${report.jobsChanged.length}`);
     for (const job of report.jobsChanged) {
       console.log(`  ${job.jobId} (${job.projectId}, ${job.requestId}): ${job.from} -> ${job.to}`);
