@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, readFile } from 'node:fs/promises';
+import { access, readFile, writeFile } from 'node:fs/promises';
 import { chromium, expect, request } from '@playwright/test';
 import sharp from 'sharp';
 
@@ -8,6 +9,9 @@ const [phase, metadata] = process.argv.slice(2);
 const origin = 'https://127.0.0.1:3443';
 const options = { baseURL: origin, ignoreHTTPSErrors: true };
 const { projectId, revisionId } = JSON.parse(await readFile(metadata, 'utf8'));
+// What the packaged worker produced, to read again from the restored state.
+const produced = metadata + '.worker';
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
 async function session(client, username) {
   const guest = await client.get('/session');
@@ -36,6 +40,11 @@ if (phase === 'worker') {
       expect(result.ok()).toBe(true);
       return (await result.json()).state;
     }, { timeout: 45_000 }).toBe('completed');
+    const concepts = await (await client.get('/projects/' + project.projectId + '/concepts')).json();
+    const path = '/projects/' + project.projectId + '/files/' + concepts.directions[0].plan.conceptId;
+    const painting = await client.get(path);
+    expect(painting.status(), 'Worker result status').toBe(200);
+    await writeFile(produced, JSON.stringify({ path, sha256: sha256(await painting.body()) }), { flag: 'wx' });
   } finally {
     await client.dispose();
   }
@@ -78,6 +87,10 @@ if (phase === 'worker') {
     await page.getByLabel('Username').fill('artist');
     await page.getByLabel('Password').fill('test');
     await button('Sign in').click();
+    const result = JSON.parse(await readFile(produced, 'utf8'));
+    const restored = await page.request.get(result.path);
+    expect(restored.status(), 'Restored worker result status').toBe(200);
+    expect(sha256(await restored.body()), 'Restored worker result bytes').toBe(result.sha256);
     await page.getByRole('button', { name: /Recovery Garden/ }).click();
     await expect.poll(lanternPixel, { timeout: 15_000 }).toEqual([116, 62, 40]);
     await checkEditorConnection('open restored scene');

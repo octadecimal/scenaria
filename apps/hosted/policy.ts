@@ -43,7 +43,7 @@ export function checkPolicy(origin: string, api: number, worker: number, policy:
 if (import.meta.main) {
   const uid = (name: string) => Number(execFileSync('/usr/bin/id', ['-u', name], { encoding: 'utf8' }));
   const config = readFileSync('/etc/scenaria/provider.env', 'utf8').trim();
-  const origin = /^SCENERRA_COMFY_ORIGIN=([^\s]+)$/.exec(config)?.[1];
+  const origin = /^SCENARIA_COMFY_ORIGIN=([^\s]+)$/.exec(config)?.[1];
   if (!origin) throw new Error('Invalid provider.env');
   const worker = uid('scenaria-worker');
   if (process.argv[2] === 'render') {

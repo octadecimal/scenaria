@@ -25,7 +25,7 @@ samples cannot establish artistic quality.
 
 For a deliberate live run on an authorized machine outside CI, provision
 the [listed dependencies](README.md#layers-and-revisions) separately. Set
-`SCENERRA_COMFY_ORIGIN` to the trusted loopback origin and run
+`SCENARIA_COMFY_ORIGIN` to the trusted loopback origin and run
 `node libs/provider/layer-smoke.ts --live`. The runner checks for an idle
 queue before every submission and stops on failure.
 
@@ -178,7 +178,7 @@ generation remain explicit repair methods.
 ## Local fill v6
 
 Run `node --test libs/provider/tests/streaks.test.ts` with
-`SCENERRA_PLATE_PROOF` pointing to an existing scratch directory for
+`SCENARIA_PLATE_PROOF` pointing to an existing scratch directory for
 synthetic inputs, guides, samples, plates and CPU background renders.
 The frame and two corner masks overlap across the full width of a
 1152 × 672 landscape. The same clean synthetic sample drives both fills.
@@ -219,7 +219,7 @@ Inspect the marked areas. This test uses no live generation or artist data.
 ## Local fill v5
 
 Run `node --test libs/provider/tests/lighting-plate.test.ts libs/provider/tests/boundary.test.ts`.
-Set `SCENERRA_PLATE_PROOF` to an existing scratch directory to save the
+Set `SCENARIA_PLATE_PROOF` to an existing scratch directory to save the
 synthetic wall, occluded input and both echo results alongside the older
 comparison sheets. The wall has a lighting gradient, a baseboard and a
 floor step. A frame and two props hide parts of all three, with the left
@@ -327,7 +327,7 @@ acceptance.
 ## Local fill v4
 
 Run `node --test libs/provider/tests/boundary.test.ts` offline. Set
-`SCENERRA_PLATE_PROOF` to an existing scratch directory to print the
+`SCENARIA_PLATE_PROOF` to an existing scratch directory to print the
 metrics and write comparison PNGs. Each sheet starts with the intact
 reference and the occluded source, then the v4 guide and adverse sample.
 The remaining three rows show v3 on the left and v4 on the right.

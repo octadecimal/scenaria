@@ -52,9 +52,9 @@ only the shared `scenaria-data` group. Both need group read/write access to
 local `/var/lib/scenaria` (2770), its `scenerra.sqlite` with WAL sidecars and
 `art/` directory. Use the shared app migrations. Give neither user access
 to the other's secrets or permission to change code, policy or units.
-Root-only `/etc/scenaria/api.env` contains just SCENERRA_ORIGIN and
-SCENERRA_SESSION_KEY as specified in [the API guide](../api/README.md).
-The worker reads SCENERRA_COMFY_ORIGIN from its own environment. SIGTERM
+Root-only `/etc/scenaria/api.env` contains just SCENARIA_ORIGIN and
+SCENARIA_SESSION_KEY as specified in [the API guide](../api/README.md).
+The worker reads SCENARIA_COMFY_ORIGIN from its own environment. SIGTERM
 must signal the worker loop, allow the current turn to settle and then
 close SQLite. Never restart the worker with the API or kill it on a short
 stop timer. Investigate a stuck writer before forcing shutdown.
@@ -87,7 +87,7 @@ Use a dedicated IPv4 tailnet address for Desktop. The following example
 is synthetic. Root-only `/etc/scenaria/provider.env` contains one line.
 
 ```text
-SCENERRA_COMFY_ORIGIN=http://100.90.80.70:8188
+SCENARIA_COMFY_ORIGIN=http://100.90.80.70:8188
 ```
 
 The only effective outgoing grant for the dedicated VPS tag must be

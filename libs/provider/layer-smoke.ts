@@ -11,10 +11,10 @@ import { recordSmoke } from './smoke-record.ts';
 
 const [mode, ...extra] = process.argv.slice(2);
 const live = mode === '--live';
-const origin = process.env.SCENERRA_COMFY_ORIGIN ?? '';
+const origin = process.env.SCENARIA_COMFY_ORIGIN ?? '';
 if ((!live && mode !== '--dry-run') || extra.length
   || (live && (process.env.CI || !origin || !['127.0.0.1', '[::1]', 'localhost'].includes(new URL(origin).hostname)))) {
-  throw Error('Use --dry-run or opt into an explicit local smoke with --live and SCENERRA_COMFY_ORIGIN outside CI');
+  throw Error('Use --dry-run or opt into an explicit local smoke with --live and SCENARIA_COMFY_ORIGIN outside CI');
 }
 
 const dimensions = { width: 960, height: 544 };
