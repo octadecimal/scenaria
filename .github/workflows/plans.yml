@@ -75,6 +75,9 @@ jobs:
           python3 -B apps/hosted/release/test_release.py
           shellcheck apps/hosted/release/*.sh
           bash apps/hosted/release/test-deploy.sh
+      - name: Test dev release installer
+        if: steps.changes.outputs.docs_only != 'true'
+        run: bash apps/hosted/release/test-install.sh
       - name: Package and smoke-test the tested build
         id: package
         if: steps.changes.outputs.docs_only != 'true'
@@ -84,8 +87,8 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: scenerra-dev-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/scenerra-dev.zip
+          name: scenaria-dev-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/scenaria-dev.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -100,12 +103,12 @@ jobs:
       github.repository == 'octadecimal/scenaria' &&
       github.event_name == 'push' && github.ref == 'refs/heads/master' &&
       needs.check.result == 'success' && needs.recovery.result == 'success' &&
-      vars.SCENERRA_DEV_DEPLOY_ENABLED == 'true'
+      vars.SCENARIA_DEV_DEPLOY_ENABLED == 'true'
     environment: dev
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     concurrency:
-      group: scenerra-dev
+      group: scenaria-dev
       queue: max
     permissions:
       contents: read
@@ -115,7 +118,7 @@ jobs:
       DIGEST: ${{ needs.check.outputs.digest }}
       ORDER: ${{ needs.check.outputs.order }}
       ATTEMPT: ${{ needs.check.outputs.attempt }}
-      HOST: ${{ vars.SCENERRA_DEV_DEPLOY_HOST }}
+      HOST: ${{ vars.SCENARIA_DEV_DEPLOY_HOST }}
     steps:
       - name: Require an exact artifact ID and check master
         id: head
@@ -149,20 +152,20 @@ jobs:
         run: |
           [[ -n "$CLIENT" && -n "$AUDIENCE" ]]
           python3 -c 'import ipaddress,os,sys; sys.exit(ipaddress.ip_address(os.environ["HOST"]) not in ipaddress.ip_network("100.64.0.0/10"))'
-          printf '%s  %s\n' "$DIGEST" "$RUNNER_TEMP/release/scenerra-dev.zip" | sha256sum -c -
+          printf '%s  %s\n' "$DIGEST" "$RUNNER_TEMP/release/scenaria-dev.zip" | sha256sum -c -
       - name: Join the tailnet using a short-lived deploy identity
         if: steps.head.outputs.current == 'true'
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
         with:
           oauth-client-id: ${{ vars.TS_OIDC_CLIENT_ID }}
           audience: ${{ vars.TS_OIDC_AUDIENCE }}
-          tags: tag:scenerra-dev-deploy
+          tags: tag:scenaria-dev-deploy
           version: 1.104.4
           use-cache: 'false'
-          ping: ${{ vars.SCENERRA_DEV_DEPLOY_HOST }}
-      - name: Activate Scenerra dev
+          ping: ${{ vars.SCENARIA_DEV_DEPLOY_HOST }}
+      - name: Activate Scenaria dev
         if: steps.head.outputs.current == 'true'
         env:
-          DEPLOY_KNOWN_HOSTS: ${{ vars.SCENERRA_DEV_DEPLOY_KNOWN_HOSTS }}
-          DEPLOY_SSH_KEY: ${{ secrets.SCENERRA_DEV_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.SCENARIA_DEV_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_SSH_KEY: ${{ secrets.SCENARIA_DEV_DEPLOY_SSH_KEY }}
         run: bash apps/hosted/release/deploy.sh

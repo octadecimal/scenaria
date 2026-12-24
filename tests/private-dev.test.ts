@@ -320,12 +320,12 @@ test('the private dev socket is the only host listener and the service has its o
   assert.match(worker, /^Requires=scenaria-dev-egress.service$/m);
   assert.match(worker, /^After=scenaria-dev-egress.service network-online.target$/m);
   assert.match(worker, /^ConditionPathExists=!\/var\/lib\/scenaria-dev\/jobs.disabled$/m);
-  assert.match(worker, /^ConditionPathExists=\/var\/lib\/scenaria-dev\/[^/\n]+\.sqlite$/m);
+  assert.match(worker, /^ConditionPathExists=\/var\/lib\/scenaria-dev\/scenaria\.sqlite$/m);
   assert.match(worker, /^User=scenaria-dev-worker$/m);
   assert.match(worker, /^Group=scenaria-dev-data$/m);
   assert.match(worker, /^WorkingDirectory=\/opt\/scenaria-dev\/worker$/m);
   assert.match(worker, /^EnvironmentFile=\/etc\/scenaria-dev\/provider.env$/m);
-  assert.match(worker, /^Environment=[A-Z0-9_]+_DATABASE=\/var\/lib\/scenaria-dev\/[^/\n]+\.sqlite$/m);
+  assert.match(worker, /^Environment=SCENARIA_DATABASE=\/var\/lib\/scenaria-dev\/scenaria\.sqlite$/m);
   assert.match(worker, /^Environment=[A-Z0-9_]+_ARTWORK_ROOT=\/var\/lib\/scenaria-dev\/art$/m);
   assert.match(worker, /^ExecStartPre=\/usr\/bin\/cmp --silent MIGRATIONS.sha256 \/opt\/scenaria-dev\/current\/MIGRATIONS.sha256$/m);
   assert.match(worker, /^ExecStartPre=\+\/usr\/sbin\/nft -f \/etc\/scenaria-dev\/provider.nft$/m);
@@ -360,7 +360,7 @@ test('the private dev socket is the only host listener and the service has its o
   assert.match(rollbackSwap, /^include "\/etc\/scenerra-dev\/provider\.nft"$/m);
 
   const server = readDev('server.ts');
-  assert.match(server, /openApiDatabase\('\/var\/lib\/scenaria-dev\/[^'/]+\.sqlite'\)/);
+  assert.match(server, /openApiDatabase\('\/var\/lib\/scenaria-dev\/scenaria\.sqlite'\)/);
   assert.match(server, /artworkRoot:\s*'\/var\/lib\/scenaria-dev\/art'/);
   assert.doesNotMatch(server, /\/var\/lib\/scenerra-dev/);
 

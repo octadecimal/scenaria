@@ -19,12 +19,12 @@ printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$tmp/host"
 reply=$(
   {
     printf '%s %s %s %s %s %s\n' "$GITHUB_SHA" "$ORDER" "$ARTIFACT" "$GITHUB_RUN_ID" "$ATTEMPT" "$DIGEST"
-    cat "$RUNNER_TEMP/release/scenerra-dev.zip"
+    cat "$RUNNER_TEMP/release/scenaria-dev.zip"
   } | timeout --kill-after=10s 540 ssh -F /dev/null -T -i "$tmp/key" -o BatchMode=yes -o IdentitiesOnly=yes \
     -o IdentityAgent=none -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$tmp/host" \
     -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o UpdateHostKeys=no \
     -o ForwardAgent=no -o ClearAllForwardings=yes -o ConnectTimeout=20 \
-    "scenerra-dev-deploy@$HOST" activate
+    "scenaria-dev-deploy@$HOST" activate
 )
 if [[ $reply == "activated releases/$ORDER-$GITHUB_SHA-$ARTIFACT-$DIGEST" ]]; then
   result=Activated
