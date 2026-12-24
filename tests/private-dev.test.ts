@@ -320,13 +320,13 @@ test('the private dev socket is the only host listener and the service has its o
   assert.match(worker, /^Requires=scenaria-dev-egress.service$/m);
   assert.match(worker, /^After=scenaria-dev-egress.service network-online.target$/m);
   assert.match(worker, /^ConditionPathExists=!\/var\/lib\/scenaria-dev\/jobs.disabled$/m);
-  assert.match(worker, /^ConditionPathExists=\/var\/lib\/scenaria-dev\/[^/\n]+\.sqlite$/m);
+  assert.match(worker, /^ConditionPathExists=\/var\/lib\/scenaria-dev\/scenaria\.sqlite$/m);
   assert.match(worker, /^User=scenaria-dev-worker$/m);
   assert.match(worker, /^Group=scenaria-dev-data$/m);
   assert.match(worker, /^WorkingDirectory=\/opt\/scenaria-dev\/worker$/m);
   assert.match(worker, /^EnvironmentFile=\/etc\/scenaria-dev\/provider.env$/m);
-  assert.match(worker, /^Environment=[A-Z0-9_]+_DATABASE=\/var\/lib\/scenaria-dev\/[^/\n]+\.sqlite$/m);
-  assert.match(worker, /^Environment=[A-Z0-9_]+_ARTWORK_ROOT=\/var\/lib\/scenaria-dev\/art$/m);
+  assert.match(worker, /^Environment=SCENARIA_DATABASE=\/var\/lib\/scenaria-dev\/scenaria\.sqlite$/m);
+  assert.match(worker, /^Environment=SCENARIA_ARTWORK_ROOT=\/var\/lib\/scenaria-dev\/art$/m);
   assert.match(worker, /^ExecStartPre=\/usr\/bin\/cmp --silent MIGRATIONS.sha256 \/opt\/scenaria-dev\/current\/MIGRATIONS.sha256$/m);
   assert.match(worker, /^ExecStartPre=\+\/usr\/sbin\/nft -f \/etc\/scenaria-dev\/provider.nft$/m);
   assert.match(worker, /^ExecStart=\/opt\/scenaria-dev\/node\/bin\/node dist\/node\/apps\/worker\/server.js$/m);
@@ -360,7 +360,7 @@ test('the private dev socket is the only host listener and the service has its o
   assert.match(rollbackSwap, /^include "\/etc\/scenerra-dev\/provider\.nft"$/m);
 
   const server = readDev('server.ts');
-  assert.match(server, /openApiDatabase\('\/var\/lib\/scenaria-dev\/[^'/]+\.sqlite'\)/);
+  assert.match(server, /openApiDatabase\('\/var\/lib\/scenaria-dev\/scenaria\.sqlite'\)/);
   assert.match(server, /artworkRoot:\s*'\/var\/lib\/scenaria-dev\/art'/);
   assert.doesNotMatch(server, /\/var\/lib\/scenerra-dev/);
 
@@ -373,4 +373,39 @@ test('the private dev socket is the only host listener and the service has its o
   assert.match(edge, /hostname: scenerra\.com\n\s+service: http:\/\/127\.0\.0\.1:3190/);
   assert.match(edge, /service: http_status:404/);
   assert.match(edge, /stop just `scenaria-tunnel\.service`/);
+});
+
+test('the hosted dev API, worker, receiver and guides agree on every Scenaria name', () => {
+  const read = (path: string) => readFileSync('apps/' + path, 'utf8').replaceAll('\r', '');
+  const units = ['api.socket', 'api.service', 'worker.service', 'egress.service']
+    .map(name => read('hosted/dev/scenaria-dev-' + name)).join('\n');
+  const server = read('hosted/dev/server.ts');
+  const guide = read('hosted/dev/README.md');
+  const receiver = read('hosted/release/activate.py');
+  const installer = read('hosted/release/install.sh');
+  const command = read('hosted/release/forced-command.sh');
+  const deploy = read('hosted/release/deploy.sh');
+  const runtime = [units, server, read('hosted/dev/generation.conf'), read('hosted/dev/provider.nft'),
+    read('hosted/dev/scenaria-tunnel.service'), receiver, installer, command, deploy].join('\n');
+  assert.doesNotMatch(runtime, /scenerra/i);
+
+  // One value for each root, whichever component names it.
+  const only = (source: string, pattern: RegExp) => [...new Set(Array.from(source.matchAll(pattern), m => m[0]))].sort();
+  assert.deepEqual(only(runtime, /\/var\/lib\/[\w-]+/g), ['/var/lib/scenaria-dev']);
+  assert.deepEqual(only(runtime, /\/opt\/[\w-]+/g), ['/opt/scenaria-dev']);
+  assert.deepEqual(only(runtime, /\/etc\/scen[\w-]+/g), ['/etc/scenaria-dev', '/etc/scenaria-edge']);
+  assert.deepEqual(only(runtime, /\/usr\/local\/lib\/[\w-]+/g), ['/usr/local/lib/scenaria-dev']);
+  assert.deepEqual(only(units + server + receiver, /\bscen\w+\.sqlite/g), ['scenaria.sqlite']);
+  assert.match(receiver, /UNIT = "scenaria-dev-api\.service"/);
+  assert.match(installer, /^account=scenaria-dev-deploy$/m);
+  assert.match(deploy, /scenaria-dev-deploy@/);
+
+  // The guide writes exactly the settings that the servers read and the units do not set.
+  const names = (source: string, pattern: RegExp) => [...new Set(Array.from(source.matchAll(pattern), m => m[1]!))].sort();
+  const readByServers = names(server + read('worker/server.ts'), /\b(SCENARIA_[A-Z_]+)\b/g);
+  const written = names(guide, /^(SCENARIA_[A-Z_]+)=/gm);
+  const setByUnits = names(units, /^Environment=(SCENARIA_[A-Z_]+)=/gm);
+  assert.deepEqual([...written, ...setByUnits].sort(), readByServers);
+  assert.doesNotMatch(guide, /^\s*SCENERRA_/m);
+  assert.doesNotMatch(guide, /\/scenaria-dev\/scenerra|\/scenerra-dev\/scenaria/);
 });

@@ -457,10 +457,8 @@ Rules:
 
 ### Slice 11: Rename the delivery path
 
-- **Status:** in progress
+- **Status:** merged in #150
 - **Merge:** on green
-
-Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 the owner approves the [Switch 2](#switch-2-the-hosted-installation) window,
@@ -469,36 +467,28 @@ deployments are drained and the combined held group passes its tests. Then
 update this PR from master, require its checks again and merge it last.
 Install only the final artifact built from that merge.
 
-**Outcome** The receiver, installer, forced command and `deploy.sh` use the
-`scenaria-dev-deploy` account and tag, `/usr/local/lib/scenaria-dev`, and Slice
-10's directories and API units. [Plans](../../.github/workflows/plans.yml) uses
-`SCENARIA_DEV_DEPLOY_*` settings, `scenaria-dev-<sha>-<attempt>`,
-`scenaria-dev.zip`, the `scenaria-dev` concurrency group and a new step label.
-The `dev` environment, `TS_OIDC_CLIENT_ID` and `TS_OIDC_AUDIENCE` stay.
+Renamed the receiver, bootstrap installer, forced command, deploy script,
+packaging archive, release guide and [Plans](../../.github/workflows/plans.yml)
+delivery names to Scenaria, added the disposable-runner installer test
+(`apps/hosted/release/test-install.sh`), and documented distinct key
+provisioning, `sshd -T -C` comparisons and manual first activation.
 
-Work can start before Slice 3 merges. When integrating it, keep its exact
-`octadecimal/scenaria` workflow guard and receiver provenance check unchanged.
+Rules:
 
-The release guide covers what the installer doesn't:
-
-- A distinct restricted key pair for the new account. The old key isn't reused.
-- The host's SSH server settings, which the installer never touches. Compare the
-  effective settings for the old and new accounts with `sshd -T -C`, including
-  `Match`, `AllowUsers`, `AuthorizedKeysFile` and login methods.
-- The first activation by hand, described in Switch 2.
-
-**Verify** Run the receiver and deploy script tests, ShellCheck and packaging.
-Extend Slice 3's guard test to prove the deploy job is skipped while the new
-switch is unset, even if the old one is on. Add an installer test that runs only
-on the disposable GitHub-hosted runner. It proves a clean install, then a
-refusal for each existing account, group, helper directory, sudo policy, release
-tree and `current` link, with nothing changed. Prove activation still rolls back
-on a failed health check.
-
-After the last refresh, add one check over the combined tree: every runtime
-variable, database file, state and artwork path, account, unit and release path
-agrees between the API, worker, receiver and guides, and no component mixes old
-and new roots.
+- Use `scenaria-dev-deploy`, `tag:scenaria-dev-deploy`,
+  `/usr/local/lib/scenaria-dev`, `/etc/sudoers.d/scenaria-dev-deploy`,
+  `/opt/scenaria-dev`, `/var/lib/scenaria-dev`, `scenaria-dev-api.service`,
+  `scenaria-dev-api.socket`, `SCENARIA_DEV_DEPLOY_*`,
+  `scenaria-dev-<sha>-<attempt>`, `scenaria-dev.zip` and concurrency group
+  `scenaria-dev` for dev delivery (`dev`, `TS_OIDC_CLIENT_ID` and
+  `TS_OIDC_AUDIENCE` stay).
+- Provision a new deploy account with a distinct restricted Ed25519 key pair,
+  compare effective SSH server settings with `sshd -T -C` before changing
+  `sshd` configuration, and perform the first activation by hand under
+  `/opt/scenaria-dev/.activate.lock` when existing state has no `current`
+  baseline.
+- Run `apps/hosted/release/test-install.sh` only on the disposable
+  GitHub-hosted Linux runner; it must refuse to run anywhere else.
 
 ### Slice 12: Close the rename
 
