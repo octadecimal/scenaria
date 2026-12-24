@@ -151,7 +151,7 @@ test('rehearse a consistent private point, including the file used only by an ol
 });
 
 test('restore refuses an old-format point without partial output', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'scenerra-recovery-old-'));
+  const root = await mkdtemp(join(tmpdir(), 'scenaria-recovery-old-'));
   const source = join(root, 'source.sqlite');
   const db = openDatabase(source);
   t.after(async () => {

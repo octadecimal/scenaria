@@ -688,7 +688,7 @@ until step 5.
    in.
 
    From the administrator's machine, rename the tunnel
-   [in place by ID](https://developers.cloudflare.com/tunnel/reference/useful-commands/),
+   in place by ID through the Cloudflare API (`cloudflared` has no rename command),
    keeping its UUID and credential. Never delete it. No configuration uses the
    name, so a failed rename doesn't end the window, but fix it before Slice 12.
    Replace the old deploy tag and its grant with the new tag, limited to TCP 22
