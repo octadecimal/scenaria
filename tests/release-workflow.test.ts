@@ -2,16 +2,27 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+export const DEPLOY_ENABLED_VAR = 'SCENERRA_DEV_DEPLOY_ENABLED';
+
+const EXPECTED_PATHS = [
+  'github.repository',
+  'github.event_name',
+  'github.ref',
+  'needs.check.result',
+  'needs.recovery.result',
+  `vars.${DEPLOY_ENABLED_VAR}`,
+] as const;
+
+type GuardPath = (typeof EXPECTED_PATHS)[number];
+
+export interface GuardClause {
+  path: GuardPath;
+  literal: string;
+}
+
 export interface DeployGuardContext {
-  github: {
-    repository: string;
-    event_name: string;
-    ref: string;
-  };
-  needs: {
-    check: { result: string };
-    recovery: { result: string };
-  };
+  github: { repository: string; event_name: string; ref: string };
+  needs: { check: { result: string }; recovery: { result: string } };
   vars: Record<string, string | undefined>;
 }
 
@@ -24,343 +35,115 @@ export interface DeployGuardOverrides {
   vars?: Record<string, string | undefined>;
 }
 
-type Token =
-  | { kind: 'string'; value: string }
-  | { kind: 'boolean'; value: boolean }
-  | { kind: 'null'; value: null }
-  | { kind: 'path'; value: string }
-  | { kind: 'op'; value: '&&' | '||' | '==' | '!=' | '!' | '(' | ')' };
-
-type ExprValue = string | boolean | null;
-
 const plansWorkflowUrl = new URL('../.github/workflows/plans.yml', import.meta.url);
+const CLAUSE_PATTERN = /^([A-Za-z_][A-Za-z0-9_.]*)\s*==\s*'([^']*)'$/;
 
-function lineIndent(line: string): number {
-  let count = 0;
-  while (count < line.length && line[count] === ' ') count += 1;
-  return count;
+function indentOf(line: string): number {
+  let n = 0;
+  while (n < line.length && line[n] === ' ') n += 1;
+  return n;
 }
 
-function stripInlineComment(raw: string): string {
-  let inSingle = false;
-  let inDouble = false;
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i];
-    if (ch === "'" && !inDouble) {
-      if (inSingle && raw[i + 1] === "'") {
-        i += 1;
-        continue;
-      }
-      inSingle = !inSingle;
-    } else if (ch === '"' && !inSingle) {
-      if (inDouble && raw[i - 1] === '\\') continue;
-      inDouble = !inDouble;
-    } else if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(raw[i - 1] ?? ''))) {
-      return raw.slice(0, i).trimEnd();
-    }
-  }
-  return raw.trimEnd();
+export function readPlansWorkflow(): string {
+  return readFileSync(plansWorkflowUrl, 'utf8');
 }
 
-function unquoteYamlScalar(raw: string): string {
-  const trimmed = stripInlineComment(raw).trim();
-  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
-    return trimmed.slice(1, -1).replaceAll("''", "'");
-  }
-  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    return JSON.parse(trimmed) as string;
-  }
-  return trimmed;
-}
-
-function foldBlockScalar(lines: string[], style: '>' | '|'): string {
-  if (style === '|') return lines.join('\n').trim();
-  const paragraphs: string[] = [];
-  let current: string[] = [];
-  for (const line of lines) {
-    if (line.length === 0) {
-      if (current.length > 0) {
-        paragraphs.push(current.join(' '));
-        current = [];
-      }
-      paragraphs.push('');
-    } else {
-      current.push(line);
-    }
-  }
-  if (current.length > 0) paragraphs.push(current.join(' '));
-  return paragraphs.join('\n').trim();
-}
-
-function stripActionsWrapper(expression: string): string {
-  const match = /^\$\{\{\s*([\s\S]*?)\s*\}\}$/.exec(expression.trim());
-  return match?.[1] ?? expression.trim();
-}
-
-function extractJobIfCondition(workflowSource: string, jobName: string): string {
+function extractDeployDevCondition(workflowSource: string): string {
   const lines = workflowSource.replaceAll('\r\n', '\n').split('\n');
-  let jobsLine = -1;
-  for (let i = 0; i < lines.length; i += 1) {
-    if (/^jobs:\s*(?:#.*)?$/.test(lines[i] ?? '')) {
-      jobsLine = i;
-      break;
-    }
-  }
-  assert.notEqual(jobsLine, -1, 'Could not find top-level jobs section in workflow');
+  const jobsLines = lines.flatMap((line, i) => (/^jobs:\s*(?:#.*)?$/.test(line) ? [i] : []));
+  assert.equal(jobsLines.length, 1, 'Expected exactly one top-level jobs section');
 
   let jobLine = -1;
   let jobIndent = -1;
-  for (let i = jobsLine + 1; i < lines.length; i += 1) {
-    const line = lines[i] ?? '';
+  for (let i = jobsLines[0]! + 1; i < lines.length; i += 1) {
+    const line = lines[i]!;
     const trimmed = line.trim();
-    if (trimmed.length === 0 || trimmed.startsWith('#')) continue;
-    const indent = lineIndent(line);
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const indent = indentOf(line);
     if (indent === 0) break;
     if (jobIndent === -1) jobIndent = indent;
-    if (indent === jobIndent && trimmed.startsWith(`${jobName}:`)) {
+    if (indent === jobIndent && /^deploy_dev:\s*(?:#.*)?$/.test(trimmed)) {
+      assert.equal(jobLine, -1, 'Duplicate deploy_dev job');
       jobLine = i;
-      break;
     }
   }
-  assert.notEqual(jobLine, -1, `Could not find job ${jobName} in workflow`);
+  assert.notEqual(jobLine, -1, 'Missing deploy_dev job');
 
   let fieldIndent = -1;
+  let condition: string | undefined;
   for (let i = jobLine + 1; i < lines.length; i += 1) {
-    const line = lines[i] ?? '';
+    const line = lines[i]!;
     const trimmed = line.trim();
-    if (trimmed.length === 0 || trimmed.startsWith('#')) continue;
-    const indent = lineIndent(line);
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const indent = indentOf(line);
     if (indent <= jobIndent) break;
     if (fieldIndent === -1) fieldIndent = indent;
-    if (indent !== fieldIndent) continue;
+    if (indent !== fieldIndent || !trimmed.startsWith('if:')) continue;
 
-    const match = /^if:\s*(.*)$/.exec(trimmed);
-    if (!match) continue;
+    assert.equal(condition, undefined, 'Duplicate if field on deploy_dev');
+    assert.match(trimmed, /^if:\s*>-\s*$/, `deploy_dev.if must use a bare >- block scalar, got: ${trimmed}`);
 
-    const rest = stripInlineComment(match[1] ?? '').trim();
-    const blockMatch = /^([>|])([+-])?$/.exec(rest);
-    if (!blockMatch) {
-      const value = stripActionsWrapper(unquoteYamlScalar(rest));
-      assert.ok(value.length > 0, `Empty if condition on job ${jobName}`);
-      return value;
-    }
-
-    const style = blockMatch[1] as '>' | '|';
-    const rawBlock: string[] = [];
-    let contentIndent = -1;
+    const block: string[] = [];
     for (let j = i + 1; j < lines.length; j += 1) {
-      const blockLine = lines[j] ?? '';
-      if (blockLine.trim().length === 0) {
-        rawBlock.push('');
+      const next = lines[j]!;
+      if (!next.trim()) {
+        block.push('');
         continue;
       }
-      const indentJ = lineIndent(blockLine);
-      if (indentJ <= fieldIndent) break;
-      if (contentIndent === -1) contentIndent = indentJ;
-      assert.ok(
-        indentJ >= contentIndent,
-        `Inconsistent indentation in ${jobName}.if block scalar at line ${j + 1}`,
-      );
-      rawBlock.push(blockLine.slice(contentIndent));
+      if (indentOf(next) <= fieldIndent) break;
+      block.push(next);
     }
-    const value = stripActionsWrapper(foldBlockScalar(rawBlock, style));
-    assert.ok(value.length > 0, `Empty block if condition on job ${jobName}`);
-    return value;
+    while (block.length > 0 && block.at(-1) === '') block.pop();
+    assert.ok(block.length > 0, 'Empty deploy_dev.if block');
+
+    const contentIndent = indentOf(block[0]!);
+    assert.ok(contentIndent > fieldIndent, 'Invalid deploy_dev.if block indentation');
+    const folded = block.map(blockLine => {
+      assert.ok(blockLine.trim().length > 0, 'Blank line inside deploy_dev.if block is not allowed');
+      assert.equal(indentOf(blockLine), contentIndent, 'Inconsistent indentation in deploy_dev.if block');
+      return blockLine.slice(contentIndent).trim();
+    });
+    condition = folded.join(' ');
+    i += block.length;
   }
 
-  assert.fail(`Could not find if condition on job ${jobName}`);
+  assert.ok(condition !== undefined, 'Missing if field on deploy_dev');
+  assert.ok(!condition.includes('${{') && !condition.includes('}}'), 'deploy_dev.if must not use ${{ }}');
+  return condition;
 }
 
-function tokenize(expression: string): Token[] {
-  const tokens: Token[] = [];
-  let i = 0;
-  while (i < expression.length) {
-    const ch = expression[i] ?? '';
-    if (/\s/.test(ch)) {
-      i += 1;
-      continue;
-    }
-    const two = expression.slice(i, i + 2);
-    if (two === '&&' || two === '||' || two === '==' || two === '!=') {
-      tokens.push({ kind: 'op', value: two });
-      i += 2;
-      continue;
-    }
-    if (ch === '!' || ch === '(' || ch === ')') {
-      tokens.push({ kind: 'op', value: ch });
-      i += 1;
-      continue;
-    }
-    if (ch === "'") {
-      i += 1;
-      let value = '';
-      let closed = false;
-      while (i < expression.length) {
-        if (expression[i] === "'") {
-          if (expression[i + 1] === "'") {
-            value += "'";
-            i += 2;
-            continue;
-          }
-          i += 1;
-          closed = true;
-          break;
-        }
-        value += expression[i] ?? '';
-        i += 1;
-      }
-      assert.ok(closed, `Unterminated string literal in expression: ${expression}`);
-      tokens.push({ kind: 'string', value });
-      continue;
-    }
-    const pathMatch = /^[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*/.exec(
-      expression.slice(i),
-    );
-    if (pathMatch) {
-      const raw = pathMatch[0];
-      if (raw === 'true' || raw === 'false') {
-        tokens.push({ kind: 'boolean', value: raw === 'true' });
-      } else if (raw === 'null') {
-        tokens.push({ kind: 'null', value: null });
-      } else {
-        tokens.push({ kind: 'path', value: raw });
-      }
-      i += raw.length;
-      continue;
-    }
-    assert.fail(`Unsupported token at offset ${i} in expression: ${expression}`);
-  }
-  return tokens;
+export function parseDeployDevGuard(workflowSource: string): GuardClause[] {
+  const rawClauses = extractDeployDevCondition(workflowSource).split('&&');
+  assert.equal(
+    rawClauses.length,
+    EXPECTED_PATHS.length,
+    `Expected ${EXPECTED_PATHS.length} &&-joined comparisons, got ${rawClauses.length}`,
+  );
+  const expected = new Set<string>(EXPECTED_PATHS);
+  const seen = new Set<string>();
+  return rawClauses.map(raw => {
+    const match = CLAUSE_PATTERN.exec(raw.trim());
+    assert.ok(match, `Unsupported clause in deploy_dev.if: ${raw.trim()}`);
+    const path = match[1]!;
+    assert.ok(expected.has(path) && !seen.has(path), `Unexpected or duplicate path: ${path}`);
+    seen.add(path);
+    return { path: path as GuardPath, literal: match[2]! };
+  });
 }
 
-function resolvePath(path: string, context: DeployGuardContext): ExprValue {
-  const parts = path.split('.');
-  const root = parts[0];
-  if (root === 'github' && parts.length === 2) {
-    const key = parts[1];
-    if (key === 'repository' || key === 'event_name' || key === 'ref') {
-      return context.github[key];
-    }
-  }
-  if (root === 'needs' && parts.length === 3 && parts[2] === 'result') {
-    const job = parts[1];
-    if (job === 'check' || job === 'recovery') {
-      return context.needs[job].result;
-    }
-  }
-  if (root === 'vars' && parts.length === 2) {
-    const key = parts[1];
-    if (key !== undefined) return context.vars[key] ?? '';
-  }
-  assert.fail(`Unexpected context path in deploy_dev condition: ${path}`);
-}
-
-function isTruthy(value: ExprValue): boolean {
-  if (typeof value === 'boolean') return value;
-  if (value === null) return false;
-  return value.length > 0;
-}
-
-function equalsActions(left: ExprValue, right: ExprValue): boolean {
-  if (typeof left === 'string' && typeof right === 'string') {
-    return left.toLowerCase() === right.toLowerCase();
-  }
-  return left === right;
-}
-
-function evaluateActionsExpression(expression: string, context: DeployGuardContext): boolean {
-  const tokens = tokenize(expression);
-  let index = 0;
-
-  function peek(): Token | undefined {
-    return tokens[index];
-  }
-
-  function consume(): Token {
-    const token = tokens[index];
-    assert.ok(token !== undefined, `Unexpected end of expression: ${expression}`);
-    index += 1;
-    return token;
-  }
-
-  function parseOr(): ExprValue {
-    let left = parseAnd();
-    while (peek()?.kind === 'op' && peek()?.value === '||') {
-      consume();
-      const right = parseAnd();
-      left = isTruthy(left) ? left : right;
-    }
-    return left;
-  }
-
-  function parseAnd(): ExprValue {
-    let left = parseEquality();
-    while (peek()?.kind === 'op' && peek()?.value === '&&') {
-      consume();
-      const right = parseEquality();
-      left = isTruthy(left) ? right : left;
-    }
-    return left;
-  }
-
-  function parseEquality(): ExprValue {
-    let left = parseUnary();
-    while (peek()?.kind === 'op' && (peek()?.value === '==' || peek()?.value === '!=')) {
-      const op = consume().value;
-      const right = parseUnary();
-      const eq = equalsActions(left, right);
-      left = op === '==' ? eq : !eq;
-    }
-    return left;
-  }
-
-  function parseUnary(): ExprValue {
-    if (peek()?.kind === 'op' && peek()?.value === '!') {
-      consume();
-      return !isTruthy(parseUnary());
-    }
-    return parsePrimary();
-  }
-
-  function parsePrimary(): ExprValue {
-    const token = consume();
-    if (token.kind === 'op' && token.value === '(') {
-      const inner = parseOr();
-      const closing = consume();
-      assert.ok(closing.kind === 'op' && closing.value === ')', 'Expected closing parenthesis');
-      return inner;
-    }
-    if (token.kind === 'string' || token.kind === 'boolean' || token.kind === 'null') {
-      return token.value;
-    }
-    if (token.kind === 'path') {
-      return resolvePath(token.value, context);
-    }
-    assert.fail(`Unexpected token ${token.value} in expression: ${expression}`);
-  }
-
-  const result = parseOr();
-  assert.equal(index, tokens.length, `Unexpected trailing tokens in expression: ${expression}`);
-  return isTruthy(result);
-}
-
-export function readDeployDevCondition(): string {
-  return extractJobIfCondition(readFileSync(plansWorkflowUrl, 'utf8'), 'deploy_dev');
+function resolveGuardPath(context: DeployGuardContext, path: GuardPath): string {
+  if (path === 'github.repository') return context.github.repository;
+  if (path === 'github.event_name') return context.github.event_name;
+  if (path === 'github.ref') return context.github.ref;
+  if (path === 'needs.check.result') return context.needs.check.result;
+  if (path === 'needs.recovery.result') return context.needs.recovery.result;
+  return context.vars[DEPLOY_ENABLED_VAR] ?? '';
 }
 
 export const allowedDeployContext: DeployGuardContext = {
-  github: {
-    repository: 'octadecimal/scenaria',
-    event_name: 'push',
-    ref: 'refs/heads/master',
-  },
-  needs: {
-    check: { result: 'success' },
-    recovery: { result: 'success' },
-  },
-  vars: {
-    SCENERRA_DEV_DEPLOY_ENABLED: 'true',
-  },
+  github: { repository: 'octadecimal/scenaria', event_name: 'push', ref: 'refs/heads/master' },
+  needs: { check: { result: 'success' }, recovery: { result: 'success' } },
+  vars: { [DEPLOY_ENABLED_VAR]: 'true' },
 };
 
 export function buildDeployGuardContext(overrides: DeployGuardOverrides = {}): DeployGuardContext {
@@ -374,14 +157,20 @@ export function buildDeployGuardContext(overrides: DeployGuardOverrides = {}): D
   };
 }
 
-export function evaluateDeployDevGuard(overrides: DeployGuardOverrides = {}): boolean {
-  return evaluateActionsExpression(readDeployDevCondition(), buildDeployGuardContext(overrides));
+export function evaluateDeployDevGuard(
+  overrides: DeployGuardOverrides = {},
+  workflowSource: string = readPlansWorkflow(),
+): boolean {
+  const clauses = parseDeployDevGuard(workflowSource);
+  const context = buildDeployGuardContext(overrides);
+  return clauses.every(
+    ({ path, literal }) => resolveGuardPath(context, path).toLowerCase() === literal.toLowerCase(),
+  );
 }
 
 test('deploy_dev workflow guard allows only enabled master pushes on octadecimal/scenaria after green checks', () => {
-  const condition = readDeployDevCondition();
-  assert.match(condition, /github\.repository/);
-  assert.equal(evaluateDeployDevGuard(), true);
+  const workflow = readPlansWorkflow();
+  assert.equal(evaluateDeployDevGuard({}, workflow), true);
 
   const denied: Array<[string, DeployGuardOverrides]> = [
     ['old repository', { github: { repository: 'octadecimal/scenerra' } }],
@@ -398,12 +187,46 @@ test('deploy_dev workflow guard allows only enabled master pushes on octadecimal
     ['cancelled recovery job', { needs: { recovery: { result: 'cancelled' } } }],
     ['skipped recovery job', { needs: { recovery: { result: 'skipped' } } }],
     ['switch unset', { vars: {} }],
-    ['switch false', { vars: { SCENERRA_DEV_DEPLOY_ENABLED: 'false' } }],
-    ['switch empty', { vars: { SCENERRA_DEV_DEPLOY_ENABLED: '' } }],
-    ['switch non-true string', { vars: { SCENERRA_DEV_DEPLOY_ENABLED: '1' } }],
+    ['switch false', { vars: { [DEPLOY_ENABLED_VAR]: 'false' } }],
+    ['switch empty', { vars: { [DEPLOY_ENABLED_VAR]: '' } }],
+    ['switch non-true string', { vars: { [DEPLOY_ENABLED_VAR]: '1' } }],
   ];
-
   for (const [label, overrides] of denied) {
-    assert.equal(evaluateDeployDevGuard(overrides), false, `expected deploy_dev to skip for ${label}`);
+    assert.equal(evaluateDeployDevGuard(overrides, workflow), false, `expected skip for ${label}`);
+  }
+});
+
+test('deploy_dev workflow guard rejects weakened YAML forms, mixed-type comparisons, and extra operators', () => {
+  const normalized = readPlansWorkflow().replaceAll('\r\n', '\n');
+  const body = [
+    "      github.repository == 'octadecimal/scenaria' &&",
+    "      github.event_name == 'push' && github.ref == 'refs/heads/master' &&",
+    "      needs.check.result == 'success' && needs.recovery.result == 'success' &&",
+    `      vars.${DEPLOY_ENABLED_VAR} == 'true'`,
+  ].join('\n');
+  const currentIf = `    if: >-\n${body}`;
+  assert.ok(normalized.includes(currentIf), 'expected checked-in deploy_dev.if block');
+
+  const replaceIf = (replacement: string) => normalized.replace(currentIf, replacement);
+  const appendIf = (suffix: string) => replaceIf(`${currentIf}\n      ${suffix}`);
+  const mutations: Array<[string, string]> = [
+    ['folded scalar > wrapping ${{ ... }}', replaceIf(`    if: >\n      \${{\n${body}\n      }}`)],
+    ['literal scalar | wrapping ${{ ... }}', replaceIf(`    if: |\n      \${{\n${body}\n      }}`)],
+    ['bare >- containing ${{ ... }}', replaceIf(`    if: >-\n      \${{\n${body}\n      }}`)],
+    ['folded scalar > without chomp', replaceIf(`    if: >\n${body}`)],
+    ['literal scalar |-', replaceIf(`    if: |-\n${body}`)],
+    ['multi-line plain scalar adding ||', replaceIf(`    if: ${body.trimStart()}\n      || github.event_name == 'push'`)],
+    ['blank line in >- block followed by ||', replaceIf(`${currentIf}\n\n      || github.event_name == 'push'`)],
+    ['mixed-type || vars == null', appendIf(`|| vars.${DEPLOY_ENABLED_VAR} == null`)],
+    ['mixed-type || vars == false', appendIf(`|| vars.${DEPLOY_ENABLED_VAR} == false`)],
+    ['unquoted boolean literal', replaceIf(currentIf.replace("== 'true'", '== true'))],
+    ['added || for unlisted event_name schedule', appendIf("|| github.event_name == 'schedule'")],
+    ['parenthesized clause', replaceIf(currentIf.replace("github.repository == 'octadecimal/scenaria'", "(github.repository == 'octadecimal/scenaria')"))],
+    ['function call in condition', replaceIf(currentIf.replace("needs.check.result == 'success'", 'always()'))],
+    ['missing required comparison', replaceIf(currentIf.replace(" && needs.recovery.result == 'success'", ''))],
+    ['extra unexpected comparison', appendIf("&& vars.EXTRA_FLAG == 'true'")],
+  ];
+  for (const [label, mutated] of mutations) {
+    assert.throws(() => parseDeployDevGuard(mutated), `expected rejection for ${label}`);
   }
 });
