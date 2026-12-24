@@ -98,7 +98,7 @@ if __name__ == "__main__":
     metadata = dict(repository=env["GITHUB_REPOSITORY"], sha=env["GITHUB_SHA"], node=node,
                     order=int(command("git", "rev-list", "--count", "HEAD")),
                     run=int(env["GITHUB_RUN_ID"]), attempt=int(env["GITHUB_RUN_ATTEMPT"]))
-    path = Path(env["RUNNER_TEMP"]) / "scenerra-dev.zip"
+    path = Path(env["RUNNER_TEMP"]) / "scenaria-dev.zip"
     with tempfile.TemporaryDirectory(dir=path.parent) as temp:
         package(path, metadata, Path(temp))
     with path.open("rb") as stream:

@@ -1,7 +1,7 @@
 # Scenaria release and activation
 
 One instance uses the GitHub environment `dev` and the VPS prefix
-`scenerra-dev`. SSH goes to the existing host's Tailscale IP. Browser DNS,
+`scenaria-dev`. SSH goes to the existing host's Tailscale IP. Browser DNS,
 the edge redirect to the canonical origin and tunnel configuration are
 separate. There is no promotion job or public deploy port. The archive
 includes the worker. Its [private activation](../dev/README.md#opt-in-one-private-development-account)
@@ -42,33 +42,44 @@ that fingerprint through API startup before upload.
 
 1. Use an Ubuntu x64 host with Python 3.10+, OpenSSH, systemd and sudo.
    Provision the [dev runtime](../dev/) separately. Keep the pinned Node
-   v24.19.0 at `/opt/scenerra-dev/node/bin/node`, immutable to both the
-   deploy and API accounts. Keep secrets in `/etc/scenerra-dev/api.env`
-   and synthetic state in `/var/lib/scenerra-dev`. Check that loopback TCP
+   v24.19.0 at `/opt/scenaria-dev/node/bin/node`, immutable to both the
+   deploy and API accounts. Keep secrets in `/etc/scenaria-dev/api.env`
+   and synthetic state in `/var/lib/scenaria-dev`. Check that loopback TCP
    3190 is free and the reviewed socket and API unit are installed and
    reloaded. The socket is required by the service. Activation starts it.
    For a new installation, create the empty state directory first. Provision
    accounts after the initial healthy activation and before opening ingress.
    Never run the general hosted firewall template on this shared VPS.
-2. Generate a dedicated Ed25519 key pair in a trusted admin session. Keep
-   the private key out of the repository and off the VPS. Copy the public
-   key and reviewed `install.sh`, `activate.py` and `forced-command.sh`
-   to a root-owned staging directory on the host, preserving LF endings.
-   As root there, run `bash install.sh key.pub` once. The installer refuses
-   preexisting deploy identities, helper directories, sudo policy, release
-   trees and current links. An existing `/opt/scenerra-dev` must be a
-   root-owned directory with mode 0755. Inspect partial installs manually.
-3. Confirm `sshd` uses the root-managed authorized keys in
-   `/usr/local/lib/scenerra-dev/.ssh` for `scenerra-dev-deploy`. Permit
+2. Generate a distinct, dedicated restricted Ed25519 key pair for
+   `scenaria-dev-deploy` in a trusted admin session. Never reuse an earlier
+   deploy account's key pair. Keep the private key out of the repository
+   and off the VPS. Copy the public key and reviewed `install.sh`,
+   `activate.py` and `forced-command.sh` to a root-owned staging directory
+   on the host, preserving LF endings. As root there, run
+   `bash install.sh key.pub` once. The installer refuses preexisting deploy
+   identities, helper directories, sudo policy, release trees and current
+   links. An existing `/opt/scenaria-dev` must be a root-owned directory
+   with mode 0755. Inspect partial installs manually.
+3. The installer never touches `/etc/ssh/sshd_config` or
+   `/etc/ssh/sshd_config.d/*`. Inspect and compare the effective SSH server
+   settings for `scenaria-dev-deploy` and any earlier deploy account with
+   `sshd -T -C user=<account>,host=<host>,addr=<tailscale-ip>`, checking
+   `Match` blocks, `AllowUsers`, `AuthorizedKeysFile` and login methods.
+   Confirm `sshd` uses the root-managed authorized keys in
+   `/usr/local/lib/scenaria-dev/.ssh` for `scenaria-dev-deploy`, permits
    only the dedicated key with the installed source restriction, `restrict`
-   and forced command. Disable other login methods for this account.
-   Verify `sudo -l -U scenerra-dev-deploy` allows only the installed
-   no-argument receiver. The sole accepted SSH command is `activate`.
-   Keep regular OpenSSH reachable on the VPS Tailscale IP. Do not expose
-   another listener. Verify the host Ed25519 key over a trusted admin
-   connection, independently of CI. Inspect and update root helpers and
-   systemd units separately whenever their contract changes. They never
-   update themselves from the archive.
+   and forced command, and disables password, keyboard-interactive and
+   other login methods for this account. Before changing SSH server files,
+   save the current configuration, keep a separate administrator SSH
+   session open, validate with `sshd -t`, reload `sshd` and verify both the
+   new forced command and an existing administrator login; restore the
+   saved files if either fails. Verify `sudo -l -U scenaria-dev-deploy`
+   allows only the installed no-argument receiver. The sole accepted SSH
+   command is `activate`. Keep regular OpenSSH reachable on the VPS
+   Tailscale IP. Do not expose another listener. Verify the host Ed25519
+   key over a trusted admin connection, independently of CI. Inspect and
+   update root helpers and systemd units separately whenever their contract
+   changes. They never update themselves from the archive.
 4. Keep GitHub's `dev` environment restricted to the `master` branch,
    with no tag or PR deployment rule. Protect master against history
    rewrites. Configure a dedicated Tailscale workload identity for GitHub's
@@ -79,7 +90,7 @@ that fingerprint through API startup before upload.
    Read the current prefix with
    `gh api repos/octadecimal/scenerra/actions/oidc/customization/sub`
    and compare it with the issued subject and the Tailscale binding. Limit
-   access to `tag:scenerra-dev-deploy`. Grant that ephemeral tag
+   access to `tag:scenaria-dev-deploy`. Grant that ephemeral tag
    only TCP 22 to the existing VPS. Verify that broader grants do not
    include the tag. No reusable tailnet key or OAuth secret is needed.
 
@@ -87,10 +98,10 @@ that fingerprint through API startup before upload.
 | --- | --- | --- |
 | dev variable | `TS_OIDC_CLIENT_ID` | Dedicated federated identity client ID |
 | dev variable | `TS_OIDC_AUDIENCE` | Its exact audience |
-| dev variable | `SCENERRA_DEV_DEPLOY_HOST` | VPS Tailscale IPv4 address |
-| dev variable | `SCENERRA_DEV_DEPLOY_KNOWN_HOSTS` | One line `<same IP> ssh-ed25519 <verified base64 public key>` |
-| dev secret | `SCENERRA_DEV_DEPLOY_SSH_KEY` | Dedicated OpenSSH private key with LF line breaks |
-| repository variable | `SCENERRA_DEV_DEPLOY_ENABLED` | Set to `true` last, after the above checks |
+| dev variable | `SCENARIA_DEV_DEPLOY_HOST` | VPS Tailscale IPv4 address |
+| dev variable | `SCENARIA_DEV_DEPLOY_KNOWN_HOSTS` | One line `<same IP> ssh-ed25519 <verified base64 public key>` |
+| dev secret | `SCENARIA_DEV_DEPLOY_SSH_KEY` | Distinct dedicated OpenSSH private key with LF line breaks (never reuse or read back an old secret) |
+| repository variable | `SCENARIA_DEV_DEPLOY_ENABLED` | Set to `true` last, after the above checks |
 
 Leave the repository variable unset to build without deployment. To stop
 future jobs, clear it. Revoke the key or tailnet grant for immediate access
@@ -129,8 +140,32 @@ failure removes the link and stops both service and socket. The receiver
 retains the active and prior managed releases after success. It does not
 restore the database or touch artwork. For a failed
 rollback or interrupted switch, disable deployment, inspect `current`,
-`releases`, `journalctl -u scenerra-dev-api` and health from the host.
+`releases`, `journalctl -u scenaria-dev-api` and health from the host.
 Resolve any state issue before restarting.
+
+## First activation by hand
+
+When provisioning a new installation beside existing or migrated state (such
+as Switch 2), place the first release by hand before starting services: the
+receiver refuses existing SQLite files or sidecars when no `current` release
+baseline exists.
+
+1. Obtain the exact green master artifact (`scenaria-dev.zip`) and its
+   recorded SHA, order, artifact ID, run ID, attempt, SHA-256 digest and
+   provenance. Verify the archive digest and confirm its migration
+   fingerprint matches the target database before continuing.
+2. Under the new root's receiver lock (`/opt/scenaria-dev/.activate.lock`),
+   unpack the archive with the reviewed receiver's `unpack` function and the
+   expected provenance into a fresh root-owned directory at
+   `/opt/scenaria-dev/releases/<order>-<sha>-<artifact>-<digest>`.
+3. Write that exact relative path (`releases/<order>-<sha>-<artifact>-<digest>`)
+   to `.installed` inside the unpacked directory, and atomically point the
+   relative `/opt/scenaria-dev/current` symlink at it.
+4. Check `REVISION`, `PROVENANCE.json`, `MIGRATIONS.sha256` and confirm that
+   the receiver's own `current` check accepts `/opt/scenaria-dev/current`.
+5. When the optional worker is enabled, make the worker's separate
+   root-owned copy at `/opt/scenaria-dev/worker` outside `releases/` so
+   receiver pruning never touches it.
 
 ## Changing the database contract
 
@@ -173,6 +208,8 @@ maintenance window with a host administrator.
 
 After `npm run build`, run `python3 -B apps/hosted/release/test_release.py` and
 `bash apps/hosted/release/test-deploy.sh` without credentials. CI also runs
-ShellCheck and the archive smoke test. After deployment, compare the workflow
-summary's artifact ID, SHA and digest with the active link, and verify the
-canonical browser origin separately.
+ShellCheck, the archive smoke test and `bash apps/hosted/release/test-install.sh`,
+which runs only on the disposable GitHub-hosted runner and refuses to run
+elsewhere. After deployment, compare the workflow summary's artifact ID, SHA
+and digest with the active link, and verify the canonical browser origin
+separately.

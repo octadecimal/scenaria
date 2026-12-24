@@ -6,7 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export PATH="$tmp:$PATH" RUNNER_TEMP="$tmp" GITHUB_STEP_SUMMARY="$tmp/summary"
 mkdir "$tmp/release"
-printf 'fixture' > "$tmp/release/scenerra-dev.zip"
+printf 'fixture' > "$tmp/release/scenaria-dev.zip"
 export GITHUB_RUN_ID=31 ORDER=5 ATTEMPT=1 ARTIFACT=72 HOST=100.64.0.5
 export GITHUB_SHA=0123456789abcdef0123456789abcdef01234567
 export DIGEST=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
@@ -15,7 +15,7 @@ cat > "$tmp/ssh" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $* == *"StrictHostKeyChecking=yes"* && $* == *"GlobalKnownHostsFile=/dev/null"* ]]
-[[ $* == *"scenerra-dev-deploy@$HOST activate" ]]
+[[ $* == *"scenaria-dev-deploy@$HOST activate" ]]
 [[ -z ${DEPLOY_SSH_KEY-} ]]
 read -r header
 [[ $header == "$GITHUB_SHA $ORDER $ARTIFACT $GITHUB_RUN_ID $ATTEMPT $DIGEST" ]]
@@ -37,3 +37,7 @@ if DEPLOY_KNOWN_HOSTS='* ssh-ed25519 fixture' bash deploy.sh; then exit 1; fi
 status=0
 SSH_ORIGINAL_COMMAND='activate force' sh forced-command.sh || status=$?
 [[ $status == 126 ]]
+if env -u GITHUB_ACTIONS -u RUNNER_ENVIRONMENT bash test-install.sh 2>"$tmp/install-err"; then exit 1; fi
+grep -Fq 'Refusing to run installer test' "$tmp/install-err"
+if GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted bash test-install.sh 2>"$tmp/install-err"; then exit 1; fi
+grep -Fq 'Refusing to run installer test' "$tmp/install-err"

@@ -4,10 +4,10 @@
 set -euo pipefail
 umask 022
 [[ $EUID == 0 && $# == 1 ]] || { echo "usage: sudo bash install.sh key.pub" >&2; exit 64; }
-account=scenerra-dev-deploy
-helpers=/usr/local/lib/scenerra-dev
-root=/opt/scenerra-dev
-policy=/etc/sudoers.d/scenerra-dev-deploy
+account=scenaria-dev-deploy
+helpers=/usr/local/lib/scenaria-dev
+root=/opt/scenaria-dev
+policy=/etc/sudoers.d/scenaria-dev-deploy
 src=$(dirname "$(realpath "$0")")
 public=$(cat -- "$1")
 [[ $public =~ ^ssh-ed25519\ ([A-Za-z0-9+/=]+)(\ [^[:cntrl:]]*)?$ ]]

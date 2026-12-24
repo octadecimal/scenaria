@@ -197,9 +197,23 @@ class ReleaseTests(unittest.TestCase):
         self.run_release()
         before = activate.current(self.root)
         self.health.return_value = False
-        with self.assertRaisesRegex(RuntimeError, "rollback failed"):
+        with self.assertRaisesRegex(RuntimeError, "rollback failed, inspect Scenaria dev"):
             self.run_release(sha="b"*40, order=2, artifact=13)
         self.assertEqual(activate.current(self.root), before)
+
+    def test_failed_health_check_rolls_back_to_previous_release(self):
+        self.run_release()
+        before = activate.current(self.root)
+        self.health.side_effect = [False, True]
+        with self.assertRaisesRegex(RuntimeError, "did not become healthy"):
+            self.run_release(sha="b"*40, order=2, artifact=13)
+        self.assertEqual(activate.current(self.root), before)
+        self.assertEqual([entry.name for entry in (self.root / "releases").iterdir()],
+                         [Path(before).name])
+        self.assertEqual([call.args for call in self.health.call_args_list],
+                         [("a"*40,), ("b"*40,), ("a"*40,)])
+        self.assertEqual([call.args for call in self.service.call_args_list],
+                         [("restart",), ("restart",), ("reset-failed",), ("restart",)])
 
     def test_first_deploy_failure_stops_service(self):
         self.health.return_value = False
@@ -217,6 +231,26 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_release()
         self.service.assert_not_called()
+
+
+class DeliveryContractTests(unittest.TestCase):
+    def test_scenaria_delivery_paths_units_and_messages(self):
+        self.assertEqual(activate.ROOT, Path("/opt/scenaria-dev"))
+        self.assertEqual(activate.STATE, Path("/var/lib/scenaria-dev"))
+        self.assertEqual(activate.UNIT, "scenaria-dev-api.service")
+        self.assertIn("Scenaria dev receiver", activate.__doc__ or "")
+        with self.assertRaisesRegex(TimeoutError, "Scenaria activation timed out"):
+            activate.timeout(None, None)
+        with patch.object(activate.subprocess, "run") as run:
+            activate.service("restart")
+            activate.service("stop")
+        self.assertEqual(
+            [call.args[0] for call in run.call_args_list],
+            [
+                ["/usr/bin/systemctl", "restart", "scenaria-dev-api.service"],
+                ["/usr/bin/systemctl", "stop", "scenaria-dev-api.service", "scenaria-dev-api.socket"],
+            ],
+        )
 
 
 if __name__ == "__main__":

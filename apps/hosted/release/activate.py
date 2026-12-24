@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Root-owned Scenerra dev receiver. No command arguments or environment overrides."""
+"""Root-owned Scenaria dev receiver. No command arguments or environment overrides."""
 import contextlib
 import hashlib
 import http.client
@@ -16,9 +16,9 @@ import tempfile
 import time
 import zipfile
 
-ROOT = Path("/opt/scenerra-dev")
-STATE = Path("/var/lib/scenerra-dev")
-UNIT = "scenerra-dev-api.service"
+ROOT = Path("/opt/scenaria-dev")
+STATE = Path("/var/lib/scenaria-dev")
+UNIT = "scenaria-dev-api.service"
 NODE = "v24.19.0"
 MAX_ARCHIVE = 128 << 20
 MAX_BYTES = 384 << 20
@@ -126,13 +126,13 @@ def switch(root, target):
 
 
 def service(action):
-    units = [UNIT, "scenerra-dev-api.socket"] if action == "stop" else [UNIT]
+    units = [UNIT, "scenaria-dev-api.socket"] if action == "stop" else [UNIT]
     subprocess.run(["/usr/bin/systemctl", action, *units], check=True, timeout=60,
                    stdin=subprocess.DEVNULL, env={"PATH": "/usr/sbin:/usr/bin"})
 
 
 def timeout(_signal, _frame):
-    raise TimeoutError("Scenerra activation timed out")
+    raise TimeoutError("Scenaria activation timed out")
 
 
 def healthy(sha):
@@ -211,7 +211,7 @@ def deploy(root, stream):
                     service("restart")
                     require(healthy(old_sha), "previous revision unhealthy")
         except BaseException as failure:
-            raise RuntimeError("rollback failed, inspect Scenerra dev") from failure
+            raise RuntimeError("rollback failed, inspect Scenaria dev") from failure
         shutil.rmtree(root / target)
         raise
 
