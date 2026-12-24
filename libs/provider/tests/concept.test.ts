@@ -85,8 +85,8 @@ test('renders only the declared graph and returns original bytes, RGBA and separ
   ]);
   assert.equal(prompt['2']!.inputs.text, '  glass garden\n\nSide lanterns');
   assert.equal(prompt['6']!.inputs.seed, 73);
-  assert.equal(prompt['8']!.inputs.filename_prefix, 'scenerra_' + client_id);
-  assert.equal(requests.at(-1)?.searchParams.get('filename'), 'scenerra_' + client_id + '_00001_.png');
+  assert.equal(prompt['8']!.inputs.filename_prefix, 'scenaria_' + client_id);
+  assert.equal(requests.at(-1)?.searchParams.get('filename'), 'scenaria_' + client_id + '_00001_.png');
   assert.deepEqual(Buffer.from(original), png);
   assert.deepEqual(result, {
     requestId: 'sample', provider: 'comfyui', model, workflow, dimensions, rgba: pixels, provenance, png: original,
@@ -182,6 +182,7 @@ test('rejects graph, path and address injection, unsupported references and inva
 
 test('never fetches a different job, graph, client, file or failed result', async t => {
   for (const change of [{ otherId: true }, { otherGraph: true }, { otherClient: true }, { wrongPromptId: true },
+    { oldPrefix: true }, { otherOutputClient: true }, { extraImage: true },
     { output: { subfolder: '..' } }, { output: { filename: 'unrelated_00001_.png' } },
     { output: { type: 'input' } }, { status: 'error' }]) {
     const { fake, provider, requests } = await endpoint(t);

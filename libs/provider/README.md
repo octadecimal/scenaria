@@ -387,8 +387,10 @@ input PNGs, history and output. Keep these private. LoadImage metadata
 has its own 16 MiB limit because it lists the input directory. During
 authorized private host maintenance, after stopping writers and reconciling
 queued, running and interrupted jobs, archive or expire only confirmed
-Scenaria uploads (scenerra_ plus UUID and .png) no longer referenced by any
-job. The adapter never deletes shared inputs or sends queue control calls.
+Scenaria uploads (scenaria_ plus UUID and .png) no longer referenced by any
+job. Files with the old `scenerra_` prefix created before the switch stay
+private and are not deleted. The adapter never deletes shared inputs or sends
+queue control calls.
 
 Each source may have up to 1,572,864 pixels and 2,048 per side. Plates
 need multiples of 16 and at most 64 removal rectangles. Use tight regions

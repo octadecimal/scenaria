@@ -41,7 +41,7 @@ export async function journeyWire(host = '127.0.0.1', port = 0) {
       } else if (url.pathname === '/prompt' && req.method === 'POST') {
         const { client_id, prompt } = await json(req) as { client_id: string; prompt: Graph };
         const name = prompt['8']?.inputs.filename_prefix;
-        if (name !== 'scenerra_' + client_id) throw new Error('Uncorrelated request');
+        if (name !== 'scenaria_' + client_id) throw new Error('Uncorrelated request');
         const inputNode = prompt['9'] ?? prompt['1'];
         const upload = inputNode?.class_type === 'LoadImage' ? uploads.get(String(inputNode.inputs.image)) : undefined;
         if (inputNode?.class_type === 'LoadImage' && !upload) throw new Error('Missing routed upload');

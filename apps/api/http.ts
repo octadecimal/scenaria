@@ -126,10 +126,10 @@ export async function createApi({
   const server = adapter.getInstance();
   // A late guest response must never overwrite the cookie issued by a newer login.
   const cookie = { path: '/', secure: true, httpOnly: true, sameSite: 'strict', maxAge: lifetime } as const;
-  const guestKey = Buffer.from(hkdfSync('sha256', key, '', 'scenerra-guest', 32));
+  const guestKey = Buffer.from(hkdfSync('sha256', key, '', 'scenaria-guest', 32));
   await server.register(secureSession, [
-    { sessionName: 'session', key, cookieName: '__Host-scenerra', expiry: lifetime, cookie },
-    { sessionName: 'guest', key: guestKey, cookieName: '__Host-scenerra-guest', expiry: lifetime, cookie },
+    { sessionName: 'session', key, cookieName: '__Host-scenaria', expiry: lifetime, cookie },
+    { sessionName: 'guest', key: guestKey, cookieName: '__Host-scenaria-guest', expiry: lifetime, cookie },
   ]);
   // Cover 8192 escaped UTF-16 units and 32 bounded reference IDs.
   // Keep the smaller default limit for sessions and other commands.
