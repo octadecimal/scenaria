@@ -181,7 +181,8 @@ sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --sh
 sudo useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin scenaria-dev-worker
 
 sudo install -d -m 0755 -o root -g root /opt/scenaria-dev
-sudo install -d -m 0700 -o root -g root /etc/scenaria-dev /etc/scenaria-edge
+sudo install -d -m 0700 -o root -g root /etc/scenaria-dev
+sudo install -d -m 0755 -o root -g root /etc/scenaria-edge
 sudo install -d -m 0700 -o root -g root /var/lib/scenaria-dev
 ```
 
@@ -222,11 +223,13 @@ EOF
 
 Copy the tunnel credential (keeping its UUID and credential intact) and write
 `/etc/scenaria-edge/config.yml` keeping both `www.scenaria.app` and the
-retained `scenerra.com` route plus the 404 fallback:
+retained `scenerra.com` route plus the 404 fallback. The tunnel runs as a
+dynamic user, so it must be able to read `config.yml`. Only the credential,
+which systemd passes to it, stays root-only:
 
 ```sh
 sudo install -m 0600 -o root -g root /etc/scenerra-edge/tunnel.json /etc/scenaria-edge/tunnel.json
-sudo install -m 0600 -o root -g root /dev/null /etc/scenaria-edge/config.yml
+sudo install -m 0644 -o root -g root /dev/null /etc/scenaria-edge/config.yml
 sudo tee /etc/scenaria-edge/config.yml >/dev/null <<'EOF'
 tunnel: <TUNNEL_UUID>
 credentials-file: /run/credentials/scenaria-tunnel.service/tunnel.json
@@ -413,7 +416,9 @@ sudo sh -eu -c '
   fi
   cp -a "$(readlink -f /opt/scenerra-dev/current)" "$1/releases/api-current"
   if [ -d /opt/scenerra-dev/worker ]; then
-    cp -a /opt/scenerra-dev/worker "$1/releases/worker"
+    # The installed worker may be a link to a versioned directory.
+    readlink -f /opt/scenerra-dev/worker > "$1/releases/worker.path"
+    cp -a "$(readlink -f /opt/scenerra-dev/worker)" "$1/releases/worker"
   fi
 ' _ '<BACKUP_DIR>'
 ```
@@ -568,7 +573,7 @@ is signed out, SSE arrives immediately and the owner can sign in:
 
 ```sh
 sudo systemctl start scenaria-tunnel.service
-curl -fsS http://127.0.0.1:3191/ready
+curl -fsS --retry 15 --retry-delay 2 --retry-all-errors http://127.0.0.1:3191/ready
 curl -fsS https://www.scenaria.app/healthz
 ```
 
@@ -708,7 +713,7 @@ off and run these steps in order:
    # reviewed, and the owner explicitly approved resuming the old worker:
    # sudo rm /var/lib/scenerra-dev/jobs.disabled
    # sudo systemctl enable --now scenerra-dev-worker.service
-   curl -fsS http://127.0.0.1:3191/ready
+   curl -fsS --retry 15 --retry-delay 2 --retry-all-errors http://127.0.0.1:3191/ready
    curl -fsS https://www.scenaria.app/healthz
    ```
 
