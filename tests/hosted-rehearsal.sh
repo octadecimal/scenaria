@@ -104,7 +104,7 @@ printf '[Service]\nExecStartPost=/usr/bin/node /opt/scenerra/current/hosted-rehe
 sudo systemctl daemon-reload
 
 prepare_storage() {
-  local stage=$1 database=/var/lib/scenerra/scenerra.sqlite suffix
+  local stage=$1 database=/var/lib/scenerra/scenaria.sqlite suffix
   printf 'Preparing %s SQLite storage\n' "$stage"
   if ! sudo test -f "$database"; then
     printf 'Missing %s rehearsal database at %s\n' "$stage" "$database" >&2

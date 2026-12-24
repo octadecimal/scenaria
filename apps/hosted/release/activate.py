@@ -91,7 +91,7 @@ def check_schema(stage, previous):
         require(migration_contract(stage) == migration_contract(previous),
                 "migration contract changed, manual maintenance required")
     else:
-        require(not any(name.startswith("scenerra.sqlite") for name in os.listdir(STATE)),
+        require(not any(name.startswith("scenaria.sqlite") for name in os.listdir(STATE)),
                 "existing SQLite state has no release baseline, manual maintenance required")
 
 

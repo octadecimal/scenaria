@@ -2,14 +2,14 @@
 Description=Scenerra single queue worker
 After=network-online.target
 ConditionPathExists=!/var/lib/scenerra/jobs.disabled
-ConditionPathExists=/var/lib/scenerra/scenerra.sqlite
+ConditionPathExists=/var/lib/scenerra/scenaria.sqlite
 
 [Service]
 User=scenerra-worker
 Group=scenerra-data
 WorkingDirectory=/opt/scenerra/current
 EnvironmentFile=/etc/scenerra/provider.env
-Environment=SCENERRA_DATABASE=/var/lib/scenerra/scenerra.sqlite
+Environment=SCENERRA_DATABASE=/var/lib/scenerra/scenaria.sqlite
 Environment=SCENERRA_ARTWORK_ROOT=/var/lib/scenerra/art
 ExecStartPre=+/usr/bin/node /opt/scenerra/current/dist/node/apps/hosted/policy.js
 ExecStart=/usr/bin/node dist/node/apps/worker/server.js

@@ -7,7 +7,7 @@ User=scenerra-api
 Group=scenerra-data
 WorkingDirectory=/opt/scenerra/current
 EnvironmentFile=/etc/scenerra/api.env
-Environment=SCENERRA_DATABASE=/var/lib/scenerra/scenerra.sqlite
+Environment=SCENERRA_DATABASE=/var/lib/scenerra/scenaria.sqlite
 Environment=SCENERRA_ARTWORK_ROOT=/var/lib/scenerra/art
 Environment=PORT=3000
 ExecStartPre=+/usr/bin/node /opt/scenerra/current/dist/node/apps/hosted/policy.js

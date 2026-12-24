@@ -49,7 +49,7 @@ The browser never calls Desktop. Opening and saving need only the API.
 Review [the API unit](scenerra-api.service) and [the single worker unit](scenerra-worker.service)
 independently. Use dedicated non-login users with distinct stable UIDs and
 only the shared `scenerra-data` group. Both need group read/write access to
-local `/var/lib/scenerra` (2770), its `scenerra.sqlite` with WAL sidecars and
+local `/var/lib/scenerra` (2770), its `scenaria.sqlite` with WAL sidecars and
 `art/` directory. Use the shared app migrations. Give neither user access
 to the other's secrets or permission to change code, policy or units.
 Root-only `/etc/scenerra/api.env` contains just SCENERRA_ORIGIN and
@@ -73,8 +73,8 @@ The recovery command deliberately creates private files.
    `scenerra-data`. Set the directory and artwork subdirectories to
    `2770` so new entries inherit the group. Give restored artwork files
    mode `0660`.
-3. Set `scenerra.sqlite` to mode `0660` explicitly. If
-   `scenerra.sqlite-wal` or `scenerra.sqlite-shm` exists, set its group
+3. Set `scenaria.sqlite` to mode `0660` explicitly. If
+   `scenaria.sqlite-wal` or `scenaria.sqlite-shm` exists, set its group
    to `scenerra-data` and mode to `0660` too. Never remove sidecars to
    repair permissions. Verify the group and mode when SQLite recreates them.
 4. In the packaged rehearsal (21a), use disposable data to commit a test
@@ -125,8 +125,8 @@ Use a dedicated private R2 bucket with public access, custom domains and
 public Workers disabled. Confirm privacy independently. The backup identity
 alone needs bucket-scoped object access and private temporary space for a
 snapshot and complete read-back. Grant that identity directory traversal
-and read access to the artwork, `scenerra.sqlite`, `scenerra.sqlite-wal`
-and `scenerra.sqlite-shm`. Use read-only ACLs that also cover newly created
+and read access to the artwork, `scenaria.sqlite`, `scenaria.sqlite-wal`
+and `scenaria.sqlite-shm`. Use read-only ACLs that also cover newly created
 files. Keep credentials out of artifacts, service environments, logs
 and CI. Supply R2_ACCOUNT (32 lowercase hex digits), R2_BUCKET,
 R2_ACCESS_KEY, R2_SECRET_KEY and R2_PRIVATE=yes to the recovery process

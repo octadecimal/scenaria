@@ -100,7 +100,7 @@ function leftVariant(scene: BuiltScene) {
 async function localFixture(t: TestContext, options: { hosted?: boolean; privateDev?: boolean; optOut?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'routing-'));
   const artworkRoot = join(dir, 'art');
-  const db = openDatabase(join(dir, 'scenerra.sqlite'));
+  const db = openDatabase(join(dir, 'scenaria.sqlite'));
   const origin = options.hosted || options.privateDev ? 'https://studio.example' : 'http://127.0.0.1:4200';
   if (options.privateDev) {
     mkdirSync(join(dir, 'dist/harness/assets'), { recursive: true });

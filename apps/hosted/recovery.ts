@@ -21,7 +21,7 @@ export interface PrivateStore {
   get(key: string, destination: string): Promise<void>;
 }
 
-const database = 'scenerra.sqlite';
+const database = 'scenaria.sqlite';
 const jobKinds = new Set<string>(JobPayload.options.map(option => option.shape.kind.value));
 const Point = z.strictObject({
   version: z.literal(1), id: z.uuidv4(), captured: z.iso.datetime(),
