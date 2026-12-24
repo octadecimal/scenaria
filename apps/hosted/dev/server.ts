@@ -12,10 +12,10 @@ if (LISTEN_PID !== String(process.pid) || LISTEN_FDS !== '1') {
   throw new Error('Expected one systemd listener for private dev');
 }
 
-const db = await openApiDatabase('/var/lib/scenerra-dev/scenerra.sqlite');
+const db = await openApiDatabase('/var/lib/scenaria-dev/scenerra.sqlite');
 try {
   const app = await createApi({ db, origin, key: Buffer.from(secret, 'hex'),
-    privateDevRoot: process.cwd(), privateDevGenerationUser, artworkRoot: '/var/lib/scenerra-dev/art' });
+    privateDevRoot: process.cwd(), privateDevGenerationUser, artworkRoot: '/var/lib/scenaria-dev/art' });
   app.getHttpAdapter().getInstance().addHook('onClose', async () => db.close());
   app.enableShutdownHooks();
   // systemd passes the host loopback listener across the namespace boundary.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Synthetic IPv4 listeners, no veth, no route to the host, no persistent namespace.
 set -euo pipefail
-exec sudo -n unshare --net -- bash -seu -- "$(command -v node)" <<'ISOLATED'
+sudo -n unshare --net -- bash -seu -- "$(command -v node)" <<'ISOLATED'
 test "$(readlink /proc/self/ns/net)" != "$(readlink /proc/1/ns/net)"
 ip link set lo up
 ip addr add 100.90.80.70/32 dev lo
@@ -63,3 +63,4 @@ for (const server of servers) server.close();
 console.log('Worker alone reached the test service. Both identities were denied the other port.');
 JS
 ISOLATED
+bash "$(dirname "$0")/hosted-dev-network.sh"

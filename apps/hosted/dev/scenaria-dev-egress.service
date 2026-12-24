@@ -1,5 +1,5 @@
 [Unit]
-Description=Restrict the Scenerra Desktop provider route
+Description=Restrict the Scenaria Desktop provider route
 DefaultDependencies=no
 After=local-fs.target nftables.service
 Before=network-pre.target tailscaled.service shutdown.target
@@ -9,7 +9,7 @@ Wants=network-pre.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/sbin/nft -f /etc/scenerra-dev/provider.nft
+ExecStart=/usr/sbin/nft -f /etc/scenaria-dev/provider.nft
 
 [Install]
 WantedBy=sysinit.target
