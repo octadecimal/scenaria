@@ -401,13 +401,17 @@ Rules:
 - **Status:** merged in #149
 - **Merge:** on green
 
-Held for the approved [Switch 2](#switch-2-the-hosted-installation) window
-with `SCENERRA_DEV_DEPLOY_ENABLED` off, `SCENARIA_DEV_DEPLOY_ENABLED` unset,
-deployments drained, and the combined held group passing its tests. Every
-current reader and writer, [recovery](../../apps/hosted/recovery.ts), new
-`<point>/scenaria.sqlite` objects, both hosting layouts, their guides, and
-the release receiver's baseline check now use `scenaria.sqlite` and its
-sidecars without a second lookup.
+**Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
+the owner approves the [Switch 2](#switch-2-the-hosted-installation) window,
+`SCENERRA_DEV_DEPLOY_ENABLED` is off, `SCENARIA_DEV_DEPLOY_ENABLED` is unset,
+deployments are drained and the combined held group passes its tests. Then
+update this PR from master, require its checks again and merge it in its turn.
+Install only the final artifact built after Slice 11 merges.
+
+Every current reader and writer, [recovery](../../apps/hosted/recovery.ts), new
+`<point>/scenaria.sqlite` objects, both hosting layouts, their guides, and the
+release receiver's baseline check now use `scenaria.sqlite` and its sidecars
+without a second lookup.
 
 Rules:
 

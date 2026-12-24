@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-export const DEPLOY_ENABLED_VAR = 'SCENERRA_DEV_DEPLOY_ENABLED';
+export const DEPLOY_ENABLED_VAR = 'SCENARIA_DEV_DEPLOY_ENABLED';
 
 const EXPECTED_PATHS = [
   'github.repository',
@@ -187,6 +187,7 @@ test('deploy_dev workflow guard allows only enabled master pushes on octadecimal
     ['cancelled recovery job', { needs: { recovery: { result: 'cancelled' } } }],
     ['skipped recovery job', { needs: { recovery: { result: 'skipped' } } }],
     ['switch unset', { vars: {} }],
+    ['only the old switch on', { vars: { SCENERRA_DEV_DEPLOY_ENABLED: 'true' } }],
     ['switch false', { vars: { [DEPLOY_ENABLED_VAR]: 'false' } }],
     ['switch empty', { vars: { [DEPLOY_ENABLED_VAR]: '' } }],
     ['switch non-true string', { vars: { [DEPLOY_ENABLED_VAR]: '1' } }],
