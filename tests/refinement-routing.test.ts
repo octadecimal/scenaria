@@ -72,6 +72,8 @@ test('classifyRefinement distinguishes offline color, approved material changes,
     ['Make the bronze lantern darker', 'Left lantern', 'unclassified'],
     ['Make the bronze lantern dark', 'Left lantern', 'unclassified'],
     ['Give the bronze lantern blue highlights', 'Left lantern', 'unclassified'],
+    ['Give the bronze lantern soft highlights', 'Left lantern', 'unclassified'],
+    ['Give the bronze lantern a sheen', 'Left lantern', 'unclassified'],
     ['Make the stone urn look red', 'Stone urn', 'unclassified'],
   ] as const) {
     const route = classifyRefinement(prompt, name);

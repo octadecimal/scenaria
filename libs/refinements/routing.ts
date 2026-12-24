@@ -26,7 +26,7 @@ const phrasing = new Set(('please give make turn change convert transform render
   + 'entire selected prop object item element asset surface surfaces finish finished material texture to into from in of '
   + 'with and as be so some subtle heavy rich fine slightly highly natural antique vintage old '
   + 'worn aged weathered polished brushed burnished hammered tarnished oxidized oxidised oxidizing veined veins veining '
-  + 'highlights sheen matte glossy smooth rough').split(' '));
+  + 'matte glossy smooth rough').split(' '));
 // A color or shade is part of the material only when it names one or its patina or veins.
 const shades = new Set(('red blue green yellow orange purple violet pink black white grey gray brown cream teal cyan amber '
   + 'tan beige dark light pale deep').split(' '));
