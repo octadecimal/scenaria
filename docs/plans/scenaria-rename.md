@@ -100,7 +100,10 @@ if deployment is outside the approved window.
 
 ### Slice 1: Correct current guidance and the edge runbook
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** after testing
+
+Picked for a build by the user on 2026-12-23.
 
 **Outcome** The documentation owner updates current product references in
 the root README, contributor guide, design introduction and hosted dev
@@ -129,7 +132,10 @@ sign-in, immediate SSE, save and reopen for an approved test account.
 
 ### Slice 2: Rename the private npm packages
 
-- **Status:** proposed
+- **Status:** in progress
+- **Merge:** after testing
+
+Picked for a build by the user on 2026-12-23.
 
 **Outcome** The package owner changes `scenerra` to `scenaria` in
 `package.json` and both root name entries in `package-lock.json`, and
