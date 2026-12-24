@@ -1,6 +1,6 @@
 # Prompted redesign
 
-**Status:** active
+**Status:** complete
 
 The matched comparison, paired editor trial and courtyard smoke are complete.
 The owner authorized Slice 4 (recording the supported redesign choices in
