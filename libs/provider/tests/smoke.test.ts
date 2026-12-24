@@ -16,7 +16,7 @@ const input = {
 };
 
 test('smoke records the request before dispatch and keeps the provider matte beside the processed prop', async t => {
-  const root = mkdtempDisposableSync(join(tmpdir(), 'scenerra-proof-'));
+  const root = mkdtempDisposableSync(join(tmpdir(), 'scenaria-proof-'));
   t.after(() => root.remove());
   const read = (suffix: string) => readFileSync(join(root.path, 'prop' + suffix));
   const matte = await sharp({ create: { ...size, channels: 3, background: '#777' } }).png().toBuffer();
@@ -37,7 +37,7 @@ test('smoke records the request before dispatch and keeps the provider matte bes
 });
 
 test('smoke retains the request and failure without retrying or fabricating a PNG', async t => {
-  const root = mkdtempDisposableSync(join(tmpdir(), 'scenerra-proof-'));
+  const root = mkdtempDisposableSync(join(tmpdir(), 'scenaria-proof-'));
   t.after(() => root.remove());
   const error = new ProviderError('interrupted', 'Lost response');
   let calls = 0;
@@ -56,7 +56,7 @@ test('smoke retains the request and failure without retrying or fabricating a PN
 });
 
 test('smoke preserves the original concept PNG before running the layer requests', async t => {
-  const root = mkdtempDisposableSync(join(tmpdir(), 'scenerra-proof-'));
+  const root = mkdtempDisposableSync(join(tmpdir(), 'scenaria-proof-'));
   t.after(() => root.remove());
   const png = await sharp({ create: { ...size, channels: 3, background: '#468' } }).png().toBuffer();
   const { provider } = await endpoint(t, png, 'flux1-dev-fp8.safetensors');
@@ -70,7 +70,7 @@ test('smoke preserves the original concept PNG before running the layer requests
 
 function smoke(args: string[], ci: string) {
   return spawnSync(process.execPath, ['libs/provider/layer-smoke.ts', ...args], {
-    encoding: 'utf8', env: { ...process.env, CI: ci, SCENERRA_COMFY_ORIGIN: ci ? 'http://127.0.0.1:1' : '' },
+    encoding: 'utf8', env: { ...process.env, CI: ci, SCENARIA_COMFY_ORIGIN: ci ? 'http://127.0.0.1:1' : '' },
   });
 }
 

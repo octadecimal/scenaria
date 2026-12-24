@@ -75,13 +75,17 @@ that fingerprint through API startup before upload.
    OIDC issuer. The repository uses
    [immutable subject claims](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims),
    so the subject has this form, with the numeric owner and repository IDs:
-   `repo:octadecimal@<owner-id>/scenerra@<repo-id>:environment:dev`.
+   `repo:octadecimal@<owner-id>/scenaria@<repo-id>:environment:dev`.
    Read the current prefix with
-   `gh api repos/octadecimal/scenerra/actions/oidc/customization/sub`
+   `gh api repos/octadecimal/scenaria/actions/oidc/customization/sub`
    and compare it with the issued subject and the Tailscale binding. Limit
    access to `tag:scenerra-dev-deploy`. Grant that ephemeral tag
    only TCP 22 to the existing VPS. Verify that broader grants do not
    include the tag. No reusable tailnet key or OAuth secret is needed.
+   Keep the identity's `ref` claim at `refs/heads/master`. In December 2026
+   the Tailscale console discarded edits to the Subject of an identity with
+   custom claims. Check the field before saving, then reopen the identity and
+   compare the saved subject and claim before you enable deployment.
 
 | GitHub scope | Field | Value |
 | --- | --- | --- |
@@ -171,8 +175,10 @@ maintenance window with a host administrator.
 
 ## Checks
 
-After `npm run build`, run `python3 -B apps/hosted/release/test_release.py` and
-`bash apps/hosted/release/test-deploy.sh` without credentials. CI also runs
+After `npm run build`, run `npm test`, `python3 -B apps/hosted/release/test_release.py` and
+`bash apps/hosted/release/test-deploy.sh` without credentials. `npm test`
+includes `tests/release-workflow.test.ts`, which evaluates the checked-in
+`deploy_dev` workflow guard. CI also runs
 ShellCheck and the archive smoke test. After deployment, compare the workflow
 summary's artifact ID, SHA and digest with the active link, and verify the
 canonical browser origin separately.

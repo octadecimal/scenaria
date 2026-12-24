@@ -49,7 +49,7 @@ five minutes, with a five-second probe and a bounded native decode.
 After `npm ci`, run `node --test libs/provider/tests/concept.test.ts`.
 The tests use only a loopback HTTP double and synthetic pixels.
 
-On an authorized machine outside CI, set `SCENERRA_COMFY_ORIGIN` in the
+On an authorized machine outside CI, set `SCENARIA_COMFY_ORIGIN` in the
 process environment and run `node libs/provider/smoke.ts` once. It checks
 for an idle queue, submits an original tea-garden prompt, verifies the
 record and prints the temporary PNG location. Inspect the blue teapot,
@@ -387,8 +387,10 @@ input PNGs, history and output. Keep these private. LoadImage metadata
 has its own 16 MiB limit because it lists the input directory. During
 authorized private host maintenance, after stopping writers and reconciling
 queued, running and interrupted jobs, archive or expire only confirmed
-Scenaria uploads (scenerra_ plus UUID and .png) no longer referenced by any
-job. The adapter never deletes shared inputs or sends queue control calls.
+Scenaria uploads (scenaria_ plus UUID and .png) no longer referenced by any
+job. Files with the old `scenerra_` prefix created before the switch stay
+private and are not deleted. The adapter never deletes shared inputs or sends
+queue control calls.
 
 Each source may have up to 1,572,864 pixels and 2,048 per side. Plates
 need multiples of 16 and at most 64 removal rectangles. Use tight regions

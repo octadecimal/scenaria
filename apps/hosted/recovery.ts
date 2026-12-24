@@ -39,10 +39,10 @@ async function digest(path: string) {
 
 // The database is the manifest, including inactive files, sources, masks and effects.
 // Validate paths before creating anything from downloaded data.
-function inventory(db: ReturnType<typeof openDatabase>) {
-  db.migrate(appMigrations);
+export function validateInventory(db: ReturnType<typeof openDatabase>) {
   return db.read(tx => {
-    if (tx.get('PRAGMA integrity_check')?.integrity_check !== 'ok' || tx.get('PRAGMA foreign_key_check')) {
+    const integrity = tx.all('PRAGMA integrity_check');
+    if (integrity.length !== 1 || integrity[0]?.integrity_check !== 'ok' || tx.get('PRAGMA foreign_key_check')) {
       throw new RecoveryError('Invalid database');
     }
     const projects = new Map(tx.all('SELECT s.project_id, s.id FROM scenes s JOIN projects p ON p.id=s.project_id')
@@ -112,17 +112,48 @@ function inventory(db: ReturnType<typeof openDatabase>) {
   });
 }
 
-function disableJobs(db: ReturnType<typeof openDatabase>) {
-  db.write(tx => {
-    for (const row of tx.all("SELECT project,id FROM worker_jobs WHERE state IN ('queued','waiting','running')")) {
+function inventory(db: ReturnType<typeof openDatabase>) {
+  db.migrate(appMigrations);
+  return validateInventory(db);
+}
+
+export interface DisabledJob {
+  readonly projectId: string;
+  readonly jobId: string;
+  readonly requestId: string;
+  readonly from: 'queued' | 'waiting' | 'running';
+  readonly to: 'paused' | 'interrupted';
+}
+
+export function disableJobs(db: ReturnType<typeof openDatabase>): DisabledJob[] {
+  return db.write(tx => {
+    const changed: DisabledJob[] = [];
+    for (const row of tx.all("SELECT project,id FROM worker_jobs WHERE state IN ('queued','waiting','running') ORDER BY turn, id")) {
       const job = getJob(tx, String(row.project), String(row.id))!;
       if (job.state === 'running') {
         // A dispatch may already have reached the provider. Never automatically retry it.
         if (!job.claim || !settle(tx, { ...job, claim: job.claim }, { kind: 'interrupted' }, {
           canPublish: () => false, publish: () => undefined,
         }, Date.now())) throw new RecoveryError('Invalid active job');
-      } else controlJob(tx, job.projectId, job.id, { kind: 'pause' });
+        changed.push({
+          projectId: job.projectId,
+          jobId: job.id,
+          requestId: job.requestId,
+          from: 'running',
+          to: 'interrupted',
+        });
+      } else if (job.state === 'queued' || job.state === 'waiting') {
+        controlJob(tx, job.projectId, job.id, { kind: 'pause' });
+        changed.push({
+          projectId: job.projectId,
+          jobId: job.id,
+          requestId: job.requestId,
+          from: job.state,
+          to: 'paused',
+        });
+      }
     }
+    return changed;
   });
 }
 
@@ -150,7 +181,7 @@ async function recover(point: z.infer<typeof Point>, stage: string, store: Priva
 }
 
 export async function backupPoint(root: string, store: PrivateStore) {
-  const work = await mkdtemp(join(tmpdir(), 'scenerra-point-'));
+  const work = await mkdtemp(join(tmpdir(), 'scenaria-point-'));
   try {
     const path = join(work, database);
     const live = new DatabaseSync(join(root, database), { readOnly: true });

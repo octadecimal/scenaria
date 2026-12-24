@@ -24,7 +24,7 @@ function session(response: { headers: Record<string, unknown>; json(): { csrfTok
 }
 
 function fixture(t: TestContext) {
-  const privateDevRoot = mkdtempSync(join(tmpdir(), 'scenerra-dev-'));
+  const privateDevRoot = mkdtempSync(join(tmpdir(), 'scenaria-dev-'));
   const db = openDatabase(join(privateDevRoot, 'db.sqlite'));
   t.after(() => {
     db.close();

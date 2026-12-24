@@ -84,7 +84,7 @@ function measure(data: Uint8Array) {
 
 test('short edges cannot streak into overlapping frame and corner removals on either axis', async () => {
   const { source, sample } = landscape();
-  const proof = process.env.SCENERRA_PLATE_PROOF;
+  const proof = process.env.SCENARIA_PLATE_PROOF;
   async function run() {
     const workflow = selectLayerWorkflow('reconstruct');
     const job = await prepareUploadedLayer({ requestId: 'corners', seed: 37, workflow,
@@ -180,7 +180,7 @@ test('an isolated leaf tip is masked without discarding the clear shoreline or h
       assert.ok(Buffer.from(data.subarray(at(360, y), at(790, y))).equals(source.subarray(at(360, y), at(790, y))));
     }
   }
-  const proof = process.env.SCENERRA_PLATE_PROOF;
+  const proof = process.env.SCENARIA_PLATE_PROOF;
   if (proof) {
     for (const [name, data] of Object.entries({ coast: source, retained: result.rgba })) {
       await sharp(data, { raw: { ...dimensions, channels: 4 } }).png().toFile(join(proof, name + '.png'));
@@ -220,7 +220,7 @@ test('opposite edge details leave one clean core without admitting rails or pain
       assert.ok(Buffer.from(data.subarray(start, end)).equals(source.subarray(start, end)));
     }
   }
-  const proof = process.env.SCENERRA_PLATE_PROOF;
+  const proof = process.env.SCENARIA_PLATE_PROOF;
   if (proof) {
     await sharp(source, { raw: { ...dimensions, channels: 4 } }).png().toFile(join(proof, 'both-edges.png'));
   }

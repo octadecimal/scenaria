@@ -17,7 +17,7 @@ import {
 import { migrations } from "./fixture.ts";
 
 function database(t: TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), "scenerra-"));
+  const dir = mkdtempSync(join(tmpdir(), "scenaria-"));
   const path = join(dir, "test.sqlite");
   const connections: ReturnType<typeof openDatabase>[] = [];
   t.after(() => {

@@ -47,7 +47,7 @@ export async function materialWire() {
       if (body && path === '/prompt') {
         const { client_id, prompt } = JSON.parse(Buffer.from(body).toString()) as { client_id: string; prompt: Graph };
         if (prompt['15']?.class_type === 'ControlNetApplyAdvanced') {
-          const prefix = 'scenerra_' + client_id;
+          const prefix = 'scenaria_' + client_id;
           assert.equal(prompt['8']?.inputs.filename_prefix, prefix);
           assert.equal(prompt['9']?.inputs.image, prefix + '.png');
           const guide = uploads.get(prefix + '.png');
