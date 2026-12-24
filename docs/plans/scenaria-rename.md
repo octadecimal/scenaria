@@ -264,11 +264,9 @@ Rules:
 
 ### Slice 4: Rename application and proof environment variables
 
-- **Status:** in progress
+- **Status:** merged in #154
 - **Merge:** on green
 - **Depends on:** Slice 3
-
-Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 the owner approves the [Switch 2](#switch-2-the-hosted-installation) window,
@@ -277,41 +275,21 @@ deployments are drained and the combined held group passes its tests. Then
 update this PR from master, require its checks again and merge it in its turn.
 Install only the final artifact built after Slice 11 merges.
 
-**Outcome** The runtime owner replaces `SCENERRA_` with `SCENARIA_` once
-for exactly these suffixes (Decision 5). Preserve values, validation, required
-settings and optional defaults. Slice 11 renames the Actions
-`SCENERRA_DEV_DEPLOY_*` names.
+Renamed the application, smoke and proof settings from `SCENERRA_` to
+`SCENARIA_` across the servers, service templates, the egress policy parser,
+rehearsals, tools and current guides. The API, hosted dev server and worker now
+[refuse the old runtime names](../../apps/api/settings.ts) before opening
+SQLite, and the packaged rehearsal reads a new worker result again after
+restore.
 
-- `ORIGIN`, `SESSION_KEY`, `DEV_GENERATION_USER`, `DATABASE`,
-  `ARTWORK_ROOT` and `COMFY_ORIGIN` in API, hosted dev and worker servers,
-  diagnostics, service templates, `policy.ts` parser, env examples, hosted
-  rehearsal, journey entrypoints and preview.
-- `COMFY_ORIGIN` in provider smoke commands and tests, layer proofs,
-  `tools/check-concept-recovery.mjs` and the current setup and checklist in the
-  journey report. Its dated results stay as written.
-  Update `BUILD_PROOF` and `PLATE_PROOF` in build and provider tests and
-  their guides. Coordinate shared fixtures and the
-  [journey report](../journey-verification.md) with the owner of
-  [workspace](workspace.md) Slice 22.
+Rules:
 
-Reject stale runtime keys, including optional ones, before opening SQLite
-or writing files. Check for their presence without reading them as aliases.
-Keep this check after the rename, since a stale artwork root would otherwise
-split artwork between two directories without an error.
-The general API and worker may default to `<database>.artwork` only when
-the root is intentionally omitted. The hosted dev API uses a fixed artwork
-path. Require an explicit matching worker root there.
-
-**Verify** Test new-only startup, intentional defaults, missing required
-settings and old-only rejection. With valid new required keys and stale
-`SCENERRA_ARTWORK_ROOT`, prove startup fails even if both root names are
-set, leaving the database and artwork untouched. In a disposable rehearsal,
-have the worker produce a new synthetic result, read it through the API,
-back it up and reopen it after restore. Check paused and single-user
-generation, exact origin and secret redaction. Check proof output in disposable
-directories, offline smoke, synthetic entrypoint journeys, network denial
-and packaged restore. Run lint, type checking, unit tests and the build.
-Keep live providers out of CI.
+- Read application, smoke and proof settings only under `SCENARIA_` names.
+  Never read an old name as an alias.
+- Every server calls `refuseRetiredSettings()` before opening SQLite or
+  writing files. Keep the check after the rename.
+- Give the hosted dev worker an explicit `SCENARIA_ARTWORK_ROOT` that matches
+  the dev API's fixed artwork path.
 
 ### Slice 5: Rename local and test-only names
 
