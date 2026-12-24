@@ -384,51 +384,30 @@ names.
 
 ### Slice 7: Carry old state and recovery points to the new layout
 
-- **Status:** in progress
+- **Status:** merged in #152
 - **Merge:** on green
 
-Picked for a build by the user on 2026-12-23.
+Added the offline command `apps/hosted/carry-state.ts` (built to
+`dist/node/apps/hosted/carry-state.js`), which copies a stopped old-layout
+state directory into an empty private target with `scenaria.sqlite`, reuses
+recovery's job handling after verifying integrity, migrations, row counts and
+artwork digests, and publishes only after writing `jobs.disabled`. Checked in a
+synthetic old-layout fixture under `tests/fixtures/old-state/` with WAL-only
+committed work, masks, history and jobs in every state, and documented how to
+restore and translate older recovery points in
+[the old-state carry guide](../../apps/hosted/carry-state.md).
 
-**Outcome** An offline command under `apps/hosted` copies a stopped old state
-directory into an empty private directory with the new database name. The
-operator uses it for the live move in Switch 2 and for any older recovery point.
-The API, worker and backup code never call it. The command must:
+Rules:
 
-- Accept a source and an empty target. Refuse a non-empty target, links or
-  special files, a missing `scenerra.sqlite`, or a source with both names.
-- Stage a private copy of the database with its WAL and SHM or journal files.
-  Open only that copy and use SQLite's backup function to write
-  `scenaria.sqlite`. Never rename a database away from its sidecars, because
-  committed work can be lost.
-- Copy `art/`. Compare artwork digests, schema migrations and per-table row
-  counts. Run SQLite integrity and foreign-key checks.
-- Write `jobs.disabled` in the target before publishing the database, even when
-  the source has none, so no worker can start on an unchecked copy.
-- After the comparison, apply the job handling that recovery already uses to the
-  copy: pause queued and waiting jobs and mark running ones interrupted. A
-  copied running job would otherwise stay stuck, because the worker only takes
-  queued and waiting work. Report every job changed.
-- Publish only after every check passes. Leave the source bytes, ownership and
-  modes unchanged.
-
-Document how to restore an old point. Run the archived old release's restore
-command on the untouched point, translate the result, then open it with the
-new release while offline. Check coverage of every retained format. If the
-last old reader cannot restore one, retain its matching reader and verify
-the offline upgrade on a copy before switching. Actions artifacts expire
-after 14 days, so Switch 2 archives that release before the first held merge.
-Restored work stays disabled. Never replay it automatically. Keep this command
-while any old point is retained.
-
-**Verify** Check in a small synthetic old-layout fixture with artwork, committed
-work only in the WAL, history, masks, jobs in every state and its expected
-digests. It keeps the old name as data, so Slice 9 can't change it. Prove the
-copy matches before job handling and the worker takes nothing afterward. An
-interrupted job needs an acknowledged retry and a paused one an explicit resume.
-Test each refusal, a corrupt database, a missing artwork file and an
-interruption before publish. Each must leave the source intact and no
-usable-looking target. The archived old reader and the final new build don't
-exist yet, so Switch 2's rehearsal proves the whole chain with both.
+- Run `node dist/node/apps/hosted/carry-state.js <SOURCE_DIR> <TARGET_DIR>`
+  only offline against a stopped old-layout state directory; never call it from
+  the API, worker or online backup/restore code.
+- Never rename an old SQLite database away from its `-wal`, `-shm` or
+  `-journal` sidecars; always stage a private copy and use SQLite's backup
+  function to produce `scenaria.sqlite`.
+- Keep `apps/hosted/carry-state.ts` available while any old-format recovery
+  point is retained, and keep `tests/fixtures/old-state/` using
+  `scenerra.sqlite` as fixture data so Slice 9 does not rewrite it.
 
 ### Slice 8: Rename session cookies and provider files
 
