@@ -82,6 +82,10 @@ that fingerprint through API startup before upload.
    access to `tag:scenerra-dev-deploy`. Grant that ephemeral tag
    only TCP 22 to the existing VPS. Verify that broader grants do not
    include the tag. No reusable tailnet key or OAuth secret is needed.
+   Keep the identity's `ref` claim at `refs/heads/master`. In December 2026
+   the Tailscale console discarded edits to the Subject of an identity with
+   custom claims. Check the field before saving, then reopen the identity and
+   compare the saved subject and claim before you enable deployment.
 
 | GitHub scope | Field | Value |
 | --- | --- | --- |
