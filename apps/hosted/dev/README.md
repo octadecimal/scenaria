@@ -19,9 +19,9 @@ same database and a private umask.
 The root-only `/etc/scenerra-dev/api.env` contains only
 `SCENERRA_ORIGIN=https://www.scenaria.app` and a persistent
 `SCENERRA_SESSION_KEY` of 32 random bytes encoded as hex. The edge redirects
-the earlier hostnames to the canonical origin before sending traffic to
-the application. Dedicate the canonical hostname to Scenaria since cookies
-span ports. See the [Cloudflare edge runbook](EDGE.md) for the dedicated
+the bare apex and earlier hostnames to the canonical origin before sending
+traffic to the application. Dedicate the canonical hostname to Scenaria since
+cookies span ports. See the [Cloudflare edge runbook](EDGE.md) for the dedicated
 connector, redirects and checks.
 Use the dedicated Cloudflare Tunnel as the only public route to
 `http://127.0.0.1:3190`. Never forward other front ends to that listener.
