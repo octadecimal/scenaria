@@ -378,3 +378,22 @@ test('the sign-in peer limit ignores untrusted forwarded addresses across distin
   assert.equal((await attempt(31, '198.51.100.1')).statusCode, 429);
   assert.equal((await attempt(31, '198.51.100.2')).statusCode, 401);
 });
+
+test('old scenerra session cookies are treated as signed out', async t => {
+  const { app, login, anonymous } = await fixture(t);
+  const { headers } = await login('ada');
+  assert.match(anonymous.cookie, /^__Host-scenaria-guest=/);
+  assert.match(headers.cookie, /^__Host-scenaria=/);
+  const oldSessionCookie = headers.cookie.replace(/^__Host-scenaria=/, '__Host-scenerra=');
+  const oldGuestCookie = anonymous.cookie.replace(/^__Host-scenaria-guest=/, '__Host-scenerra-guest=');
+  const session = await app.inject({ url: '/session', headers: { cookie: oldSessionCookie } });
+  assert.equal(session.statusCode, 200);
+  assert.equal(session.json().account, null);
+  assert.equal((await app.inject({ url: '/projects', headers: { cookie: oldSessionCookie } })).statusCode, 401);
+  const forgedWithOldGuest = await app.inject({
+    method: 'POST', url: '/session',
+    headers: { origin, cookie: oldGuestCookie, 'x-csrf-token': anonymous['x-csrf-token'] },
+    payload: { username: 'ada', password },
+  });
+  assert.equal(forgedWithOldGuest.statusCode, 403);
+});

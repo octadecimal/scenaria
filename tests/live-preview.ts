@@ -177,11 +177,11 @@ const server = await preview({
         proxy.on('proxyReq', (out, req) => {
           out.setHeader('origin', origin);
           const cookies = (req.headers.cookie ?? '').split('; ').filter(c => c.startsWith(prefix));
-          out.setHeader('cookie', cookies.map(c => c.replace(prefix, '__Host-scenerra')).join('; '));
+          out.setHeader('cookie', cookies.map(c => c.replace(prefix, '__Host-scenaria')).join('; '));
         });
         proxy.on('proxyRes', incoming => {
           const cookies = incoming.headers['set-cookie'];
-          if (cookies) incoming.headers['set-cookie'] = cookies.map(c => c.replace('__Host-scenerra', prefix));
+          if (cookies) incoming.headers['set-cookie'] = cookies.map(c => c.replace('__Host-scenaria', prefix));
         });
       },
     } },

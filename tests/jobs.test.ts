@@ -70,8 +70,8 @@ async function fixture(t: TestContext) {
     assert.equal(response.statusCode, 200);
     const signedIn = headers(response);
     const anonymous = headers(guest);
-    assert.match(anonymous.cookie, /^__Host-scenerra-guest=/);
-    assert.match(signedIn.cookie, /^__Host-scenerra=/);
+    assert.match(anonymous.cookie, /^__Host-scenaria-guest=/);
+    assert.match(signedIn.cookie, /^__Host-scenaria=/);
     return { ...signedIn, cookie: signedIn.cookie + '; ' + anonymous.cookie };
   }
   const owner = await signIn('ada');
