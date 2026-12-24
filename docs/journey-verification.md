@@ -541,6 +541,34 @@ Each method passed zero of two visual checks. These runs remain feasibility
 evidence outside the UI acceptance checklist. The production workflow and
 defaults stayed the same.
 
+### Current Workbench check with base `c56962d` · 23 December 2026
+
+Engineering rechecked the journeys after UI Revision v2 and the Scenaria
+rename. On `3d6e493`, whose application code matches `c56962d`, lint, types,
+build, 816 Node tests and the five journey and packaged entry point browser
+cases passed. The full browser suite passed 255 of 258 cases. The other three
+timed out under 16 workers and passed when repeated with two. The
+[packaged recovery rehearsal](https://github.com/octadecimal/scenerra/actions/runs/51424374902)
+passed on a tree identical to `c56962d`.
+
+One engineering-directed theme then ran on a private loopback preview with
+Desktop ComfyUI. A script drove the Scenaria UI, so this is not an acceptance
+run. The prompt asked for a sandstone temple courtyard, a gold frame with four
+rails and two sphinxes on plinths.
+
+| Step | Observed result |
+| --- | --- |
+| Default element names | Fail. Four builds across three generated concepts stopped at the first prop after two automatic retries, including one after moving the crops with **Edit plan**. The plate and frame stayed staged and the plan stayed editable. Logging the last concept showed the silhouette check rejecting all three prop outputs. One inspected output from the first concept held a very small statue in a large empty canvas. |
+| Named props | Pass for assembly. After naming both props in **Edit plan**, the next build completed without a retry. The frame kept four rails, all 15 cells drew and one prop carried a tight crop warning. |
+| Background | Fail. The generated plate still painted small sphinxes and extra statues behind the separate props. |
+| Edit and local color | Pass. Hid one prop, moved the other, ran “Make this cobalt blue”, compared and applied it. The recolored prop kept its outline and placement by eye. |
+| Reopen | Pass for observable state. A new browser showed the hidden prop, saved position, applied variant and Chat history, and saved another move. |
+
+The workflows were `flux-concept/v1`, `flux-scenery/v1` and `flux-artwork/v2`,
+with local color. Default-named props and background isolation carry forward
+with the earlier fidelity failures. A second theme, guided Keep and Remove and
+a generated redesign were not repeated. Both artist journeys remain open.
+
 ### Engineering delivery and remaining acceptance
 
 The engineering delivery covers the packaged worker, deterministic browser
