@@ -117,21 +117,19 @@ Rules:
 
 ### Slice 2: Rename the private npm packages
 
-- **Status:** in progress
+- **Status:** merged in #142
 - **Merge:** after testing
 
-Picked for a build by the user on 2026-12-23.
+Renamed the private root package to `scenaria`, in `package.json` and both
+root name entries of `package-lock.json`, and the persistence package to
+`@scenaria/persistence`. Nothing selected or imported either package by name,
+so no caller changed.
 
-**Outcome** The package owner changes `scenerra` to `scenaria` in
-`package.json` and both root name entries in `package-lock.json`, and
-`@scenerra/persistence` to `@scenaria/persistence` in the separate private
-`libs/persistence/package.json`. Keep both private. Check for new callers,
-package selectors and external scripts before switching. Preserve the
-dependency graph, versions, integrity hashes and relative imports.
+Rules:
 
-**Verify** On Node 24 and npm 11 run `npm ci`, inspect the two names and
-the lock diff, then lint, typecheck, run unit tests and build. Verify the
-packaged Linux smoke and recovery rehearsal in CI. No publication.
+- The private npm package names are `scenaria` and `@scenaria/persistence`,
+  and both stay private.
+- Import persistence by its relative path, `libs/persistence/src/index.ts`.
 
 ### Slice 3: Bind release checks to the proposed GitHub name
 
