@@ -655,23 +655,22 @@ Rules:
 
 ### Slice 21a: Packaged recovery check
 
-- **Status:** in progress
+- **Status:** merged in #99 and #138
 - **Depends on:** Slice 21, Slice 22
-- **Merge:** after testing
+- **Merge:** on green
 
-Picked for a build from merged Plan PR https://github.com/octadecimal/scenerra/pull/1 (2669704a30abe8053e2595dbba2151d6d4fec76e) on 2026-12-20.
+The **Packaged recovery rehearsal** workflow runs the built editor, API and
+worker under Slice 21's service units against a local provider double with
+disposable data. It restores a recovery point, shows current and history-only
+artwork in the browser, denies the second account, checks provider access from
+both units and saves a scene with the worker and provider offline.
 
-**Outcome** The recovery rehearsal exercises the integrated application
-artifacts with disposable data (D55, D59).
+Rules:
 
-Use 21's service definitions and restore tooling with 22's built editor,
-API and worker. Validate packaged paths, configured provider endpoint and
-service startup against a local provider double. Keep restored jobs paused.
-
-**Verify** Restore and sign in. Display current and history-only variants
-in the browser. Deny the second account access through the real API.
-Verify provider reachability from the worker unit and denial from the API
-unit. Open and save with the worker and provider offline. No live host changes.
+- Keep restored jobs paused and the worker stopped until an operator reviews
+  them.
+- Run the rehearsal only on a fresh disposable runner. It changes no live
+  host.
 
 ### Slice 22: Two complete creative journeys
 
