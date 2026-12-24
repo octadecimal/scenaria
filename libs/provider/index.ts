@@ -101,7 +101,7 @@ async function waitForOutput(origin: URL, id: string, client: string, concept: S
     }
     const result = saved.safeParse(outputs[concept.output]);
     if (!result.success || Object.keys(outputs).length !== 1
-      || !new RegExp('^scenerra_' + client + '_[0-9]{5,}_[.]png$').test(result.data.images[0].filename)) {
+      || !new RegExp('^scenaria_' + client + '_[0-9]{5,}_[.]png$').test(result.data.images[0].filename)) {
       throw new ProviderError('failed', 'Unexpected workflow output');
     }
     return result.data.images[0];
@@ -234,7 +234,7 @@ export function createComfyProvider(endpoint: string, {
   async function runWithProvenance(raw: unknown, signal: AbortSignal, report?: ReportOperationSteps) {
     signal.throwIfAborted();
     const client = randomUUID();
-    const concept = prepareConcept(raw, 'scenerra_' + client);
+    const concept = prepareConcept(raw, 'scenaria_' + client);
     const { provenance } = concept;
     const { requestId, provider, model, workflow, dimensions } = provenance;
     const { rgba, png } = await execute(client, concept, dimensions, signal, undefined, report);
@@ -245,7 +245,7 @@ export function createComfyProvider(endpoint: string, {
   async function runLayer(raw: unknown, signal: AbortSignal) {
     signal.throwIfAborted();
     const client = randomUUID();
-    const job = await prepareLayer(raw, 'scenerra_' + client, resolve, signal).catch(error => {
+    const job = await prepareLayer(raw, 'scenaria_' + client, resolve, signal).catch(error => {
       signal.throwIfAborted();
       if (error instanceof ProviderError && error.kind !== 'interrupted') throw error;
       throw new ProviderError('failed', 'Cannot prepare layer source');
