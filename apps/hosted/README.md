@@ -207,3 +207,9 @@ candidate checkpoint with refinement provenance, also identifies a lost spec.
 Before migration 1901, a plain pending job with a missing spec can look
 identical to a legitimate job from before migration 1900. Recovery retains
 these unmarked jobs without inventing inputs. Inspect them before resuming.
+
+### Carrying old state and older recovery points
+
+To copy a stopped old-layout state directory into an empty private target with
+`scenaria.sqlite`, or to restore and translate an older recovery point without
+modifying the stored point, follow [the old-state carry guide](carry-state.md).
