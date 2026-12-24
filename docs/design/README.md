@@ -1,10 +1,11 @@
-# Scenerra design brief
+# Scenaria design brief
 
 **19–20 December 2026 · Brainstorming and feasibility**
 
-Scenerra turns a prompt into a scene that an artist can direct in conversation
+Scenaria turns a prompt into a scene that an artist can direct in conversation
 and edit on a canvas. Slot games are the first use case. Emotiona owns game
-math. Scenerra owns visual composition. The game engine supplies live behavior.
+math. Scenaria owns visual composition. The game engine supplies live behavior.
+Dated decisions and studies below keep the earlier name, Scenerra.
 
 See the [planning index](../plans.md) for proposed work. The owner chose the
 product direction below in the 19–20 December brainstorm and workspace

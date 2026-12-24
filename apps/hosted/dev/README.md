@@ -1,6 +1,7 @@
 # Single hosted development instance
 
-The `scenerra-dev` names identify the installation on the shared host.
+This is the hosted Scenaria development instance. The `scenerra-dev` names
+identify the installation on the shared host.
 For the default paused mode use just the [socket](scenerra-dev-api.socket) and
 [service](scenerra-dev-api.service) in this directory. Leave the separate
 D55 worker, provider credentials, firewall policy and other services alone.
@@ -16,12 +17,12 @@ including `scenerra.sqlite`, its sidecars and `art/`. Follow the
 same database and a private umask.
 
 The root-only `/etc/scenerra-dev/api.env` contains only
-`SCENERRA_ORIGIN=https://scenerra.com` and a persistent
+`SCENERRA_ORIGIN=https://www.scenaria.app` and a persistent
 `SCENERRA_SESSION_KEY` of 32 random bytes encoded as hex. The edge redirects
-the alternate hostname to the canonical origin before sending traffic to
-the application. Dedicate that hostname to Scenerra since cookies span ports.
-See the [Cloudflare edge runbook](EDGE.md) for the dedicated connector and
-DNS cutover checks.
+the earlier hostnames to the canonical origin before sending traffic to
+the application. Dedicate the canonical hostname to Scenaria since cookies
+span ports. See the [Cloudflare edge runbook](EDGE.md) for the dedicated
+connector, redirects and checks.
 Use the dedicated Cloudflare Tunnel as the only public route to
 `http://127.0.0.1:3190`. Never forward other front ends to that listener.
 The hosted sign-in limit of 30 attempts per minute uses a single valid

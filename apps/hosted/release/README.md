@@ -1,4 +1,4 @@
-# Scenerra release and activation
+# Scenaria release and activation
 
 One instance uses the GitHub environment `dev` and the VPS prefix
 `scenerra-dev`. SSH goes to the existing host's Tailscale IP. Browser DNS,
@@ -72,8 +72,14 @@ that fingerprint through API startup before upload.
 4. Keep GitHub's `dev` environment restricted to the `master` branch,
    with no tag or PR deployment rule. Protect master against history
    rewrites. Configure a dedicated Tailscale workload identity for GitHub's
-   OIDC issuer, subject `repo:octadecimal/scenerra:environment:dev`, with
-   access limited to `tag:scenerra-dev-deploy`. Grant that ephemeral tag
+   OIDC issuer. The repository uses
+   [immutable subject claims](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims),
+   so the subject has this form, with the numeric owner and repository IDs:
+   `repo:octadecimal@<owner-id>/scenerra@<repo-id>:environment:dev`.
+   Read the current prefix with
+   `gh api repos/octadecimal/scenerra/actions/oidc/customization/sub`
+   and compare it with the issued subject and the Tailscale binding. Limit
+   access to `tag:scenerra-dev-deploy`. Grant that ephemeral tag
    only TCP 22 to the existing VPS. Verify that broader grants do not
    include the tag. No reusable tailnet key or OAuth secret is needed.
 
@@ -138,7 +144,7 @@ For an approved migration or a database with no known baseline, use a
 maintenance window with a host administrator.
 
 1. Disable automatic deployment, drain in-flight deploys, close ingress and
-   stop the Scenerra service and socket. Confirm all writers are stopped.
+   stop the Scenaria service and socket. Confirm all writers are stopped.
    Record the current release link and fingerprint. Take a consistent
    private backup of the whole state directory, including any WAL, sidecars
    and artwork. Preserve permissions and ownership. Use the API identity

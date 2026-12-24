@@ -1,13 +1,17 @@
-# Scenerra contributor guide
+# Scenaria contributor guide
 
 Read the [design brief](docs/design/README.md) for the product decisions,
 first milestone, mockups, and feasibility findings. Start planning work at the
 [planning index](docs/plans.md), then read the relevant plans and their
 dependencies.
 
+The product is Scenaria. The repository, machine identifiers and stored names
+still use `scenerra`. The [rename plan](docs/plans/scenaria-rename.md) records
+which names stay.
+
 ## Backward compatibility
 
-Avoid backward compatibility by default while Scenerra is in early development.
+Avoid backward compatibility by default while Scenaria is in early development.
 Update callers and tests together when changing a contract. Do not add or retain
 legacy code paths, shims, or migrations solely to support earlier test builds.
 If you’re unsure whether compatibility is needed, ask the owner before proceeding.
