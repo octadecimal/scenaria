@@ -87,11 +87,11 @@ if (phase === 'worker') {
     await page.getByLabel('Username').fill('artist');
     await page.getByLabel('Password').fill('test');
     await button('Sign in').click();
+    await page.getByRole('button', { name: /Recovery Garden/ }).click();
     const result = JSON.parse(await readFile(produced, 'utf8'));
     const restored = await page.request.get(result.path);
     expect(restored.status(), 'Restored worker result status').toBe(200);
     expect(sha256(await restored.body()), 'Restored worker result bytes').toBe(result.sha256);
-    await page.getByRole('button', { name: /Recovery Garden/ }).click();
     await expect.poll(lanternPixel, { timeout: 15_000 }).toEqual([116, 62, 40]);
     await checkEditorConnection('open restored scene');
 
