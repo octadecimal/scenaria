@@ -72,6 +72,9 @@ pedestal had no room to grow, but the other two did and still missed.
    update D15 or D41 before changing a default. The owner's verdict is separate
    from engineering results. Use only
    [models already installed](prompted-redesign.md#decisions).
+3. **A fifth frame candidate** (25 Dec 2026). After the fourth candidate
+   failed, the owner allowed one more attempt, the last. The limits, marks and
+   scoring code stayed as frozen.
 
 ## Slices
 
@@ -107,7 +110,7 @@ The slice covers:
 - **Candidates.** Start with the second trial's method. The first revision fits
   a straight inner edge per side and fills lost rails from the intact painting.
   When the border isn't plain or the frame is pale, fall back to today's cutout
-  and always flag it. Score at most four candidates, counting revisions. One
+  and always flag it. Score at most five candidates, counting revisions. One
   may use other BiRefNet weights already installed for the same node, if their
   license allows hosted use.
 - **Warning.** Build a check that works without marks, because the app won't

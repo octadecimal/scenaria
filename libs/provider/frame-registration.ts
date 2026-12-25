@@ -282,5 +282,7 @@ export function registerFrame(rgba: Uint8Array, coverage: Uint8Array, render: Di
       unmasked[i * 4 + 3] = 255;
     }
   }
-  return { unmasked, alpha };
+  // Also return the source position of each output column and row, so marks
+  // made on the painting can follow this fit.
+  return { unmasked, alpha, columns, rows };
 }
