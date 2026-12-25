@@ -646,6 +646,57 @@ the combined prop-and-effects footprints, and Keep, Apply, Undo, Restore
 Original and restarts preserved both versions. Owner verdict remains pending.
 This trial is tracked with a separate denominator from Slice 3.
 
+**Shape comparison (25 December 2026, generation-fidelity/3).** Seventy-six
+local renders compared three ways to change a prop's shape. Props, wording,
+crops, altered pictures, settings, seeds and limits were fixed before the
+first render. All methods shared one crop with room for the change. The runs
+used the app's own preparation, cutout and placement, through
+[trial code](../../tools/trial-shapes.ts) with [these limits](../../tests/shape-scoring.ts).
+Markers who weren't told the method or seed measured the shuffled cutouts, and
+repeated pictures agreed within 0.003 in every ratio. The six failed redesigns
+that prompted the comparison failed the same limits.
+
+| Request | `flux-variant/v4`, more room | Fresh design, `flux-artwork/v2` | Redrawn outline |
+| --- | ---: | ---: | ---: |
+| Statue: a much wider pedestal with two steps | 0/4 | 7/8 | 8/8 |
+| Fruit: a large leaf pointing right | 0/4 | 5/8 | 8/8 |
+| Urn: two large curved handles | 0/4 | 1/4, then 1/4 with revised wording | 8/8 |
+| Same prop, by eye | Always | Never | Always, repainted |
+
+- **More room didn't help today's method.** Pedestals stayed one block at
+  1.00–1.07 times the original width ratio, leaves were small or pointed left,
+  and no urn gained an open handle. The best leaf reached 7.8% of the fruit's
+  area against a limit of 8%.
+- **A fresh design changes the shape but not to order.** It is a new object
+  every time. Its pedestals always showed steps, but only three of eight had
+  two steps below the block. One pass had a moulded base and is borderline.
+  A count of exactly two plain steps would give 3/8. Two leaves pointed left
+  and a third missed the length limit by 0.003, so the leaf request fell one
+  pass short of the six needed. Stronger wording didn't make the handles wider.
+- **The redrawn outline follows the drawing.** Every run kept the pose and
+  outline and repainted the surface, including the statue's face and the
+  stone's color. The new pedestals had no smeared texture but were plainer
+  than the original stone.
+- **The drawing's quality carries over.** The first leaf and handles passed
+  the limits but looked drawn on. The method's one revision shaded them like
+  the prop, faded the handles into the body and raised denoise from 0.74 to
+  0.80. The results then looked painted and passed 8/8 again, though most
+  handles still ended in a square cut on the body.
+- **Manual effort.** Someone must draw the change. The pedestal took two
+  stretched strips of its own stone, two side extensions and highlights, the
+  leaf one outline with light and dark halves, and the handles two curves.
+  These were drawn in code, in under two minutes for the set and about a
+  minute for the revision. No person was timed. The mask came from the
+  drawing. Nothing was fitted or repaired after a render.
+- **Isolation.** No pixel changed outside the old and new prop, shadow and
+  glow. Every base landed within 1.1 scene pixels of the contact point, except
+  one fresh design that touched the crop's edge and landed 17 pixels off.
+- **Limits.** This is one prop for each request. The redrawn outline ran at
+  a median of 18–24 seconds, against about 15 for the other two.
+
+The trial changes no default. `flux-variant/v4` stays in D41 until the owner
+accepts a method and decides who draws the change.
+
 **Study 1, Temple of the Sun.** One fixed 1152 × 672 FLUX.1 dev FP8 render
 on a 12 GB RTX 4070 Ti, seed 78219031, took about 172 seconds. Guided
 extraction produced movable props. Fully automatic recovery remains unproven.
