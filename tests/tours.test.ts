@@ -3,7 +3,7 @@ import test, { type TestContext } from 'node:test';
 import { z } from 'zod';
 import type { Candidate } from '../apps/editor/live/inspection.tsx';
 import { redesignSample } from '../apps/editor/tours/redesign.ts';
-import { createSample, type Sample } from '../apps/editor/tours/sample.ts';
+import { createSample, type Sample, type SampleJob } from '../apps/editor/tours/sample.ts';
 import { Rejected } from '../apps/editor/scene/revisions.ts';
 
 // The browser test reads candidates through the editor's own schema.
@@ -19,6 +19,12 @@ function open(t: TestContext, { confirm = () => true, ...overrides }: Partial<ty
   t.after(() => { disconnect(); sample.close(); });
   return sample;
 }
+const finished = { requestId: 'earlier', state: 'completed', attempt: 1, pauseRequested: false, progress: 1, warning: null } as const;
+// A redesign the tour starts with, as if the artist had already asked for it.
+const earlier: SampleJob = { ...finished, id: 'earlier', made: {
+  request: { elementId: 'urn', change: { kind: 'prompt', prompt: 'Make it bronze' }, original: input.scene.variants.find(({ id }) => id === 'urn-1')! },
+  result: { picture: bronze, pivot: { x: 12, y: 34 } },
+} };
 const live = (sample: Sample, id = 'urn') => {
   const element = sample.controller.scene.hierarchy.elements.find(item => item.id === id)!;
   return 'variantId' in element ? element.variantId : undefined;
@@ -30,7 +36,7 @@ function ask(sample: Sample, change: object = { kind: 'prompt', prompt: 'Make it
 }
 const job = (sample: Sample, id: string) => sample.snapshot().jobs.find(item => item.id === id)!;
 const ready = (t: TestContext, sample: Sample) => t.waitFor(() => assert.ok(sample.controller.ready));
-async function result(t: TestContext, sample: Sample) {
+async function made(t: TestContext, sample: Sample) {
   const { id } = await ask(sample);
   await t.waitFor(() => assert.equal(job(sample, id).state, 'completed'));
   return () => sample.document.read('/candidates/' + id + '-result', candidate);
@@ -122,7 +128,7 @@ test('applying a result asks about a lock, keeps the artist’s pivot and refuse
   const questions: string[] = [];
   const sample = open(t, { confirm: question => { questions.push(question); return answer; } });
   await ready(t, sample);
-  const compare = await result(t, sample);
+  const compare = await made(t, sample);
   const outdated = await compare();
   sample.controller.edit({ target: 'urn', edit: { type: 'SetPivot', variantId: 'urn-1', pivot: { x: 10, y: 20 } } });
   sample.controller.edit({ target: 'urn', edit: { type: 'SetLock', lock: 'artwork' } });
@@ -150,4 +156,41 @@ test('applying a result asks about a lock, keeps the artist’s pivot and refuse
   await ready(t, sample);
   assert.equal(live(sample), item.artwork.variant.id);
   assert.equal(sample.controller.scene.variants.filter(variant => variant.id === live(sample)).length, 1);
+});
+
+test('a result the tour starts with opens and applies like one made in the sample', async t => {
+  const sample = open(t, { jobs: [...input.jobs, earlier] });
+  await ready(t, sample);
+  const { result } = job(sample, 'earlier');
+  assert.deepEqual(result, { kind: 'candidate', elementId: 'urn', variantId: 'earlier-result' });
+  const compare = () => sample.document.read('/candidates/earlier-result', candidate);
+  const item = await compare();
+  assert.deepEqual([item.jobId, item.variantId, item.current, item.superseded, item.pivot],
+    ['earlier', 'urn-1', 'urn-1', false, { x: 12, y: 34 }]);
+  assert.equal(item.artwork.settings?.operation?.prompt, 'Make it bronze');
+  await sample.document.variant(item.artwork.variant);
+  assert.equal(sample.document.artwork().get('earlier-result'), bronze);
+  sample.controller.applyCandidate(item.currentRevision, sample.document.apply(item));
+  await ready(t, sample);
+  assert.equal(live(sample), 'earlier-result');
+  assert.equal((await compare()).current, 'earlier-result');
+  sample.controller.step('undo');
+  await ready(t, sample);
+  assert.equal(live(sample), 'urn-1');
+  // The next request still runs, and leaves a result of its own.
+  const next = await (await made(t, sample))();
+  assert.notEqual(next.artwork.variant.id, 'earlier-result');
+});
+
+// Checked by the type checker: each line below must be an error.
+test('a tour can start only with finished jobs, and a finished result must bring its artwork', () => {
+  const jobs: SampleJob[] = [
+    // @ts-expect-error A queued job has no request to work on.
+    { ...finished, id: 'queued', state: 'queued', result: null },
+    // @ts-expect-error A paused job could be resumed, with no request to work on.
+    { ...finished, id: 'paused', state: 'paused', result: null },
+    // @ts-expect-error A candidate without its artwork could not be opened.
+    { ...finished, id: 'bare', result: { kind: 'candidate', elementId: 'urn', variantId: 'bare-result' } },
+  ];
+  assert.equal(jobs.length, 3);
 });

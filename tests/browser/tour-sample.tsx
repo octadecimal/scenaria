@@ -5,7 +5,17 @@ import { SampleScene } from '../../apps/editor/tours/Sample.tsx';
 import { createSample, type Sample } from '../../apps/editor/tours/sample.ts';
 import { Button } from '../../libs/ui/index.tsx';
 
-const input = redesignSample(await saffronPictures());
+const pictures = await saffronPictures();
+const input = redesignSample(pictures);
+// Start with a redesign the artist already asked for, as a later tour can.
+if (location.search === '?finished') input.jobs = [...input.jobs, {
+  id: 'earlier', requestId: 'earlier', state: 'completed', attempt: 1, pauseRequested: false, progress: 1, warning: null,
+  made: {
+    request: { elementId: 'urn', change: { kind: 'prompt', prompt: 'Give the urn a weathered bronze finish' },
+      original: input.scene.variants.find(({ id }) => id === 'urn-1')! },
+    result: { picture: pictures.get('comparison-2-flux-control-result')! },
+  },
+}];
 const root = createRoot(document.body.appendChild(document.createElement('div')));
 let sample: Sample | undefined;
 let count = 0;

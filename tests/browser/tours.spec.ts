@@ -20,7 +20,7 @@ test.beforeAll(async () => {
 
 // Mount the sample on an empty page, then block and record everything it tries to reach. The bar's
 // Scenaria icon is part of the app, not of a project, so that one file is served.
-async function open(page: Page) {
+async function open(page: Page, search = '') {
   const attempts: string[] = [];
   await page.addInitScript(() => {
     const used: string[] = [];
@@ -34,8 +34,8 @@ async function open(page: Page) {
     }
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.route('**/tour-sample-fixture', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
-  await page.goto('/tour-sample-fixture');
+  await page.route('**/tour-sample-fixture*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
+  await page.goto('/tour-sample-fixture' + search);
   await page.route('**/*', route => {
     attempts.push(route.request().method() + ' ' + route.request().url());
     return route.abort();
@@ -91,6 +91,17 @@ test('the real editor redesigns the sample’s urn without reaching anything', a
   // The guard itself works: a request from this page is recorded and refused.
   expect(await page.evaluate(() => fetch('/projects').then(() => 'reached', () => 'blocked'))).toBe('blocked');
   expect(attempts).toHaveLength(1);
+});
+
+test('a result the tour starts with opens and applies', async ({ page }) => {
+  const { attempts } = await open(page, '?finished');
+  await button(page, 'Stone urn').click();
+  await button(page, 'Compare candidate 1').click();
+  await expect(page.getByRole('separator', { name: 'Compare scenes' })).toBeVisible();
+  await button(page, 'Apply candidate').click();
+  await expect(page.getByLabel('Artwork variant')).toHaveValue('earlier-result');
+  await status(page, 'Saved');
+  expect(attempts).toEqual([]);
 });
 
 test('a drawing saved in the sample stays out of this browser and ends with the sample', async ({ page }) => {

@@ -1,8 +1,8 @@
-import type { ChatMessage, JobView } from '../../../libs/contracts/index.ts';
+import type { ChatMessage } from '../../../libs/contracts/index.ts';
 import { harborScene } from './saffron-quay.ts';
-import type { SampleInput } from './sample.ts';
+import type { SampleInput, SampleJob } from './sample.ts';
 
-const done = (id: string, result: JobView['result']): JobView =>
+const done = (id: string, result: NonNullable<SampleJob['result']>): SampleJob =>
   ({ id, requestId: id, result, state: 'completed', attempt: 1, pauseRequested: false, progress: 1, warning: null });
 const says = (jobId: string, ...messages: (ChatMessage | string)[]) => messages.map(message =>
   ({ jobId, message: typeof message === 'string' ? { kind: 'summary' as const, text: message } : message }));

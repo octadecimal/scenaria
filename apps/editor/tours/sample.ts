@@ -17,12 +17,20 @@ export type SampleRequest = { elementId: string; change: Change; original: Varia
 /** A finished prop as RGBA. It keeps the original's crop and pivot unless it says otherwise. */
 export type SampleResult = { picture: Uint8Array; crop?: VariantRef['crop']; pivot?: Point };
 
+type Finished = Omit<JobView, 'state' | 'result'> & { state: 'completed' | 'failed' | 'cancelled' };
+/**
+ * A job the tour starts with. It has already finished: the sample holds no request to resume. A finished
+ * prop brings its request and artwork, and the sample names the result, as it does for its own jobs.
+ */
+export type SampleJob = Finished & { result: Exclude<JobView['result'], { kind: 'candidate' }>; made?: never }
+  | Finished & { state: 'completed'; result?: never; made: { request: SampleRequest; result: SampleResult } };
+
 /** What one tour brings to the sample. The sample copies it and never changes it. */
 export type SampleInput = {
   name: string; scene: BuiltScene; conceptId: string;
   // Decoded RGBA, by picture. Samples share these bytes.
   pictures: ReadonlyMap<string, Uint8Array>;
-  jobs: readonly JobView[];
+  jobs: readonly SampleJob[];
   // Prompts, updates and issues, oldest first.
   chat: readonly { jobId: string; message: ChatMessage }[];
   // Nothing means this tour has no result for that request. The job then ends without one.
@@ -54,11 +62,12 @@ export function createSample(input: SampleInput, { confirm, stepMs = 480 }: {
   const requests = new Map<string, SampleRequest>();
   const candidates = new Map<string, Omit<Candidate, 'current' | 'currentRevision' | 'superseded' | 'pivot'>>();
   let scene = structuredClone(input.scene);
-  let jobs = [...input.jobs];
   let revisions = 0;
   // The one job being worked on. A new object for each run, so a late result can't finish another run.
   let running: { id: string; timer?: ReturnType<typeof setTimeout> } | undefined;
 
+  let jobs = input.jobs.map(({ made, result, ...job }): JobView =>
+    ({ ...job, result: made ? hold(job.id, made.request, made.result) : result }));
   const rows: ChatEntry[] = [];
   function say(jobId: string, message: ChatMessage) {
     const job = jobs.find(item => item.id === jobId)!;
@@ -90,6 +99,25 @@ export function createSample(input: SampleInput, { confirm, stepMs = 480 }: {
     return element?.kind === 'prop' && variant ? { element, variant } : undefined;
   }
 
+  /** Hold a finished prop, so that it can be opened, compared and applied. */
+  function hold(jobId: string, request: SampleRequest, { picture, ...changes }: SampleResult): JobView['result'] {
+    const { elementId, change, original } = request;
+    const { name } = prop(elementId)!.element;
+    const id = jobId + '-result';
+    const { crop = original.crop, pivot = original.pivot } = changes;
+    const variant: VariantRef = { ...original, id, crop, pivot, maskId: id + '-mask',
+      effects: { shadow: id + '-shadow', glow: id + '-glow' } };
+    pictures.set(id, picture);
+    addEffects(variant);
+    const workflow: Workflow | undefined = change.kind === 'shape' ? outlineWorkflow
+      : change.kind === 'prompt' ? planRefinementRoute(change.prompt, name, original, true).workflow : undefined;
+    requests.set(jobId, request);
+    candidates.set(id, { jobId, elementId, variantId: original.id, artwork: { variant, ...(workflow && { workflow }),
+      ...(change.kind !== 'mask' && { settings: { operation: { prompt: change.prompt,
+        ...(change.kind === 'shape' && { drawing: change.drawing }) } } }) } });
+    return { kind: 'candidate', elementId, variantId: id };
+  }
+
   function work() {
     const next = !running && !stop.signal.aborted && jobs.find(job => job.state === 'queued');
     if (!next) return;
@@ -112,23 +140,12 @@ export function createSample(input: SampleInput, { confirm, stepMs = 480 }: {
     let result: SampleResult | undefined;
     try { result = await input.result(request); } catch (error) { console.error('Sample result failed', error); }
     if (running !== run || stop.signal.aborted) return;
-    const { elementId, change, original } = request;
-    const { name } = prop(elementId)!.element;
+    const { name } = prop(request.elementId)!.element;
     running = undefined;
     if (result) {
-      const id = run.id + '-result';
-      const { crop = original.crop, pivot = original.pivot } = result;
-      const variant: VariantRef = { ...original, id, crop, pivot, maskId: id + '-mask',
-        effects: { shadow: id + '-shadow', glow: id + '-glow' } };
-      pictures.set(id, result.picture);
-      addEffects(variant);
-      const workflow: Workflow | undefined = change.kind === 'shape' ? outlineWorkflow
-        : change.kind === 'prompt' ? planRefinementRoute(change.prompt, name, original, true).workflow : undefined;
-      candidates.set(id, { jobId: run.id, elementId, variantId: original.id, artwork: { variant, ...(workflow && { workflow }),
-        ...(change.kind !== 'mask' && { settings: { operation: { prompt: change.prompt,
-          ...(change.kind === 'shape' && { drawing: change.drawing }) } } }) } });
+      const held = hold(run.id, request, result);
       say(run.id, { kind: 'summary', text: name + ' variant is ready.' });
-      update(run.id, { state: 'completed', progress: 1, result: { kind: 'candidate', elementId, variantId: id } });
+      update(run.id, { state: 'completed', progress: 1, result: held });
     } else {
       say(run.id, { kind: 'summary', text: 'This sample has no result ready for that request on ' + name + '. Nothing changed.' });
       update(run.id, { state: 'failed' });
