@@ -1,3 +1,4 @@
+import { rm } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { renderBuild } from '../../apps/worker/build.ts';
@@ -543,3 +544,20 @@ test('provider outage, API restart during work, and browser disconnection preser
       await stack.close();
     }
   });
+
+test('only the Desktop preview turns on the material redesign route', async ({ page }) => {
+  // Nothing listens on the discard port, so no provider work can start.
+  for (const [comfyOrigin, routed] of [['http://127.0.0.1:9', true], [undefined, undefined]] as const) {
+    const stack = await journeyPreview(0, comfyOrigin);
+    try {
+      const session = page.waitForResponse(response =>
+        new URL(response.url()).pathname === '/session' && response.request().method() === 'POST');
+      await signIn(page, stack);
+      expect((await (await session).json()).localMaterialRouting).toBe(routed);
+    } finally {
+      await stack.close();
+      // A Desktop preview keeps its evidence. This one has none.
+      await rm(stack.path, { recursive: true, force: true });
+    }
+  }
+});
