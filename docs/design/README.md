@@ -648,8 +648,9 @@ This trial is tracked with a separate denominator from Slice 3.
 
 **Shape comparison (25 December 2026, generation-fidelity/3).** Seventy-six
 local renders compared three ways to change a prop's shape. Props, wording,
-crops, altered pictures, settings, seeds and limits were fixed before the
-first render. All methods shared one crop with room for the change. The runs
+crops, altered pictures, settings, seeds and numeric limits were fixed before
+the first render. How pedestal steps are counted was not, as explained below.
+All methods shared one crop with room for the change. The runs
 used the app's own preparation, cutout and placement, through
 [trial code](../../tools/trial-shapes.ts) with [these limits](../../tests/shape-scoring.ts).
 Markers who weren't told the method or seed measured the shuffled cutouts. The
@@ -675,7 +676,8 @@ six failed redesigns that prompted the comparison failed the same limits.
   Stronger wording didn't make the handles wider.
 - **How steps were counted.** A step is a low, broad level. A taller block
   under the statue is the pedestal's body. Independent review prompted this
-  count after all runs were finished. It replaced a looser rule, any two or
+  count after all runs were finished. Whoever ran the trial also did the
+  recount, by eye, knowing which method made each picture. It replaced a looser rule, any two or
   more set-back levels, chosen after the first four seeds were scored. That
   rule would give the fresh design 7/8, but the plan asks for two steps. On
   the stricter count the fresh design passed one of its first four
