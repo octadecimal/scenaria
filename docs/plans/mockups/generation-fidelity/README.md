@@ -48,10 +48,12 @@ Everything except a freehand stroke works by keyboard. The layout holds from
 
 ### What the sketch test showed
 
-Slice 3's drawings were made in code. A rough-sketch test on 25 December
-repeated its three requests on four seeds with strokes placed by hand and a
-simulated wobble. It is a feasibility reading, not a qualification. The
-pictures stay outside the repository.
+Slice 3's drawings were exact, shaded shapes made in code. A rough-sketch test
+on 25 December repeated its three requests on seeds 1 to 4 with a few flat
+strokes and stretches. They were scripted too, with a simulated hand wobble, so
+no person has drawn one yet. Crops, wording and limits were Slice 3's. Denoise
+was 0.74 for the base and 0.80 for the leaf and handles. It is a feasibility
+reading, not a qualification. The pictures stay outside the repository.
 
 Every render met Slice 3's numeric limits on blind marks. The differences
 were by eye: the same prop, painted and not drawn on, no smear, and the new
@@ -89,12 +91,17 @@ part joined to the body.
 - **Result.** Side by side with the original, then in the scene. The whole
   prop is repainted, and the tool says so before and after.
 - **Method name.** The composer shows "Structure Control, from your drawing".
+- **Save for later.** Closes the drawing step and keeps the drawing. **Continue
+  saved drawing** opens it again.
 
 One alternative was considered: no drawing at all, with preset moves such as
 "widen the base" and "add a part here" that place stock shapes. It needs less
 skill, but covers only shapes someone prepared in advance.
 
 ### Prototype limits
+
+The study's word list for shape requests is a stand-in. The slice's routing
+rule decides which requests open the drawing step, and which tool.
 
 The result is a filter over the drawing, not a painting. Rejections are
 staged. Stretch moves pixels without the checks a real crop needs. Chat

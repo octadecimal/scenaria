@@ -246,30 +246,48 @@ The slice covers:
 
 - Update D41 first, with the comparison, the sketch test and the verdict.
 - **Drawing step.** Build the approved mockup: Brush, Stretch and Erase, with
-  Undo, Reset, a view of the original, and saving a drawing for later. Smooth
-  each brush stroke. Give each stretched part a lit top edge in the prop's own
-  light tone. Open a "wider" request on Stretch, because brushing faces onto a
-  base failed twice in the sketch test. Stretch only widens.
-- **Room.** Allow a larger redesign crop where the source image has room,
-  wherever the prop now sits in the scene. Drawing stops at its edge. Keep the
-  prop's contact point, both versions and the rest of the scene.
-- **Workflow.** Add a workflow version that takes its edges, starting colors
-  and mask from the drawing, using only models and nodes already installed.
-  Start from the tested settings: denoise 0.74 for a stretched base and 0.80
-  for an added part. The app must not import the trial code. `flux-control/v1`
-  stays as it is for materials.
-- **Routing.** [Route](../../libs/refinements/routing.ts) only wider bases,
-  leaves and handles this way. The leaf and "handles" wording isn't recognized
-  as a shape change today. Untested requests, such as rotation or a taller prop,
-  stay on `flux-variant/v4`.
+  Undo, Reset and a view of the original. Brush colors come from the prop, with
+  one free color for a part the prop lacks. Smooth each brush stroke. Give each
+  stretched part a lit top edge in the prop's own light tone. Open requests for
+  a wider base or for steps on Stretch, because brushing faces onto a base
+  failed twice in the sketch test. Stretch only widens. **Save for later** keeps
+  the drawing in that browser, not in the project.
+- **Room.** The redesign crop may grow inside the prop's source picture until it
+  meets the picture's edge, the reel opening or a neighboring prop, as they are
+  in that picture. Moving the prop in the scene doesn't change its room. Today
+  a built prop's crop can't grow, because its `sourceBounds` equals its crop.
+  Drawing stops at the edge of the room. Record the smallest margin that counts
+  as room. Keep the prop's contact point, both versions and the rest of the
+  scene.
+- **Workflow.** Add a workflow with its own id. It takes its edges, starting
+  colors and mask from the drawing, using only models and nodes already
+  installed. As a new `flux-control` version it would become that family's
+  latest and take over material requests and their upgrades. Pin both tested
+  settings: denoise 0.80 when the drawing has any brush stroke, otherwise 0.74.
+  A drawing that mixes Stretch and Brush is untested, so check one. The app
+  must not import the trial code.
+- **Routing.** [Route](../../libs/refinements/routing.ts) only requests that
+  widen a base, pedestal or plinth, add steps to one, or add leaves or handles
+  to the prop, and nothing else. As with materials, one unknown or second change
+  keeps `flux-variant/v4`. So do figures and garments by today's test (D41),
+  patterns, and untested requests such as rotation, a taller prop or widening a
+  whole prop. The prop's own name never counts as a request. These rules replace
+  the study's word list.
+- **Result.** Show it side by side with the original, then in the scene, with
+  **Apply candidate**, **Try again**, **Edit the drawing** and **Discard**. Say
+  before and after that the whole prop is painted again. Reject a result with a
+  detached part over 0.5% of the prop, the Slice 3 limit. Today's redesigns
+  aren't checked for that.
 - **When it can't run.** A prop without room, or the hosted app, where Structure
   Control stays off (D55), uses today's method and says why.
 
 **Verify** Through the app, from a drawing made with its tools, each of the
 three Slice 3 requests meets that slice's limits on at least three of four
-seeds. Everything except a freehand stroke works by keyboard. Applying, undoing
-and reopening keep both versions, and reopening keeps a saved drawing. Material
-and color requests route as before. The owner then tests each adopted kind of
+seeds. Routing tests cover those three wordings, a figure, a pattern, a mixed
+request and a prop named after a leaf. Material and color requests, their
+retries and their upgrades run as before. Everything except a freehand stroke
+works by keyboard. Applying, undoing and reopening keep both versions, and
+reloading keeps a saved drawing. The owner then tests each adopted kind of
 change with their own drawing, which no test has covered yet.
 
 ## Considered and set aside
