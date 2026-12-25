@@ -218,6 +218,17 @@ Background reconstruction guesses what the flat image occluded. Study 2
 compared fills against a known plate and measured substantial drift in those
 hidden areas. These studies used different inputs and manual steps.
 
+Give each layer only the part of the written direction that it should paint.
+The first implementation sent the whole concept prompt to every layer. In a
+[matched comparison](../journey-verification.md#layer-direction-comparison--24-december-2026)
+on 24 December 2026, that made backgrounds paint copies of the props and made
+prop requests paint pairs, frames or whole scenes. Splitting the direction
+into a setting, a frame finish and one object per prop removed the copies and
+gave a usable cutout in all 12 prop runs that described their objects,
+against 4 of 12 before. It keeps D10's independent layers and changes only
+the request text. With a theme that names no objects, both methods gave
+usable props, and the new ones are plainer ornaments.
+
 Use extraction, local fill and reference-guided regeneration as explicit
 artist-directed repairs when working from flat artwork. Keep each repair
 candidate available for comparison and respect manual edits and locks.

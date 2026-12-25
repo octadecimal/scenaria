@@ -11,15 +11,30 @@ checks the unexpired reservation and frozen plan before it posts a stop.
 
 Confirmation pins `flux-scenery/v1` for the clean background and
 `flux-artwork/v2` for the frame and props. The private checkpoint holds
-the prompt from the approved concept's immutable artwork record. Each
-request combines that direction with the approved element's role and
-description. The frame request specifies the opening aspect, position
-and thickness of each of the four rails. The prop request asks for one
-centered studio subject with its longest side filling 70 to 80% of the
-corresponding image dimension and room for lighting. Generic roles use
-the identities in the concept direction when available. Otherwise the
-first is a signature motif, and the rest are distinct complementary
-accessories. Approved regions register the layers and exact runtime grid.
+the prompt from the approved concept's immutable artwork record.
+Approved regions register the layers and exact runtime grid.
+
+The image model paints whatever a request mentions, including objects it
+is told to leave out. [directions.ts](directions.ts) therefore splits the
+concept prompt into a setting, a frame finish and one object per side, and
+each request receives only its own part:
+
+- The background gets the setting. Props, frame geometry and layout notes
+  are removed.
+- The frame gets its material and ornament, plus the opening aspect and the
+  position and thickness of each of the four rails.
+- A prop gets one object and the art style, on a plain studio backdrop. It
+  never gets the setting, which brings scenery back behind the object. A
+  matched pair such as "two statues, one at each side" becomes one statue
+  in each prop request.
+- A prop with a default name and no described object asks for a concrete
+  keepsake of the theme. The first is a freestanding ornament and the
+  others are lidded vessels. The image model can't choose a subject itself.
+
+An element name replaces the object taken from the prompt. The parser reads
+placement words such as "at each side", "on the left" and "flanked by". An
+object mentioned without any placement still reaches the background, so
+name it in **Edit plan** or say where it goes.
 
 The worker saves the opaque plate first, then the frame and props.
 `buildPreview.previews` lists their image IDs in that order. The final
