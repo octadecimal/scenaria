@@ -908,19 +908,21 @@ results, not artist acceptance.
 painted frames four ways and ran today's cutout on every painting. The app
 didn't change. `tools/trial-requests.ts` builds each arm's request and graph
 from the app's own wording and workflows, and fits and cuts with the app's own
-functions. Its tests hold a Today frame and a prop to the app's result byte
-for byte on synthetic paintings. The owner's pick on the sheet is the decision.
+functions. Its tests hold a Today frame and a prop at the app's size to the app's result
+byte for byte on synthetic paintings. The owner's pick on the sheet is the decision.
 These are engineering results, not artist acceptance, and they recommend no
 arm.
 
-**Pilot.** Two throwaway concepts, an ice palace and a jungle gateway, 26
-paintings, none counted.
+**Pilot.** Two throwaway concepts, an ice palace and a jungle gateway: the two
+concept pictures, two backgrounds and 22 frame paintings, none counted.
 
 - All four arms keep the plan's wording. Style with room was reworded twice.
   Neither rewording widened the margin beyond what a change of seed does, and
   each had one rejection where the plan's wording had none.
-- Style with room left backdrop on every side in 4 of 4 paintings, about 4% to
-  9% of the picture and not the tenth it asks for. It didn't thicken the rails.
+- Style with room left backdrop on every side of the frame in 4 of 4
+  paintings, about 2% to 9% of the picture and not the tenth it asks for. On
+  the gateway a painted patch of ground reached the left edge both times,
+  though the posts stayed clear. It didn't thicken the rails.
 - Kontext gets the approved crop. A crop padded by a tenth pulled in the wall
   beside the gateway and added a stone base. Neither crop pulled in a prop.
 - Kontext's two seeds differed more than expected in how large the frame was
@@ -930,23 +932,26 @@ paintings, none counted.
 `flux-concept/v1` at 1152 × 672 px with the seed shown, and an empty
 background from the app's scenery request with the seed plus 100.
 
-| Concept | Seed | Frame name | Concept text |
-| --- | --- | --- | --- |
-| c2 | 9502 | Default | Sunny candy kingdom with gumdrop hills, polished cartoon style in pastel pink and mint. A pink frosted frame with gumdrop studs. On the left, a giant swirl lollipop. On the right, a glass jar of jellybeans. |
-| c3 | 9503 | Coral frame with pearl and shell ornaments | Sunlit coral reef under turquoise water, watercolor style with soft light shafts. A coral frame with pearl and shell ornaments. On the left, a sunken bronze diving helmet. On the right, a giant open clam with a pearl. |
-| c4 | 9504 | Default | Glamorous 1920s casino lounge in black marble and warm lamplight, art deco style. A polished brass frame with sunburst inlays. On the left, a crystal champagne tower. On the right, a brass table lamp with a green glass shade. |
-| c5 | 9505 | Carved oak frame with iron studs | Snowy viking fjord at dawn with a longship on the water, low poly style in cold blue and amber. A carved oak frame with iron studs. On the left, a round painted viking shield. On the right, a stone rune pillar. |
-| c6 | 9506 | Default | Mountain shrine among red maple trees in autumn mist, ukiyo-e style. A red lacquered frame with gold trim. On the left, a stone lantern. On the right, a white porcelain fox statue. |
-| c7 | 9507 | Default | Dusty frontier town at high noon under a huge sky, comic book style with bold outlines. A weathered wooden frame with rope trim. On the left, a barrel cactus in a clay pot. On the right, a stack of whiskey barrels. |
-| c9 | 9509 | Wrought iron frame with thorn vines | Moonlit graveyard at midnight, ink wash style in black, violet and pale green. A wrought iron frame with thorn vines, without a bottom rail. On the left, a cracked stone gargoyle. On the right, a brass candelabra with dripping candles. |
-| c12 | 9512 | Red velvet curtain frame with gold tassels | Grand circus ring under a striped big top, paper cut style in red, cream and gold. A red velvet curtain frame with gold tassels. On the left, a painted drum on a stand. On the right, a striped circus ball. |
+| Concept | Seed | Scene | Style stated | Frame | Lacks |
+| --- | --- | --- | --- | --- | --- |
+| c2 | 9502 | Candy kingdom | Polished cartoon | Default name, pink frosted finish with gumdrop studs | None |
+| c3 | 9503 | Coral reef | Watercolor | Named: coral with pearl and shell ornaments | Bottom rail |
+| c4 | 9504 | 1920s casino lounge | Art deco | Default name, polished brass finish with sunburst inlays | None |
+| c5 | 9505 | Viking fjord | Low poly | Named: carved oak with iron studs | None |
+| c6 | 9506 | Mountain shrine | Ukiyo-e | Default name, red lacquered finish with gold trim | None |
+| c7 | 9507 | Frontier town | Comic book | Default name, weathered wood finish with rope trim | None |
+| c9 | 9509 | Graveyard | Ink wash | Named: wrought iron with thorn vines | Bottom rail |
+| c12 | 9512 | Circus ring | Paper cut | Named: red velvet curtains with gold tassels | Bottom rail |
+
+Each concept also names a prop on the left and one on the right. The concept
+texts stay with the private evidence.
 
 Twelve concepts were written. Two showed no frame to take a region from and
 were replaced before the freeze. Two more, written to lack a rail, came out
 with four and weren't used. No arm painted any of the four.
 
-Regions are 560 to 1152 px wide and openings 414 × 420 to 1004 × 446 px. The
-concepts c3, c9 and c12 lack a bottom rail. Today and Style painted at a long
+Regions are 560 to 1152 px wide and openings 414 × 420 to 1004 × 446 px.
+Today and Style painted at a long
 side of 768 px, Style with room at 960 and Kontext at 1024 from the approved
 crop, with seeds 9601 and 9602: 64 paintings, each painted once, none retried
 or dropped. The concept texts, regions, every request, the seeds, the runner,
@@ -967,10 +972,12 @@ the scoring code and the limit were hashed before the first counted painting.
   backdrop. Shadows and washes were kept out by hand. Every trace was checked
   on an overview before any score ran, and the traces were hashed.
 - After the first score, each flagged frame was compared with its painting.
-  Three traces were wrong and were corrected: an opening edge set at the foot
-  of a shadow, an opening edge 2 px inside a rail, and backdrop enclosed
-  between branch and rail on the thorn and rope frames, which had been filled
-  in as rail. None of the three turned a faulty frame clean.
+  Eight of the 36 traces were wrong in one of three ways and were corrected:
+  an opening edge set at the foot of a shadow (c4, Style with room), an
+  opening edge 2 px inside a rail (c5, Style), and backdrop enclosed between
+  branch and rail filled in as rail on all six traced thorn frames of c9. The
+  same step ran on the two rope frames of c7 and left their traces unchanged.
+  No verdict changed: the same six frames were clean before and after.
 - Two accepted frames have no four whole rails and weren't traced: a lattice
   that runs off every edge of the picture (Style with room, c6) and an arch on
   a railed platform (Kontext, c9). They count as accepted and not clean.
@@ -991,10 +998,23 @@ for Style, 13 to 25 s for Style with room and 17 to 104 s for Kontext.
 
 | By eye, of 16 | Today | Style | Style with room | Kontext |
 | --- | --- | --- | --- | --- |
-| Four whole rails | 11 | 10 | 12 | 10 |
+| Four rails | 14 | 13 | 12 | 13 |
 | An edge cut off by the picture | 9 | 11 | 5 | 2 |
 | Scenery or shading brought in | 9 | 11 | 9 | 15 |
+| Changed opening | 6 | 8 | 7 | 13 |
 
+- "Four rails" counts a painting with a solid side all the way round its
+  opening. That includes a frame that fills the picture, a different frame
+  from the concept's, and a stage or an added rail as the bottom side. It
+  leaves out curtains with no bottom, a lattice, and a tray edge, sand strip
+  or railing standing in for a rail. All 36 traced frames are among them.
+- "Changed opening" counts an opening that isn't plain backdrop or differs
+  from the concept's: a panel or wall painted inside it, a wash or stain round
+  its border, the concept's scenery or panel kept in it, or a narrower or
+  smaller opening. For the written arms it was a painted panel or wall in all
+  but three paintings, which had a wash or a stain. For Kontext it was kept
+  scenery or a kept panel in 11, a shaded panel in one and a narrower opening
+  in one.
 - The written arms mostly brought in soft shadows. On c3, Style painted a
   watercolor wash on both sides of every rail. On c12, all six written
   paintings are stage curtains with a floor and no bottom rail, and all were
@@ -1029,8 +1049,10 @@ fail here.
   traced as rail out to the picture's edge on two sides, and a shadow band
   under a top rail traced as rail with two stud highlights left out. The
   minor ones were small gaps between branch and rail left as rail, 5 to 10 px
-  of ground glow under a stage, and a 4 px groove marked as opening. All but
-  the small gaps were corrected and those frames scored again. No verdict
+  of ground glow under a stage, and a 4 px groove marked as opening, with about
+  3 px of drop shadow along the bottom edge of that same frame. All but the
+  small gaps and that 3 px of shadow were corrected and those frames scored
+  again. No verdict
   changed: both serious errors were on frames already faulty, and the one
   clean frame among the five stayed clean. The other 28 traces weren't checked
   this way and a similar share probably has errors, so one frame's verdict is

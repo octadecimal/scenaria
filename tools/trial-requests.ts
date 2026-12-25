@@ -78,6 +78,8 @@ type Layer = Run & { source?: { dimensions: Dimensions; rgba: Uint8Array } | und
 export async function prepareRequest(input: Layer, prefix: string) {
   const { kind, prompt, seed, longSide, region, opening, source } = input;
   if ((kind === 'frame') !== !!opening) throw new Error('A frame needs an opening and a prop has none');
+  // A prop is scaled straight to its region, so a view of another shape would squeeze it.
+  if (kind === 'prop' && input.reference) throw new Error('A prop is painted from its own region');
   const workflow = selectLayerWorkflow('regenerate', { id: input.workflow, version: 'v1' }, 'latest');
   const entry = lookupLayer(workflow)!;
   const output = { width: region.width, height: region.height };

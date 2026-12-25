@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { globSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import sharp from 'sharp';
 import { frameDirection } from '../apps/worker/directions.ts';
 import { prepareLayer } from '../libs/provider/layers.ts';
+import { lighting } from '../libs/provider/masks.ts';
+import { restorePropSupport } from '../libs/provider/prop-support.ts';
 import { lookupLayer } from '../libs/provider/workflows.ts';
 import { frameRequests, longSides, prepareRequest } from '../tools/trial-requests.ts';
 import { cover, paintFrame } from './frame-fixture.ts';
@@ -171,8 +174,56 @@ test('Kontext sees the plain crop of the source picture, or a wider one', async 
   await assert.rejects(prepareRequest({ ...run, kind: 'prop' }, 'crop'), /A frame needs an opening/);
 });
 
+test('a prop at a larger size keeps its region, with either workflow', async () => {
+  const dimensions = { width: 480, height: 336 };
+  const picture = new Uint8Array(dimensions.width * dimensions.height * 4);
+  for (let i = 0; i < picture.length / 4; i++) picture.set([i % dimensions.width % 256, Math.floor(i / dimensions.width) % 256, 90, 255], i * 4);
+  const source = { dimensions, rgba: picture };
+  const output = { width: propRegion.width, height: propRegion.height };
+  for (const [workflow, longSide, size] of [['flux-artwork', 960, { width: 576, height: 960 }],
+    ['flux-kontext', 1024, { width: 608, height: 1024 }]] as const) {
+    const run = { name: 'prop', kind: 'prop' as const, workflow, prompt: 'A bronze urn.', seed: 9602, longSide, region: propRegion };
+    const job = await prepareRequest({ ...run, source }, 'prop');
+    assert.deepEqual(job.size, size);
+    const entry = lookupLayer(job.workflow)!;
+    assert.deepEqual(job.graph, entry.graph({ seed: 9602, dimensions: size, model: entry.model, settings: entry.settings,
+      prompt: 'A bronze urn.' }, 'prop'));
+    if (workflow === 'flux-kontext') {
+      // The plain crop of the prop's own region, at the painting's size.
+      const crop = await sharp(picture, { raw: { ...dimensions, channels: 4 } })
+        .extract({ left: propRegion.x, top: propRegion.y, ...output }).resize({ ...size, fit: 'fill' }).raw().toBuffer();
+      assert.equal(job.graph['9']!.inputs.image, job.upload!.image);
+      assert.ok((await sharp(job.upload!.bytes).raw().toBuffer()).equals(crop));
+    } else assert.equal(job.upload, undefined);
+    const { rgba, coverage } = paintProp(size.width, size.height);
+    const decoded = await painted(rgba, coverage, size, size);
+    const done = await job.finish(new Uint8Array(decoded));
+    assert.deepEqual(done.dimensions, output);
+    // The painting and its coverage scaled to the region, then the app's support, shadow and glow.
+    const colour = await sharp(rgba, { raw: { ...size, channels: 4 } }).resize({ ...output, fit: 'fill' }).raw().toBuffer();
+    const alpha = new Uint8Array(await sharp(coverage, { raw: { ...size, channels: 1 } })
+      .resize({ ...output, fit: 'fill' }).greyscale().raw().toBuffer());
+    restorePropSupport(alpha, new Uint8Array(colour), output);
+    assert.ok(alpha.includes(0) && alpha.includes(255));
+    const expected = new Uint8Array(colour);
+    for (let i = 0; i < alpha.length; i++) expected[i * 4 + 3] = alpha[i]!;
+    assert.ok(Buffer.from(done.rgba).equals(Buffer.from(expected)));
+    const effects = await lighting(alpha, output);
+    assert.ok(Buffer.from(done.effects!.shadow).equals(Buffer.from(effects.shadow)));
+    assert.ok(Buffer.from(done.effects!.glow).equals(Buffer.from(effects.glow)));
+    assert.ok(done.effects!.shadow.some((value, i) => i % 4 === 3 && value > 0));
+    assert.equal(done.fit, undefined);
+    await assert.rejects(job.finish(new Uint8Array(decoded.length).fill(255)), /no usable single silhouette/);
+    // A view of another shape would squeeze the prop into its region.
+    await assert.rejects(prepareRequest({ ...run, workflow: 'flux-kontext', reference: { x: 0, y: 8, width: 480, height: 320 }, source },
+      'prop'), /painted from its own region/);
+  }
+});
+
 test('the app never imports the trial runner', () => {
-  const importers = globSync(['apps/**/*.{ts,tsx}', 'libs/**/*.{ts,tsx}'])
-    .filter(file => /trial-requests/.test(readFileSync(file, 'utf8')));
+  const root = resolve(import.meta.dirname, '..');
+  const files = globSync(['apps/**/*.{ts,tsx}', 'libs/**/*.{ts,tsx}'], { cwd: root });
+  assert.ok(files.length > 20 && files.some(file => file.endsWith('directions.ts')));
+  const importers = files.filter(file => /trial-requests/.test(readFileSync(join(root, file), 'utf8')));
   assert.deepEqual(importers, []);
 });
