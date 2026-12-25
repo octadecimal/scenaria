@@ -56,7 +56,9 @@ URL and its private temporary directory. Stop with Ctrl+C or create a
 
 Use an isolated local Desktop preview with the existing loopback ComfyUI,
 the [curated workflow dependencies](../libs/provider/README.md), and the
-editor and API from the same revision. With `SCENARIA_COMFY_ORIGIN` set in
+editor and API from the same revision. Material changes also need
+`flux1-dev-controlnet-union-pro-2.0.safetensors` in ComfyUI's ControlNet
+folder. Without it, only those changes are blocked. With `SCENARIA_COMFY_ORIGIN` set in
 the process environment, run
 `node --import tsx tests/journey-preview.ts desktop`. Sign in as
 `artist` with password `test`. Keep the preview and its files private.
@@ -124,6 +126,7 @@ draft, so reloading before confirmation can discard the changes.
 | Independent-layer builds | Engineering used fresh isolated projects with an independent plate, frame and two props | The editable scenes and runtime grids reopened with saved moves and visibility. Background isolation and artwork fidelity remained open. |
 | Integrated Temple rehearsal | Engineering ran the complete live UI path on the integrated tree | Assembly, refinement controls and saved state worked. The guided cutout recovered only a fragment of the plinth, and the redesign omitted the requested turquoise disk. |
 | Owner-supplied Beach theme | Engineering ran the live UI on the owner-supplied theme | The initial build stopped on prop overlap. Editing the plan recovered the same project through reopen and another edit. The redesign added an attached leaf pointing left instead of right. Owner acceptance remains open. |
+| Temple and Beach with separated layer directions | A script drove both complete journeys through the UI with default element names | Both builds completed on the first attempt with clean backgrounds and whole props. Every UI step ran in three rounds. Structural redesigns, some frame edges and the third round's cutout edits still missed. Owner acceptance remains open. |
 
 ### Temple of the Sun baseline · 20 December 2026
 
@@ -569,6 +572,159 @@ with local color. Default-named props and background isolation carry forward
 with the earlier fidelity failures. A second theme, guided Keep and Remove and
 a generated redesign were not repeated. Both artist journeys remain open.
 
+### Layer direction comparison · 24 December 2026
+
+This comparison explains the two failures of 23 December and tests the fix.
+
+**Cause.** The worker sent the whole concept prompt to every layer. The
+retained outputs of the 12 rejected props held two small statues or fragments
+of a courtyard, because each prop request still asked for "two" statues in
+their setting. The silhouette check rejected them correctly and hasn't
+changed. The background request carried the same phrase and painted the same
+statues. The canvas and crop weren't at fault.
+
+**Inputs.** Three themes ran on the real provider: Temple of the Sun, the
+owner-supplied Beach theme, and a short beach theme that names no objects.
+Each had a background, a left prop and a right prop, with three seeds, for 54
+runs. It covered no frames, although frame requests changed too. The UI
+rehearsals below exercised those. The old and new requests shared seeds, sizes, workflows
+(`flux-scenery/v1` and `flux-artwork/v2`), settings and local checks. Only
+the request text differed.
+
+**Manual steps.** None for either method. Every element kept its default name.
+
+| Measure | Old request | New request |
+| --- | --- | --- |
+| Temple props accepted by the silhouette check | 2 of 6, each covering about 7% of the image | 6 of 6, covering 16 to 34% |
+| Beach props accepted by the silhouette check | 2 of 6, both with a frame around the apple | 6 of 6, each a single apple or leaf fan |
+| Short beach props accepted by the silhouette check | 6 of 6 | 6 of 6 |
+| Temple backgrounds with statue copies | 3 of 3 | 0 of 3 |
+| Beach backgrounds with apple copies | 3 of 3 | 0 of 3 |
+
+**Trade-offs.**
+
+- With the short theme, the old request gave more recognizable beach items,
+  such as an umbrella and a bucket. The new one gives whole but plainer
+  ornaments and jars. A follow-up tried two more thematic wordings on the
+  short beach theme and a plain temple courtyard. On the beach theme both
+  brought back mounds of sand, clipped bases or stray backdrop, so the
+  current wording stays.
+- The background can still add objects of its own when the theme names none.
+  Parasols and deck chairs appeared in 2 of 3 short beach backgrounds with
+  the old request and 1 of 3 with the new one.
+- An object that the prompt mentions without a clear position still reaches
+  the background, unless it is a counted pair such as "with two statues".
+- A concept variation that lists only objects leaves the background without
+  a theme.
+
+These are engineering results. The owner's merge approval adopts the change.
+
+### Temple and Beach with separated directions · 24 December 2026
+
+A script drove both complete journeys through the Scenaria UI on a private
+loopback preview with Desktop ComfyUI, in three rounds with fresh projects.
+Round 1 ran the first version of the change. A later change taught the parser
+counted pairs without a position, golden frames and "a statue on each side".
+It left both journeys' requests identical. Round 2 ran on that code, but its
+two prompts don't use the added wording, so it didn't exercise the change.
+Round 3 ran after the parser was rewritten to take a prop or frame out of the
+prompt only when its place is clear. The text of all eight layer requests for
+the two journeys was byte-identical before and after the rewrite, so the
+earlier provider results still apply to them. Round 3 repeats those requests
+with new seeds. The [placement wording check](#placement-wording-check--24-december-2026)
+covers prompts whose requests did change.
+
+These are engineering rehearsals. A script can't count as an artist run. Every
+project kept the default element names and used the Home prompts recorded for
+the 23 December Temple check and the earlier owner-supplied Beach run. The
+Desktop preview now enables the material redesign route approved in D41.
+Earlier rehearsals ran without it.
+
+| Step | Temple of the Sun | Beach |
+| --- | --- | --- |
+| Concept, grid and plan | Rounds 1 and 2 passed. The painted frames were nearly square, so the approved opening was set wider and all three crops moved to suit it. In round 1, a variation that asked for a wider frame lost the frame and wasn't used. Round 3 was partial. The concept showed a doorway with no bottom rail and four statues, so the opening and crops were set by hand. | Rounds 1 and 2 passed. The first concept had four rails and both objects. Fitted the opening and all three crops to it. Round 3 was partial. The concept had four rails with shells, but painted a second apple beside the leaf. |
+| Build with default names | Pass on the first attempt in every round, in 75, 79 and 172 seconds. Round 3 shared the GPU with another check. | Pass on the first attempt in every round, in 82, 88 and 337 seconds. Round 3 shared the GPU with another check. |
+| Background alone | Pass in every round. Continuous ground with no statues, frame or symbols. | Pass in every round. Continuous sand and sea with no apple, frame or symbols. |
+| All five roles | Rounds 1 and 2 passed with a visible mismatch. Four rails, 15 clear cells and two whole sphinxes on plinths. The two are generated separately, so their faces and plinths differ. In round 2 the right one was much smaller on a taller plinth. Round 3 failed on the frame edge: a row of dark blocks stayed under the top rail. The two sphinxes again differed in design and scale. | Partial. Four rails, 15 clear cells and a whole apple. Round 1 left thin remnants under the top rail and omitted the shell crests. Round 2 had a clean frame with shells, but one broad leaf instead of a fan. Round 3 had four rails and a whole leaf fan, but the fan stood on a small trunk, the edge under the top rail was rough and the corners were closer to scrollwork than shells. |
+| Move, resize and hide | Pass in every round. The glow followed the moved prop, and the hidden prop revealed finished scenery. The shadow is faint. | Pass in every round, with the same faint shadow. |
+| Keep and Remove | Rounds 1 and 2 passed. Removed a small headdress ornament. In round 1 the first marks sat on the plinth's edge and pulled in a crumb of backdrop, so they were redone. Round 3 was partial. The marks cut a ragged notch into the headdress instead of a clean edge. They weren't redone. | Rounds 1 and 2 passed. Shortened the stem. In round 1 the first marks were too narrow and left it ragged, so they were redone. Round 3 was partial. It shortened the stem but left stray specks above it. The marks weren't redone. |
+| Structural redesign | Fail in every round. The result was still a sphinx, but the pedestal was not clearly wider. Rounds 1 and 2 also lacked the two requested steps. The round 3 pedestal already had two steps, and the redesign changed the face instead. | Fail. Asked for a large leaf pointing right. Round 1 gave a small one pointing right. Round 2 gave a clipped sliver pointing left. Round 3 gave a thin leaf pointing right. |
+| Material redesign | Pass in every round when worded "this prop". Structure Control gave white veined marble and kept the design. In round 1, "the statue" used the default method and replaced the sphinx with a different figure. | Rounds 1 and 2 passed for polished gold. In round 1, polished brass came out pale and matt. Round 3 was partial. The apple turned metallic and kept its shape, but the gold was pale. |
+| Local color | Pass in every round. Cobalt kept the outline and shading. | Pass in every round. In round 3 it also colored the specks left by the cutout edit. |
+| Switch, close, reopen and edit | Pass in every round. Every artwork version, the hidden prop and Chat returned, and the reopened canvas matched pixel for pixel. Saved another edit. | Pass in every round. The new edit also survived a reload. |
+| Independence | Pass in every round. Editing it left the Beach revision unchanged. | Pass in every round. Editing it left the Temple revision unchanged. |
+
+The refinement tools produced six candidates in each round 1 project and four
+in each round 2 and round 3 project. CPU renders of the saved scenes before and after
+every variant change found zero changed pixels outside the edited prop's old
+and new footprints. No job needed an automatic retry.
+
+The workflows were `flux-concept/v1`, `flux-scenery/v1`, `flux-artwork/v2`,
+`guided-mask/v2`, `flux-variant/v4`, `flux-control/v1` and
+`guided-color/v1`.
+
+Still open from these runs:
+
+- **Structural redesigns** don't reliably follow the request. The Beach leaf
+  direction remains a miss.
+- **Material wording.** The route recognizes "this prop", "it", the whole
+  element name with or without its side, or the name's last word. With a
+  default name, "the statue" falls back to the method that ignores materials.
+  A prop named "Left sphinx statue" accepts "the statue" but not "the sphinx".
+  Say "this prop" when unsure.
+- **Matched pairs** can differ in design and scale because each prop is
+  generated on its own.
+- **Frame remnants.** In rounds 1 and 3, a cast shadow under the generated top
+  rail survived the backing cleanup in part. The frame wasn't flagged, so the
+  inspector offered no retry. A fix changes the frame extraction and needs its
+  own workflow version and comparison.
+- **Cutout marks.** The scripted marks need a wide margin around the part to
+  remove. Narrow ones left ragged edges or specks in rounds 1 and 3.
+
+### Placement wording check · 24 December 2026
+
+Nine prompts from the review, most of which the parser used to garble, ran
+directly on the real provider with the final request text, two seeds each and
+no manual steps. Seven tested the background with both props. Two tested the
+background with the frame. That made 50 images. All of them were inspected.
+
+| Check | Result |
+| --- | --- |
+| Props accepted by the silhouette check | 28 of 28, each a single object |
+| Props that match the named object | 24 of 24. The path prompt names no prop, so its four are themed ornaments. |
+| Backgrounds without copies of the named props or a frame | 18 of 18 |
+| Scenery kept in the background | The sandstone courtyard, winding village path, golden sunset, warm sunlight and drifting clouds all appeared. |
+| Raw frame cutouts with four whole rails and a clear opening | 1 of 4. The app then trims and fits each frame, so the next table measures that result. |
+
+Visible misses:
+
+- One clock-workshop background painted slot machines and black bars with
+  mock lettering. The other had mock signs. The request already omits both.
+- Neither clock showed 12:00. The request now carries the time correctly.
+- The golden falcon was a natural bird with orange feathers in all four images.
+- Small specks stayed near one apple-prompt leaf.
+- Both raw "a golden frame" cutouts lost rails and kept a patch of backdrop in
+  the opening. One bronze frame kept its backdrop.
+- One misty-garden background grew small pines that resemble the bonsai prop.
+
+**Frames.** The two frame prompts were then compared across three versions of
+the frame text: before this work, after the first version of this change, and
+now. Each used the same four seeds, size and settings and passed through the
+app's own frame registration.
+
+| Frame text | Accepted by registration | Appearance |
+| --- | --- | --- |
+| "a golden frame", identical in all three versions | 2 of 4 | The two accepted frames had slightly rough inner edges. The other two lost rails before registration. |
+| "a carved bronze frame, warm sunlight on ancient stone", the text before this fix | 2 of 4 | Both kept a wide gray band inside the opening. One rejected image was a stone column. |
+| "a carved bronze frame", the text now | 4 of 4 | Four whole rails each, with minor flecks on one inner edge. |
+
+Keeping the sunlight in the scenery helps the frame as well as the background.
+A plain golden frame still fails as often as before, so a build that
+asks for one can stop at the frame. More ornament in the wording may help, but
+that wasn't tested. The sample is small, with one prompt for each case.
+
+These are engineering results. The owner's merge approval adopts the change.
+
 ### Engineering delivery and remaining acceptance
 
 The engineering delivery covers the packaged worker, deterministic browser
@@ -576,6 +732,8 @@ journeys, pixel comparisons, recovery checks and private artist checklist.
 The live Scenerra rehearsals demonstrated saved editing and the Beach frame
 extraction retry. The Temple disk and Beach leaf direction missed their
 requested appearance, and the later material and pattern requests also
-missed. Carry those results into the next generation fidelity iteration.
+missed. The 24 December rehearsals fixed the default-name builds and the
+copied background props, and material requests now work through Structure
+Control. Carry the remaining misses into the next generation fidelity iteration.
 Both artist journeys remain open until they produce acceptable artwork with
 the required isolation and the owner verifies them through Scenerra.

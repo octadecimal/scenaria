@@ -553,18 +553,17 @@ test('new independent approvals direct named and generic props as centered studi
     assert.ok(element?.kind === 'prop');
     assert.deepEqual(input.operation.region, element.region);
     const { prompt } = input.operation;
-    assert.match(prompt, /centered standalone/i);
-    assert.match(prompt, /70–80%.*corresponding image dimension/i);
-    assert.match(prompt, /entire.*base.*room.*glow and shadow/i);
-    assert.match(prompt, /solid neutral studio background/i);
-    assert.match(prompt, /omit.*landscape.*horizon/i);
-    assert.match(prompt, /placement.*assembly/i);
-    assert.match(prompt, /palette.*materials.*style/i);
-    assert.ok(prompt.includes(artDirection));
-    if (id === 'left') assert.ok(prompt.includes('Approved subject: Left lantern.'));
-    else {
-      assert.match(prompt, /choose one prominent thematic accent/i);
-      assert.doesNotMatch(prompt, /right side|right subject|approved subject/i);
+    assert.match(prompt, /one single object.*top to its base.*centered/i);
+    assert.match(prompt, /clear empty space on every side.*height filling three quarters/i);
+    assert.match(prompt, /plain flat light gray studio backdrop/i);
+    // The setting would come back as scenery behind the isolated object.
+    if (id === 'left') {
+      assert.ok(prompt.includes('illustration of Left lantern.'));
+      assert.ok(!prompt.includes(artDirection));
+    } else {
+      assert.match(prompt, /one freestanding ornamental object|one decorated vessel/i);
+      assert.ok(prompt.includes(artDirection));
+      assert.doesNotMatch(prompt, /right side|right subject/i);
     }
   }
 });
@@ -602,12 +601,8 @@ test('default roles use concept setting and style without carrying scene composi
   }
   assert.doesNotMatch(prompts.frame, /glazed ceramic courtyard|ivory gateway|7 by 4|bronze astrolabe|sundial/i);
   assert.notEqual(prompts.left, prompts.right);
-  assert.match(prompts.left, /signature motif/i);
-  assert.match(prompts.right, /complementary accessory.*distinct identity/i);
-  for (const prompt of [prompts.left, prompts.right]) {
-    assert.match(prompt, /one prominent, centered standalone object/i);
-    assert.match(prompt, /leave scene placement to assembly/i);
-  }
+  assert.match(prompts.left, /of one freestanding ornamental object\./i);
+  assert.match(prompts.right, /of one decorated vessel with a lid and a wide foot\./i);
 });
 
 test('default layers keep settings and style mixed with reel, size and object instructions', async t => {
@@ -623,10 +618,13 @@ test('default layers keep settings and style mixed with reel, size and object in
       keep: ['ukiyo-e koi garden'], omit: /on the left|on the right/i },
   ]) {
     const prompts = await defaultLayerPrompts(t, direction);
+    const identified = /lantern/.test(direction);
     for (const prompt of [prompts.background, prompts.left, prompts.right]) {
-      for (const detail of keep) assert.ok(prompt.includes(detail), prompt);
+      const themed = prompt === prompts.background || !identified;
+      for (const detail of keep) assert.equal(prompt.includes(detail), themed, prompt);
       assert.doesNotMatch(prompt, omit);
     }
+    if (identified) assert.match(prompts.left, /^Ukiyo-e style/);
     assert.doesNotMatch(prompts.background, /stone lantern|bonsai/i);
     assert.doesNotMatch(prompts.frame, /frame material and ornament reference|stone lantern|bonsai/i);
   }
@@ -640,20 +638,20 @@ test('default prop roles keep only their named object and disregard directional 
     'A misty koi garden. On the lower left, a stone lantern, and on the lower right, a bonsai.',
   ]) {
     const prompts = await defaultLayerPrompts(t, direction);
-    assert.match(prompts.left, /^Use this object as the isolated subject: a stone lantern\./i);
+    assert.match(prompts.left, /illustration of a stone lantern\./i);
     assert.doesNotMatch(prompts.left, /bonsai|on the left|on the right/i);
-    assert.match(prompts.right, /^Use this object as the isolated subject: a bonsai\./i);
+    assert.match(prompts.right, /illustration of a bonsai\./i);
     assert.doesNotMatch(prompts.right, /stone lantern|on the left|on the right/i);
   }
 
   const lighting = await defaultLayerPrompts(t,
     'A rainy courtyard. Soft blue lighting on the left. A lacquered vase on the right.');
-  assert.match(lighting.left, /choose one prominent thematic accent/i);
+  assert.match(lighting.left, /one freestanding ornamental object/i);
   assert.match(lighting.right, /lacquered vase/i);
   const named = await defaultLayerPrompts(t, 'A sandstone court. Left: a scarab; Right: an ankh');
-  assert.match(named.left, /^Use this object as the isolated subject: a scarab\./);
+  assert.match(named.left, /illustration of a scarab\./);
   assert.doesNotMatch(named.left, /ankh/i);
-  assert.match(named.right, /^Use this object as the isolated subject: an ankh\./);
+  assert.match(named.right, /illustration of an ankh\./);
   assert.doesNotMatch(named.right, /scarab/i);
   for (const prompt of [named.background, named.frame]) assert.doesNotMatch(prompt, /scarab|ankh/i);
   const layout = await defaultLayerPrompts(t, 'Use a 7 by 4 opening. Center an ivory gateway.');
@@ -673,8 +671,8 @@ test('default layers separate frame finish and comma-led corner subjects from th
   assert.match(prompts.frame, /plain solid neutral backdrop, also visible through the opening/i);
   assert.match(prompts.frame, /verdigris bronze.*engraved silver.*pearl studs/i);
   assert.doesNotMatch(prompts.frame, /glass conservatory|ceramic fox|perfume bottle/i);
-  assert.match(prompts.left, /^Use this object as the isolated subject: a glazed ceramic fox with a low base\./i);
-  assert.match(prompts.right, /^Use this object as the isolated subject: a cut-glass perfume bottle, with a faceted stopper\./i);
+  assert.match(prompts.left, /illustration of a glazed ceramic fox with a low base\./i);
+  assert.match(prompts.right, /illustration of a cut-glass perfume bottle, with a faceted stopper\./i);
   assert.doesNotMatch(prompts.left, /perfume bottle|verdigris bronze|lower left/i);
   assert.doesNotMatch(prompts.right, /ceramic fox|verdigris bronze|lower right/i);
 });
@@ -686,8 +684,8 @@ test('a frame finish excludes neighboring subjects and leaves scenery and lighti
   assert.doesNotMatch(placed.frame, /stone lantern|bonsai|misty koi garden/i);
   assert.match(placed.background, /misty koi garden/i);
   assert.doesNotMatch(placed.background, /bronze reel frame|stone lantern|bonsai/i);
-  assert.match(placed.left, /^Use this object as the isolated subject: a stone lantern\./i);
-  assert.match(placed.right, /^Use this object as the isolated subject: a bonsai\./i);
+  assert.match(placed.left, /illustration of a stone lantern\./i);
+  assert.match(placed.right, /illustration of a bonsai\./i);
 
   const mixed = await defaultLayerPrompts(t, 'A carved jade reel frame, misty mountain valley, soft dawn light.');
   assert.match(mixed.frame, /carved jade reel frame/i);
@@ -721,8 +719,6 @@ test('frame noun phrases exclude companion subjects even inside a scenery senten
       setting: 'misty koi garden', finish: 'bronze reel frame', companion: /stone lanterns/i },
     { direction: 'A misty koi garden with a bronze reel frame and two lanterns with copper trim.',
       setting: 'misty koi garden', finish: 'bronze reel frame', companion: /lanterns|copper trim/i },
-    { direction: 'A misty koi garden with a bronze reel frame and a jug of silver.',
-      setting: 'misty koi garden', finish: 'bronze reel frame', companion: /jug|silver/i },
     { direction: 'A misty mountain valley behind a carved jade reel frame.',
       setting: 'misty mountain valley', finish: 'carved jade reel frame', companion: /\bbehind\b/i },
   ]) {
@@ -756,6 +752,107 @@ test('plain frame nouns and material lists keep their finish apart from scenery 
   assert.doesNotMatch(placement.background, /bronze fox/i);
 });
 
+test('a matched pair becomes one subject for each prop and leaves the scenery', async t => {
+  for (const { direction, subject, setting } of [
+    { direction: 'A moonlit bamboo garden with a lacquered reel frame with four rails including a wide lower bar, '
+        + 'and two separate crouching bronze tigers on granite plinths, one at each side',
+      subject: 'a crouching bronze tiger on a granite plinth', setting: 'moonlit bamboo garden' },
+    { direction: 'A moonlit bamboo garden. Two crouching bronze tigers on granite plinths in the lower corners, with clear gaps between each statue and the frame.',
+      subject: 'a crouching bronze tiger on a granite plinth', setting: 'moonlit bamboo garden' },
+    { direction: 'A moonlit bamboo garden with a pair of bronze tigers flanking the reels.',
+      subject: 'a bronze tiger', setting: 'moonlit bamboo garden' },
+    { direction: 'A moonlit bamboo garden flanked by twin bronze tigers, drifting mist.',
+      subject: 'a bronze tiger', setting: 'drifting mist' },
+    { direction: 'A moonlit bamboo garden. Add two bronze tigers. One on the left of the reels, one to the right.',
+      subject: 'a bronze tiger', setting: 'moonlit bamboo garden' },
+    { direction: 'A moonlit bamboo garden with bronze tigers on each side.',
+      subject: 'a bronze tiger', setting: 'moonlit bamboo garden' },
+  ]) {
+    const prompts = await defaultLayerPrompts(t, direction);
+    for (const prompt of [prompts.left, prompts.right]) {
+      assert.ok(prompt.includes(`illustration of ${subject}.`), prompt);
+      assert.doesNotMatch(prompt, /tigers|\btwo\b|each side|bamboo/i);
+    }
+    assert.ok(prompts.background.includes(setting), prompts.background);
+    for (const prompt of [prompts.background, prompts.frame]) assert.doesNotMatch(prompt, /tiger|plinth|each (?:side|statue)|one on/i);
+  }
+});
+
+test('everyday wording for a pair of props and a golden frame reaches the right layers', async t => {
+  for (const { direction, subject } of [
+    { direction: 'A moonlit bamboo garden with two bronze tigers', subject: 'a bronze tiger' },
+    { direction: 'A moonlit bamboo garden, a golden frame and two bronze tigers.', subject: 'a bronze tiger' },
+    { direction: 'A moonlit bamboo garden, golden frame, a bronze tiger on each side of the reels', subject: 'a bronze tiger' },
+    { direction: 'A moonlit bamboo garden with an iron lantern on each side.', subject: 'an iron lantern' },
+  ]) {
+    const prompts = await defaultLayerPrompts(t, direction);
+    for (const prompt of [prompts.left, prompts.right]) assert.ok(prompt.includes(`illustration of ${subject}.`), prompt);
+    assert.match(prompts.background, /moonlit bamboo garden/i);
+    assert.doesNotMatch(prompts.background, /tiger|lantern|golden/i);
+    if (direction.includes('golden')) assert.match(prompts.frame, /golden frame/i);
+  }
+  // Distant or built features that come in twos belong to the scenery.
+  for (const setting of ['A desert plateau with two pale moons', 'A harbor with two stone towers', 'A garden with two koi in the pond']) {
+    const prompts = await defaultLayerPrompts(t, setting);
+    assert.ok(prompts.background.includes(setting), prompts.background);
+    assert.match(prompts.left, /freestanding ornamental object/i);
+  }
+});
+
+test('complete placed objects keep their identity out of the scenery whatever their details', async t => {
+  for (const { direction, left, right } of [
+    { direction: 'A tidal cave with green light. A copper diving bell with a round window and three riveted feet stands on the left. '
+        + 'A separate coral throne with its complete base stands on the right.',
+      left: 'a copper diving bell with a round window and three riveted feet', right: 'a coral throne with its complete base' },
+    { direction: 'A tidal cave with green light. One copper diving bell with a chain is on the sand at lower left. One coral throne is on the sand at lower right.',
+      left: 'one copper diving bell with a chain', right: 'one coral throne' },
+    { direction: 'A tidal cave with green light. Copper diving bell with a chain at far left and a coral throne at far right, clean margins around each.',
+      left: 'copper diving bell with a chain', right: 'a coral throne' },
+    { direction: 'A tidal cave with green light. On the left stands a copper diving bell. On the far right a separate coral throne.',
+      left: 'a copper diving bell', right: 'a coral throne' },
+    { direction: 'A tidal cave with green light. Place a copper diving bell with a chain on the left. Put exactly one coral throne on the right.',
+      left: 'a copper diving bell with a chain', right: 'one coral throne' },
+    { direction: 'A tidal cave with green light. Keep just two props: a copper diving bell on the left and one coral throne on the far right.',
+      left: 'a copper diving bell', right: 'one coral throne' },
+  ]) {
+    const prompts = await defaultLayerPrompts(t, direction);
+    assert.ok(prompts.left.includes(`illustration of ${left}.`), prompts.left);
+    assert.ok(prompts.right.includes(`illustration of ${right}.`), prompts.right);
+    assert.match(prompts.background, /tidal cave with green light/i);
+    for (const prompt of [prompts.background, prompts.frame]) {
+      assert.doesNotMatch(prompt, /diving bell|throne|chain|just two|clean margins|far left|the sand/i);
+    }
+    for (const prompt of [prompts.left, prompts.right]) assert.doesNotMatch(prompt, /tidal cave/i);
+  }
+});
+
+test('scenery directions drop frame geometry, layout notes and exclusions that would be painted', async t => {
+  const { background, frame } = await defaultLayerPrompts(t,
+    'A frosted greenhouse at midnight. A wide closed rectangular carved silver frame floats above the slate floor. '
+    + 'Show four uninterrupted rails, with a thick continuous lower sill. Its empty opening shows the windows. '
+    + 'Leave clear space between both subjects and the frame. Continuous slate floor under all three objects. '
+    + 'Soft violet light, no lettering or symbols. No text, logos or buttons.');
+  assert.match(background, /frosted greenhouse at midnight/i);
+  assert.match(background, /continuous slate floor/i);
+  assert.match(background, /soft violet light/i);
+  const reference = background.slice(background.indexOf('reference'));
+  assert.doesNotMatch(reference, /frame|rails?|sill|opening|subjects|objects|lettering|logos|symbols/i);
+  assert.match(frame, /wide closed rectangular carved silver frame/i);
+});
+
+test('an unidentified prop asks for a concrete keepsake in the scene theme and art style', async t => {
+  const prompts = await defaultLayerPrompts(t, 'A windy cliffside harbor slot game, cartoon style');
+  for (const prompt of [prompts.left, prompts.right]) {
+    assert.match(prompt, /^Cartoon style game asset illustration of one /);
+    assert.match(prompt, /symbolizes this theme: A windy cliffside harbor/);
+    assert.match(prompt, /plain flat light gray studio backdrop/);
+    assert.doesNotMatch(prompt, /choose|omit|slot/i);
+  }
+  assert.notEqual(prompts.left, prompts.right);
+  const plain = await defaultLayerPrompts(t, 'A windy cliffside harbor with a brass buoy on the left.');
+  assert.match(plain.left, /^Stylized painted game asset illustration of a brass buoy\. /);
+});
+
 test('detailed approved layer directions stand alone after confirmation', async t => {
   const directions = [
     'An open salt terrace under a cloudy apricot sky, with continuous alabaster paving',
@@ -764,11 +861,8 @@ test('detailed approved layer directions stand alone after confirmation', async 
     'A small frosted lantern with a red glass globe and a dark patinated copper base',
   ];
   const ids = ['plate', 'frame', 'left', 'right'];
-  const studio = 'Paint one prominent, centered standalone object with a clean silhouette. '
-    + 'Frame it so its longest side fills 70–80% of the corresponding image dimension. '
-    + 'Show the entire object and its base or feet, with breathing room on all sides for glow and shadow. '
-    + 'Use a solid neutral studio background. Omit the landscape, horizon, other objects, cast shadows and text. '
-    + 'Leave scene placement to assembly.';
+  const studio = 'One single object, shown whole from its top to its base, centered with clear empty space on every side, '
+    + 'its height filling three quarters of the image, isolated on a plain flat light gray studio backdrop.';
   const expected = [
     'Paint an empty, unobstructed scenic environment edge to edge, with continuous ground and open foreground. '
       + `Omit foreground subjects, frames, reels, slot symbols, signage and text.\nApproved background: ${directions[0]}.`,
@@ -778,8 +872,8 @@ test('detailed approved layer directions stand alone after confirmation', async 
       + 'Fit the rail thicknesses to the approved margins of 8 top, 8 right, 8 bottom and 8 left pixels. '
       + 'Align all four inner rails to the opening edges. Use a plain solid neutral backdrop, also visible through the opening. '
       + `Omit scenery, props, reels, symbols and text.\nApproved frame: ${directions[1]}.`,
-    `Approved subject: ${directions[2]}.\n${studio}`,
-    `Approved subject: ${directions[3]}.\n${studio}`,
+    `Stylized painted game asset illustration of ${directions[2]}. ${studio}`,
+    `Stylized painted game asset illustration of ${directions[3]}. ${studio}`,
   ];
   const f = await confirmed(t, plan => {
     for (const [index, id] of ids.entries()) plan.elements.find(e => e.id === id)!.name = directions[index]!;
@@ -926,11 +1020,11 @@ test('current independent artwork keeps its exact grid, saved directions and rep
   for (const [index, input] of [frameFailure!, frame!, left!, right!].entries()) {
     assert.deepEqual(input.workflow, { id: 'flux-artwork', version: 'v2' });
     assert.equal(input.operation.kind, 'regenerate');
-    assert.equal(input.operation.prompt.includes(artDirection), index >= 2);
+    assert.equal(input.operation.prompt.includes(artDirection), index === 3);
     assert.ok(Number.isInteger(input.seed));
     assert.match(input.operation.prompt, index < 2 ? /four complete rails.*200:120.*Gilded frame/si
-      : index === 2 ? /Approved subject: Left lantern.*entire object and its base/si
-      : /choose one prominent thematic accent.*complementary accessory/si);
+      : index === 2 ? /illustration of Left lantern\. One single object/i
+      : /illustration of one decorated vessel.*symbolizes this theme/i);
     if (index < 2) assert.match(input.operation.prompt, /8 pixels from the left and 8 from the top.*8 top, 8 right, 8 bottom and 8 left/s);
   }
   assert.notEqual(frameFailure!.seed, frame!.seed);

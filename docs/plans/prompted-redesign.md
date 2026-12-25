@@ -532,7 +532,8 @@ Rules:
 - Route only when every word of the prompt is recognized material wording.
   Widen the vocabulary deliberately, with a case for what it newly admits.
 - Require the routing opt-in in both the API and the worker, on a loopback
-  stack. Only the local launcher sets it. Packaged and hosted servers never do.
+  stack. The local redesign and Desktop journey previews set it. Packaged and
+  hosted servers never do.
 - Grant dispatch only to jobs saved as routed, including their retries and
   upgrades. A restored job of the same family gains no grant from it.
 - A missing Control dependency blocks only that material job. Original stays

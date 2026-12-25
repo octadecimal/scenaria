@@ -11,15 +11,62 @@ checks the unexpired reservation and frozen plan before it posts a stop.
 
 Confirmation pins `flux-scenery/v1` for the clean background and
 `flux-artwork/v2` for the frame and props. The private checkpoint holds
-the prompt from the approved concept's immutable artwork record. Each
-request combines that direction with the approved element's role and
-description. The frame request specifies the opening aspect, position
-and thickness of each of the four rails. The prop request asks for one
-centered studio subject with its longest side filling 70 to 80% of the
-corresponding image dimension and room for lighting. Generic roles use
-the identities in the concept direction when available. Otherwise the
-first is a signature motif, and the rest are distinct complementary
-accessories. Approved regions register the layers and exact runtime grid.
+the prompt from the approved concept's immutable artwork record.
+Approved regions register the layers and exact runtime grid.
+
+The image model paints whatever a request mentions, including objects it
+is told to leave out. [directions.ts](directions.ts) therefore splits the
+concept prompt into a setting, a frame finish and one object per side, and
+each request receives only its own part:
+
+- The background gets the setting. Props, frame geometry and layout notes
+  are removed.
+- The frame gets its material and ornament, plus the opening aspect and the
+  position and thickness of each of the four rails.
+- A prop with an object gets that object and the art style, on a plain studio
+  backdrop. It doesn't get the setting, which brings scenery back behind the
+  object. A matched pair such as "two statues, one at each side" becomes one
+  statue in each prop request.
+- A prop with a default name and no described object asks for a concrete
+  keepsake and does get the setting, as its theme. The first is a freestanding
+  ornament and the others are lidded vessels. The image model can't choose a
+  subject itself.
+
+One rule decides each split. An object or frame leaves the setting only when
+the words clearly name it and its place, such as "at each side", "on the left"
+or "flanked by twin tigers". A counted pair such as "with two statues" also
+counts. Everything else stays in the setting as written, so an unclear prompt
+can put an object in the background, but it doesn't give a prop half a phrase or
+drop scenery. [The corpus](../../tests/directions.test.ts) records what each
+kind of wording does.
+
+A name set in **Edit plan** replaces the object that its prop paints. It
+doesn't change the background, so an object mentioned without a position is
+still painted there. To move it out of the background, say where it goes in
+the concept prompt.
+
+Two kinds of wording reach no layer. Notes about the layout or the game, such
+as the grid size, are left out. So is a sentence that only says what to avoid,
+such as "No arch and no doorway" or "No clouds", because naming an unwanted
+object can make the image model paint it. When such a sentence goes on to
+describe the scene, as in "No clouds, warm marble arches", all of it stays.
+
+Known limits:
+
+- The parser knows a fixed English vocabulary of places, object parts and
+  adjectives. Other languages and unknown places stay whole in the setting.
+- A side holds one object. With "a skull and a raven on the left", the raven
+  becomes the prop and the skull stays in the background.
+- An object in motion, such as "a lion on the left jumping through a hoop",
+  stays in the background.
+- "A sphinx and a falcon" that only flank the scene stay in the background,
+  because nothing says which side each is on.
+- After words about what to avoid, a single word such as "fog", or a clause with
+  "or", counts as one more thing to avoid.
+- "A courtyard and a golden frame" and "a gold-and-lapis frame" leave the frame
+  in the setting. "A courtyard with a golden frame" works.
+- Few verbs are recognized for how an object rests. "A wagon wheel leans on the
+  right" keeps "leans" in the prop's description.
 
 The worker saves the opaque plate first, then the frame and props.
 `buildPreview.previews` lists their image IDs in that order. The final

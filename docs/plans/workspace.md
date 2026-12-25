@@ -688,8 +688,10 @@ and the open live acceptance steps.
 
 The engineering delivery covers packaged worker verification, deterministic
 browser journeys, pixel and recovery checks, and the artist checklist. Both
-artist journeys remain open. The live appearance failures and the follow-up
-generation feasibility results carry forward to later iteration.
+artist journeys remain open. On 24 December 2026, scripted rehearsals of both
+themes completed every UI step with default element names, after each layer
+request was limited to the part of the prompt it should paint. The remaining
+appearance failures carry forward to later iteration.
 
 Own end-to-end fixtures, the integrated acceptance checklist and test report.
 Connect 14's real approval to 18's build and 19's refinement through 20.
