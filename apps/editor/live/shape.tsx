@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { z } from 'zod';
-import { Id, ShapeDrawing, type BuiltScene, type Dimensions, type Point, type Region, type ShapeOp,
+import { drawingBudget, drawingWork, Id, opWork, ShapeDrawing, type BuiltScene, type Dimensions, type Point, type Region, type ShapeOp,
   type VariantRef } from '../../../libs/contracts/index.ts';
-import { hasRoom, outlineBounds, propSwatches, redraw, shapeRoom, simplifyStroke, widestStretch,
+import { fitsDrawing, fitStroke, hasRoom, nudgePart, outlineBounds, propSwatches, redraw, shapeRoom, simplifyStroke, widestStretch,
   type Picture, type Room, type RoomLimit } from '../../../libs/shapes/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
 
@@ -205,11 +205,12 @@ function paintRoom(ctx: CanvasRenderingContext2D, into: Region, { room: found, i
 function useSurface(paint: (ctx: CanvasRenderingContext2D, size: Dimensions) => void) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const latest = useRef(paint);
+  const repaint = useRef(() => {});
+  // One observer for the life of the canvas.
   useLayoutEffect(() => {
-    latest.current = paint;
     const node = canvas.current;
     if (!node) return;
-    const draw = () => {
+    repaint.current = () => {
       const width = node.clientWidth, height = node.clientHeight, ratio = Math.min(2, window.devicePixelRatio || 1);
       if (!width || !height) return;
       if (node.width !== Math.round(width * ratio) || node.height !== Math.round(height * ratio)) {
@@ -221,19 +222,25 @@ function useSurface(paint: (ctx: CanvasRenderingContext2D, size: Dimensions) => 
       ctx.clearRect(0, 0, width, height);
       latest.current(ctx, { width, height });
     };
-    draw();
-    const observer = new ResizeObserver(draw);
+    const observer = new ResizeObserver(() => repaint.current());
     observer.observe(node);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      repaint.current = () => {};
+    };
+  }, []);
+  useLayoutEffect(() => {
+    latest.current = paint;
+    repaint.current();
   });
-  return canvas;
+  return [canvas, repaint] as const;
 }
 
 /** Original and result, each in the prop's room. */
 export function SideBySide({ room: region, original, result }: { room: Region; original: Picture; result: Picture }) {
   const images = useMemo(() => [bitmap(original), bitmap(result)] as const, [original, result]);
   const room: Room = { room: region, limits: { left: 'reach', right: 'reach', top: 'reach', bottom: 'reach' } };
-  const canvas = useSurface((ctx, { width, height }) => {
+  const [canvas] = useSurface((ctx, { width, height }) => {
     const half = { x: 0, y: 0, width: width / 2 - 6, height };
     paintRoom(ctx, half, { room, image: images[0], title: 'Original' });
     paintRoom(ctx, { ...half, x: width / 2 + 6 }, { room, image: images[1], title: 'Result' });
@@ -243,8 +250,12 @@ export function SideBySide({ room: region, original, result }: { room: Region; o
   </div>;
 }
 
-function Pad({ step, picture, draft, tool, part, showOriginal, busy, stroke, choosePart, keys, say }: {
-  step: Step; picture: Picture; draft: (points: Point[] | undefined) => void; tool: Tool; part: Region | undefined;
+const fullNote = 'This drawing is full, so the stroke stops here. Undo a change or reset it to draw more.';
+
+function Pad({ step, picture, brush, allow, tool, part, showOriginal, busy, stroke, choosePart, keys, say }: {
+  step: Step; picture: Picture; tool: Tool; part: Region | undefined;
+  // The stroke in progress is drawn here, on the canvas alone. It joins the drawing on release.
+  brush: { color: string; size: number }; allow: (points: Point[]) => boolean;
   showOriginal: boolean; busy: boolean; stroke: (points: Point[]) => void; choosePart: (part: Region | undefined) => void;
   keys: (event: KeyboardEvent<HTMLDivElement>) => void; say: (note: string) => void;
 }) {
@@ -254,22 +265,42 @@ function Pad({ step, picture, draft, tool, part, showOriginal, busy, stroke, cho
   const view = useRef<View>({ scale: 1, x: 0, y: 0 });
   // The part box is placed from the view the canvas last painted with.
   const [{ scale, x, y }, place] = useState(view.current);
-  const [atLimit, setLimit] = useState(false);
   const [box, setBox] = useState<Region>();
-  const drag = useRef<{ pointer: number; points: Point[]; from?: Point } | null>(null);
-  const canvas = useSurface((ctx, { width, height }) => {
+  const drag = useRef<{ pointer: number; points: Point[]; from?: Point; full?: boolean } | null>(null);
+  const atLimit = useRef(false);
+  const said = useRef('');
+  const frame = useRef(0);
+  const [canvas, repaint] = useSurface((ctx, { width, height }) => {
     const next = paintRoom(ctx, { x: 0, y: 0, width, height }, {
       room: step.found, image: showOriginal ? original : image, ghost: showOriginal ? undefined : original,
-      limits: { alpha: showOriginal ? step.base.alpha : picture.alpha, atLimit },
+      limits: { alpha: showOriginal ? step.base.alpha : picture.alpha, atLimit: atLimit.current },
     });
     const last = view.current;
     view.current = next;
     if (next.scale !== last.scale || next.x !== last.x || next.y !== last.y) place(next);
+    const points = drag.current?.from ? undefined : drag.current?.points;
+    if (points?.length) {
+      ctx.save();
+      ctx.translate(next.x, next.y);
+      ctx.scale(next.scale, next.scale);
+      ctx.beginPath();
+      ctx.rect(room.x, room.y, room.width, room.height);
+      ctx.clip();
+      ctx.lineCap = ctx.lineJoin = 'round';
+      ctx.lineWidth = brush.size;
+      ctx.strokeStyle = brush.color;
+      ctx.beginPath();
+      ctx.moveTo(points[0]!.x, points[0]!.y);
+      for (const at of points) ctx.lineTo(at.x, at.y);
+      ctx.stroke();
+      ctx.restore();
+    }
     if (busy) {
       ctx.fillStyle = '#242120b0';
       ctx.fillRect(0, 0, width, height);
     }
   });
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
   const shown = box ?? (tool === 'stretch' ? part : undefined);
 
   function point(event: PointerEvent<HTMLCanvasElement>) {
@@ -280,17 +311,22 @@ function Pad({ step, picture, draft, tool, part, showOriginal, busy, stroke, cho
       y: Math.max(room.y, Math.min(room.y + room.height, at.y)) };
     return { inside, past: inside.x !== at.x || inside.y !== at.y };
   }
+  // A notice changes far less often than the pointer moves.
+  function tell(note: string) {
+    if (said.current !== note) say(said.current = note);
+  }
   function end() {
     drag.current = null;
+    atLimit.current = false;
     setBox(undefined);
-    setLimit(false);
-    draft(undefined);
+    repaint.current();
   }
   function pointer(event: PointerEvent<HTMLCanvasElement>) {
     if (busy) return;
     const { inside, past } = point(event);
     if (event.type === 'pointerdown') {
-      if (drag.current || event.button !== 0) return;
+      // A press outside the room starts nothing.
+      if (drag.current || event.button !== 0 || past) return;
       event.currentTarget.setPointerCapture(event.pointerId);
       drag.current = { pointer: event.pointerId, points: [], ...(tool === 'stretch' && { from: inside }) };
       if (tool === 'stretch') choosePart(undefined);
@@ -310,15 +346,27 @@ function Pad({ step, picture, draft, tool, part, showOriginal, busy, stroke, cho
     }
     // Nothing is drawn past the room. The stroke follows its edge instead.
     const last = current.points.at(-1);
-    if (!last || Math.hypot(inside.x - last.x, inside.y - last.y) >= 0.5) current.points.push(inside);
-    setLimit(past);
-    say(past ? 'The room ends at the dashed line. Nothing is drawn past it.' : '');
+    if (!current.full && (!last || Math.hypot(inside.x - last.x, inside.y - last.y) >= 0.5)) {
+      current.points.push(inside);
+      // Nor past what one drawing may hold. The stroke stops there.
+      if (!allow(current.points)) {
+        current.points.pop();
+        current.full = true;
+      }
+    }
+    atLimit.current = past;
     if (event.type === 'pointerup') {
-      const { points } = current;
+      const { points, full } = current;
       end();
-      say('');
+      tell(full ? fullNote : '');
       stroke(points);
-    } else draft(current.points.slice());
+    } else {
+      tell(current.full ? fullNote : past ? 'The room ends at the dashed line. Nothing is drawn past it.' : '');
+      frame.current ||= requestAnimationFrame(() => {
+        frame.current = 0;
+        repaint.current();
+      });
+    }
   }
   return <div className="shape-step" data-busy={busy}>
     <canvas ref={canvas} className="shape-pad" data-tool={tool} role="img"
@@ -344,10 +392,12 @@ export type ShapeRequest = { elementId: string; variantId: string; prompt: strin
  * The drawing step for a shape change. The artist alters the prop's outline
  * here, then the whole prop is painted again from that drawing.
  */
-export function useShapeStep({ scene, files, projectId, load, paint, ready, running }: {
+export function useShapeStep({ scene, files, projectId, load, paint, ready, running: runningFor, changed }: {
   scene: BuiltScene; files: () => Files; projectId: string; ready: boolean;
-  // The run in progress, with what to show for it.
-  running: ReactNode;
+  // What to show while a prop's drawing is being painted, if it is.
+  running: (elementId: string) => ReactNode;
+  // The open drawing was closed because its artwork or room changed elsewhere.
+  changed: () => void;
   load: (id: string, size: Dimensions) => Promise<void>;
   paint: (request: ShapeRequest) => Promise<boolean>;
 }) {
@@ -362,21 +412,30 @@ export function useShapeStep({ scene, files, projectId, load, paint, ready, runn
   const [live, setLive] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
   const [note, say] = useState('');
-  const [draft, setDraft] = useState<Point[]>();
   const [sending, setSending] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const room = step?.found.room;
   const drawn = useMemo(() => step && redraw(copy(step.base), ops, step.found.room), [step, ops]);
-  // The stroke under the pointer, before it is smoothed and kept.
-  const preview = useMemo(() => {
-    if (!drawn || !room || !draft || tool === 'stretch') return drawn;
-    const op: ShapeOp = tool === 'brush' ? { tool, color, size, points: draft } : { tool, size: eraseSize, points: draft };
-    return redraw(copy(drawn), [op], room, [0, 0, 0]);
-  }, [drawn, room, draft, tool, color, size, eraseSize]);
+  const used = useMemo(() => drawingWork(ops), [ops]);
+  const running = step && runningFor(step.elementId);
   const current = step && prop(scene, step.elementId);
   const stale = !!step && (current?.variant.id !== step.variantId || !same(shapeRoom(scene, step.elementId)?.room, room));
   // The artwork or its room changed under the drawing. Its strokes no longer fit.
-  useEffect(() => { if (stale) setStep(undefined); }, [stale]);
+  useEffect(() => {
+    if (!stale) return;
+    close();
+    changed();
+    // Only the change itself closes the drawing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stale]);
+  // Keyboard focus follows the step: to its tools when it opens, and to Cancel while it is painted.
+  const opened = step ? step.elementId + ':' + step.variantId : '';
+  const waiting = !!running;
+  useEffect(() => {
+    if (!opened) return;
+    const controls = panel.current;
+    (controls?.querySelector<HTMLElement>('[role="group"] button[aria-pressed="true"]') ?? controls?.querySelector('button'))?.focus();
+  }, [opened, waiting]);
 
   function focus(label: string) {
     requestAnimationFrame(() => [...panel.current?.querySelectorAll('button') ?? []]
@@ -395,11 +454,14 @@ export function useShapeStep({ scene, files, projectId, load, paint, ready, runn
     say('');
     if (next === 'stretch' && from) setPart(value => value ?? defaultPart(from.base, from.found.room));
   }
-  async function open(elementId: string, prompt: string, first: Tool, drawing?: ShapeDrawing, run = false) {
+  async function open(elementId: string, prompt: string, first: Tool, drawing?: ShapeDrawing, run = false,
+    wanted = () => true) {
     const target = prop(scene, elementId);
     const found = target && drawingRoom(scene, elementId, files());
     if (!target || !found || (drawing && !same(drawing.room, found.room))) throw new Error('No room to draw in');
     await load(target.variant.sourceId, target.variant.crop.source);
+    // The artist went elsewhere while the picture loaded.
+    if (!wanted()) return;
     const base = basePicture(target.variant, found.room, files());
     if (!base) throw new Error('Artwork unavailable');
     const swatches = propSwatches(base);
@@ -409,24 +471,26 @@ export function useShapeStep({ scene, files, projectId, load, paint, ready, runn
     setColor(swatches[0] ?? '#808080');
     setPart(undefined);
     setShowOriginal(false);
-    setDraft(undefined);
     choose(drawing ? drawing.ops.at(-1)!.tool : first, next);
     if (run && drawing) await send(next, drawing.ops);
   }
   function close() {
     setStep(undefined);
     setOps([]);
-    setDraft(undefined);
     say('');
   }
-  const full = ops.length >= 64 || ops.reduce((count, op) => count + ('points' in op ? op.points.length : 0), 0) > 3584;
+  const full = 'This drawing is full. Undo a change or reset it to draw more.';
   function stroke(points: Point[]) {
-    if (!points.length || tool === 'stretch') return;
-    if (full) return say('This drawing is full. Undo a change or reset it to draw more.');
+    if (!points.length || tool === 'stretch' || !room) return;
     // Keep the points that leave a straight run, so a shaky hand still draws a clean edge.
     let kept = simplifyStroke(points);
     for (let tolerance = 4; kept.length > 512; tolerance += 2) kept = simplifyStroke(points, tolerance);
-    setOps([...ops, tool === 'brush' ? { tool, color, size, points: kept } : { tool: 'erase', size: eraseSize, points: kept }]);
+    // Only what the API accepts joins the drawing.
+    const whole = tool === 'brush' ? { tool, color, size, points: kept } : { tool: 'erase' as const, size: eraseSize, points: kept };
+    const fitted = fitStroke(room, ops, whole);
+    if (!fitted) return say(full);
+    if (fitted !== whole) say(fullNote);
+    setOps([...ops, fitted]);
     setLive(false);
   }
   const widest = part && room ? widestStretch(room, part) : 0;
@@ -436,8 +500,9 @@ export function useShapeStep({ scene, files, projectId, load, paint, ready, runn
     if (!part || !room) return;
     const next = Math.max(part.width, Math.min(widest, Math.round(pixels)));
     const rest = live ? ops.slice(0, -1) : ops;
-    if (!live && full) return say('This drawing is full. Undo a change or reset it to draw more.');
-    setOps(next > part.width ? [...rest, { tool: 'stretch', box: part, width: next }] : rest);
+    const stretched: ShapeOp[] = next > part.width ? [...rest, { tool: 'stretch', box: part, width: next }] : rest;
+    if (stretched.length && !fitsDrawing(room, stretched)) return say(full);
+    setOps(stretched);
     setLive(next > part.width);
     say(next >= widest ? 'That is as wide as the room allows.' : '');
   }
@@ -452,13 +517,7 @@ export function useShapeStep({ scene, files, projectId, load, paint, ready, runn
     event.preventDefault();
     const [dx, dy] = [move[0]! * 4, move[1]! * 4];
     const target = event.currentTarget;
-    movePart(event.shiftKey ? {
-      ...part, width: Math.max(8, Math.min(room.x + room.width - part.x, part.width + dx)),
-      height: Math.max(6, Math.min(room.y + room.height - part.y, part.height + dy)),
-    } : {
-      ...part, x: Math.max(room.x, Math.min(room.x + room.width - part.width, part.x + dx)),
-      y: Math.max(room.y, Math.min(room.y + room.height - part.height, part.y + dy)),
-    });
+    movePart(nudgePart(part, room, dx, dy, event.shiftKey));
     requestAnimationFrame(() => target.focus());
   }
   const saved = (): Saved | undefined => step && ops.length
@@ -484,17 +543,24 @@ export function useShapeStep({ scene, files, projectId, load, paint, ready, runn
     try { await paint({ elementId, variantId, prompt, drawing }); }
     finally { setSending(false); }
   }
-  // The result arrived. Its drawing now travels with the candidate.
-  function finish() {
-    discard();
+  // A prop's result arrived. Its drawing now travels with the candidate. Another prop's drawing is left alone.
+  function finish(elementId: string) {
+    keep(projectId, elementId);
+    if (step?.elementId === elementId) close();
+  }
+  // A notice about one prop's drawing, shown only while that drawing is open.
+  function tell(elementId: string, text: string) {
+    if (step?.elementId === elementId) say(text);
   }
 
-  const overlay = step && preview && <Pad key={step.variantId} step={step} picture={preview} draft={setDraft} tool={tool}
+  const overlay = step && drawn && <Pad key={step.variantId} step={step} picture={drawn} tool={tool}
+    brush={tool === 'brush' ? { color, size } : { color: '#3a3633', size: eraseSize }}
+    allow={points => opWork({ tool: 'erase', size: tool === 'brush' ? size : eraseSize, points }) <= drawingBudget - used}
     part={part} showOriginal={showOriginal} busy={sending || !!running} stroke={stroke} choosePart={movePart} keys={keys} say={say} />;
 
   let inspector: ReactNode;
   if (step && running) {
-    inspector = <div className="shape-controls" ref={panel}>{running}</div>;
+    inspector = <div className="shape-controls" ref={panel}>{running}<p className="shape-note" role="status">{note}</p></div>;
   } else if (step) {
     const count = ops.length;
     const max = part ? Math.max(100, Math.round(widest / part.width * 100)) : 100;
@@ -527,14 +593,16 @@ export function useShapeStep({ scene, files, projectId, load, paint, ready, runn
         {/* One step is one source pixel, so a small part can still be widened by keyboard. */}
         <Range label={'Width · ' + percent + '%'} min={part?.width ?? 0} max={Math.max(widest, part?.width ?? 0)} value={width}
           disabled={!part || widest <= part.width || sending} change={stretchTo} />
-        <p className="shape-quiet">{!part ? 'No part chosen yet.' : max <= 100 ? 'No room to widen this part.'
+        <p className="shape-quiet">{!part ? 'No part chosen yet.' : widest <= part.width ? 'No room to widen this part.'
+          : max <= 100 ? 'Only ' + (widest - part.width) + ' source px wider fits in the room.'
           : 'Up to ' + max + '% fits in the room.'}</p>
       </>}
       {tool === 'erase' && <>
         <Range label={'Size · ' + eraseSize + ' source px'} min={3} max={30} value={eraseSize} change={setEraseSize} />
         <p className="shape-quiet">Drag to remove part of the prop or of your drawing.</p>
       </>}
-      {note && <p className="shape-note" role="status">{note}</p>}
+      {/* Always present, so a notice is announced when it arrives. */}
+      <p className="shape-note" role="status">{note}</p>
       <div className="scene-row">
         <Button disabled={!count || sending} onClick={() => {
           setOps(ops.slice(0, -1));
@@ -560,5 +628,5 @@ export function useShapeStep({ scene, files, projectId, load, paint, ready, runn
       </div>
     </div>;
   }
-  return { step, open, save, finish, say, overlay, inspector };
+  return { step, open, save, finish, tell, overlay, inspector };
 }

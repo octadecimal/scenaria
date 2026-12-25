@@ -1,8 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { BuiltScene } from '../../libs/contracts/index.ts';
+import { claimNext, settle } from '../../libs/queue/index.ts';
 import { frozen } from '../../libs/refinements/index.ts';
 import { openScene } from '../../libs/revisions/index.ts';
 import { redesignPreview } from '../redesign-preview.ts';
+import { detachedSeed } from '../redesign-provider.ts';
 
 type Stack = Awaited<ReturnType<typeof redesignPreview>>;
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -11,6 +13,29 @@ const scene = (stack: Stack) => stack.db.read(tx => openScene(tx, stack.scope).s
 const leftVariant = (scene: BuiltScene) =>
   scene.hierarchy.elements.flatMap(e => e.id === 'left' && 'variantId' in e ? [e.variantId] : [])[0]!;
 const saved = (page: Page) => expect(page.locator('.workbench-bar').getByText('Saved', { exact: true })).toBeVisible();
+const shapePrompt = 'Make the base much wider with two steps';
+const savedKey = (stack: Stack, elementId: string) => 'scenaria:shape:' + stack.scope.projectId + ':' + elementId;
+
+async function openLantern(page: Page, stack: Stack) {
+  await page.goto(stack.origin);
+  await page.getByLabel('Username').fill('artist');
+  await page.getByLabel('Password').fill('test');
+  await button(page, 'Sign in').click();
+  await page.getByRole('button', { name: /Redesign baseline/ }).click();
+  await button(page, 'Left lantern').click();
+}
+
+// Open the drawing step on the lantern and widen its base by one source pixel.
+async function drawOneChange(page: Page) {
+  await page.getByLabel('Refinement prompt').fill(shapePrompt);
+  await button(page, 'Draw the change').click();
+  const panel = inspector(page);
+  await expect(button(page, 'Stretch')).toBeFocused();
+  await panel.getByLabel(/^Width/).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(panel.getByText('1 change drawn. Takes about 20 seconds.')).toBeVisible();
+  return panel;
+}
 
 test('a shape request opens the drawing step, paints from the drawing and keeps both versions', async ({ page }) => {
   const stack = await redesignPreview(0, undefined, 'default-routing');
@@ -39,6 +64,8 @@ test('a shape request opens the drawing step, paints from the drawing and keeps 
     await button(page, 'Draw the change').click();
     const panel = inspector(page);
     await expect(panel.getByRole('heading', { name: 'Draw the change' })).toBeVisible();
+    // Keyboard focus moves into the step with it.
+    await expect(button(page, 'Stretch')).toBeFocused();
     await expect(panel.getByText('The whole prop is painted again, so small details can shift. The original is kept.')).toBeVisible();
     await expect(button(page, 'Stretch')).toHaveAttribute('aria-pressed', 'true');
     await expect(button(page, 'Paint from drawing')).toBeDisabled();
@@ -76,6 +103,12 @@ test('a shape request opens the drawing step, paints from the drawing and keeps 
     await expect(panel.getByLabel('Other color')).toBeVisible();
     const pad = (await page.locator('.shape-pad').boundingBox())!;
     const x = pad.x + pad.width / 2, y = pad.y + pad.height / 2;
+    // A press that starts outside the room draws nothing.
+    await page.mouse.move(pad.x + 3, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 4 });
+    await page.mouse.up();
+    await expect(panel.getByText('1 change drawn. Takes about 20 seconds.')).toBeVisible();
     await page.mouse.move(x + 10, y - 20);
     await page.mouse.down();
     await page.mouse.move(x + 60, y - 40, { steps: 5 });
@@ -98,6 +131,8 @@ test('a shape request opens the drawing step, paints from the drawing and keeps 
     // The drawing travels with the request and runs the redrawn outline at the brushed denoise.
     await button(page, 'Paint from drawing').click();
     await expect(button(page, 'Side by side')).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+    // The result takes keyboard focus to its view controls.
+    await expect(button(page, 'Side by side')).toBeFocused();
     expect(stack.fake.methods.at(-1)).toBe('ControlNetApplyAdvanced');
     const spec = stack.db.read(tx => {
       const row = tx.get('SELECT job FROM refinements WHERE project=? ORDER BY rowid DESC LIMIT 1', stack.scope.projectId);
@@ -151,6 +186,102 @@ test('a shape request opens the drawing step, paints from the drawing and keeps 
     await prompt.fill('Give this lantern a green patinated bronze finish');
     await expect(route).toContainText('Will run: Structure Control (local material surface redesign)');
     await expect(route).toHaveAttribute('data-refinement-route', 'flux-control');
+  } finally {
+    await stack.close();
+  }
+});
+
+test('a run that waits, is interrupted or finishes while the artist is elsewhere leaves every drawing in place', async ({ page }) => {
+  const stack = await redesignPreview(0, undefined, 'default-routing');
+  try {
+    await openLantern(page, stack);
+    const panel = await drawOneChange(page);
+    const status = panel.getByRole('status');
+    const jobs = () => stack.db.read(tx => tx.all('SELECT id, state FROM worker_jobs WHERE project=? AND request<>?',
+      stack.scope.projectId, 'build')) as { id: string; state: string }[];
+
+    // The generator can't be reached: the run waits, and says so.
+    stack.fake.offline = true;
+    await button(page, 'Paint from drawing').click();
+    await expect(panel.getByRole('heading', { name: 'Painting Left lantern' })).toBeVisible();
+    await expect(button(page, 'Cancel')).toBeFocused();
+    await expect(panel.getByText('Waiting for the local generator. Painting starts when it can be reached.')).toBeVisible({ timeout: 15_000 });
+
+    // The worker stops mid-run, as the queue records it. The drawing comes back, ready to paint again.
+    await expect.poll(() => {
+      stack.db.write(tx => {
+        const later = Date.now() + 120_000;
+        const claim = claimNext(tx, later);
+        if (claim) settle(tx, claim, { kind: 'interrupted' }, { canPublish: () => true, publish() {} }, later);
+      });
+      return jobs().map(job => job.state);
+    }, { timeout: 15_000 }).toEqual(['interrupted']);
+    await expect(status).toHaveText('Painting was interrupted, and nothing changed. Your drawing is kept. Paint it again, or check the run in Chat.');
+    await expect(panel.getByText('1 change drawn. Takes about 20 seconds.')).toBeVisible();
+    await expect(button(page, 'Stretch')).toBeFocused();
+    expect(jobs().map(job => job.state)).toEqual(['interrupted']);
+
+    // Paint again, and leave for another layer while it runs.
+    stack.fake.offline = false;
+    let finish = () => {};
+    stack.fake.gates.set('/prompt', new Promise<void>(resolve => { finish = resolve; }));
+    await button(page, 'Paint from drawing').click();
+    await expect(panel.getByRole('heading', { name: 'Painting Left lantern' })).toBeVisible();
+    const other = scene(stack).hierarchy.elements.find(node => node.id !== 'left' && 'variantId' in node)!;
+    const sentinel = JSON.stringify({ kept: 'another prop’s drawing' });
+    await page.evaluate(([key, value]) => localStorage.setItem(key!, value!), [savedKey(stack, other.id), sentinel]);
+    await button(page, other.name).click();
+    await expect(page.locator('.shape-pad')).toHaveCount(0);
+    finish();
+    await expect.poll(() => jobs().map(job => job.state).sort(), { timeout: 15_000 }).toEqual(['completed', 'interrupted']);
+    // The finished run opens nothing here and clears only its own prop's drawing.
+    await button(page, 'Left lantern').click();
+    await expect(button(page, 'Compare candidate 1')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('img', { name: 'Original and result, side by side' })).toHaveCount(0);
+    await expect(button(page, 'Continue saved drawing')).toHaveCount(0);
+    expect(await page.evaluate(([key, left]) => [localStorage.getItem(key!), localStorage.getItem(left!)],
+      [savedKey(stack, other.id), savedKey(stack, 'left')])).toEqual([sentinel, null]);
+  } finally {
+    await stack.close();
+  }
+});
+
+test('a result that can’t be used keeps the drawing', async ({ page }) => {
+  const stack = await redesignPreview(0, [detachedSeed], 'default-routing');
+  try {
+    await openLantern(page, stack);
+    const panel = await drawOneChange(page);
+    await button(page, 'Paint from drawing').click();
+    await expect(panel.getByRole('status')).toHaveText('The result couldn’t be used, and nothing changed. Your drawing is kept.',
+      { timeout: 15_000 });
+    await expect(panel.getByText('1 change drawn. Takes about 20 seconds.')).toBeVisible();
+    expect(leftVariant(scene(stack))).toBe('left-1');
+    // It is still there after a reload, from this browser or from the blocked run.
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    await button(page, 'Continue saved drawing').click();
+    await expect(panel.getByText('1 change drawn. Takes about 20 seconds.')).toBeVisible();
+  } finally {
+    await stack.close();
+  }
+});
+
+test('without the local generator a shape request keeps today’s method and no drawing is offered', async ({ page }) => {
+  const stack = await redesignPreview(0);
+  try {
+    await openLantern(page, stack);
+    // A drawing saved while the generator was available is not offered either.
+    const room = { x: 0, y: 0, width: 8, height: 8 };
+    await page.evaluate(([key, value]) => localStorage.setItem(key!, value!), [savedKey(stack, 'left'), JSON.stringify({
+      variantId: leftVariant(scene(stack)), prompt: shapePrompt,
+      drawing: { room, ops: [{ tool: 'stretch', box: { x: 0, y: 0, width: 4, height: 4 }, width: 6 }] } })]);
+    await page.getByLabel('Refinement prompt').fill(shapePrompt);
+    const route = page.locator('.conversation-route');
+    await expect(route).toContainText('Will run: Standard variant');
+    await expect(route).toHaveAttribute('data-refinement-route', 'flux-variant');
+    await expect(button(page, 'Generate variant')).toBeVisible();
+    await expect(button(page, 'Draw the change')).toHaveCount(0);
+    await expect(button(page, 'Continue saved drawing')).toHaveCount(0);
   } finally {
     await stack.close();
   }

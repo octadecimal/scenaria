@@ -64,7 +64,10 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const [isolated, isolate] = useState(false);
   // A drawn result opens side by side with the original, then in the scene.
   const [sideBySide, setSideBySide] = useState(true);
-  const [painting, follow] = useState<{ jobId: string; elementId: string }>();
+  // The drawn changes being painted now, by prop. Each is followed to its own result.
+  const [painting, follow] = useState<ReadonlyMap<string, string>>(new Map());
+  const arrived = useRef(false);
+  const pairView = useRef<HTMLDivElement>(null);
   const [tool, choose] = useState<Mark['mode']>('keep');
   const [radius, resize] = useState(4);
   const [prompts, write] = useState(new Map<string, { text: string }>());
@@ -93,27 +96,42 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const candidates = snapshot.jobs.flatMap(job => !job.comparisonId && job.state === 'completed' && job.result?.kind === 'candidate'
     && job.result.elementId === selected ? [{ ...job.result, jobId: job.id }] : []);
   const marks = mode?.kind === 'mask' ? mode.marks : [];
-  const paintJob = painting && snapshot.jobs.find(job => job.id === painting.jobId);
+  const release = (elementId: string) => follow(previous => {
+    const next = new Map(previous);
+    next.delete(elementId);
+    return next;
+  });
   const shape = useShapeStep({
     scene, files: document.artwork, projectId: project.projectId, load: document.image,
-    ready: ready && !account.generationDisabled && !painting, paint: paintShape,
-    running: painting && <>
-      <div className="comparison-target"><h3>Painting {element?.name}</h3><span className="conversation-chip">Structure Control</span></div>
-      <progress max={1} value={paintJob?.progress ?? 0} aria-label="Progress" />
-      <p className="shape-quiet">The original stays in place until you apply a result.</p>
-      <Button disabled={!paintJob || busy} onClick={async () => {
-        if (!paintJob) return;
-        wait(true);
-        try { await controlJob(client, paintJob, { kind: 'cancel' }); }
-        catch (error) {
-          if (denied(error)) expire();
-          else fail('Job control was not confirmed. Check the current state.');
-        } finally {
-          if (!signal.aborted) await refresh();
-          wait(false);
-        }
-      }}>Cancel</Button>
-    </>,
+    ready: ready && !account.generationDisabled, paint: paintShape,
+    changed: () => fail('This prop’s artwork or its room changed, so the drawing was closed. Draw the change again on the latest version.'),
+    running: elementId => {
+      const jobId = painting.get(elementId);
+      if (!jobId) return;
+      const paintJob = snapshot.jobs.find(job => job.id === jobId);
+      return <>
+        <div className="comparison-target">
+          <h3>Painting {scene.hierarchy.elements.find(node => node.id === elementId)?.name}</h3>
+          <span className="conversation-chip">Structure Control</span>
+        </div>
+        <progress max={1} value={paintJob?.progress ?? 0} aria-label="Progress" />
+        {paintJob?.state === 'waiting' && <p className="shape-quiet">Waiting for the local generator. Painting starts when it can be reached.</p>}
+        {paintJob?.state === 'paused' && <p className="shape-quiet">Paused. Resume it in Chat, or cancel it here.</p>}
+        <p className="shape-quiet">The original stays in place until you apply a result.</p>
+        <Button disabled={!paintJob || busy} onClick={async () => {
+          if (!paintJob) return;
+          wait(true);
+          try { await controlJob(client, paintJob, { kind: 'cancel' }); }
+          catch (error) {
+            if (denied(error)) expire();
+            else fail('Job control was not confirmed. Check the current state.');
+          } finally {
+            if (!signal.aborted) await refresh();
+            wait(false);
+          }
+        }}>Cancel</Button>
+      </>;
+    },
   });
   // Room is measured on the prop's outline. Skip it until a request asks for a shape change.
   const roomKey = variant && element?.kind === 'prop' ? scene.revisionId + ':' + variant.id : '';
@@ -174,7 +192,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     original: cutoutIn(drawnOriginal, drawn.drawing.room, document.artwork()),
     result: cutoutIn(mode.item.artwork.variant, drawn.drawing.room, document.artwork()),
   } : undefined;
-  const inspection: Inspection | undefined = shape.step ? { label: painting ? 'Painting' : 'Draw change', view: sceneView(scene), crop: whole, overlay: shape.overlay }
+  const inspection: Inspection | undefined = shape.step ? { label: painting.has(shape.step.elementId) ? 'Painting' : 'Draw change', view: sceneView(scene), crop: whole, overlay: shape.overlay }
     : mode?.kind === 'mask'
     ? variant && mode.id === variant.id ? inspect(scene, selected, zoom, false, { kind: 'mask', variant, brush }) : undefined
     : pair?.original && pair.result && sideBySide ? { label: 'Original / Candidate', view: sceneView(scene), crop: whole,
@@ -351,13 +369,13 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   async function paintShape({ elementId, variantId, prompt: text, drawing }: ShapeRequest) {
     const live = scene.hierarchy.elements.find(node => node.id === elementId);
     if (!live || !('variantId' in live) || live.variantId !== variantId) {
-      shape.say('The artwork changed. Check the latest version, then draw the change again.');
+      shape.tell(elementId, 'The artwork changed. Check the latest version, then draw the change again.');
       return false;
     }
     const jobId = await send('/refinements', { payload: { kind: 'refine', elementId, variantId, revisionId: scene.revisionId,
       change: { kind: 'shape', prompt: text, drawing } } });
     if (!jobId) return false;
-    follow({ jobId, elementId });
+    follow(previous => new Map(previous).set(elementId, jobId));
     write(previous => {
       if (previous.get(elementId)?.text !== text) return previous;
       const next = new Map(previous);
@@ -367,33 +385,54 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     return true;
   }
   // Open a drawn result as soon as it arrives. A run that ends without one keeps the drawing.
-  const paintState = paintJob?.state;
+  // Each run answers for its own prop, wherever the artist is by then.
+  const paintJobs = [...painting].map(([elementId, jobId]) => ({ elementId, jobId, job: snapshot.jobs.find(job => job.id === jobId) }));
+  const paintStates = paintJobs.map(({ jobId, job }) => jobId + ':' + job?.state).join();
   useEffect(() => {
-    if (!painting || !paintJob) return;
-    if (paintJob.state === 'completed' && paintJob.result?.kind === 'candidate') {
-      const { variantId } = paintJob.result;
-      follow(undefined);
-      shape.finish();
-      compareCandidate(variantId, painting.jobId, painting.elementId);
-    } else if (endedWithoutResult(paintJob)) {
-      follow(undefined);
-      shape.say(paintJob.state === 'blocked' ? 'The result couldn’t be used, and nothing changed. Your drawing is kept.'
-        : paintJob.state === 'failed' ? 'Structure Control stopped before it finished. Nothing changed. Your drawing is kept.'
-        : 'Stopped. Nothing changed. Your drawing is kept.');
+    for (const { elementId, jobId, job } of paintJobs) {
+      if (!job) continue;
+      if (job.state === 'completed') {
+        release(elementId);
+        shape.finish(elementId);
+        // Only the prop being looked at opens its result. Another keeps it as a candidate.
+        if (job.result?.kind === 'candidate' && elementId === selected && !mode) {
+          arrived.current = true;
+          compareCandidate(job.result.variantId, jobId, elementId);
+        }
+      } else if (endedWithoutResult(job) || job.state === 'interrupted') {
+        release(elementId);
+        shape.tell(elementId, job.state === 'blocked' ? 'The result couldn’t be used, and nothing changed. Your drawing is kept.'
+          : job.state === 'failed' ? 'Structure Control stopped before it finished. Nothing changed. Your drawing is kept.'
+          : job.state === 'interrupted' ? 'Painting was interrupted, and nothing changed. Your drawing is kept. Paint it again, or check the run in Chat.'
+          : 'Stopped. Nothing changed. Your drawing is kept.');
+      }
     }
     // Only a change of state moves this on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paintState]);
+  }, [paintStates]);
+  // A drawn result that just arrived takes keyboard focus to its view controls.
+  const drawnOpen = mode?.kind === 'candidate' && !mode.redesign && !!mode.item.artwork.settings?.operation?.drawing;
+  useEffect(() => {
+    if (!drawnOpen || !arrived.current) return;
+    arrived.current = false;
+    if (window.document.activeElement === window.document.body) pairView.current?.querySelector('button')?.focus();
+  }, [drawnOpen]);
   function draw(elementId: string, text: string, drawing?: ShapeDrawing, run = false) {
     const route = planRefinementRoute(text, scene.hierarchy.elements.find(node => node.id === elementId)?.name ?? '',
       { maskId: 'm', effects: {}, crop: { region: { width: 1, height: 1 }, output: { width: 1, height: 1 } } }, true, true);
     if (elementId !== selected) select(elementId);
+    else generation.current++;
+    const token = generation.current;
     review(undefined);
     fail('');
     setPending(true);
-    shape.open(elementId, text, route.kind === 'shape' ? route.tool : 'brush', drawing, run).catch(() => {
-      if (!signal.aborted) fail('The drawing can’t open on this artwork. Check the latest version and its room.');
-    }).finally(() => setPending(false));
+    // A prop already being painted shows that run. It starts no second one.
+    shape.open(elementId, text, route.kind === 'shape' ? route.tool : 'brush', drawing, run && !painting.has(elementId),
+      () => !signal.aborted && generation.current === token).catch(() => {
+      if (!signal.aborted && generation.current === token) fail('The drawing can’t open on this artwork. Check the latest version and its room.');
+    }).finally(() => {
+      if (generation.current === token) setPending(false);
+    });
   }
   async function refine(change: { kind: 'prompt'; prompt: string } | { kind: 'mask'; marks: Mark[] }) {
     if (!variant) return;
@@ -666,7 +705,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         </div>
         {!mode.drawing && submitted(mode) && <p>These marks were submitted. Change them to refine again.</p>}
       </>}
-      {item && !redesign && (pair ? <div className="scene-row" role="group" aria-label="View">
+      {item && !redesign && (pair ? <div className="scene-row" role="group" aria-label="View" ref={pairView}>
         <Button aria-pressed={sideBySide} onClick={() => setSideBySide(true)}>Side by side</Button>
         <Button aria-pressed={!sideBySide} onClick={() => { isolate(false); setSideBySide(false); }}>In scene</Button>
       </div> : <div className="scene-row">
@@ -685,7 +724,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       </>}
       {item && pair && <>
         <p className="shape-warning">The whole prop was painted again. Check the details away from your drawing before you apply.</p>
-        {!account.generationDisabled && <>
+        {/* Painting from a drawing needs the local generator. */}
+        {!account.generationDisabled && account.localMaterialRouting && <>
           <Button disabled={!ready || pending || !!outdated || item.current !== item.variantId || !room}
             onClick={() => draw(selected, pair.prompt, pair.drawing, true)}>Try again</Button>
           <p className="shape-quiet">Paints the same drawing again. Each try comes out a little different.</p>
@@ -854,7 +894,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         <>{chat.latest}{inspection && redesign ? <div className="conversation-composer">
         <p>Reviewing a candidate. Apply it or keep the original to write a new prompt.</p>
       </div> : shape.step ? <div className="conversation-composer">
-        <p>{painting ? 'Working on ' + shape.step.name + '.'
+        <p>{painting.has(shape.step.elementId) ? 'Working on ' + shape.step.name + '.'
           : 'Drawing a change. Finish or close it in the Inspector to write a new prompt.'}</p>
       </div> : !inspection && !account.generationDisabled && <div className="conversation-composer">
       {!account.generationDisabled && element?.kind === 'prop' && variant && !inspection && (() => {
@@ -885,12 +925,13 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
             : plannedRoute.reason === 'structural' ? ' (structural changes stay on standard variant)'
             : ''}
         </p>}
-        {draws ? <Button tone="primary" disabled={!ready || !canGenerate || pending || !!painting}
+        {draws ? <Button tone="primary" disabled={!ready || !canGenerate || pending || painting.has(selected)}
           onClick={() => draw(selected, prompt.trim())}>Draw the change</Button>
           : <Button disabled={!ready || !canGenerate || !prompt.trim()}
             onClick={() => refine({ kind: 'prompt', prompt })}>Generate variant</Button>}
-        {saved && account.localMaterialRouting && <Button tone="quiet" disabled={!ready || !canGenerate || pending || !!painting}
-          onClick={() => draw(selected, saved.prompt, saved.drawing)}>Continue saved drawing</Button>}
+        {saved && account.localMaterialRouting && <Button tone="quiet" disabled={!ready || !canGenerate || pending}
+          onClick={() => draw(selected, saved.prompt, saved.drawing)}>
+          {painting.has(selected) ? 'Show painting progress' : 'Continue saved drawing'}</Button>}
         {advertisement?.enabled && (eligible || (!material && ownGroup)) && <div className="live-issue">
           {material ? <>
             <strong>Local trial · Material only</strong>
@@ -939,7 +980,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       {!account.generationDisabled && snapshot.jobs.filter(job => job.state === 'blocked' && !job.comparisonId).map(job =>
         <Blocked key={job.id} path={document.path} jobId={job.id} jobs={snapshot.jobs}
           {...{ scene, signal, expire, send }} ready={ready && canGenerate}
-          redraw={shape.step || painting || mode ? undefined : draw} />)}
+          redraw={account.localMaterialRouting && !shape.step && !mode ? draw : undefined} />)}
       <GenerationReady value={ready && canGenerate}>{chat.timeline}</GenerationReady>
     </>} />;
 }
