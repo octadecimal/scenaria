@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scenaria · Draw a shape change (exploratory study)</title>
+<style>
+.ember {
+  --canvas: #242120; --chrome: #2a2624; --panel: #34302d; --well: #252220; --raised: #443e3a;
+  --raised-hover: #514a45; --row-hover: #3a3532; --line: #4c4541; --line-strong: #72675f;
+  --text: #fffaf5; --secondary: #ebe2da; --muted: #d3c8bf; --accent: #ff8a2b; --accent-ink: #2b1200;
+  --accent-hover: #ffa558; --danger: #ff8fa1; --danger-soft: #52283a; --review: #6fd3e8; --warn: #ffd166;
+  color-scheme: dark; color: var(--text); background: var(--canvas);
+  font: 400 13px/20px Inter, "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums;
+}
+html, body { height: 100%; margin: 0; }
+body { display: grid; grid-template-rows: auto 1fr; min-width: 1100px; }
+.ember * { box-sizing: border-box; }
+.ember :is(h1, h2, h3, p) { margin: 0; }
+.ember :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button, select, textarea, input { font: inherit; color: inherit; }
+.btn { min-height: 32px; border: 1px solid var(--line-strong); border-radius: 8px; padding: 0 12px;
+  background: var(--raised); color: var(--text); font-weight: 600; cursor: pointer; }
+.btn:hover { background: var(--raised-hover); }
+.btn.primary { background: var(--accent); border-color: transparent; color: var(--accent-ink); font-weight: 700; }
+.btn.primary:hover { background: var(--accent-hover); }
+.btn.quiet { background: transparent; border-color: transparent; }
+.btn.quiet:hover { background: var(--raised-hover); }
+.btn[aria-pressed="true"] { box-shadow: inset 0 -2px var(--accent); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.study { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 6px 12px;
+  background: #171514; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.study strong { color: var(--warn); }
+.study label { display: inline-flex; gap: 6px; align-items: center; }
+.study select, .study .btn { min-height: 26px; border-radius: 6px; background: var(--raised);
+  border: 1px solid var(--line-strong); padding: 0 8px; }
+.app { display: grid; grid-template-rows: 48px 1fr; min-height: 0; }
+.top { display: flex; align-items: center; gap: 14px; padding: 0 12px; background: var(--chrome);
+  border-bottom: 1px solid var(--line); white-space: nowrap; }
+.brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
+.brand i { width: 18px; height: 18px; border-radius: 50% 50% 46% 46%; background: var(--accent);
+  box-shadow: inset 0 -5px #fff3; }
+.top .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--secondary);
+  border-left: 1px solid var(--line); padding-left: 14px; }
+.top .nav { color: var(--muted); font-weight: 600; font-size: 12.5px; }
+.top .nav.on { color: var(--text); }
+.top .saved { color: var(--muted); font-size: 12px; }
+.work { display: grid; grid-template-columns: clamp(286px, 23.4vw, 394px) minmax(0, 1fr) clamp(286px, 22.5vw, 330px);
+  min-height: 0; }
+.chat, .insp { background: var(--chrome); display: flex; flex-direction: column; min-height: 0; }
+.chat { border-right: 1px solid var(--line); }
+.insp { border-left: 1px solid var(--line); }
+.pane-head { display: flex; align-items: baseline; gap: 8px; padding: 13px 14px; border-bottom: 1px solid var(--line); }
+.pane-head h2 { font-size: 15px; }
+.pane-head small { color: var(--muted); font-size: 11.5px; }
+.search { margin: 10px 12px 6px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: 8px;
+  color: var(--muted); background: var(--well); }
+.filters { display: flex; gap: 6px; padding: 4px 12px 10px; border-bottom: 1px solid var(--line); }
+.chip { display: inline-block; padding: 1px 9px; border-radius: 99px; border: 1px solid var(--line-strong);
+  font-size: 11.5px; font-weight: 600; color: var(--secondary); }
+.chip.on { background: var(--raised); color: var(--text); }
+.log { flex: 1; overflow: auto; padding: 10px 14px; display: grid; gap: 10px; align-content: start; }
+.log .phase { font-size: 11.5px; font-weight: 700; letter-spacing: .06em; color: var(--secondary); }
+.log .you { background: var(--panel); border-radius: 10px; padding: 8px 12px; font-size: 14px; line-height: 21px; }
+.log .you b { display: block; font-size: 11.5px; }
+.log .card { border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; background: var(--panel);
+  display: grid; gap: 6px; }
+.log .card.bad { border-color: var(--danger); }
+.log .card b { display: block; }
+.log .card span { color: var(--muted); font-size: 12.5px; }
+progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.composer { border-top: 1px solid var(--line); padding: 10px 12px 12px; display: grid; gap: 6px; }
+.composer label { font-size: 12.5px; color: var(--muted); font-weight: 600; display: grid; gap: 4px; }
+.composer textarea { width: 100%; resize: vertical; min-height: 52px; border-radius: 9px; padding: 7px 9px;
+  border: 1px solid var(--line-strong); background: var(--well); color: var(--text); font-size: 13.5px; }
+.composer textarea:focus-visible { outline-offset: 0; border-color: var(--accent); }
+.route { font-size: 12px; color: var(--muted); }
+.route strong { color: var(--text); }
+.route .why { display: block; margin-top: 2px; }
+.composer .btn { justify-self: end; }
+.stage { position: relative; display: grid; grid-template-rows: auto 1fr; min-width: 0; min-height: 0;
+  background-color: var(--canvas);
+  background-image: radial-gradient(#3d3835 1px, transparent 1.2px); background-size: 22px 22px; }
+.stage-head { display: flex; align-items: center; gap: 10px; padding: 9px 14px; font-size: 12.5px; }
+.mode { display: inline-flex; align-items: center; gap: 7px; padding: 2px 11px; border-radius: 99px;
+  background: var(--panel); border: 1px solid var(--line-strong); font-weight: 600; }
+.mode::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.mode.review { border-color: var(--review); color: var(--review); background: #17313a; }
+.mode.review::before { background: var(--review); }
+.stage-head .dim { margin-left: auto; color: var(--muted); font-size: 11.5px; }
+.pad { position: relative; min-height: 0; margin: 0 14px 14px; }
+.pad canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+#part { position: absolute; border: 2px solid var(--review); background: #6fd3e81f; cursor: move; }
+#part::after { content: "Part to stretch"; position: absolute; left: 0; top: -20px; font-size: 11.5px;
+  font-weight: 600; color: var(--review); white-space: nowrap; }
+.note { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); max-width: 90%;
+  padding: 5px 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line-strong);
+  font-size: 12.5px; pointer-events: none; }
+.note.limit { border-color: var(--warn); color: var(--warn); }
+.insp-body { overflow: auto; padding: 12px 14px 16px; display: grid; gap: 8px; align-content: start; }
+.layers { display: grid; gap: 2px; }
+.layers .sec { font-weight: 700; font-size: 12.5px; padding: 2px 0 6px; }
+.layers button { text-align: left; min-height: 30px; border: 1px solid transparent; border-radius: 7px;
+  background: transparent; padding: 0 10px; cursor: pointer; display: flex; gap: 8px; align-items: center; }
+.layers button::before { content: ""; width: 8px; height: 8px; border: 1.5px solid var(--muted); transform: rotate(45deg); }
+.layers button:hover { background: var(--row-hover); }
+.layers button[aria-pressed="true"] { background: var(--raised); border-color: var(--accent); }
+.layers .fixed { padding: 5px 10px 5px 28px; color: var(--muted); }
+.insp h3 { font-size: 15px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.insp hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 2px 0; }
+.insp p { color: var(--secondary); }
+.insp p.quiet { color: var(--muted); font-size: 12.5px; }
+.insp .quote { border-left: 3px solid var(--line-strong); padding-left: 9px; color: var(--secondary); }
+.row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
+.field { display: grid; gap: 3px; font-size: 12.5px; color: var(--secondary); }
+input[type=range] { width: 100%; accent-color: var(--accent); margin: 0; }
+.swatches { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.swatches button { width: 28px; height: 28px; border-radius: 7px; border: 2px solid var(--line-strong); cursor: pointer; padding: 0; }
+.swatches button[aria-pressed="true"] { border-color: var(--text); box-shadow: 0 0 0 2px var(--accent); }
+.swatches input { width: 34px; height: 28px; padding: 0; border: 2px solid var(--line-strong); border-radius: 7px; background: none; cursor: pointer; }
+.swatches label { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; color: var(--secondary); }
+.ref { display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: center; }
+.ref canvas { width: 64px; height: 64px; border-radius: 8px; background: var(--well); border: 1px solid var(--line); }
+.check { display: flex; gap: 8px; align-items: center; font-size: 12.5px; }
+.check input { width: 16px; height: 16px; accent-color: var(--accent); }
+.warnline { border-left: 3px solid var(--warn); padding: 2px 0 2px 9px; color: var(--secondary); font-size: 12.5px; }
+.error { padding: 8px 12px; border-radius: 6px; color: var(--danger); background: var(--danger-soft); }
+.variants { display: grid; gap: 4px; }
+.variants label { display: flex; gap: 8px; align-items: center; padding: 5px 8px; border-radius: 7px; background: var(--panel); }
+.variants input { accent-color: var(--accent); }
+[hidden] { display: none !important; }
+@media (max-width: 1400px) { .top .opt { display: none; } }
+</style>
+</head>
+<body class="ember">
+<div class="study" role="region" aria-label="Study controls">
+  <span><strong>Exploratory study</strong> · not approved · artwork and results are simulated</span>
+  <label>Example request <select id="example">
+    <option value="">Choose…</option>
+    <option value="statue|Make the base much wider with two steps">Statue: wider base with two steps</option>
+    <option value="fruit|Add a large leaf pointing right">Fruit: add a large leaf</option>
+    <option value="vase|Add two large curved handles">Edge vase: add handles (no room)</option>
+    <option value="statue|Make it weathered bronze">Statue: weathered bronze (not a shape change)</option>
+    <option value="statue|Turn it to face left">Statue: turn it (untested kind)</option>
+  </select></label>
+  <label>App <select id="host"><option value="local">On this computer</option><option value="hosted">Hosted</option></select></label>
+  <label>Next result <select id="outcome"><option value="good">Comes out well</option><option value="rejected">Is rejected</option><option value="failed">Fails to finish</option></select></label>
+  <button class="btn" id="restart">Reset study</button>
+</div>
+<div class="app">
+  <header class="top">
+    <span class="brand"><i></i>Scenaria</span>
+    <span class="title">A sunlit courtyard at dusk with a gilded reel frame, a carved owl statue and a bowl of fruit</span>
+    <span class="nav opt">Undo</span><span class="nav opt">Redo</span><span class="nav on opt">History</span>
+    <span class="saved">Saved</span><span class="nav on opt">artist</span>
+    <span class="btn" aria-hidden="true" style="display:inline-grid;place-items:center">Chat</span>
+    <span class="btn" aria-hidden="true" style="display:inline-grid;place-items:center">Inspector</span>
+  </header>
+  <div class="work">
+    <aside class="chat" aria-label="Chat">
+      <div class="pane-head"><h2>Chat</h2><small id="count"></small></div>
+      <div class="search" aria-hidden="true">Find a prompt or message</div>
+      <div class="filters" aria-hidden="true"><span class="chip on">All</span><span class="chip">Prompts</span><span class="chip">Comparisons</span><span class="chip">Issues</span></div>
+      <div class="log" id="log" aria-live="polite"></div>
+      <div class="composer" id="composer"></div>
+    </aside>
+    <main class="stage">
+      <div class="stage-head"><span class="mode" id="mode">Current scene</span><span id="sel"></span><span class="dim">Landscape · 1,152 × 672</span></div>
+      <div class="pad" id="pad">
+        <canvas id="cv" aria-label="Scene canvas"></canvas>
+        <div id="part" tabindex="0" role="group" hidden
+          aria-label="Part to stretch. Arrow keys move it. Shift with arrow keys resizes it."></div>
+        <div class="note" id="note" role="status" hidden></div>
+      </div>
+    </main>
+    <aside class="insp" aria-label="Inspector">
+      <div class="pane-head"><h2>Inspector</h2></div>
+      <div class="insp-body" id="insp"></div>
+    </aside>
+  </div>
+</div>
+<script>
+'use strict';
+const SW = 1152, SH = 672, $ = id => document.getElementById(id);
+const el = (tag, attrs = {}, ...kids) => {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'on') for (const [name, fn] of Object.entries(v)) node.addEventListener(name, fn);
+    else if (k === 'text') node.textContent = v;
+    else if (v === true) node.setAttribute(k, '');
+    else if (v !== false && v != null) node.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) node.append(kid);
+  return node;
+};
+const layer = () => { const c = document.createElement('canvas'); c.width = SW; c.height = SH; return c; };
+
+// ---- Synthetic artwork ----
+const tones = [['#e2b877', '#f0cf98', '#c58f5a'], ['#dcb06c', '#efd3a4', '#bd8650'], ['#e6bd80', '#f4d7a2', '#c9925c']];
+const art = {
+  statue(c, v) {
+    const [mid, light, dark] = tones[v % 3];
+    c.fillStyle = light; c.beginPath(); c.moveTo(98, 526); c.lineTo(194, 526); c.lineTo(204, 562); c.lineTo(88, 562); c.fill();
+    c.fillStyle = dark; c.fillRect(88, 562, 116, 44);
+    c.strokeStyle = '#a8774f'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(120 + v * 9, 606); c.lineTo(128 + v * 9, 594); c.lineTo(140 + v * 9, 598); c.stroke();
+    c.fillStyle = '#d9a868'; for (const x of [130, 162]) { c.beginPath(); c.ellipse(x, 534, 13, 8, 0, 0, 7); c.fill(); }
+    c.fillStyle = mid; c.beginPath(); c.ellipse(146, 468, 41, 64, 0, 0, 7); c.fill();
+    c.fillStyle = light; c.beginPath(); c.ellipse(146, 484, 25, 40, 0, 0, 7); c.fill();
+    c.strokeStyle = dark; c.lineWidth = 3;
+    for (let i = 0; i < 3 + v % 3; i++) { c.beginPath(); c.arc(146, 452 + i * (15 - v % 3 * 2), 17, .25 * Math.PI, .75 * Math.PI); c.stroke(); }
+    c.fillStyle = mid; c.beginPath(); c.moveTo(114, 372); c.lineTo(118 - v, 346); c.lineTo(136, 366); c.fill();
+    c.beginPath(); c.moveTo(178, 372); c.lineTo(174 + v, 346); c.lineTo(156, 366); c.fill();
+    c.beginPath(); c.arc(146, 392, 37, 0, 7); c.fill();
+    for (const x of [131, 161]) {
+      c.fillStyle = '#fff3d6'; c.beginPath(); c.arc(x, 388, 10, 0, 7); c.fill();
+      c.fillStyle = '#5b3a1e'; c.beginPath(); c.arc(x + (v % 3 - 1) * 2, 389 + (v % 2), 4.5, 0, 7); c.fill();
+    }
+    c.fillStyle = '#c9772e'; c.beginPath(); c.moveTo(140, 400); c.lineTo(152, 400); c.lineTo(146, 412 + v % 2 * 2); c.fill();
+  },
+  fruit(c, v) {
+    c.strokeStyle = '#6a3b1c'; c.lineWidth = 4.5; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(965, 498); c.quadraticCurveTo(965 + v % 2 * 2, 484, 973, 470); c.stroke();
+    c.fillStyle = ['#e9b53a', '#e4ad33', '#edbd48'][v % 3];
+    c.beginPath(); c.ellipse(965, 562, 49, 44, 0, 0, 7); c.fill(); c.beginPath(); c.ellipse(965, 520, 29, 31, 0, 0, 7); c.fill();
+    c.fillStyle = '#e2733a66'; c.beginPath(); c.ellipse(v % 2 ? 942 : 990, 566, 20, 30, 0, 0, 7); c.fill();
+    c.fillStyle = '#fff6'; c.beginPath(); c.ellipse(948 + v * 3, 536 + v * 2, 7, 15, .4, 0, 7); c.fill();
+  },
+  vase(c, v) {
+    c.fillStyle = ['#3f7fb5', '#3a78ad', '#4686bd'][v % 3];
+    c.beginPath(); c.ellipse(1127, 540, 23, 50, 0, 0, 7); c.fill();
+    c.fillRect(1117, 470, 20, 30); c.fillRect(1109, 462, 36, 10); c.fillRect(1111, 592, 32, 14);
+    c.fillStyle = '#f2e7c9'; c.fillRect(1105, 528 + v * 4, 44, 5); c.fillRect(1105, 552 - v * 3, 44, 4);
+  },
+};
+function renderProp(id, v) { const c = layer(), x = c.getContext('2d'); art[id](x, v); return c; }
+function bounds(canvas) {
+  const d = canvas.getContext('2d').getImageData(0, 0, SW, SH).data; let l = SW, r = 0, t = SH, b = 0;
+  for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) if (d[(y * SW + x) * 4 + 3] > 40) {
+    if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y;
+  }
+  return { x: l, y: t, w: r - l + 1, h: b - t + 1 };
+}
+const propDefs = {
+  statue: { name: 'Left statue', room: { x: 24, y: 322, w: 262, h: 292 }, limits: ['Source picture ends', 'Reels start'],
+    swatches: ['#f0cf98', '#e2b877', '#c58f5a', '#a8774f', '#fff3d6'] },
+  fruit: { name: 'Fruit', room: { x: 870, y: 428, w: 214, h: 186 }, limits: ['Reels start', 'Next prop starts'],
+    swatches: ['#e9b53a', '#e2733a', '#6a3b1c', '#f6dc8c'] },
+  vase: { name: 'Edge vase', room: null, limits: [], swatches: ['#3f7fb5', '#f2e7c9'] },
+};
+let props, S;
+function reset() {
+  props = {};
+  for (const [id, def] of Object.entries(propDefs)) {
+    const original = renderProp(id, 0);
+    props[id] = { id, ...def, box: bounds(original), variants: [{ name: 'Original', canvas: original }], live: 0, ops: [], shapes: 0 };
+  }
+  S = { mode: 'scene', selected: 'statue', prompt: '', tool: 'brush', color: propDefs.statue.swatches[0], size: 10,
+    eraseSize: 12, showOriginal: false, part: null, stretching: null, job: null, result: null, isolated: true, seed: 0,
+    log: [{ phase: 'BUILD' }, { text: 'Scene ready for editing. Select a prop and describe a change.' }, { phase: 'REDESIGN' }] };
+  $('example').value = ''; render();
+}
+
+// ---- Routing: only the kinds of shape change that passed the trial ----
+const materialWords = /\b(bronze|brass|copper|iron|steel|silver|gold|golden|marble|granite|sandstone|stone|wood|wooden|glass|jade|clay|ceramic|terracotta)\b/;
+function routeFor(text, prop) {
+  const t = text.trim().toLowerCase(); if (!t) return null;
+  const adds = /\b(add|adding|with|give|grow)\b/.test(t) && /\b(leaf|leaves|handles?|steps?)\b/.test(t);
+  const shape = /\b(wider|broader|widen)\b/.test(t) || adds;
+  if (shape) {
+    if ($('host').value === 'hosted') return { method: 'Standard variant', why: 'A shape change needs Structure Control, which isn’t available in the hosted app. The outline may stay the same.' };
+    if (!prop.room) return { method: 'Standard variant', why: 'A shape change needs empty space around the prop. ' + prop.name + ' fills its source picture, so the outline may stay the same.' };
+    return { method: 'Structure Control', draw: true, why: 'Shape change. You draw the new outline first. Then the whole prop is painted again from your drawing.' };
+  }
+  if (/#[0-9a-f]{6}\b/.test(t)) return { method: 'Offline color', tail: ' (offline whole-prop recolor)' };
+  if (materialWords.test(t) && !/\b(add|remove|turn|rotate|taller|shorter|bigger|smaller|ornate)\b/.test(t)) {
+    return $('host').value === 'hosted' ? { method: 'Standard variant' } : { method: 'Structure Control', tail: ' (local material surface redesign)' };
+  }
+  if (/\b(add|remove|turn|rotate|flip|taller|shorter|bigger|smaller|narrower|ornate|wings?|horns?)\b/.test(t)) {
+    return { method: 'Standard variant', tail: ' (structural changes stay on standard variant)' };
+  }
+  return { method: 'Standard variant' };
+}
+
+// ---- Drawing operations ----
+// The tool smooths each stroke: it keeps the points that leave a straight run, then curves through them.
+function simplify(pts, eps) {
+  if (pts.length < 3) return pts.slice();
+  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1; const stack = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop(); let most = 0, at = -1;
+    const [x1, y1] = pts[a], [x2, y2] = pts[b], len = Math.hypot(x2 - x1, y2 - y1);
+    for (let i = a + 1; i < b; i++) {
+      const d = len < .01 ? Math.hypot(pts[i][0] - x1, pts[i][1] - y1)
+        : Math.abs((x2 - x1) * (y1 - pts[i][1]) - (x1 - pts[i][0]) * (y2 - y1)) / len;
+      if (d > most) { most = d; at = i; }
+    }
+    if (most > eps) { keep[at] = 1; stack.push([a, at], [at, b]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+function trace(c, pts, dx = 0, dy = 0) {
+  c.beginPath(); c.moveTo(pts[0][0] + dx, pts[0][1] + dy);
+  if (pts.length < 3) { for (const p of pts) c.lineTo(p[0] + dx + .01, p[1] + dy); return; }
+  for (let i = 1; i < pts.length - 1; i++) {
+    const mx = (pts[i][0] + pts[i + 1][0]) / 2, my = (pts[i][1] + pts[i + 1][1]) / 2;
+    c.quadraticCurveTo(pts[i][0] + dx, pts[i][1] + dy, mx + dx, my + dy);
+  }
+  c.lineTo(pts.at(-1)[0] + dx, pts.at(-1)[1] + dy);
+}
+const shade = (hex, k) => '#' + [1, 3, 5].map(i => Math.max(0, Math.min(255, Math.round(parseInt(hex.slice(i, i + 2), 16) * k)))
+  .toString(16).padStart(2, '0')).join('');
+function compose(prop, base, ops, painted, detach) {
+  const out = layer(), c = out.getContext('2d'), room = prop.room;
+  c.drawImage(base, 0, 0);
+  if (!room) return out;
+  c.save(); c.beginPath(); c.rect(room.x, room.y, room.w, room.h); c.clip();
+  c.lineCap = c.lineJoin = 'round';
+  for (const op of ops) {
+    if (op.t === 'stretch') {
+      if (op.f === 1) continue;
+      const { x, y, w, h } = op.box, tmp = layer(), nw = w * op.f, nx = x + w / 2 - nw / 2;
+      tmp.getContext('2d').drawImage(out, 0, 0);
+      c.clearRect(x, y, w, h); c.drawImage(tmp, x, y, w, h, nx, y, nw, h);
+      if (painted) { c.globalCompositeOperation = 'source-atop'; c.fillStyle = '#fff2'; c.fillRect(nx, y, nw, 2); c.fillStyle = '#0002'; c.fillRect(nx, y + h - 2, nw, 2); c.globalCompositeOperation = 'source-over'; }
+      continue;
+    }
+    c.lineWidth = op.size;
+    if (op.t === 'erase') { c.globalCompositeOperation = 'destination-out'; trace(c, op.pts); c.stroke(); c.globalCompositeOperation = 'source-over'; continue; }
+    const [dx, dy] = detach ? [16, -12] : [0, 0];
+    if (painted) {
+      c.strokeStyle = shade(op.color, .72); trace(c, op.pts, dx + 1, dy + 1.4); c.stroke();
+      c.strokeStyle = op.color; c.lineWidth = op.size * .86; trace(c, op.pts, dx, dy); c.stroke();
+      c.strokeStyle = shade(op.color, 1.22); c.globalAlpha = .55; c.lineWidth = Math.max(1, op.size * .28);
+      trace(c, op.pts, dx - op.size * .16, dy - op.size * .18); c.stroke(); c.globalAlpha = 1;
+    } else { c.strokeStyle = op.color; trace(c, op.pts); c.stroke(); }
+  }
+  c.restore();
+  if (painted) {
+    c.globalCompositeOperation = 'source-atop';
+    const g = c.createLinearGradient(room.x, room.y, room.x + room.w, room.y + room.h);
+    g.addColorStop(0, '#fff3'); g.addColorStop(.5, '#fff0'); g.addColorStop(1, '#2b12002e');
+    c.fillStyle = g; c.fillRect(room.x, room.y, room.w, room.h); c.globalCompositeOperation = 'source-over';
+  }
+  return out;
+}
+const liveCanvas = prop => prop.variants[prop.live].canvas;
+const changed = prop => prop.ops.some(op => op.t !== 'stretch' || op.f !== 1);
+const sketchOf = prop => compose(prop, liveCanvas(prop), prop.ops, false);
+
+// ---- Canvas ----
+const cv = $('cv'), ctx = cv.getContext('2d'); let view = { s: 1, ox: 0, oy: 0 }, panels = [];
+const toScene = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left - view.ox) / view.s, (e.clientY - r.top - view.oy) / view.s]; };
+function fit(rect, into) {
+  const s = Math.min(into.w / rect.w, into.h / rect.h);
+  return { s, ox: into.x + (into.w - rect.w * s) / 2 - rect.x * s, oy: into.y + (into.h - rect.h * s) / 2 - rect.y * s };
+}
+function use(t) { const d = devicePixelRatio || 1; ctx.setTransform(t.s * d, 0, 0, t.s * d, t.ox * d, t.oy * d); }
+function backdrop(c) {
+  const sky = c.createLinearGradient(0, 0, 0, 470); sky.addColorStop(0, '#31406e'); sky.addColorStop(.6, '#c97f6a'); sky.addColorStop(1, '#f0c08a');
+  c.fillStyle = sky; c.fillRect(0, 0, SW, SH);
+  c.fillStyle = '#5a4a5e'; for (const [x, w, h] of [[0, 240, 150], [200, 180, 110], [820, 200, 130], [990, 162, 170]]) c.fillRect(x, 470 - h, w, h);
+  c.fillStyle = '#c9a37a'; c.fillRect(0, 470, SW, SH - 470);
+  c.strokeStyle = '#b08a64'; c.lineWidth = 2; for (let y = 500; y < SH; y += 44) { c.beginPath(); c.moveTo(0, y); c.lineTo(SW, y); c.stroke(); }
+  c.fillStyle = '#7a4a1f'; c.fillRect(300, 132, 552, 440); c.fillStyle = '#d9a441'; c.fillRect(308, 140, 536, 424);
+  c.fillStyle = '#2c2a3f'; c.fillRect(326, 158, 500, 388);
+  for (let r = 0; r < 3; r++) for (let k = 0; k < 5; k++) {
+    c.fillStyle = ['#f2b84b', '#9aa7e8', '#f08a5d'][(r * 2 + k) % 3]; const x = 376 + k * 100, y = 222 + r * 130;
+    c.beginPath(); if ((r + k) % 2) c.arc(x, y, 30, 0, 7); else { c.moveTo(x, y - 34); c.lineTo(x + 34, y); c.lineTo(x, y + 34); c.lineTo(x - 34, y); } c.fill();
+  }
+}
+function hatch(c, x, y, w, h) {
+  if (w <= 0 || h <= 0) return; c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip();
+  c.fillStyle = '#1b1918'; c.fillRect(x, y, w, h); c.strokeStyle = '#4c4541'; c.lineWidth = 1;
+  for (let k = -h; k < w + h; k += 9) { c.beginPath(); c.moveTo(x + k, y + h); c.lineTo(x + k + h, y); c.stroke(); }
+  c.restore();
+}
+function label(c, text, x, y, align = 'center', color = '#d3c8bf') {
+  c.save(); c.font = `600 ${11.5 / view.s}px Inter, "Segoe UI", system-ui, sans-serif`; c.textAlign = align; c.fillStyle = color; c.fillText(text, x, y); c.restore();
+}
+function roomView(prop, image, into, opts = {}) {
+  const room = prop.room ?? { x: prop.box.x, y: prop.box.y, w: prop.box.w, h: prop.box.h }, m = 34;
+  const outer = { x: room.x - m, y: room.y - m, w: room.w + 2 * m, h: room.h + 2 * m };
+  view = fit(outer, into); use(view);
+  ctx.save(); ctx.beginPath(); ctx.rect(outer.x, outer.y, outer.w, outer.h); ctx.clip();
+  ctx.fillStyle = '#3a3633'; ctx.fillRect(room.x, room.y, room.w, room.h);
+  if (opts.limits) {
+    hatch(ctx, outer.x, outer.y, m, outer.h); hatch(ctx, room.x + room.w, outer.y, m, outer.h);
+    hatch(ctx, room.x, outer.y, room.w, m); hatch(ctx, room.x, room.y + room.h, room.w, m);
+  }
+  if (opts.ghost) { ctx.globalAlpha = .28; ctx.drawImage(opts.ghost, 0, 0); ctx.globalAlpha = 1; }
+  ctx.drawImage(image, 0, 0);
+  if (opts.limits) {
+    ctx.setLineDash([6 / view.s, 5 / view.s]); ctx.lineWidth = 1.5 / view.s; ctx.strokeStyle = opts.atLimit ? '#ffd166' : '#d3c8bf';
+    ctx.strokeRect(room.x, room.y, room.w, room.h); ctx.setLineDash([]);
+    const b = bounds(image), left = b.x - room.x, right = room.x + room.w - (b.x + b.w), y = room.y + 16 / view.s;
+    label(ctx, left > 0 ? left + ' px of room' : 'No room left', room.x + 6 / view.s, y, 'left', left > 0 ? '#d3c8bf' : '#ffd166');
+    label(ctx, right > 0 ? right + ' px of room' : 'No room left', room.x + room.w - 6 / view.s, y, 'right', right > 0 ? '#d3c8bf' : '#ffd166');
+    ctx.save(); ctx.translate(room.x - 12 / view.s, room.y + room.h / 2); ctx.rotate(-Math.PI / 2); label(ctx, prop.limits[0], 0, 0); ctx.restore();
+    ctx.save(); ctx.translate(room.x + room.w + 20 / view.s, room.y + room.h / 2); ctx.rotate(-Math.PI / 2); label(ctx, prop.limits[1], 0, 0); ctx.restore();
+  }
+  if (opts.title) label(ctx, opts.title, room.x + room.w / 2, room.y - 12 / view.s, 'center', '#fffaf5');
+  ctx.restore();
+}
+function paint() {
+  const pad = $('pad'), w = pad.clientWidth, h = pad.clientHeight, d = devicePixelRatio || 1;
+  if (cv.width !== Math.round(w * d) || cv.height !== Math.round(h * d)) { cv.width = Math.round(w * d); cv.height = Math.round(h * d); }
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+  const prop = props[S.selected], all = { x: 0, y: 0, w, h }; panels = [];
+  if (S.mode === 'scene' || (S.mode === 'review' && !S.isolated)) {
+    view = fit({ x: 0, y: 0, w: SW, h: SH }, all); use(view); backdrop(ctx);
+    for (const p of Object.values(props)) {
+      const image = S.mode === 'review' && p === prop && S.result?.canvas ? S.result.canvas : liveCanvas(p);
+      const b = p.box; ctx.fillStyle = '#0003'; ctx.beginPath(); ctx.ellipse(b.x + b.w / 2, b.y + b.h, b.w * .55, 7, 0, 0, 7); ctx.fill();
+      ctx.drawImage(image, 0, 0);
+    }
+    if (S.mode === 'scene') { const b = bounds(liveCanvas(prop)); ctx.strokeStyle = '#ff8a2b'; ctx.lineWidth = 1.5 / view.s; ctx.strokeRect(b.x - 6, b.y - 6, b.w + 12, b.h + 12); }
+  } else if (S.mode === 'review') {
+    const half = { x: 0, y: 0, w: w / 2 - 6, h };
+    roomView(prop, liveCanvas(prop), half, { title: 'Original' });
+    roomView(prop, S.result.canvas ?? liveCanvas(prop), { ...half, x: w / 2 + 6 }, { title: S.result.bad ? 'Result (not usable)' : 'Result' });
+  } else {
+    const image = S.showOriginal ? liveCanvas(prop) : S.drawing ? compose(prop, liveCanvas(prop), [...prop.ops, S.drawing], false) : sketchOf(prop);
+    roomView(prop, image, all, { limits: true, ghost: S.showOriginal ? null : liveCanvas(prop), atLimit: S.atLimit });
+    if (S.mode === 'run') { use({ s: 1, ox: 0, oy: 0 }); ctx.fillStyle = '#242120b0'; ctx.fillRect(0, 0, w, h); }
+  }
+  const part = $('part'), show = S.mode === 'draw' && S.tool === 'stretch' && S.part;
+  part.hidden = !show;
+  if (show) Object.assign(part.style, { left: S.part.x * view.s + view.ox + 'px', top: S.part.y * view.s + view.oy + 'px', width: S.part.w * view.s + 'px', height: S.part.h * view.s + 'px' });
+}
+new ResizeObserver(paint).observe($('pad'));
+
+// ---- Pointer drawing ----
+function say(text, limit) { const n = $('note'); n.hidden = !text; n.textContent = text ?? ''; n.classList.toggle('limit', !!limit); }
+const inside = (r, x, y) => x >= r.x && y >= r.y && x <= r.x + r.w && y <= r.y + r.h;
+let drag = null;
+cv.addEventListener('pointerdown', e => {
+  const [x, y] = toScene(e);
+  if (S.mode === 'scene') { for (const p of Object.values(props)) if (inside(p.box, x, y)) select(p.id); return; }
+  if (S.mode !== 'draw') return;
+  const prop = props[S.selected]; cv.setPointerCapture(e.pointerId);
+  if (S.tool === 'stretch') { drag = { x, y }; S.part = null; S.stretching = null; paint(); return; }
+  S.drawing = S.tool === 'brush' ? { t: 'brush', color: S.color, size: S.size, pts: [[x, y]] } : { t: 'erase', size: S.eraseSize, pts: [[x, y]] };
+  drag = { stroke: true }; S.atLimit = !inside(prop.room, x, y); paint();
+});
+cv.addEventListener('pointermove', e => {
+  if (!drag) return; const [x, y] = toScene(e), room = props[S.selected].room;
+  if (drag.stroke) {
+    S.drawing.pts.push([x, y]); S.atLimit = !inside(room, x, y);
+    say(S.atLimit ? 'The room ends at the dashed line. Nothing is drawn past it.' : null, true); paint(); return;
+  }
+  const cx = Math.max(room.x, Math.min(room.x + room.w, x)), cy = Math.max(room.y, Math.min(room.y + room.h, y));
+  const sx = Math.max(room.x, Math.min(room.x + room.w, drag.x)), sy = Math.max(room.y, Math.min(room.y + room.h, drag.y));
+  S.part = { x: Math.min(sx, cx), y: Math.min(sy, cy), w: Math.abs(cx - sx), h: Math.abs(cy - sy) }; paint();
+});
+cv.addEventListener('pointerup', () => {
+  if (!drag) return; const prop = props[S.selected];
+  if (drag.stroke) {
+    const op = S.drawing; op.pts = simplify(op.pts, 2.5); S.drawing = null; S.atLimit = false; prop.ops.push(op); say(null);
+  } else if (S.part && (S.part.w < 6 || S.part.h < 4)) S.part = null;
+  drag = null; render();
+});
+$('part').addEventListener('keydown', e => {
+  const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!move || !S.part) return;
+  e.preventDefault(); const room = props[S.selected].room, p = S.part, k = 4; S.stretching = null;
+  if (e.shiftKey) { p.w = Math.max(8, Math.min(room.x + room.w - p.x, p.w + move[0] * k)); p.h = Math.max(6, Math.min(room.y + room.h - p.y, p.h + move[1] * k)); }
+  else { p.x = Math.max(room.x, Math.min(room.x + room.w - p.w, p.x + move[0] * k)); p.y = Math.max(room.y, Math.min(room.y + room.h - p.h, p.y + move[1] * k)); }
+  renderInspector(); paint(); $('part').focus();
+});
+function defaultPart(prop) { const b = bounds(sketchOf(prop)), h = Math.round(b.h * .16); return { x: b.x - 3, y: b.y + b.h - h, w: b.w + 6, h: h + 1 }; }
+function maxStretch(prop) {
+  if (!S.part) return 1; const room = prop.room, p = S.part, cx = p.x + p.w / 2;
+  return Math.max(1, Math.floor(Math.min(cx - room.x, room.x + room.w - cx) * 2 / p.w * 100) / 100);
+}
+function stretchTo(f) {
+  const prop = props[S.selected], max = maxStretch(prop); f = Math.min(f, max);
+  if (!S.stretching) { S.stretching = { t: 'stretch', box: { ...S.part }, f }; prop.ops.push(S.stretching); } else S.stretching.f = f;
+  say(f >= max ? 'That is as wide as the room allows.' : null, true); renderInspector(); paint();
+}
+
+// ---- Flow ----
+function select(id) {
+  if (S.mode !== 'scene') return; S.selected = id; S.color = props[id].swatches[0]; render();
+}
+function log(entry) { S.log.push(entry); }
+function start() {
+  const prop = props[S.selected], prompt = S.prompt.trim(), route = routeFor(prompt, prop); if (!route) return;
+  log({ you: prompt });
+  if (route.draw) { S.request = prompt; S.mode = 'draw'; S.tool = 'brush'; S.part = null; S.stretching = null; log({ text: 'Drawing the change on ' + prop.name + '.' }); S.prompt = ''; render(); $('insp').querySelector('button')?.focus(); return; }
+  S.request = prompt; S.prompt = ''; run(route.method, false);
+}
+function run(method, fromDrawing) {
+  const prop = props[S.selected], outcome = $('outcome').value; S.mode = 'run'; S.stretching = null; say(null);
+  const entry = { job: true, title: (fromDrawing ? 'Painting ' : 'Generating ') + prop.name, method, step: 0 }; log(entry);
+  S.job = { entry, timer: setInterval(() => {
+    entry.step++;
+    if (outcome === 'failed' && entry.step === 11) return finish({ bad: 'failed', method, fromDrawing });
+    if (entry.step < 28) { updateProgress(); return; }
+    S.seed++;
+    const base = prop.live === 0 ? renderProp(prop.id, 1 + S.seed % 2) : liveCanvas(prop);
+    const canvas = compose(prop, base, fromDrawing ? prop.ops : [], true, outcome === 'rejected' && fromDrawing);
+    finish({ canvas, method, fromDrawing, bad: outcome === 'rejected' ? 'rejected' : null });
+  }, 85) };
+  render();
+}
+function finish(result) {
+  clearInterval(S.job.timer); const entry = S.job.entry; entry.job = false; S.job = null; S.result = result; S.mode = 'review'; S.isolated = true;
+  if (result.bad === 'failed') Object.assign(entry, { bad: true, title: result.method + ' stopped before it finished', text: 'Nothing changed. Your drawing is kept.' });
+  else if (result.bad) Object.assign(entry, { bad: true, title: 'Result rejected', text: rejectReason() + ' Nothing changed.' });
+  else Object.assign(entry, { title: 'Candidate ready', text: result.method + (result.fromDrawing ? ', from your drawing' : '') });
+  render(); $('insp').querySelector('button:not([aria-pressed])')?.focus();
+}
+const rejectReason = () => props[S.selected].ops.some(op => op.t === 'brush')
+  ? 'The added part came out separate from the prop.' : 'The result didn’t come out as one clean object.';
+function cancelRun() { clearInterval(S.job.timer); S.job.entry.job = false; S.job.entry.title = 'Cancelled'; const back = S.job.entry.method === 'Structure Control' && changed(props[S.selected]); S.job = null; S.mode = back ? 'draw' : 'scene'; render(); }
+function apply() {
+  const prop = props[S.selected]; prop.shapes++;
+  prop.variants.push({ name: (S.result.fromDrawing ? 'Shape change ' : 'Variant ') + prop.shapes, canvas: S.result.canvas });
+  prop.live = prop.variants.length - 1; prop.ops = []; prop.box = bounds(liveCanvas(prop));
+  log({ text: 'Applied to ' + prop.name + '. The original stays in Variants.' }); S.result = null; S.mode = 'scene'; render();
+}
+function discard(keepDrawing) {
+  const prop = props[S.selected]; if (!keepDrawing) prop.ops = [];
+  log({ text: keepDrawing ? 'Drawing saved for later.' : 'Change discarded. ' + prop.name + ' is unchanged.' }); S.result = null; S.mode = 'scene'; S.part = null; say(null); render();
+}
+
+// ---- Panels ----
+function updateProgress() { for (const p of document.querySelectorAll('progress[data-live]')) p.value = S.job.entry.step; }
+function renderChat() {
+  const box = $('log'); box.replaceChildren(...S.log.map(e =>
+    e.phase ? el('div', { class: 'phase', text: e.phase })
+    : e.you ? el('div', { class: 'you' }, el('b', { text: 'You' }), e.you)
+    : e.title ? el('div', { class: 'card' + (e.bad ? ' bad' : '') }, el('b', { text: e.title }),
+      e.job ? [el('span', { text: 'Will run: ' + e.method + ' · about 20 seconds' }), el('progress', { max: 28, value: e.step, 'data-live': true, 'aria-label': 'Progress' })]
+        : el('span', { text: e.text }))
+    : el('div', { text: e.text })));
+  box.scrollTop = box.scrollHeight; $('count').textContent = S.log.filter(e => !e.phase).length + ' loaded entries';
+  const prop = props[S.selected], c = $('composer');
+  if (S.mode !== 'scene') {
+    c.replaceChildren(el('p', { class: 'route', text: S.mode === 'draw' ? 'Drawing a change. Finish or close it in the Inspector to write a new prompt.'
+      : S.mode === 'run' ? 'Working on ' + prop.name + '.' : 'Reviewing a candidate. Apply it or keep the original to write a new prompt.' }));
+    return;
+  }
+  const route = routeFor(S.prompt, prop), resume = changed(prop);
+  const area = el('textarea', { rows: 2, 'aria-label': 'Refinement prompt', placeholder: 'Describe how the finished prop should look…',
+    on: { input: e => { S.prompt = e.target.value; renderRoute(); } } });
+  area.value = S.prompt;
+  c.replaceChildren(...[el('label', {}, 'Refine ' + prop.name, area), el('p', { class: 'route', id: 'route', 'aria-live': 'polite' }),
+    el('button', { class: 'btn', id: 'go', on: { click: start } }),
+    resume && el('button', { class: 'btn quiet', text: 'Continue saved drawing', on: { click: () => { S.mode = 'draw'; S.request ??= 'Shape change'; render(); } } })].filter(Boolean));
+  renderRoute();
+}
+function renderRoute() {
+  const route = routeFor(S.prompt, props[S.selected]), line = $('route'), go = $('go'); if (!line) return;
+  line.replaceChildren(...(route ? ['Will run: ', el('strong', { text: route.method }), route.draw ? ', from your drawing' : route.tail ?? '',
+    route.why && el('span', { class: 'why', text: route.why })].filter(Boolean) : []));
+  go.textContent = route?.draw ? 'Draw the change' : 'Generate variant'; go.classList.toggle('primary', !!route?.draw); go.disabled = !route;
+}
+const tool = (id, text) => el('button', { class: 'btn', 'aria-pressed': String(S.tool === id), text, on: { click: () => {
+  S.tool = id; S.stretching = null; if (id === 'stretch' && !S.part) S.part = defaultPart(props[S.selected]); say(null); render(); focusPressed(text);
+} } });
+function focusPressed(text) { [...$('insp').querySelectorAll('button')].find(b => b.textContent === text)?.focus(); }
+function renderInspector() {
+  const prop = props[S.selected], box = $('insp'), kids = [];
+  if (S.mode === 'scene') {
+    kids.push(el('div', { class: 'layers' }, el('div', { class: 'sec', text: 'Layers  ' + (Object.keys(props).length + 3) }),
+      Object.values(props).map(p => el('button', { 'aria-pressed': String(p === prop), text: p.name, on: { click: () => { select(p.id); focusPressed(p.name); } } })),
+      ['Reel frame', 'Runtime reels', 'Background'].map(text => el('div', { class: 'fixed', text }))),
+    el('hr'), el('h3', { text: prop.name }),
+    el('p', { class: 'quiet', text: 'Describe a change in Chat. A shape change opens a drawing step here.' }),
+    el('div', { class: 'variants', role: 'radiogroup', 'aria-label': 'Variants' }, prop.variants.map((v, i) => {
+      const input = el('input', { type: 'radio', name: 'variant', on: { change: () => { prop.live = i; prop.box = bounds(liveCanvas(prop)); prop.ops = []; render(); } } }); input.checked = i === prop.live;
+      return el('label', {}, input, v.name);
+    })));
+  } else if (S.mode === 'draw') {
+    const none = !changed(prop), max = maxStretch(prop), f = S.stretching?.f ?? 1;
+    kids.push(el('h3', {}, 'Draw the change', el('span', { class: 'chip', text: 'Structure Control' })),
+      el('p', { class: 'quote', text: '“' + S.request + '”' }),
+      el('p', { class: 'quiet', text: 'Draw the new outline. The result follows it closely, so keep it simple.' }),
+      el('div', { class: 'row', role: 'group', 'aria-label': 'Tool' }, tool('brush', 'Brush'), tool('stretch', 'Stretch'), tool('erase', 'Erase')));
+    if (S.tool === 'brush') {
+      const well = el('input', { type: 'color', value: S.color, 'aria-label': 'Other color', on: { input: e => { S.color = e.target.value; renderInspector(); } } });
+      kids.push(el('div', { class: 'field' }, 'Color from the prop', el('div', { class: 'swatches' },
+        prop.swatches.map(hex => el('button', { style: 'background:' + hex, 'aria-label': 'Color ' + hex, 'aria-pressed': String(S.color === hex),
+          on: { click: () => { S.color = hex; renderInspector(); $('insp').querySelector('.swatches [aria-pressed=true]')?.focus(); } } })),
+        el('label', {}, well, 'Other'))),
+      range('Size · ' + S.size + ' source px', 3, 30, S.size, v => { S.size = v; }),
+      el('p', { class: 'quiet', text: 'Paint the new part as a flat shape. Strokes are smoothed for you. Shading comes later.' }));
+    } else if (S.tool === 'stretch') {
+      kids.push(el('p', { class: 'quiet', text: 'Drag a box over the part to widen, or move the box with the arrow keys. Then set its width.' }),
+        range('Width · ' + Math.round(f * 100) + '%', 100, Math.max(100, Math.round(max * 100)), Math.round(f * 100), v => stretchTo(v / 100), !S.part || max <= 1),
+        el('p', { class: 'quiet', text: !S.part ? 'No part chosen yet.' : max <= 1 ? 'No room to widen this part.' : 'Up to ' + Math.round(max * 100) + '% fits in the room.' }));
+    } else kids.push(range('Size · ' + S.eraseSize + ' source px', 3, 30, S.eraseSize, v => { S.eraseSize = v; }),
+      el('p', { class: 'quiet', text: 'Drag to remove part of the prop or of your drawing.' }));
+    const show = el('input', { type: 'checkbox', on: { change: e => { S.showOriginal = e.target.checked; paint(); } } }); show.checked = S.showOriginal;
+    const thumb = el('canvas', { width: 168, height: 168, 'aria-label': 'Original ' + prop.name });
+    const t = fit({ x: prop.room.x, y: prop.room.y, w: prop.room.w, h: prop.room.h }, { x: 0, y: 0, w: 168, h: 168 }), tc = thumb.getContext('2d');
+    tc.setTransform(t.s, 0, 0, t.s, t.ox, t.oy); tc.drawImage(liveCanvas(prop), 0, 0);
+    kids.push(el('div', { class: 'row' },
+      el('button', { class: 'btn', text: 'Undo', disabled: !prop.ops.length, on: { click: () => { prop.ops.pop(); S.stretching = null; render(); focusPressed(prop.ops.length ? 'Undo' : 'Brush'); } } }),
+      el('button', { class: 'btn', text: 'Reset', disabled: !prop.ops.length, on: { click: () => { prop.ops = []; S.stretching = null; render(); focusPressed('Brush'); } } })),
+      el('div', { class: 'ref' }, thumb, el('div', {}, el('strong', { text: 'Original' }), el('label', { class: 'check' }, show, 'Show it on the canvas'))),
+      el('p', { class: 'warnline', text: 'The whole prop is painted again, so small details can shift. The original is kept.' }),
+      el('button', { class: 'btn primary', text: 'Paint from drawing', disabled: none, 'aria-describedby': 'why', on: { click: () => run('Structure Control', true) } }),
+      el('p', { class: 'quiet', id: 'why', text: none ? 'Nothing is drawn yet. Change the outline first.' : prop.ops.length + (prop.ops.length === 1 ? ' change' : ' changes') + ' drawn. Takes about 20 seconds.' }),
+      el('div', { class: 'row' }, el('button', { class: 'btn', text: 'Save for later', on: { click: () => discard(true) } }),
+        el('button', { class: 'btn quiet', text: 'Discard drawing', on: { click: () => discard(false) } })));
+  } else if (S.mode === 'run') {
+    kids.push(el('h3', {}, S.job.entry.title, el('span', { class: 'chip', text: S.job.entry.method })),
+      el('progress', { max: 28, value: S.job.entry.step, 'data-live': true, 'aria-label': 'Progress' }),
+      el('p', { class: 'quiet', text: 'The original stays in place until you apply a result.' }),
+      el('button', { class: 'btn', text: 'Cancel', on: { click: cancelRun } }));
+  } else {
+    const r = S.result, drawn = r.fromDrawing;
+    kids.push(el('h3', {}, prop.name, el('span', { class: 'chip', text: r.method })));
+    if (r.bad) kids.push(el('p', { class: 'error', role: 'alert', text: r.bad === 'failed' ? r.method + ' stopped before it finished. Nothing changed.'
+      : rejectReason() + ' It can’t be used, and nothing changed.' }));
+    else kids.push(el('div', { class: 'row' },
+      el('button', { class: 'btn', 'aria-pressed': String(S.isolated), text: 'Side by side', on: { click: () => { S.isolated = true; render(); focusPressed('Side by side'); } } }),
+      el('button', { class: 'btn', 'aria-pressed': String(!S.isolated), text: 'In scene', on: { click: () => { S.isolated = false; render(); focusPressed('In scene'); } } })),
+      el('button', { class: 'btn primary', text: 'Apply candidate', on: { click: apply } }),
+      drawn && el('p', { class: 'warnline', text: 'The whole prop was painted again. Check the details away from your drawing before you apply.' }));
+    kids.push(el('button', { class: 'btn', text: 'Try again', on: { click: () => run(r.method, drawn) } }),
+      el('p', { class: 'quiet', text: drawn ? 'Paints the same drawing again. Each try comes out a little different.' : 'Runs the same request again.' }),
+      drawn && el('button', { class: 'btn', text: 'Edit the drawing', on: { click: () => { S.result = null; S.mode = 'draw'; render(); focusPressed('Brush'); } } }),
+      el('button', { class: 'btn quiet', text: 'Discard', on: { click: () => discard(false) } }));
+  }
+  box.replaceChildren(...kids.filter(Boolean));
+}
+function range(text, min, max, value, set, disabled) {
+  const out = el('span', { text }), input = el('input', { type: 'range', min, max, value, disabled: !!disabled, 'aria-label': text.split(' · ')[0],
+    on: { input: e => { set(Number(e.target.value)); if (S.tool !== 'stretch') out.textContent = text.split(' · ')[0] + ' · ' + e.target.value + ' source px'; else { const again = $('insp').querySelector('input[type=range]'); again?.focus(); } } } });
+  return el('label', { class: 'field' }, out, input);
+}
+function render() {
+  const prop = props[S.selected], m = $('mode');
+  m.textContent = { scene: 'Current scene', draw: 'Draw change', run: 'Painting', review: S.result?.bad ? 'No result' : S.isolated ? 'Original / Candidate' : 'Candidate in scene' }[S.mode];
+  m.classList.toggle('review', S.mode !== 'scene'); $('sel').textContent = prop.name + ' selected';
+  cv.style.cursor = S.mode === 'draw' ? 'crosshair' : 'default';
+  renderChat(); renderInspector(); paint();
+}
+$('example').addEventListener('change', e => {
+  if (!e.target.value) return; const [id, text] = e.target.value.split('|');
+  if (S.job) cancelRun(); S.mode = 'scene'; S.result = null; S.selected = id; S.color = props[id].swatches[0]; S.prompt = text; render(); $('composer').querySelector('textarea').focus();
+});
+$('host').addEventListener('change', () => { if (S.mode === 'scene') renderRoute(); });
+$('restart').addEventListener('click', () => { if (S.job) clearInterval(S.job.timer); $('host').value = 'local'; $('outcome').value = 'good'; reset(); });
+reset();
+</script>
+</body>
+</html>
