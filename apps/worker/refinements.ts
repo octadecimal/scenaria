@@ -11,7 +11,8 @@ import type { openDatabase, Transaction } from '../../libs/persistence/src/index
 import { expandCrop, lightingClearance } from '../../libs/provider/masks.ts';
 import { InvalidLayerArtwork } from '../../libs/provider/layers.ts';
 import { isDesignProcessing } from '../../libs/provider/design.ts';
-import { isTrialDesign, lookupLayer, ProviderError } from '../../libs/provider/workflows.ts';
+import { isTrialDesign, lookupLayer, outlineId, ProviderError } from '../../libs/provider/workflows.ts';
+import { detachedLimit, detachedShare } from '../../libs/shapes/index.ts';
 import { InvalidTransition, type Advance, type Decision, type Job } from '../../libs/queue/index.ts';
 import { colorWorkflow, recolor } from '../../libs/refinements/color.ts';
 import { authorizeComparison, type Trial, validateComparison } from '../../libs/refinements/comparisons.ts';
@@ -33,11 +34,17 @@ async function readSource(store: Store, project: string, spec: Spec, id?: string
   return sharp(bytes).toColourspace('srgb').ensureAlpha().raw().toBuffer();
 }
 
+function holds(room: Region, crop: Region) {
+  return crop.x >= room.x && crop.y >= room.y && crop.x + crop.width <= room.x + room.width
+    && crop.y + crop.height <= room.y + room.height;
+}
+
 async function readPrior(store: Store, project: string, spec: Spec) {
   const { sourceId, maskId, crop } = spec.designInput ?? spec.maskInput ?? spec.prior ?? spec.parent;
   const { operation } = spec;
   if (!maskId || operation.kind === 'concept' || operation.sourceId !== sourceId || (spec.designInput
-    ? operation.kind !== 'regenerate' || !equal(operation.region, crop.region)
+    ? operation.kind !== 'regenerate' || !(operation.drawing ? holds(operation.region, crop.region)
+      : equal(operation.region, crop.region))
     : operation.kind !== 'refine' || operation.maskId !== maskId)) {
     throw new DamagedFile('Wrong prior mask');
   }
@@ -98,6 +105,17 @@ type Publication = ReturnType<typeof publicationInputs>;
 function pivotFor(spec: Publication, crop: CropTransform, result: OperationResult) {
   if (spec.role === 'frame') return framePivot(crop, spec.grid.opening);
   if (spec.role === 'background') return spec.legacyPlatePivot ?? spec.parent.pivot;
+  const from = spec.designInput;
+  if (spec.operation.kind === 'regenerate' && spec.operation.drawing && from) {
+    // A drawn change is painted in the prop's own picture, so its contact point stays where it was.
+    const scale = (value: number, size: number, of: number) => value * size / of;
+    return {
+      x: scale(from.crop.region.x + scale(from.pivot.x, from.crop.region.width, from.crop.output.width) - crop.region.x,
+        crop.output.width, crop.region.width),
+      y: scale(from.crop.region.y + scale(from.pivot.y, from.crop.region.height, from.crop.output.height) - crop.region.y,
+        crop.output.height, crop.region.height),
+    };
+  }
   return propPivot(result.dimensions, result.rgba);
 }
 
@@ -128,6 +146,9 @@ async function stage(store: Store, project: string, spec: Publication, record: A
     for (const { region, text } of advice.warnings) warnings.push({ region, text });
   }
   if (role === 'prop' && (!cut?.effects || !layer.lighting || !cut.alpha.some(Boolean))) return;
+  // A drawn part must come out joined to the prop. Other redesigns aren't checked for this.
+  if (operation.kind === 'regenerate' && operation.drawing
+    && (!cut || detachedShare(cut.alpha, dimensions) > detachedLimit)) return;
   if (role === 'background') {
     if (operation.kind !== 'inpaint') return;
     // Texture and transparency checks work on the frozen removal regions.
@@ -303,7 +324,8 @@ export function refinementHandler(db: Database, artworkRoot: string, localRedesi
         return { async local() { return { kind: 'blocked', reason: 'invalid_artwork' }; } };
       }
       const trial = isTrialDesign(spec.workflow.id);
-      const controlDefault = localMaterialRouting && spec.routed && spec.workflow.id === 'flux-control';
+      const controlDefault = localMaterialRouting && spec.routed
+        && (spec.workflow.id === 'flux-control' || spec.workflow.id === outlineId);
       const harnessDesign = trial || (spec.designRun && spec.workflow.id === 'flux-variant');
       const grouped = job.comparisonId || spec.comparisonId;
       if ((!grouped && trial && !localRedesign && !controlDefault) || (harnessDesign && !lookupLayer(spec.workflow))) {

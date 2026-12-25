@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { z } from 'zod';
-import { Id, Point, VariantRef, Workflow, type BuiltScene, type Region } from '../../../libs/contracts/index.ts';
+import { Id, Point, ShapeDrawing, VariantRef, Workflow, type BuiltScene, type Region } from '../../../libs/contracts/index.ts';
 import { conceptView, sceneView } from '../../../libs/renderer/index.ts';
 import { transformPoint, type Matrix } from '../../../libs/scene/drawing.ts';
 import { sourceMatrix } from '../production/brush.ts';
@@ -8,7 +8,11 @@ import type { Inspection } from '../scene/Canvas.tsx';
 
 export const Candidate = z.object({
   jobId: Id, elementId: Id, variantId: Id, currentRevision: Id, current: Id,
-  superseded: z.boolean(), pivot: Point, artwork: z.object({ variant: VariantRef, workflow: Workflow.optional() }),
+  superseded: z.boolean(), pivot: Point, artwork: z.object({ variant: VariantRef, workflow: Workflow.optional(),
+    // A drawn shape change carries its drawing, so it can be painted again or edited after a reload.
+    settings: z.object({
+      operation: z.object({ prompt: z.string().optional(), drawing: ShapeDrawing.optional() }).optional(),
+    }).optional() }),
 });
 export type Candidate = z.infer<typeof Candidate>;
 type Comparison = Pick<Candidate, 'elementId' | 'pivot' | 'artwork'>;

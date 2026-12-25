@@ -1,0 +1,157 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { BuiltScene } from '../../libs/contracts/index.ts';
+import { frozen } from '../../libs/refinements/index.ts';
+import { openScene } from '../../libs/revisions/index.ts';
+import { redesignPreview } from '../redesign-preview.ts';
+
+type Stack = Awaited<ReturnType<typeof redesignPreview>>;
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const inspector = (page: Page) => page.getByRole('region', { name: 'Inspector' });
+const scene = (stack: Stack) => stack.db.read(tx => openScene(tx, stack.scope).scene) as BuiltScene;
+const leftVariant = (scene: BuiltScene) =>
+  scene.hierarchy.elements.flatMap(e => e.id === 'left' && 'variantId' in e ? [e.variantId] : [])[0]!;
+const saved = (page: Page) => expect(page.locator('.workbench-bar').getByText('Saved', { exact: true })).toBeVisible();
+
+test('a shape request opens the drawing step, paints from the drawing and keeps both versions', async ({ page }) => {
+  const stack = await redesignPreview(0, undefined, 'default-routing');
+  try {
+    await page.goto(stack.origin);
+    await page.getByLabel('Username').fill('artist');
+    await page.getByLabel('Password').fill('test');
+    await button(page, 'Sign in').click();
+    await page.getByRole('button', { name: /Redesign baseline/ }).click();
+    await button(page, 'Left lantern').click();
+    const prompt = page.getByLabel('Refinement prompt');
+    const route = page.locator('.conversation-route');
+    const originalId = leftVariant(scene(stack));
+
+    // The composer names the method before it runs. Untested changes keep today's method.
+    await prompt.fill('Make it much wider');
+    await expect(route).toContainText('structural changes stay on standard variant');
+    await expect(button(page, 'Generate variant')).toBeVisible();
+    await prompt.fill('Make the base much wider with two steps');
+    await expect(route).toContainText('Will run: Structure Control, from your drawing');
+    await expect(route).toContainText('the whole prop is painted again from your drawing');
+    await expect(route).toHaveAttribute('data-refinement-route', 'flux-outline');
+    await expect(button(page, 'Generate variant')).toHaveCount(0);
+
+    // A request for a wider base opens on Stretch, with a box on the base.
+    await button(page, 'Draw the change').click();
+    const panel = inspector(page);
+    await expect(panel.getByRole('heading', { name: 'Draw the change' })).toBeVisible();
+    await expect(panel.getByText('The whole prop is painted again, so small details can shift. The original is kept.')).toBeVisible();
+    await expect(button(page, 'Stretch')).toHaveAttribute('aria-pressed', 'true');
+    await expect(button(page, 'Paint from drawing')).toBeDisabled();
+    await expect(panel.getByText('Nothing is drawn yet. Change the outline first.')).toBeVisible();
+    await expect(page.getByText('Drawing a change. Finish or close it in the Inspector to write a new prompt.')).toBeVisible();
+
+    // Everything but a freehand stroke works by keyboard: resize the box, then widen it as far as the room allows.
+    const part = page.locator('.shape-part');
+    const tall = (await part.boundingBox())!.height;
+    await part.focus();
+    await page.keyboard.press('Shift+ArrowUp');
+    await expect.poll(async () => (await part.boundingBox())!.height).toBeLessThan(tall);
+    await expect(part).toBeFocused();
+    const width = panel.getByLabel(/^Width/);
+    await width.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(panel.getByText('1 change drawn. Takes about 20 seconds.')).toBeVisible();
+    await page.keyboard.press('End');
+    await expect(panel.getByRole('status')).toHaveText('That is as wide as the room allows.');
+    // Moving the box starts a second part, so two stretches read as two steps.
+    await part.focus();
+    await page.keyboard.press('ArrowDown');
+    await width.focus();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await expect(panel.getByText('2 changes drawn. Takes about 20 seconds.')).toBeVisible();
+    await panel.getByRole('button', { name: 'Undo', exact: true }).press('Enter');
+    await expect(panel.getByText('1 change drawn. Takes about 20 seconds.')).toBeVisible();
+
+    // A brush stroke stops at the edge of the room.
+    await button(page, 'Brush').focus();
+    await page.keyboard.press('Enter');
+    await expect(button(page, 'Brush')).toHaveAttribute('aria-pressed', 'true');
+    await expect(panel.getByRole('button', { name: /^Color #/ }).first()).toHaveAttribute('aria-pressed', 'true');
+    await expect(panel.getByLabel('Other color')).toBeVisible();
+    const pad = (await page.locator('.shape-pad').boundingBox())!;
+    const x = pad.x + pad.width / 2, y = pad.y + pad.height / 2;
+    await page.mouse.move(x + 10, y - 20);
+    await page.mouse.down();
+    await page.mouse.move(x + 60, y - 40, { steps: 5 });
+    await page.mouse.move(x + pad.width, y - 60, { steps: 5 });
+    await expect(panel.getByRole('status')).toHaveText('The room ends at the dashed line. Nothing is drawn past it.');
+    await page.mouse.up();
+    await expect(panel.getByText('2 changes drawn. Takes about 20 seconds.')).toBeVisible();
+    await panel.getByLabel('Show the original on the canvas').press('Space');
+    await expect(panel.getByLabel('Show the original on the canvas')).toBeChecked();
+
+    // Save for later keeps the drawing in this browser through a reload.
+    await panel.getByRole('button', { name: 'Save for later', exact: true }).click();
+    await expect(page.locator('.shape-pad')).toHaveCount(0);
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    await button(page, 'Continue saved drawing').click();
+    await expect(panel.getByText('2 changes drawn. Takes about 20 seconds.')).toBeVisible();
+    await expect(panel.getByText('Make the base much wider with two steps')).toBeVisible();
+
+    // The drawing travels with the request and runs the redrawn outline at the brushed denoise.
+    await button(page, 'Paint from drawing').click();
+    await expect(button(page, 'Side by side')).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+    expect(stack.fake.methods.at(-1)).toBe('ControlNetApplyAdvanced');
+    const spec = stack.db.read(tx => {
+      const row = tx.get('SELECT job FROM refinements WHERE project=? ORDER BY rowid DESC LIMIT 1', stack.scope.projectId);
+      return frozen(tx, stack.scope.projectId, String(row!.job));
+    });
+    expect(spec.workflow).toEqual({ id: 'flux-outline', version: 'v1' });
+    expect(spec.operation.kind === 'regenerate' && spec.operation.drawing?.ops.map(op => op.tool)).toEqual(['stretch', 'brush']);
+    await expect(panel.getByText('Structure Control', { exact: true })).toBeVisible();
+    await expect(panel.getByText('The whole prop was painted again. Check the details away from your drawing before you apply.')).toBeVisible();
+    await expect(page.getByRole('img', { name: 'Original and result, side by side' })).toBeVisible();
+    await button(page, 'In scene').press('Enter');
+    await expect(page.getByRole('img', { name: 'Original and result, side by side' })).toHaveCount(0);
+
+    // Edit the drawing reopens it from the candidate, even after a reload.
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    await button(page, 'Compare candidate 1').click();
+    await button(page, 'Edit the drawing').click();
+    await expect(panel.getByText('2 changes drawn. Takes about 20 seconds.')).toBeVisible();
+    await panel.getByRole('button', { name: 'Discard drawing', exact: true }).click();
+    await expect(button(page, 'Continue saved drawing')).toHaveCount(0);
+
+    // Try again paints the same drawing as a new candidate.
+    await button(page, 'Compare candidate 1').click();
+    await button(page, 'Try again').click();
+    await expect(button(page, 'Side by side')).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+    await button(page, 'Discard').first().click();
+    await expect(button(page, 'Compare candidate 2')).toBeVisible();
+
+    // Applying, undoing and reopening keep both versions.
+    await button(page, 'Compare candidate 1').click();
+    await button(page, 'Apply candidate').click();
+    await saved(page);
+    const drawnId = leftVariant(scene(stack));
+    expect(drawnId).not.toBe(originalId);
+    await button(page, 'Undo').click();
+    await saved(page);
+    expect(leftVariant(scene(stack))).toBe(originalId);
+    await button(page, 'Redo').click();
+    await saved(page);
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    const variants = page.getByLabel('Artwork variant');
+    await expect(variants).toHaveValue(drawnId);
+    await expect(variants.locator('option')).toHaveCount(2);
+    await variants.selectOption(originalId);
+    await saved(page);
+    expect(leftVariant(scene(stack))).toBe(originalId);
+
+    // Materials still route as before.
+    await prompt.fill('Give this lantern a green patinated bronze finish');
+    await expect(route).toContainText('Will run: Structure Control (local material surface redesign)');
+    await expect(route).toHaveAttribute('data-refinement-route', 'flux-control');
+  } finally {
+    await stack.close();
+  }
+});

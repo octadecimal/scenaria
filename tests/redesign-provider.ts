@@ -13,6 +13,7 @@ export const baselineSeed = 101;
 export const missedRequestSeed = 102;
 export const changedShapeSeed = 103;
 export const shiftedContactSeed = 104;
+export const detachedSeed = 105;
 export function stripe(x: number) {
   return x < 16 || x >= 24 ? [20, 75, 230] : [238, 230, 205];
 }
@@ -24,7 +25,9 @@ async function design(seed: number, width: number, height: number) {
     const u = x * cropSize.width / width;
     const v = y * cropSize.height / height - (shifted ? 3 : 0);
     const shoulder = seed === changedShapeSeed && v < 32;
-    const visible = lanternCoverage(u, v, shifted ? 73 : 75) && (!shoulder || (u >= 16 && u < 24));
+    const visible = (lanternCoverage(u, v, shifted ? 73 : 75) && (!shoulder || (u >= 16 && u < 24)))
+      // A part that came out separate from the prop.
+      || (seed === detachedSeed && u < 5 && v < 5);
     const rgb = !visible ? [150, 150, 150] : seed === missedRequestSeed ? bronze
       : v >= 70 ? [238, 230, 205] : stripe(u);
     const alpha = visible && (seed !== baselineSeed || v < 70) ? 255 : 0;

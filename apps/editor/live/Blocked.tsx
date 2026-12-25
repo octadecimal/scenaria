@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
-import { Id, OperationInput, RetryElement, Workflow, type BuiltScene, type JobView } from '../../../libs/contracts/index.ts';
+import { Id, OperationInput, RetryElement, Workflow, type BuiltScene, type JobView, type ShapeDrawing } from '../../../libs/contracts/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
 import { denied } from '../home/http.ts';
 import { Rejected } from '../scene/revisions.ts';
@@ -16,9 +16,11 @@ export function endedWithoutResult(job: JobView) {
   return ['failed', 'cancelled', 'blocked'].includes(job.state);
 }
 
-export function Blocked({ path, signal, expire, jobId, jobs, scene, ready, send }: {
+export function Blocked({ path, signal, expire, jobId, jobs, scene, ready, send, redraw }: {
   path: string; signal: AbortSignal; expire: () => void; jobId: string; jobs: JobView[];
   scene: BuiltScene; ready: boolean; send: (path: string, body: object) => Promise<string | undefined>;
+  // Reopen a drawn shape change: paint it again, or edit it first.
+  redraw?: ((elementId: string, prompt: string, drawing: ShapeDrawing, run: boolean) => void) | undefined;
 }) {
   const [details, show] = useState<z.infer<typeof Details>>();
   const [failed, fail] = useState(false);
@@ -61,6 +63,11 @@ export function Blocked({ path, signal, expire, jobId, jobs, scene, ready, send 
       return { path: '/refinements', body: { workflow: 'latest', sourceId: current.sourceId, maskId: current.maskId,
         payload: { ...target, change: { kind: 'mask', marks: operation.marks } } } };
     }
+    if (operation.kind === 'regenerate' && operation.drawing) {
+      // The server checks the drawing against the room this artwork has now.
+      return { path: '/refinements', body: { workflow: 'latest',
+        payload: { ...target, change: { kind: 'shape', prompt: operation.prompt, drawing: operation.drawing } } } };
+    }
     if (operation.kind === 'regenerate') {
       const { x, y, width, height } = current.crop.region;
       if (operation.region.x !== x || operation.region.y !== y ||
@@ -70,6 +77,9 @@ export function Blocked({ path, signal, expire, jobId, jobs, scene, ready, send 
     }
   }
   const next = !released && !failed && details.canUpgrade && upgrade();
+  // A rejected drawing can be painted again or changed while its artwork is still selected.
+  const drawing = operation.kind === 'regenerate' && operation.sourceId === current.sourceId
+    && details.blockedReason === 'rejected_output' ? operation.drawing : undefined;
   return <div className="live-issue">
     <strong>{element.name} · {workflow.id} {workflow.version}</strong>
     <p>{details.warning ?? 'Workflow blocked.'}</p>
@@ -80,5 +90,9 @@ export function Blocked({ path, signal, expire, jobId, jobs, scene, ready, send 
       const upgradedBy = await send(next.path, { ...next.body, upgradeOf: jobId });
       if (upgradedBy) show({ ...details, upgradedBy });
     }}>Use latest workflow</Button>}
+    {drawing && redraw && operation.kind === 'regenerate' && <div className="scene-row">
+      <Button disabled={!ready} onClick={() => redraw(elementId, operation.prompt, drawing, true)}>Try again</Button>
+      <Button onClick={() => redraw(elementId, operation.prompt, drawing, false)}>Edit the drawing</Button>
+    </div>}
   </div>;
 }

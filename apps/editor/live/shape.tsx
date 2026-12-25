@@ -1,0 +1,564 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { z } from 'zod';
+import { Id, ShapeDrawing, type BuiltScene, type Dimensions, type Point, type Region, type ShapeOp,
+  type VariantRef } from '../../../libs/contracts/index.ts';
+import { hasRoom, outlineBounds, propSwatches, redraw, shapeRoom, simplifyStroke, widestStretch,
+  type Picture, type Room, type RoomLimit } from '../../../libs/shapes/index.ts';
+import { Button } from '../../../libs/ui/index.tsx';
+
+type Files = ReadonlyMap<string, Uint8Array>;
+export type Tool = ShapeOp['tool'];
+type Step = {
+  variantId: string; elementId: string; name: string; prompt: string;
+  found: Room; base: Picture; swatches: string[];
+};
+
+function same(a: Region | undefined, b: Region | undefined) {
+  return !!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+function prop(scene: BuiltScene, elementId: string) {
+  const element = scene.hierarchy.elements.find(node => node.id === elementId);
+  if (element?.kind !== 'prop') return;
+  const variant = scene.variants.find(item => item.id === element.variantId);
+  return variant && { element, variant };
+}
+
+/** A cutout placed in a room-sized picture, at its place in the source picture. */
+export function cutoutIn(variant: VariantRef, room: Region, files: Files): Picture | undefined {
+  const cut = files.get(variant.id);
+  const { region, output } = variant.crop;
+  if (!cut || cut.length !== output.width * output.height * 4) return;
+  const rgba = new Uint8Array(room.width * room.height * 4), alpha = new Uint8Array(room.width * room.height);
+  for (let y = 0; y < region.height; y++) {
+    const row = y + region.y - room.y;
+    if (row < 0 || row >= room.height) continue;
+    const sy = Math.min(output.height - 1, Math.floor((y + 0.5) * output.height / region.height));
+    for (let x = 0; x < region.width; x++) {
+      const column = x + region.x - room.x;
+      if (column < 0 || column >= room.width) continue;
+      const sx = Math.min(output.width - 1, Math.floor((x + 0.5) * output.width / region.width));
+      const from = 4 * (sy * output.width + sx), to = row * room.width + column;
+      rgba.set(cut.subarray(from, from + 3), to * 4);
+      rgba[to * 4 + 3] = 255;
+      alpha[to] = cut[from + 3]!;
+    }
+  }
+  return { width: room.width, height: room.height, rgba, alpha };
+}
+
+/** The room a registered prop can be redrawn in, if its outline has any space there. */
+export function drawingRoom(scene: BuiltScene, elementId: string, files: Files): Room | undefined {
+  const target = prop(scene, elementId);
+  if (!target?.variant.maskId || !target.variant.effects) return;
+  const found = shapeRoom(scene, elementId);
+  const picture = found && cutoutIn(target.variant, found.room, files);
+  return picture && hasRoom(picture.alpha, found.room) ? found : undefined;
+}
+
+// The worker starts from the source picture's own pixels, so the preview does too.
+function basePicture(variant: VariantRef, room: Region, files: Files) {
+  const picture = cutoutIn(variant, room, files);
+  const source = files.get(variant.sourceId);
+  const { width, height } = variant.crop.source;
+  if (!picture || !source || source.length !== width * height * 4) return;
+  for (let y = 0; y < room.height; y++) {
+    const from = 4 * ((y + room.y) * width + room.x);
+    picture.rgba.set(source.subarray(from, from + room.width * 4), y * room.width * 4);
+  }
+  return picture;
+}
+
+function bitmap({ width, height, rgba, alpha }: Picture) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const data = new ImageData(width, height);
+  data.data.set(rgba);
+  for (let i = 0; i < alpha.length; i++) data.data[i * 4 + 3] = alpha[i]!;
+  canvas.getContext('2d')!.putImageData(data, 0, 0);
+  return canvas;
+}
+
+function copy(picture: Picture): Picture {
+  return { ...picture, rgba: picture.rgba.slice(), alpha: picture.alpha.slice() };
+}
+
+// Save for later keeps a drawing in this browser, never in the project.
+const Saved = z.object({ variantId: Id, prompt: z.string().min(1).max(8192), drawing: ShapeDrawing });
+type Saved = z.infer<typeof Saved>;
+const savedKey = (projectId: string, elementId: string) => 'scenaria:shape:' + projectId + ':' + elementId;
+
+export function savedDrawing(projectId: string, elementId: string, variantId: string | undefined, room: Region | undefined) {
+  try {
+    const saved = Saved.parse(JSON.parse(localStorage.getItem(savedKey(projectId, elementId)) ?? 'null'));
+    // A drawing fits only the artwork and room it was made in.
+    if (saved.variantId === variantId && same(saved.drawing.room, room)) return saved;
+  } catch { /* Nothing usable is saved. */ }
+}
+
+function keep(projectId: string, elementId: string, saved?: Saved) {
+  try {
+    if (saved) localStorage.setItem(savedKey(projectId, elementId), JSON.stringify(saved));
+    else localStorage.removeItem(savedKey(projectId, elementId));
+    return true;
+  } catch { return false; }
+}
+
+const limitNames: Record<RoomLimit, string> = {
+  picture: 'Source picture ends', reels: 'Reels start', prop: 'Next prop starts', reach: 'Room ends',
+};
+const margin = 34;
+
+type View = { scale: number; x: number; y: number };
+function fit(outer: Region, into: Region): View {
+  const scale = Math.min(into.width / outer.width, into.height / outer.height);
+  return { scale, x: into.x + (into.width - outer.width * scale) / 2 - outer.x * scale,
+    y: into.y + (into.height - outer.height * scale) / 2 - outer.y * scale };
+}
+
+function hatch(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, step: number) {
+  if (width <= 0 || height <= 0) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, width, height);
+  ctx.clip();
+  ctx.fillStyle = '#1b1918';
+  ctx.fillRect(x, y, width, height);
+  ctx.strokeStyle = '#4c4541';
+  ctx.lineWidth = step / 9;
+  for (let k = -height; k < width + height; k += step) {
+    ctx.beginPath();
+    ctx.moveTo(x + k, y + height);
+    ctx.lineTo(x + k + height, y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+type RoomView = {
+  room: Room; image: CanvasImageSource; ghost?: CanvasImageSource | undefined; title?: string;
+  limits?: { alpha: Uint8Array; atLimit: boolean };
+};
+
+// Draw one room: the prop on a plain ground, with what lies outside it hatched.
+function paintRoom(ctx: CanvasRenderingContext2D, into: Region, { room: found, image, ghost, title, limits }: RoomView) {
+  const { room } = found;
+  const outer = { x: room.x - margin, y: room.y - margin, width: room.width + 2 * margin, height: room.height + 2 * margin };
+  const view = fit(outer, into);
+  const px = 1 / view.scale;
+  ctx.save();
+  ctx.translate(view.x, view.y);
+  ctx.scale(view.scale, view.scale);
+  ctx.beginPath();
+  ctx.rect(outer.x, outer.y, outer.width, outer.height);
+  ctx.clip();
+  ctx.fillStyle = '#3a3633';
+  ctx.fillRect(room.x, room.y, room.width, room.height);
+  const text = (value: string, x: number, y: number, align: CanvasTextAlign = 'center', color = '#d3c8bf') => {
+    ctx.font = `600 ${11.5 * px}px Inter, "Segoe UI", system-ui, sans-serif`;
+    ctx.textAlign = align;
+    ctx.fillStyle = color;
+    ctx.fillText(value, x, y);
+  };
+  if (limits) {
+    hatch(ctx, outer.x, outer.y, margin, outer.height, 9 * px);
+    hatch(ctx, room.x + room.width, outer.y, margin, outer.height, 9 * px);
+    hatch(ctx, room.x, outer.y, room.width, margin, 9 * px);
+    hatch(ctx, room.x, room.y + room.height, room.width, margin, 9 * px);
+  }
+  ctx.imageSmoothingEnabled = view.scale < 3;
+  if (ghost) {
+    ctx.globalAlpha = 0.28;
+    ctx.drawImage(ghost, room.x, room.y);
+    ctx.globalAlpha = 1;
+  }
+  ctx.drawImage(image, room.x, room.y);
+  if (limits) {
+    ctx.setLineDash([6 * px, 5 * px]);
+    ctx.lineWidth = 1.5 * px;
+    ctx.strokeStyle = limits.atLimit ? '#ffd166' : '#d3c8bf';
+    ctx.strokeRect(room.x, room.y, room.width, room.height);
+    ctx.setLineDash([]);
+    const bounds = outlineBounds(limits.alpha, room);
+    const left = bounds ? bounds.x : room.width, right = bounds ? room.width - bounds.x - bounds.width : room.width;
+    const y = room.y + 16 * px;
+    const names = [left, right].map(space => space > 0 ? space + ' px of room' : 'No room left') as [string, string];
+    text(names[0], room.x + 6 * px, y, 'left', left > 0 ? '#d3c8bf' : '#ffd166');
+    // A narrow room has no space for both counts on one line.
+    const crowded = ctx.measureText(names[0]).width + ctx.measureText(names[1]).width + 24 * px > room.width;
+    text(names[1], room.x + room.width - 6 * px, y + (crowded ? 15 * px : 0), 'right', right > 0 ? '#d3c8bf' : '#ffd166');
+    for (const [name, x] of [[found.limits.left, room.x - 12 * px], [found.limits.right, room.x + room.width + 20 * px]] as const) {
+      ctx.save();
+      ctx.translate(x, room.y + room.height / 2);
+      ctx.rotate(-Math.PI / 2);
+      text(limitNames[name], 0, 0);
+      ctx.restore();
+    }
+  }
+  if (title) text(title, room.x + room.width / 2, room.y - 12 * px, 'center', '#fffaf5');
+  ctx.restore();
+  return view;
+}
+
+// Keep the backing store at the screen's size. The drawing itself is redrawn at source size.
+function useSurface(paint: (ctx: CanvasRenderingContext2D, size: Dimensions) => void) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const latest = useRef(paint);
+  useLayoutEffect(() => {
+    latest.current = paint;
+    const node = canvas.current;
+    if (!node) return;
+    const draw = () => {
+      const width = node.clientWidth, height = node.clientHeight, ratio = Math.min(2, window.devicePixelRatio || 1);
+      if (!width || !height) return;
+      if (node.width !== Math.round(width * ratio) || node.height !== Math.round(height * ratio)) {
+        node.width = Math.round(width * ratio);
+        node.height = Math.round(height * ratio);
+      }
+      const ctx = node.getContext('2d')!;
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      latest.current(ctx, { width, height });
+    };
+    draw();
+    const observer = new ResizeObserver(draw);
+    observer.observe(node);
+    return () => observer.disconnect();
+  });
+  return canvas;
+}
+
+/** Original and result, each in the prop's room. */
+export function SideBySide({ room: region, original, result }: { room: Region; original: Picture; result: Picture }) {
+  const images = useMemo(() => [bitmap(original), bitmap(result)] as const, [original, result]);
+  const room: Room = { room: region, limits: { left: 'reach', right: 'reach', top: 'reach', bottom: 'reach' } };
+  const canvas = useSurface((ctx, { width, height }) => {
+    const half = { x: 0, y: 0, width: width / 2 - 6, height };
+    paintRoom(ctx, half, { room, image: images[0], title: 'Original' });
+    paintRoom(ctx, { ...half, x: width / 2 + 6 }, { room, image: images[1], title: 'Result' });
+  });
+  return <div className="shape-step" data-view="review">
+    <canvas ref={canvas} className="shape-pad" role="img" aria-label="Original and result, side by side" />
+  </div>;
+}
+
+function Pad({ step, picture, draft, tool, part, showOriginal, busy, stroke, choosePart, keys, say }: {
+  step: Step; picture: Picture; draft: (points: Point[] | undefined) => void; tool: Tool; part: Region | undefined;
+  showOriginal: boolean; busy: boolean; stroke: (points: Point[]) => void; choosePart: (part: Region | undefined) => void;
+  keys: (event: KeyboardEvent<HTMLDivElement>) => void; say: (note: string) => void;
+}) {
+  const { room } = step.found;
+  const original = useMemo(() => bitmap(step.base), [step.base]);
+  const image = useMemo(() => bitmap(picture), [picture]);
+  const view = useRef<View>({ scale: 1, x: 0, y: 0 });
+  // The part box is placed from the view the canvas last painted with.
+  const [{ scale, x, y }, place] = useState(view.current);
+  const [atLimit, setLimit] = useState(false);
+  const [box, setBox] = useState<Region>();
+  const drag = useRef<{ pointer: number; points: Point[]; from?: Point } | null>(null);
+  const canvas = useSurface((ctx, { width, height }) => {
+    const next = paintRoom(ctx, { x: 0, y: 0, width, height }, {
+      room: step.found, image: showOriginal ? original : image, ghost: showOriginal ? undefined : original,
+      limits: { alpha: showOriginal ? step.base.alpha : picture.alpha, atLimit },
+    });
+    const last = view.current;
+    view.current = next;
+    if (next.scale !== last.scale || next.x !== last.x || next.y !== last.y) place(next);
+    if (busy) {
+      ctx.fillStyle = '#242120b0';
+      ctx.fillRect(0, 0, width, height);
+    }
+  });
+  const shown = box ?? (tool === 'stretch' ? part : undefined);
+
+  function point(event: PointerEvent<HTMLCanvasElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const at = { x: (event.clientX - rect.left - view.current.x) / view.current.scale,
+      y: (event.clientY - rect.top - view.current.y) / view.current.scale };
+    const inside = { x: Math.max(room.x, Math.min(room.x + room.width, at.x)),
+      y: Math.max(room.y, Math.min(room.y + room.height, at.y)) };
+    return { inside, past: inside.x !== at.x || inside.y !== at.y };
+  }
+  function end() {
+    drag.current = null;
+    setBox(undefined);
+    setLimit(false);
+    draft(undefined);
+  }
+  function pointer(event: PointerEvent<HTMLCanvasElement>) {
+    if (busy) return;
+    const { inside, past } = point(event);
+    if (event.type === 'pointerdown') {
+      if (drag.current || event.button !== 0) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      drag.current = { pointer: event.pointerId, points: [], ...(tool === 'stretch' && { from: inside }) };
+      if (tool === 'stretch') choosePart(undefined);
+    }
+    const current = drag.current;
+    if (current?.pointer !== event.pointerId) return;
+    if (current.from) {
+      const from = current.from;
+      const left = Math.round(Math.min(from.x, inside.x)), top = Math.round(Math.min(from.y, inside.y));
+      const next = { x: left, y: top, width: Math.round(Math.max(from.x, inside.x)) - left,
+        height: Math.round(Math.max(from.y, inside.y)) - top };
+      if (event.type === 'pointerup') {
+        end();
+        choosePart(next.width >= 6 && next.height >= 4 ? next : undefined);
+      } else setBox(next);
+      return;
+    }
+    // Nothing is drawn past the room. The stroke follows its edge instead.
+    const last = current.points.at(-1);
+    if (!last || Math.hypot(inside.x - last.x, inside.y - last.y) >= 0.5) current.points.push(inside);
+    setLimit(past);
+    say(past ? 'The room ends at the dashed line. Nothing is drawn past it.' : '');
+    if (event.type === 'pointerup') {
+      const { points } = current;
+      end();
+      say('');
+      stroke(points);
+    } else draft(current.points.slice());
+  }
+  return <div className="shape-step" data-busy={busy}>
+    <canvas ref={canvas} className="shape-pad" data-tool={tool} role="img"
+      aria-label={'Drawing of ' + step.name + '. Use the tools in the Inspector.'}
+      onPointerDown={pointer} onPointerMove={pointer} onPointerUp={pointer}
+      onLostPointerCapture={() => { if (drag.current) end(); }} />
+    {shown && !busy && <div className="shape-part" tabIndex={box ? -1 : 0} role="group" onKeyDown={keys}
+      aria-label="Part to stretch. Arrow keys move it. Shift and arrow keys resize it."
+      style={{ left: shown.x * scale + x, top: shown.y * scale + y, width: shown.width * scale, height: shown.height * scale }} />}
+  </div>;
+}
+
+function Range({ label, min, max, value, disabled, change }: {
+  label: string; min: number; max: number; value: number; disabled?: boolean; change: (value: number) => void;
+}) {
+  return <label>{label}<input type="range" min={min} max={max} value={value} disabled={disabled}
+    onChange={event => change(Number(event.target.value))} /></label>;
+}
+
+export type ShapeRequest = { elementId: string; variantId: string; prompt: string; drawing: ShapeDrawing };
+
+/**
+ * The drawing step for a shape change. The artist alters the prop's outline
+ * here, then the whole prop is painted again from that drawing.
+ */
+export function useShapeStep({ scene, files, projectId, load, paint, ready, running }: {
+  scene: BuiltScene; files: () => Files; projectId: string; ready: boolean;
+  // The run in progress, with what to show for it.
+  running: ReactNode;
+  load: (id: string, size: Dimensions) => Promise<void>;
+  paint: (request: ShapeRequest) => Promise<boolean>;
+}) {
+  const [step, setStep] = useState<Step>();
+  const [ops, setOps] = useState<ShapeOp[]>([]);
+  const [tool, setTool] = useState<Tool>('brush');
+  const [color, setColor] = useState('#808080');
+  const [size, setSize] = useState(10);
+  const [eraseSize, setEraseSize] = useState(10);
+  const [part, setPart] = useState<Region>();
+  // True while the last change is the stretch that the Width slider adjusts.
+  const [live, setLive] = useState(false);
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [note, say] = useState('');
+  const [draft, setDraft] = useState<Point[]>();
+  const [sending, setSending] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const room = step?.found.room;
+  const drawn = useMemo(() => step && redraw(copy(step.base), ops, step.found.room), [step, ops]);
+  // The stroke under the pointer, before it is smoothed and kept.
+  const preview = useMemo(() => {
+    if (!drawn || !room || !draft || tool === 'stretch') return drawn;
+    const op: ShapeOp = tool === 'brush' ? { tool, color, size, points: draft } : { tool, size: eraseSize, points: draft };
+    return redraw(copy(drawn), [op], room, [0, 0, 0]);
+  }, [drawn, room, draft, tool, color, size, eraseSize]);
+  const current = step && prop(scene, step.elementId);
+  const stale = !!step && (current?.variant.id !== step.variantId || !same(shapeRoom(scene, step.elementId)?.room, room));
+  // The artwork or its room changed under the drawing. Its strokes no longer fit.
+  useEffect(() => { if (stale) setStep(undefined); }, [stale]);
+
+  function focus(label: string) {
+    requestAnimationFrame(() => [...panel.current?.querySelectorAll('button') ?? []]
+      .find(button => button.textContent === label)?.focus());
+  }
+  function defaultPart(base: Picture, within: Region): Region | undefined {
+    const bounds = outlineBounds(base.alpha, within);
+    if (!bounds) return;
+    const height = Math.max(4, Math.round(bounds.height * 0.16) + 1);
+    const left = Math.max(0, bounds.x - 3), right = Math.min(within.width, bounds.x + bounds.width + 3);
+    return { x: within.x + left, y: within.y + bounds.y + bounds.height - height, width: right - left, height };
+  }
+  function choose(next: Tool, from = step) {
+    setTool(next);
+    setLive(false);
+    say('');
+    if (next === 'stretch' && from) setPart(value => value ?? defaultPart(from.base, from.found.room));
+  }
+  async function open(elementId: string, prompt: string, first: Tool, drawing?: ShapeDrawing, run = false) {
+    const target = prop(scene, elementId);
+    const found = target && drawingRoom(scene, elementId, files());
+    if (!target || !found || (drawing && !same(drawing.room, found.room))) throw new Error('No room to draw in');
+    await load(target.variant.sourceId, target.variant.crop.source);
+    const base = basePicture(target.variant, found.room, files());
+    if (!base) throw new Error('Artwork unavailable');
+    const swatches = propSwatches(base);
+    const next = { variantId: target.variant.id, elementId, name: target.element.name, prompt, found, base, swatches };
+    setStep(next);
+    setOps(drawing?.ops ?? []);
+    setColor(swatches[0] ?? '#808080');
+    setPart(undefined);
+    setShowOriginal(false);
+    setDraft(undefined);
+    choose(drawing ? drawing.ops.at(-1)!.tool : first, next);
+    if (run && drawing) await send(next, drawing.ops);
+  }
+  function close() {
+    setStep(undefined);
+    setOps([]);
+    setDraft(undefined);
+    say('');
+  }
+  const full = ops.length >= 64 || ops.reduce((count, op) => count + ('points' in op ? op.points.length : 0), 0) > 3584;
+  function stroke(points: Point[]) {
+    if (!points.length || tool === 'stretch') return;
+    if (full) return say('This drawing is full. Undo a change or reset it to draw more.');
+    // Keep the points that leave a straight run, so a shaky hand still draws a clean edge.
+    let kept = simplifyStroke(points);
+    for (let tolerance = 4; kept.length > 512; tolerance += 2) kept = simplifyStroke(points, tolerance);
+    setOps([...ops, tool === 'brush' ? { tool, color, size, points: kept } : { tool: 'erase', size: eraseSize, points: kept }]);
+    setLive(false);
+  }
+  const widest = part && room ? widestStretch(room, part) : 0;
+  const last = ops.at(-1);
+  const width = live && last?.tool === 'stretch' ? last.width : part?.width ?? 0;
+  function stretchTo(pixels: number) {
+    if (!part || !room) return;
+    const next = Math.max(part.width, Math.min(widest, Math.round(pixels)));
+    const rest = live ? ops.slice(0, -1) : ops;
+    if (!live && full) return say('This drawing is full. Undo a change or reset it to draw more.');
+    setOps(next > part.width ? [...rest, { tool: 'stretch', box: part, width: next }] : rest);
+    setLive(next > part.width);
+    say(next >= widest ? 'That is as wide as the room allows.' : '');
+  }
+  function movePart(next: Region | undefined) {
+    setPart(next);
+    setLive(false);
+    say('');
+  }
+  function keys(event: KeyboardEvent<HTMLDivElement>) {
+    const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+    if (!move || !part || !room) return;
+    event.preventDefault();
+    const [dx, dy] = [move[0]! * 4, move[1]! * 4];
+    const target = event.currentTarget;
+    movePart(event.shiftKey ? {
+      ...part, width: Math.max(8, Math.min(room.x + room.width - part.x, part.width + dx)),
+      height: Math.max(6, Math.min(room.y + room.height - part.y, part.height + dy)),
+    } : {
+      ...part, x: Math.max(room.x, Math.min(room.x + room.width - part.width, part.x + dx)),
+      y: Math.max(room.y, Math.min(room.y + room.height - part.height, part.y + dy)),
+    });
+    requestAnimationFrame(() => target.focus());
+  }
+  const saved = (): Saved | undefined => step && ops.length
+    ? { variantId: step.variantId, prompt: step.prompt, drawing: { room: step.found.room, ops } } : undefined;
+  function save() {
+    if (!step) return;
+    const value = saved();
+    if (!keep(projectId, step.elementId, value) && value) return say('This browser couldn’t save the drawing. It is still open here.');
+    close();
+  }
+  function discard() {
+    if (step) keep(projectId, step.elementId);
+    close();
+  }
+  async function send(from = step, changes = ops) {
+    if (!from || !changes.length || sending) return;
+    const { elementId, variantId, prompt } = from;
+    const drawing = { room: from.found.room, ops: changes };
+    setSending(true);
+    say('');
+    // A reload during the run still finds the drawing here.
+    keep(projectId, elementId, { variantId, prompt, drawing });
+    try { await paint({ elementId, variantId, prompt, drawing }); }
+    finally { setSending(false); }
+  }
+  // The result arrived. Its drawing now travels with the candidate.
+  function finish() {
+    discard();
+  }
+
+  const overlay = step && preview && <Pad key={step.variantId} step={step} picture={preview} draft={setDraft} tool={tool}
+    part={part} showOriginal={showOriginal} busy={sending || !!running} stroke={stroke} choosePart={movePart} keys={keys} say={say} />;
+
+  let inspector: ReactNode;
+  if (step && running) {
+    inspector = <div className="shape-controls" ref={panel}>{running}</div>;
+  } else if (step) {
+    const count = ops.length;
+    const max = part ? Math.max(100, Math.floor(widest / part.width * 100)) : 100;
+    const percent = part ? Math.round(width / part.width * 100) : 100;
+    const toolButton = (id: Tool, label: string) => <Button aria-pressed={tool === id} disabled={sending}
+      onClick={() => { choose(id); focus(label); }}>{label}</Button>;
+    inspector = <div className="shape-controls" ref={panel}>
+      <div className="comparison-target"><h3>Draw the change</h3><span className="conversation-chip">Structure Control</span></div>
+      <blockquote>{step.prompt}</blockquote>
+      <p className="shape-quiet">Draw the new outline. The result follows it closely, so keep it simple.</p>
+      <div className="scene-row" role="group" aria-label="Tool">
+        {toolButton('brush', 'Brush')}{toolButton('stretch', 'Stretch')}{toolButton('erase', 'Erase')}
+      </div>
+      {tool === 'brush' && <>
+        <div className="shape-field">Color from the prop
+          <div className="shape-swatches">
+            {step.swatches.map(hex => <button key={hex} type="button" style={{ background: hex }} aria-label={'Color ' + hex}
+              aria-pressed={color === hex} onClick={() => setColor(hex)} />)}
+            <label><input type="color" value={color} aria-label="Other color"
+              onChange={event => setColor(event.target.value.toLowerCase())} />Other</label>
+          </div>
+        </div>
+        <Range label={'Size · ' + size + ' source px'} min={3} max={30} value={size} change={setSize} />
+        <p className="shape-quiet">For an added part, such as a leaf or a handle. Paint it as a flat shape. Strokes are
+          smoothed for you, and shading comes later.</p>
+      </>}
+      {tool === 'stretch' && <>
+        <p className="shape-quiet">For a wider part, such as a base. Drag a box over it, or move the box with the arrow
+          keys, then set its width. Each stretched part gets a lit top edge, so two parts read as two steps.</p>
+        {/* One step is one source pixel, so a small part can still be widened by keyboard. */}
+        <Range label={'Width · ' + percent + '%'} min={part?.width ?? 0} max={Math.max(widest, part?.width ?? 0)} value={width}
+          disabled={!part || widest <= part.width || sending} change={stretchTo} />
+        <p className="shape-quiet">{!part ? 'No part chosen yet.' : max <= 100 ? 'No room to widen this part.'
+          : 'Up to ' + max + '% fits in the room.'}</p>
+      </>}
+      {tool === 'erase' && <>
+        <Range label={'Size · ' + eraseSize + ' source px'} min={3} max={30} value={eraseSize} change={setEraseSize} />
+        <p className="shape-quiet">Drag to remove part of the prop or of your drawing.</p>
+      </>}
+      {note && <p className="shape-note" role="status">{note}</p>}
+      <div className="scene-row">
+        <Button disabled={!count || sending} onClick={() => {
+          setOps(ops.slice(0, -1));
+          setLive(false);
+          focus(count > 1 ? 'Undo' : 'Brush');
+        }}>Undo</Button>
+        <Button disabled={!count || sending} onClick={() => {
+          setOps([]);
+          setLive(false);
+          focus('Brush');
+        }}>Reset</Button>
+      </div>
+      <label className="shape-check"><input type="checkbox" checked={showOriginal}
+        onChange={event => setShowOriginal(event.target.checked)} />Show the original on the canvas</label>
+      <p className="shape-warning">The whole prop is painted again, so small details can shift. The original is kept.</p>
+      <Button tone="primary" disabled={!count || !ready || sending} aria-busy={sending} aria-describedby="shape-why"
+        onClick={() => send()}>Paint from drawing</Button>
+      <p className="shape-quiet" id="shape-why">{sending ? 'Sending your drawing…' : !count ? 'Nothing is drawn yet. Change the outline first.'
+        : count + (count === 1 ? ' change' : ' changes') + ' drawn. Takes about 20 seconds.'}</p>
+      <div className="scene-row">
+        <Button disabled={sending} onClick={save}>Save for later</Button>
+        <Button tone="quiet" disabled={sending} onClick={discard}>Discard drawing</Button>
+      </div>
+    </div>;
+  }
+  return { step, open, save, finish, say, overlay, inspector };
+}
