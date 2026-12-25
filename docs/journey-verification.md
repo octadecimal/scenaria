@@ -124,7 +124,7 @@ draft, so reloading before confirmation can discard the changes.
 | Independent-layer builds | Engineering used fresh isolated projects with an independent plate, frame and two props | The editable scenes and runtime grids reopened with saved moves and visibility. Background isolation and artwork fidelity remained open. |
 | Integrated Temple rehearsal | Engineering ran the complete live UI path on the integrated tree | Assembly, refinement controls and saved state worked. The guided cutout recovered only a fragment of the plinth, and the redesign omitted the requested turquoise disk. |
 | Owner-supplied Beach theme | Engineering ran the live UI on the owner-supplied theme | The initial build stopped on prop overlap. Editing the plan recovered the same project through reopen and another edit. The redesign added an attached leaf pointing left instead of right. Owner acceptance remains open. |
-| Temple and Beach with separated layer directions | A script drove both complete journeys through the UI with default element names | Both builds completed on the first attempt with clean backgrounds and whole props. Every UI step passed. Some redesign wording and the Beach frame still missed. Owner acceptance remains open. |
+| Temple and Beach with separated layer directions | A script drove both complete journeys through the UI with default element names | Both builds completed on the first attempt with clean backgrounds and whole props. Every UI step worked in two rounds. Structural redesigns still missed. Owner acceptance remains open. |
 
 ### Temple of the Sun baseline · 20 December 2026
 
@@ -620,32 +620,35 @@ These are engineering results. The owner's merge approval adopts the change.
 ### Temple and Beach with separated directions · 24 December 2026
 
 A script drove both complete journeys through the Scenaria UI on a private
-loopback preview with Desktop ComfyUI. These are engineering rehearsals. A
-script can't count as an artist run. Both projects kept the default element
-names and used the Home prompts recorded for the 23 December Temple check and
-the earlier owner-supplied Beach run.
+loopback preview with Desktop ComfyUI, in two rounds with fresh projects.
+Round 1 ran the first version of the change. A later change taught the parser
+counted pairs without a position, golden frames and "a statue on each side".
+It left both journeys' requests identical, and round 2 ran on that final code.
 
-The Desktop preview now enables the material redesign route approved in D41.
+These are engineering rehearsals. A script can't count as an artist run. Every
+project kept the default element names and used the Home prompts recorded for
+the 23 December Temple check and the earlier owner-supplied Beach run. The
+Desktop preview now enables the material redesign route approved in D41.
 Earlier rehearsals ran without it.
 
 | Step | Temple of the Sun | Beach |
 | --- | --- | --- |
-| Concept, grid and plan | Pass. The painted frame was nearly square. One variation asked for a wider frame and lost the frame, so the first concept was kept. Set a wide opening and moved all three crops to suit it. | Pass. The first concept had four rails and both objects. Fitted the opening and all three crops to it. |
-| Build with default names | Pass on the first attempt in 75 seconds. | Pass on the first attempt in 82 seconds. |
-| Background alone | Pass. Continuous paving with no statues, frame or symbols. It has its own potted palms, one behind each prop. | Pass. Continuous sand and sea with no apple, frame or symbols. |
-| All five roles | Pass. Four rails, 15 clear cells and two whole sphinxes on plinths in matching stone. They differ in face and plinth. | Partial. Four rails, 15 clear cells, a whole apple and a whole leaf fan. Thin gray remnants show under the top rail, just above the opening. The frame left out the requested shell crests. |
-| Move, resize and hide | Pass. The glow followed the moved prop, and the hidden prop revealed finished scenery. The shadow is faint. | Pass, with the same faint shadow. |
-| Keep and Remove | Pass on the second try. Removed a small headdress ornament. The first marks sat on the plinth's edge and pulled in a crumb of backdrop. | Pass on the second try. Shortened the stem. The first marks were too narrow and left it ragged. |
-| Structural redesign | Fail. The sphinx stayed recognizable, but the pedestal was not clearly wider and lacked the two requested steps. | Partial. One attached leaf pointed right as requested, which earlier runs missed. It was small rather than large, and the stem grew longer. |
-| Material redesign | Pass when worded "this prop". Structure Control gave white veined marble and kept the design. Worded "the statue", the request used the default method and replaced the sphinx with a different figure. | Pass for polished gold. Polished brass came out pale and matt. |
-| Local color | Pass. Cobalt kept the outline and shading. | Pass. Cobalt kept the outline and shading. |
-| Switch, close, reopen and edit | Pass. All seven artwork versions, the hidden prop and Chat returned, and the reopened canvas matched pixel for pixel. Saved another edit. | Pass, with the same checks. The new edit also survived a reload. |
-| Independence | Pass. Editing it left the Beach revision unchanged. | Pass. Editing it left the Temple revision unchanged. |
+| Concept, grid and plan | Pass in both rounds. The painted frames were nearly square, so the approved opening was set wider and all three crops moved to suit it. In round 1, a variation that asked for a wider frame lost the frame and wasn't used. | Pass in both rounds. The first concept had four rails and both objects. Fitted the opening and all three crops to it. |
+| Build with default names | Pass on the first attempt in both rounds, in 75 and 79 seconds. | Pass on the first attempt in both rounds, in 82 and 88 seconds. |
+| Background alone | Pass in both rounds. Continuous ground with no statues, frame or symbols. | Pass in both rounds. Continuous sand and sea with no apple, frame or symbols. |
+| All five roles | Pass, with a visible mismatch. Four rails, 15 clear cells and two whole sphinxes on plinths. The two are generated separately, so their faces and plinths differ. In round 2 the right one was much smaller on a taller plinth. | Partial. Four rails, 15 clear cells and a whole apple. Round 1 left thin remnants under the top rail and omitted the shell crests. Round 2 had a clean frame with shells, but one broad leaf instead of a fan. |
+| Move, resize and hide | Pass in both rounds. The glow followed the moved prop, and the hidden prop revealed finished scenery. The shadow is faint. | Pass in both rounds, with the same faint shadow. |
+| Keep and Remove | Pass in both rounds. Removed a small headdress ornament. In round 1 the first marks sat on the plinth's edge and pulled in a crumb of backdrop, so they were redone. | Pass in both rounds. Shortened the stem. In round 1 the first marks were too narrow and left it ragged, so they were redone. |
+| Structural redesign | Fail in both rounds. The result was still a sphinx, but the pedestal was not clearly wider and lacked the two requested steps. | Fail. Asked for a large leaf pointing right. Round 1 gave a small one pointing right. Round 2 gave a clipped sliver pointing left. |
+| Material redesign | Pass in both rounds when worded "this prop". Structure Control gave white veined marble and kept the design. In round 1, "the statue" used the default method and replaced the sphinx with a different figure. | Pass in both rounds for polished gold. In round 1, polished brass came out pale and matt. |
+| Local color | Pass in both rounds. Cobalt kept the outline and shading. | Pass in both rounds. |
+| Switch, close, reopen and edit | Pass in both rounds. Every artwork version, the hidden prop and Chat returned, and the reopened canvas matched pixel for pixel. Saved another edit. | Pass in both rounds. The new edit also survived a reload. |
+| Independence | Pass in both rounds. Editing it left the Beach revision unchanged. | Pass in both rounds. Editing it left the Temple revision unchanged. |
 
-The refinement tools produced six candidates in each project. CPU renders of
-the saved scenes before and after every variant change found zero changed
-pixels outside the edited prop's old and new footprints. No build, refinement
-or redesign needed an automatic job retry.
+The refinement tools produced six candidates in each round 1 project and four
+in each round 2 project. CPU renders of the saved scenes before and after
+every variant change found zero changed pixels outside the edited prop's old
+and new footprints. No job needed an automatic retry.
 
 The workflows were `flux-concept/v1`, `flux-scenery/v1`, `flux-artwork/v2`,
 `guided-mask/v2`, `flux-variant/v4`, `flux-control/v1` and
@@ -653,15 +656,19 @@ The workflows were `flux-concept/v1`, `flux-scenery/v1`, `flux-artwork/v2`,
 
 Still open from these runs:
 
+- **Structural redesigns** don't reliably follow the request. The Beach leaf
+  direction remains a miss.
 - **Material wording.** The route recognizes "this prop", "it" or a word from
   the element name. With a default name, "the statue" falls back to the method
   that ignores materials. Name the prop, or say "this prop".
-- **Frame remnants.** A cast shadow under the generated top rail survived the
-  backing cleanup in part. The frame wasn't flagged, so the inspector offered
-  no retry. A fix changes the frame extraction and needs its own workflow
-  version and comparison.
-- **Structural redesigns** still follow the request only in part.
-- **Frame ornament** named in the prompt can be ignored.
+- **Matched pairs** can differ in design and scale because each prop is
+  generated on its own.
+- **Frame remnants.** In round 1, a cast shadow under the generated top rail
+  survived the backing cleanup in part. The frame wasn't flagged, so the
+  inspector offered no retry. A fix changes the frame extraction and needs its
+  own workflow version and comparison.
+- **The later parser change** is covered by synthetic tests only. No live build
+  has used those wordings.
 
 ### Engineering delivery and remaining acceptance
 
