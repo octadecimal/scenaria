@@ -754,7 +754,8 @@ limit is 3 px.
 
 The 12 new paintings were traced the same way, once. All have a plain backdrop
 and four unbroken rails. Four are cropped by the picture's edge, two of them
-white stone slabs with no outer edge in view. They count as whole, as three
+white stone slabs with no outer edge in view. A third golden or bronze frame
+also loses the tips of its corner ornaments. They count as whole, as three
 cropped kept paintings did, with the picture's edge as their outer edge. So all
 eight golden and bronze paintings qualify.
 
