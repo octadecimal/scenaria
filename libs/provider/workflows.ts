@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto';
 import { z } from 'zod';
 import { GenerationProvenance, OperationInput, Workflow } from '../contracts/index.ts';
+import { outlineDenoise } from '../shapes/index.ts';
 
 export class ProviderError extends Error {
   readonly kind: 'unavailable' | 'missing_dependency' | 'failed' | 'interrupted';
@@ -61,9 +62,13 @@ const sceneryId = 'flux-scenery';
 const artworkId = 'flux-artwork';
 const controlId = 'flux-control';
 const kontextId = 'flux-kontext';
+// The redrawn outline (D41). Its own family, so a new version never takes
+// over material requests or their upgrades.
+export const outlineId = 'flux-outline';
 
-export function isTrialDesign(id: unknown): id is typeof controlId | typeof kontextId {
-  return id === controlId || id === kontextId;
+/** Local design families. Each needs the local grant and a saved seed. */
+export function isTrialDesign(id: unknown): id is typeof controlId | typeof kontextId | typeof outlineId {
+  return id === controlId || id === kontextId || id === outlineId;
 }
 
 export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Workflow, choice?: 'latest'): Workflow {
@@ -81,7 +86,7 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
     throw new ProviderError('failed', 'Mismatched layer workflow');
   }
   if (parsed.data && choice !== 'latest') return parsed.data;
-  if (id === sceneryId || id === controlId || id === kontextId) return { id, version: 'v1' };
+  if (id === sceneryId || id === controlId || id === kontextId || id === outlineId) return { id, version: 'v1' };
   if (id === 'biref-cut' || id === 'flux-variant') return { id, version: 'v4' };
   const version = id === 'flux-plate' ? 'v6' : 'v2';
   return { id, version };
@@ -101,7 +106,7 @@ type Entry = {
   graph: (input: FluxInputs, prefix: string) => Graph;
 };
 export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v4' | 'cutout-v6' | 'design-v2' | 'artwork-v2'
-  | 'design-control-v1' | 'design-kontext-v1';
+  | 'design-control-v1' | 'design-kontext-v1' | 'design-outline-v1';
 type LocalProcessing =
   | { processing: 'plate-v4' | 'plate-v8' | 'scenery-v1' }
   | { processing: CutoutProcessing; lighting: 'silhouette-v1' };
@@ -170,6 +175,12 @@ const layers = new Map<string, Entry & LocalProcessing>([
     localRedesign: { checkpoints: model, controlnet: control.controlNet },
     nodes: [...redesignNodes, 'Canny', 'ControlNetLoader', 'ControlNetApplyAdvanced'],
   }],
+  // The drawing sets the denoise that runs. The entry holds the one for a drawing without a brush stroke.
+  [outlineId + '/v1', {
+    model, settings: { ...control, denoise: outlineDenoise.stretched }, processing: 'design-outline-v1',
+    lighting: 'silhouette-v1', graph: outlineGraph, localRedesign: { checkpoints: model, controlnet: control.controlNet },
+    nodes: [...redesignNodes, 'Canny', 'ControlNetLoader', 'ControlNetApplyAdvanced', 'VAEEncode'],
+  }],
   [kontextId + '/v1', {
     model: kontext.unet, settings: kontext, processing: 'design-kontext-v1', lighting: 'silhouette-v1', graph: kontextGraph,
     localRedesign: { checkpoints: model, diffusion_models: kontext.unet },
@@ -219,6 +230,13 @@ function controlGraph(record: FluxInputs, prefix: string) {
   graph['6']!.inputs.positive = ['15', 0];
   graph['6']!.inputs.negative = ['15', 1];
   return segmentOutput(graph);
+}
+
+// The altered picture supplies the edges and the starting colors.
+function outlineGraph(record: FluxInputs, prefix: string) {
+  const graph = controlGraph(record, prefix);
+  graph['5'] = { class_type: 'VAEEncode', inputs: { pixels: ['9', 0], vae: ['1', 2] } };
+  return graph;
 }
 
 function kontextGraph(record: FluxInputs, prefix: string) {
