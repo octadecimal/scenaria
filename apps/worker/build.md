@@ -23,19 +23,38 @@ each request receives only its own part:
   are removed.
 - The frame gets its material and ornament, plus the opening aspect and the
   position and thickness of each of the four rails.
-- A prop gets one object and the art style, on a plain studio backdrop. It
-  never gets the setting, which brings scenery back behind the object. A
-  matched pair such as "two statues, one at each side" becomes one statue
-  in each prop request.
+- A prop with an object gets that object and the art style, on a plain studio
+  backdrop. It doesn't get the setting, which brings scenery back behind the
+  object. A matched pair such as "two statues, one at each side" becomes one
+  statue in each prop request.
 - A prop with a default name and no described object asks for a concrete
-  keepsake of the theme. The first is a freestanding ornament and the
-  others are lidded vessels. The image model can't choose a subject itself.
+  keepsake and does get the setting, as its theme. The first is a freestanding
+  ornament and the others are lidded vessels. The image model can't choose a
+  subject itself.
 
-An element name replaces the object taken from the prompt. The parser reads
-placement words such as "at each side", "on the left" and "flanked by", and
-a counted pair such as "with two statues". Any other object mentioned without
-a position still reaches the background, so name it in **Edit plan** or say
-where it goes.
+One rule decides each split. An object or frame leaves the setting only when
+the words clearly name it and its place, such as "at each side", "on the left"
+or "flanked by twin tigers". A counted pair such as "with two statues" also
+counts. Everything else stays in the setting as written, so an unclear prompt
+can put an object in the background, but it doesn't lose words or give a prop
+half a phrase. [The corpus](../../tests/directions.test.ts) records what each
+kind of wording does.
+
+A name set in **Edit plan** replaces the object that its prop paints. It
+doesn't change the background, so an object mentioned without a position is
+still painted there. To move it out of the background, say where it goes in
+the concept prompt.
+
+Known limits:
+
+- The parser knows a fixed English vocabulary of places, object parts and
+  adjectives. Other languages and unknown places stay whole in the setting.
+- A side holds one object. With "a skull and a raven on the left", the raven
+  becomes the prop and the skull stays in the background.
+- An object in motion, such as "a lion on the left jumping through a hoop",
+  stays in the background.
+- "A sphinx and a falcon" that only flank the scene stay in the background,
+  because nothing says which side each is on.
 
 The worker saves the opaque plate first, then the frame and props.
 `buildPreview.previews` lists their image IDs in that order. The final

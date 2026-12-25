@@ -13,18 +13,19 @@ const genericProp = /^(?:(left|right)\s+)?(?:subject|prop)$/i;
 const words = (list: string) => list.trim().split(/\s+/).join('|');
 
 const places = words(`
-  abbey airport alley alleyway amphitheater aquarium archipelago arena autumn avenue backdrop background backyard bakery balcony ballroom bank basin
-  battlefield bay bayou bazaar beach bog cafe camp campsite canal canyon carnival casino catacomb cathedral cave cavern cemetery chamber chapel
-  church cinema circus citadel city cityscape clearing cliff cloister cloud coast coastline colosseum conservatory corridor countryside court
-  courtyard cove crater creek crypt dawn delta desert dock dreamscape dune dungeon dusk environment evening exterior factory fairground farm fen
-  field fjord floor fog forest fortress foundry galaxy gallery garden glacier glade gorge graveyard greenhouse ground grounds grove gulch hall
-  hallway hangar harbor harbour haze highland hill hillside horizon inn interior island jungle kingdom kitchen laboratory lagoon lake land landscape
-  lane library lobby lodge lounge manor mansion market marketplace marsh meadow mesa mine mist moon moonscape moor mountain museum nebula night
-  oasis observatory ocean orchard outback palace park parlor path paving peak peninsula pier plain planet plateau plaza pond pool port prairie
-  quarry railway rain rainforest range ravine realm reef restaurant ridge river riverbank road rooftop room ruin saloon sand savanna scene scenery
-  sea seabed seascape seashore setting shore shoreline sky skyline snow spaceport spring square stadium station steppe storm stream street studio
-  summer sunrise sunset surf swamp tavern temple terrace terrain theater theatre tomb town trail tundra tunnel twilight valley veranda villa village
-  vineyard volcano wasteland water waterfall wetland wharf wilderness winter wood woodland woods workshop yard`);
+  abbey airport alley alleyway amphitheater aquarium archipelago arena armory armoury autumn avenue backdrop background backyard bakery balcony
+  ballroom bank barracks basin battlefield bay bayou bazaar beach bog cafe camp campsite canal canyon carnival casino catacomb cathedral cave cavern
+  cemetery chamber chapel church cinema circus citadel city cityscape clearing cliff cloister cloud coast coastline colosseum conservatory corridor
+  countryside court courthouse courtyard cove crater creek crypt dawn delta desert dock dreamscape dune dungeon dusk environment evening exterior
+  factory fairground farm fen field fjord floor fog forest fortress foundry galaxy gallery garden glacier glade gorge graveyard greenhouse ground
+  grounds grove gulch hall hallway hangar harbor harbour haze highland hill hillside hollow horizon inn interior island jungle kingdom kitchen
+  laboratory lagoon lake land landscape lane library lobby lodge lounge manor mansion market marketplace marsh meadow mesa mine mist moon moonscape
+  moor mountain museum nebula night oasis observatory ocean orchard outback palace park parlor path paving peak peninsula pier plain planet plateau
+  plaza pond pool port prairie quarry racetrack railway rain rainforest range ravine realm reef reservoir restaurant ridge river riverbank road
+  rooftop room ruin saloon sand savanna scene scenery sea seabed seascape seashore setting shore shoreline sky skyline snow spaceport spring square
+  stable stadium station steppe storm stream street studio summer sunrise sunset surf swamp tavern temple terrace terrain theater theatre tomb town
+  trail treetop trench tundra tunnel twilight undergrowth valley vault veranda villa village vineyard volcano wasteland water waterfall wetland
+  wharf wilderness winter wood woodland woods workshop yard`);
 // These set a scene that contains objects, but can also be small enough for a prop.
 const interiors = words(`
   bar cabin carriage castle club concept cottage deck den design dojo game house igloo lair nest pagoda ship shop shrine slot store tent theme train
@@ -59,12 +60,12 @@ const eachSide = '(?:the )?(?:(?:each|either|both|opposite) (?:(?:far|upper|lowe
   + '|left and (?:the |on the )?right(?: sides?)?)';
 const posture = '(?:stands|sits|rests|lies|is|are|(?<=s )(?:stand|sit|rest|lie))';
 // A position ends its phrase. "To the left through a village" is a route.
-const phraseEnd = `(?=$|[,.!?:)]| (?:and|with|while|${posture})\\b)`;
+const phraseEnd = `(?=$|[,.!?:)]| (?:and|with|while|holding|wearing|${posture})\\b)`;
 const anySide = side.replace('(left|right)', '(?:left|right)');
 const onePerSide = `[.;:,]? one (?:on|at|to) ${anySide}${ofFrame},? (?:and |while )?(?:the other|one|another) (?:on|at|to) ${anySide}${ofFrame}`;
 const position = new RegExp(`(?:${onePerSide}|(?:,? one)?,? \\b(?:(?:on|at|to|in) (?:${eachSide}|${side})${ofFrame}`
-  + `|(?:beside|near|next to) the (?:reel )?(?:frame|reels)|flank(?:s|ing)? (?:the )?(?:[\\w-]+ ){0,3}?(?:frame|reels?|opening|scene|sides?)))${phraseEnd}`, 'gi');
-const sideLead = new RegExp(`(?:^|, (?:and )?| and )(?:(?:the )?(left|right)(?:: | (?:prop|subject|side|object)(?:: | is ))|(?:on|at|to|in) ${side}${ofFrame}(?:, | (?=(?:${article}|there|${posture}) )))`, 'gi');
+  + `|(?:beside|near|next to) the (?:reel )?(?:frame|reels)|(?:flank|guard)(?:s|ing)? (?:the )?(?:[\\w-]+ ){0,3}?(?:frame|reels?|opening|scene|sides?)))${phraseEnd}`, 'gi');
+const sideLead = new RegExp(`(?:^|, (?:and )?| and |,? with )(?:(?:the )?(left|right)(?:: | (?:prop|subject|side|object)(?:: | (?:is|being|has|shows) | (?=${article} )))|(?:on|at|to|in) ${side}${ofFrame}(?:, | (?=(?:${article}|there|${posture}) )))`, 'gi');
 
 const exclusion = /^(?:no|without|remove)\b/i;
 const command = /^(?:and )?(?:add|arrange|cent(?:er|re)|include|keep|place|position|put|set|show|use)\b ?/i;
@@ -85,7 +86,7 @@ const frameStyle = /\b(?:arched|ornate|decorative|rectangular|carved|engraved|gi
 const frameMaterial = new RegExp(`\\b(?:${materials})[.!?]?$`, 'i');
 const pairedMaterials = new RegExp(`\\b(${materials}) and (?=(?:${materials})\\b)`, 'gi');
 const frameOrnament = /^(?:[\p{L}\p{N}'’-]+ ){0,4}(?:beading|beads|carvings?|crests?|filigree|gears?|gems?|inlays?|jewels|moldings?|motifs?|ornaments?|portholes?|reliefs?|scrollwork|studs?|trim)\b/iu;
-const relation = /\b(?:beside|near|next|in|on|at|to|for|over|above|beneath|under|around|between|and|or)\b/i;
+const relation = /\b(?:beside|near|next|in|on|at|to|for|from|through|into|against|over|above|beneath|under|around|between|and|or)\b/i;
 const aroundFrame = new RegExp(` (?:clearly |visibly )?(?:above|against|around|behind|below|beneath|beside|between|beyond|in|inside|near|next to|of|on|outside|under`
   + `|flanking|separated? from|away from) (?:the )?${reelFrame}\\b(?! of)`, 'gi');
 const underSubjects = / (?:under|around|between|behind|beneath) (?:all|both|each|every) (?:(?:two|three|four|separate) )?(?:statues?|props?|objects?|subjects?)\b/gi;
@@ -125,7 +126,7 @@ function clauses(text: string) {
   const result: string[] = [];
   let open = false;
   for (const clause of text.split(/,(?: |$)/)) {
-    if (open && clause && !/^(?:and|with|featuring|an?|one|the) /i.test(clause)) result[result.length - 1] += `, ${clause}`;
+    if (open && clause && !new RegExp(`^(?:and |with |featuring |${newObject})`, 'i').test(clause)) result[result.length - 1] += `, ${clause}`;
     else result.push(clause);
     const last = clause.split(' ').slice(-4);
     open = describes.test(clause) && (last.length < 3 || last.some(word => /^(?:an?|one|the|two|with)$/i.test(word)));
@@ -135,11 +136,11 @@ function clauses(text: string) {
 
 const irregular: Record<string, string> = {
   men: 'man', women: 'woman', children: 'child', people: 'person', geese: 'goose', mice: 'mouse', feet: 'foot', teeth: 'tooth', dice: 'die',
-  cacti: 'cactus', atlases: 'atlas', canvases: 'canvas', knives: 'knife', wives: 'wife', lives: 'life',
+  cacti: 'cactus', sarcophagi: 'sarcophagus', atlases: 'atlas', canvases: 'canvas', knives: 'knife', wives: 'wife', lives: 'life',
 };
 // The first ending that matches applies.
 const endings: [RegExp, string][] = [
-  [/(?:ss|us|is|as)$/i, '$&'], [/^(were?wol|wol|el|shel|cal|hal|lea|shea|thie|loa|scar|hoo|dwar)ves$/i, '$1f'],
+  [/ss$|us$|^(?:atlas|canvas|christmas|gas|axis|chrysalis|ibis|iris|oasis|tennis|anubis|osiris)$/i, '$&'], [/^(were?wol|wol|el|shel|cal|hal|lea|shea|thie|loa|scar|hoo|dwar)ves$/i, '$1f'],
   [/^(cook|gen|zomb|pix|t|p)ies$/i, '$1ie'], [/ies$/i, 'y'], [/(cact|octop|walr|hippopotam)uses$/i, '$1us'],
   [/(potat|tomat|her|torped|volcan)oes$/i, '$1o'], [/(ss|sh|ch|x|zz)es$/i, '$1'], [/s$/i, ''],
 ];
@@ -174,12 +175,14 @@ function pairMember(text: string, placed: boolean) {
   const plural = objectName(phrase.replace(count, '').replace(/^(?:(?:the|separate|distinct|identical|matching|individual) )+/i, ''), true);
   if (!plural) return;
   const head = headNoun(plural), tail = plural.slice(head.length);
+  const setIn = / (?:in|on|at) (.+)$/i.exec(tail)?.[1];
+  if (setIn && isPlace(setIn)) return;
   // Features of a place come in twos, or sit somewhere in it.
   if (featureNoun.test(head) && !(placed && counted) || /\bdistant\b/i.test(head)) return;
   if (/\b(?:left|right|sides?|corners?|frame|reels?)\b| (?:above|across|along|at|behind|beneath|beyond|by|near|over|past|through|to|under) /i.test(tail)) return;
   if (!placed && / (?:in|on) (?:an?|the) (?!.*\b(?:plinth|pedestal|base|stand|column|pillar|block)s?\b)/i.test(tail)) return;
   const last = head.replace(/^.* /, '');
-  if (!isPlural(last) && (head.split(' ').some(isPlural) || !counted)) return;
+  if (/ (?:an?|the) /i.test(head) || head.split(' ').slice(0, -1).some(isPlural) || (!isPlural(last) && !counted)) return;
   const one = (name: string) => (/^(?:[aei]|o(?!ne\b)|u(?!ni|ku|s[ei]|t[ei])|hour|heir)/i.test(name) ? 'an ' : 'a ') + name.replace(/[^ ]+$/, singular);
   // Each member of the pair stands on one base of its own.
   return one(head) + tail.replace(/^( (?:that|which)) are\b/i, '$1 is')
@@ -215,8 +218,8 @@ function placedObject(text: string, { opening, balanced, pair }: { opening: bool
   const linked = / flanked by /i.exec(phrase) ?? link.exec(phrase);
   if (linked) {
     const context = phrase.slice(0, linked.index), detail = phrase.slice(linked.index + linked[0].length);
-    if (/flanked/i.test(linked[0]) || setsPlace(context)
-      || (opening && !finite && !isPart(detail) && (balanced || !/^(?:an?|one|the) /i.test(context)))) {
+    if (/flanked/i.test(linked[0]) || setsPlace(context) || (framePhrase(context) && !finishDetail(detail))
+      || (opening && !finite && !isPart(detail) && (balanced || (pair && count.test(detail)) || !/^(?:an?|one|the) /i.test(context)))) {
       take(linked.index, linked[0].length);
     } else if (!/^ (?:with|featuring) $/i.test(linked[0]) || !(finite || isPart(detail))) return;
   }
@@ -242,7 +245,7 @@ function placedObject(text: string, { opening, balanced, pair }: { opening: bool
   const name = pair ? pairMember(phrase, true) : objectName(phrase);
   if (!name) return;
   const kept = [introduced && !layoutDetail(introduced) && !command.test(introduced) ? introduced : '', before].filter(Boolean).join(' ')
-    .replace(/(?:,| (?:and|with|featuring))+$/i, '');
+    .replace(/(?:[,:]| (?:and|with|featuring))+$/i, '');
   return { name, kept: /^(?:and|with)?$/i.test(kept) ? '' : kept };
 }
 
@@ -262,9 +265,9 @@ function takePositions(text: string, opening: boolean, props: Props) {
     else {
       rest += (rest && found.kept && ', ') + found.kept;
       // Words after a position can still describe its object.
-      const [detail = ''] = /^ (?:with|holding|wearing) [^,.!?]+?(?= and (?:an?|one|the) |[,.!?]|$)/i.exec(text.slice(end)) ?? [];
+      const [detail = ''] = /^,? (?:with|holding|wearing) [^,.!?]+?(?= and (?:an?|one|the) |[,.!?]|$)/i.exec(text.slice(end)) ?? [];
       if (match[1] && detail && detail.search(position) < 0 && !placeWord.test(detail) && !lighting.test(detail) && !frameNoun.test(detail)
-        && !layoutDetail(detail.slice(6))) {
+        && !layoutDetail(detail.replace(/^,? \w+ /, ''))) {
         found.name += detail;
         end += detail.length;
       }
@@ -333,10 +336,10 @@ function framePhrase(clause: string) {
   if (described.split(' ').length > 9 || relation.test(described.replace(pairedMaterials, '$1 ')) || / of /i.test(described)
     || builtFrame.test(described) || /^ (?:an?|the)\b/i.test(after)) return;
   const reel = found[0].toLowerCase() !== 'frame';
-  if (!reel && !/^(?: ?:| made of )/.test(after) && !/^(?:an?|the) /i.test(described) && !frameStyle.test(described) && !frameMaterial.test(described.trimEnd())) return;
+  if (!reel && !/^(?: ?:| (?:is|made of) )/.test(after) && !(/^[.!?]?$/.test(after) && described && !/\bthe\b/i.test(described)) && !/^(?:an?|the) /i.test(described) && !frameStyle.test(described) && !frameMaterial.test(described.trimEnd())) return;
   // "A frame of palm trees" is a view, not a reel frame.
   if (!reel && /^ of /i.test(after) && !frameStyle.test(described) && !finishDetail(after.slice(4).split(/ and /i, 1)[0]!)) return;
-  const scene = / (?:in|inside|within|against|before|amid|at) (?=(?:an?|the) )/i.exec(after);
+  const scene = / (?:in|inside|within|against|around|before|amid|at) (?=(?:an?|the) )/i.exec(after);
   if (scene && isPlace(after.slice(scene.index + scene[0].length))) {
     return { finish: clause.slice(start, found.index + found[0].length + scene.index),
       setting: [clause.slice(0, boundary?.index ?? 0), after.slice(scene.index + scene[0].length)].filter(Boolean).join(' in ') };
@@ -355,7 +358,7 @@ function framePhrase(clause: string) {
 // "Two lamps with glass domes and drifting mist" lists more than the lamps.
 function ownDetails(text: string) {
   const join = text.toLowerCase().lastIndexOf(' and ');
-  const own = join < 0 || describes.test(text.slice(0, join)) || isPart(text.slice(join + 5));
+  const own = join < 0 || describes.test(text.slice(0, join)) || (link.test(text.slice(0, join)) && isPart(text.slice(join + 5)));
   return own ? [text, ''] as const : [text.slice(0, join), text.slice(join)] as const;
 }
 
