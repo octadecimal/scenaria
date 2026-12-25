@@ -725,6 +725,81 @@ that wasn't tested. The sample is small, with one prompt for each case.
 
 These are engineering results. The owner's merge approval adopts the change.
 
+### Frame cutout comparison · 25 December 2026
+
+No candidate won, so the app keeps today's frame cutout and nothing changes for
+artists. The [plan](plans/generation-fidelity.md#slice-1-compare-frame-cutouts)
+sets the rules. This section records the results on the 51 kept paintings.
+
+**Order.** Twelve new paintings were generated first with the unchanged request:
+golden, carved bronze and white stone frames, each with seeds 9401 to 9404. The
+kept paintings were then marked, the limits checked against today's cutouts and
+frozen, and four candidates scored once each. The new paintings haven't been
+viewed or scored. The plan scores them only with a final candidate, and there
+isn't one, so they are still unused.
+
+**Marks.** Of the 51 paintings, 33 have four whole rails on a plain backdrop,
+four have whole rails on a busy backdrop, and 14 don't have four whole rails.
+Both edges of the 37 whole frames were traced with a snapping helper, then
+checked and corrected on enlarged overlays. A second, independent marker traced
+five paintings without seeing the first traces. Both markers were automated, not
+people. Over 38,228 edge points, 95% agree within 2.9 px, 90% within 2.6 px and
+99% within 6.5 px. The 95% figure is 2.7 px for outer edges and 4.0 px for inner
+edges, so inner edges are the less certain ones. The edge limit is 3 px.
+
+**Limits.** [The scoring code](../tests/frame-scoring.ts) holds the frozen
+limits. All corrections below came before any candidate ran.
+
+- The first check flagged four frames that had been judged clean. Their traces
+  had cut off dark rims and knobs, so every trace was reread and 13 were
+  corrected against the paintings.
+- Inner edges get one extra pixel, because a mark sits on a painting pixel up
+  to 1.5 scene pixels wide.
+- The warning must catch backdrop bands longer than 8 px, as the plan says. The
+  first version looked for bands deeper than 8 px.
+
+Today's cutouts then failed on all 13 frames with a fault found by eye and
+passed on all 13 judged clean. Of six borderline frames, three failed.
+
+| Method | Rejected | Fell back | Other accepted frames with a fault | Other accepted frames without a fault |
+| --- | --- | --- | --- | --- |
+| Today's cutout | 19 | Not applicable | 16 | 16 |
+| 1. Second trial's method | 16 | 6 | 14 | 15 |
+| 2. Edges read from many lines at once, lost rails filled from the painting | 16 | 5 | 13 | 17 |
+| 3. As 2, with edges found by hue and straight outer edges filled | 16 | 5 | 7 | 23 |
+| 4. As 3, with one outer edge per side and trimmed fills | 16 | 5 | 3 | 27 |
+
+Candidate 4 against each requirement:
+
+| Requirement | Result |
+| --- | --- |
+| No accepted frame fails unless it fell back | **Fail.** Three of 30 fail, including two golden seeds. |
+| At most five kept paintings fall back | Pass, 5. Two are clean, one lacks part of a rail and two keep backdrop. |
+| Paintings without four whole rails are rejected | Pass, 14 of 14 |
+| Kept paintings that are clean today are still accepted | Pass, 16 of 16 |
+| All four golden seeds are accepted | Pass, 4 of 4. Today accepts two. |
+| At most two rejections with whole rails on a plain backdrop | Pass, 1, a pale frame on a pale wall |
+| New golden, bronze and white stone paintings | Not run, because no candidate was final |
+| Warning | Not built, because no candidate was final. It would have to catch 11 of today's cutouts. |
+
+The three faults are all at the outer edge, and each is one pixel past the
+3 px limit. One frame keeps a thin strip of pale backdrop beside its left rail
+and is cut short along part of the bottom. One golden frame keeps an extra row
+along the whole bottom. Another is cut short at its top left corner. Among the
+frames that didn't fall back, candidate 4 removed every other fault in today's
+cutouts, including the Round 3 Temple blocks and the Round 3 Beach band.
+
+**Trade-offs.** The candidates were tuned on the same 51 paintings that score
+them. The traces were also used during tuning, to measure how far detected edges
+were off and to locate faults in outputs that had already been scored. The
+results may therefore flatter candidates 2 to 4, and only unseen paintings can
+show how well the method carries over. The outer edge has no extra pixel for the
+painting's grid, although the reason given for inner edges applies there too.
+This was noticed only after candidate 4 had been scored, so the frozen limit
+stands.
+
+These are engineering results, not artist acceptance.
+
 ### Engineering delivery and remaining acceptance
 
 The engineering delivery covers the packaged worker, deterministic browser
