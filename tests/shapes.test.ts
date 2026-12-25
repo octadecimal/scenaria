@@ -55,12 +55,19 @@ test('a shape request carries its drawing, and the painted region is the room', 
 
 test('the room grows to the picture edge, the reels, a neighbor or its reach', () => {
   const saved = scene();
+  // The crop is 40 by 80 at (6, 84). It reaches a quarter of its width sideways, a tenth up and a twentieth down.
   assert.deepEqual(shapeRoom(saved, 'left'), {
-    room, limits: { left: 'picture', right: 'reels', top: 'reach', bottom: 'reach' },
+    room: { x: 0, y: 76, width: 56, height: 92 }, limits: { left: 'picture', right: 'reach', top: 'reach', bottom: 'reach' },
   });
   assert.deepEqual(shapeRoom(saved, 'right'), {
-    room: { x: 260, y: 64, width: 60, height: 108 },
-    limits: { left: 'reels', right: 'picture', top: 'reach', bottom: 'reach' },
+    room: { x: 264, y: 76, width: 56, height: 92 },
+    limits: { left: 'reach', right: 'picture', top: 'reach', bottom: 'reach' },
+  });
+  // The reel opening stops it sooner.
+  const near = scene();
+  near.grid.opening = { ...near.grid.opening, x: 50, width: 220 };
+  assert.deepEqual(shapeRoom(near, 'left'), {
+    room: { x: 0, y: 76, width: 50, height: 92 }, limits: { left: 'picture', right: 'reels', top: 'reach', bottom: 'reach' },
   });
   assert.equal(shapeRoom(saved, 'frame'), undefined);
   assert.equal(shapeRoom(saved, 'missing'), undefined);
@@ -89,8 +96,8 @@ test('the room grows to the picture edge, the reels, a neighbor or its reach', (
 
   // An obstacle above the widened room stops it growing up.
   const low = scene();
-  low.grid.opening = { x: 20, y: 30, width: 200, height: 44 };
-  assert.deepEqual(shapeRoom(low, 'left')?.room, { x: 0, y: 74, width: 66, height: 98 });
+  low.grid.opening = { x: 20, y: 30, width: 200, height: 50 };
+  assert.deepEqual(shapeRoom(low, 'left')?.room, { x: 0, y: 80, width: 56, height: 88 });
   assert.equal(shapeRoom(low, 'left')?.limits.top, 'reels');
 });
 

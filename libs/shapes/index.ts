@@ -17,8 +17,9 @@ export const minRoomMargin = 16;
 export const detachedLimit = 0.005;
 
 // The room is painted at a fixed size, so a larger one gives the prop fewer
-// pixels. The tested crops grew by up to this share of the built crop.
-const reach = { side: 0.5, top: 0.25, bottom: 0.1 };
+// pixels. The crops in the comparison grew by about a fifth of the built crop
+// at each side, a tenth above and a twentieth below. Stay close to that.
+const reach = { side: 0.25, top: 0.1, bottom: 0.05 };
 
 export type RoomLimit = 'picture' | 'reels' | 'prop' | 'reach';
 export type Room = { room: Region; limits: Record<'left' | 'right' | 'top' | 'bottom', RoomLimit> };

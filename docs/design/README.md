@@ -71,7 +71,10 @@ distinguishes five cases:
   the starting colors and the mask. Denoise is 0.80 when the drawing has a
   brush stroke and 0.74 otherwise. The whole prop is painted again, so the
   editor says so before and after. The redesign crop grows inside the prop's
-  source picture to give the drawing room. A prop without room, and the
+  source picture to give the drawing room: up to a quarter of the prop's
+  width each side, a tenth of its height above and a twentieth below, stopping
+  at the picture edge, the reel opening and a neighbouring prop. That keeps
+  the room near the crops Slice 3 tested. A prop without room, and the
   hosted app, keep `flux-variant/v4` and say why.
 - **Unpromoted surface and structural requests.** Rigid surface patterns
   (Kontext passed 2/2 engineering checks on one prop, with artist acceptance

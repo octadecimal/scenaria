@@ -327,6 +327,21 @@ test('only a wider base, steps, leaves and handles open the drawing step', () =>
   assert.equal(shape('Give it a much wider pedestal with two steps'), 'stretch');
   assert.equal(shape('Add a large leaf pointing right', 'Apple'), 'brush');
   assert.equal(shape('Add two large curved handles', 'Stone urn'), 'brush');
+  // The same requests as the comparison summarised them, and worded the way it asked for them:
+  // the prop as it stays, then the change.
+  assert.equal(shape('a much wider pedestal with two steps'), 'stretch');
+  assert.equal(shape('a large leaf pointing right', 'Apple'), 'brush');
+  assert.equal(shape('two large curved handles', 'Stone urn'), 'brush');
+  assert.equal(shape('The same seated stone lion statue, with a much wider pedestal with two steps', 'Left lion'), 'stretch');
+  assert.equal(shape('The same shiny red pear with a large green leaf growing from the stem, pointing right', 'Pear'), 'brush');
+  assert.equal(shape('The same carved pale clay jar with two large curved handles', 'Left jar'), 'brush');
+  // A description of what stays ends at "but" or "and". What follows is a request again.
+  assert.equal(shape('The same seated lion statue on a much wider sandstone pedestal with two broad steps', 'Left lion'), 'stretch');
+  assert.equal(shape('The same stone lion but in bronze, with a wider base', 'Left lion'), 'structural');
+  assert.equal(shape('A wider base in sandstone'), 'structural');
+  assert.equal(shape('The same pear and make it blue, with a large leaf', 'Pear'), 'unclassified');
+  assert.equal(shape('Make it green and add a leaf', 'Pear'), 'structural');
+  assert.equal(shape('A green base with two steps'), 'unclassified');
   const route = classifyRefinement('Add two large curved handles', 'Stone urn');
   assert.deepEqual(route, { kind: 'shape', method: 'Structure Control', workflow: { id: 'flux-outline', version: 'v1' }, tool: 'brush' });
   for (const prompt of ['Widen the base', 'Make the plinth much wider', 'A stepped base', 'Add two steps to the pedestal',
@@ -378,7 +393,7 @@ const wider = (room: Region) => ({ room, ops: [{ tool: 'stretch', box: { x: 16, 
 
 test('a drawn shape change runs the redrawn outline in the prop\'s room and keeps its contact point', async t => {
   const { dir, artworkRoot, db, app, scope, scene, target, base, artist, room, draw, submit } = await localFixture(t);
-  assert.deepEqual(room, { x: 0, y: 64, width: 60, height: 108 });
+  assert.deepEqual(room, { x: 0, y: 76, width: 56, height: 92 });
   const server = await redesignProvider(true);
   t.after(server.close);
   const worker = creativeWorker(db, artworkRoot, { localMaterialRouting: true });
@@ -417,11 +432,11 @@ test('a drawn shape change runs the redrawn outline in the prop\'s room and keep
     assert.equal(server.methods.at(-1), 'ControlNetApplyAdvanced');
     const candidateId = (job.checkpoint as { candidate: string }).candidate;
     const made = db.read(tx => getArtwork(tx, scope.projectId, candidateId));
-    assert.deepEqual(made.variant.crop, { source: spec.parent.crop.source, region: room, output: { width: 60, height: 108 } });
+    assert.deepEqual(made.variant.crop, { source: spec.parent.crop.source, region: room, output: { width: 56, height: 92 } });
     assert.equal(made.settings.denoise ?? (made.settings.settings as { denoise: number }).denoise, denoise);
     assert.deepEqual(made.settings.sourceBounds, room);
     // The contact point is the same picture pixel as before: (20, 73) in the crop at (6, 84).
-    assert.deepEqual(made.variant.pivot, { x: 26, y: 93 });
+    assert.deepEqual(made.variant.pivot, { x: 26, y: 81 });
     // The drawing comes back with the candidate, so the editor can reopen it after a reload.
     const shown = await app.inject({ url: base + '/candidates/' + candidateId, headers: artist });
     assert.deepEqual(shown.json().artwork.settings.operation.drawing, drawing);

@@ -43,7 +43,7 @@ const stepping = new Set(['step', 'steps', 'stepped']);
 const additions = new Set(['leaf', 'leaves', 'handle', 'handles']);
 // Everything else a shape-only instruction may say: how to add it, how many, how big and where.
 const shaping = new Set(('please give make add adding attach put it its this that the a an my prop object item to on onto of '
-  + 'with and as so at in out each either both side sides top stem one two three four pair single new another '
+  + 'with and as so at in out from each either both side sides top stem one two three four pair single new another growing '
   + 'much far lot bit little slightly large larger big bigger small long short thin thick huge tiny curved curving curly '
   + 'round rounded looping sweeping pointed pointing sticking left right up down upward upwards outward outwards').split(' '));
 
@@ -65,8 +65,17 @@ function words(text: string, label: string) {
 // Match the entire instruction, as materials do. One unknown word can be a second
 // or untested change (a turn, a taller prop, a color), so it keeps the variant.
 function shapeOnly(text: string, label: string): 'stretch' | 'brush' | undefined {
-  const all = words(text, label);
-  if (!all.every(word => bases.has(word) || widening.has(word) || stepping.has(word) || additions.has(word) || shaping.has(word))) return;
+  // "The same seated stone lion, with a wider base" first describes what stays.
+  // That description asks for nothing, up to the "with", "on", "and" or "but" that follows it.
+  const request = text.replace(/\bsame\b[^,.;:]*?(?=\b(?:with|on|and|but|plus)\b|[,.;:]|$)/g, 'prop ');
+  const all = words(request, label);
+  if (!all.every((word, i) => {
+    if (bases.has(word) || widening.has(word) || stepping.has(word) || additions.has(word) || shaping.has(word)) return true;
+    // A color or material right before a part describes that part: the artist paints an
+    // added part in its own color, and a stretched base keeps the material it has.
+    const part = all.slice(i + 1).find(value => !shades.has(value) && !materials.has(value)) ?? '';
+    return (shades.has(word) && additions.has(part)) || (materials.has(word) && bases.has(part));
+  })) return;
   // Widening and steps are tested on a base only, never on a whole prop or an added part.
   const base = all.some(word => bases.has(word));
   const stretch = all.some(word => widening.has(word) || stepping.has(word));
