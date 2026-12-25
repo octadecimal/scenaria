@@ -3,7 +3,7 @@ import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hash } from '@node-rs/argon2';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import type { createApi as CreateApi } from '../../apps/api/http.ts';
 import { openDatabase } from '../../libs/persistence/src/index.ts';
 import { createProject, insertAccount } from '../../libs/projects/index.ts';
@@ -40,6 +40,10 @@ async function privateDevFixture(privateDevGenerationUser?: string) {
   }
 }
 
+// Closing only the page can leave a spare browser connection open, and the
+// server waits for it. Closing the context drops every connection.
+const release = (page: Page) => page.context().close();
+
 test('packaged private dev shows generation disabled and saves existing scenes on one origin', async ({ page }) => {
   const fixture = await privateDevFixture();
   try {
@@ -72,7 +76,7 @@ test('packaged private dev shows generation disabled and saves existing scenes o
     await button('Left lantern').click();
     await expect(button('Show')).toBeVisible();
   } finally {
-    await page.close();
+    await release(page);
     await fixture.close();
   }
 });
@@ -85,10 +89,12 @@ test('packaged private dev serves Scenaria icons under its content security poli
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("img-src 'self'");
 
+    // The loading screen shows a smaller mark until sign-in replaces it.
+    await expect(page.getByRole('heading', { name: 'Sign in to Scenaria' })).toBeVisible();
     const brandMark = page.locator('.brand img');
     await expect(brandMark).toHaveAttribute('aria-hidden', 'true');
-    await expect(brandMark).toHaveJSProperty('width', 19);
-    await expect(brandMark).toHaveJSProperty('height', 19);
+    await expect(brandMark).toHaveJSProperty('width', 22);
+    await expect(brandMark).toHaveJSProperty('height', 22);
     await brandMark.evaluate((image: HTMLImageElement) => image.decode());
 
     const manifest = await page.locator('link[rel="manifest"]').evaluate(async (link: HTMLLinkElement) => {
@@ -120,7 +126,46 @@ test('packaged private dev serves Scenaria icons under its content security poli
       }, url);
     }
   } finally {
-    await page.close();
+    await release(page);
+    await fixture.close();
+  }
+});
+
+test('packaged private dev plays the sign-in carousel under its content security policy', async ({ page }) => {
+  const fixture = await privateDevFixture();
+  try {
+    await page.addInitScript(() => {
+      const blocked: string[] = [];
+      Object.assign(window, { blocked });
+      document.addEventListener('securitypolicyviolation', event => {
+        // Zod probes for eval in the shared contracts and handles the refusal.
+        if (event.blockedURI === 'eval' && !event.sourceFile.includes('SignIn')) return;
+        blocked.push([event.violatedDirective, event.blockedURI, event.sourceFile].join(' '));
+      });
+    });
+    const errors: string[] = [];
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    page.on('pageerror', error => errors.push(error.message));
+    const response = await page.goto(fixture.origin);
+    // The page needs no inline styles, whether or not the policy allows them.
+    expect(await response!.text()).not.toMatch(/<style|\sstyle=/);
+    const tabs = page.getByRole('tab');
+    await expect(tabs).toHaveCount(5);
+    for (const tab of await tabs.all()) {
+      await tab.click();
+      await expect(tab).toHaveAttribute('aria-selected', 'true');
+      await expect.poll(() => page.locator('.car-slide.on').evaluate(slide =>
+        slide.getAnimations({ subtree: true }).filter(animation => animation.playState === 'running').length)).toBeGreaterThan(0);
+    }
+    // Staggered scenes depend on custom properties that React sets at runtime.
+    await tabs.first().click();
+    const delays = await page.locator('.scn-composer i').evaluateAll(letters =>
+      new Set(letters.map(letter => getComputedStyle(letter).animationDelay)).size);
+    expect(delays).toBeGreaterThan(50);
+    expect(await page.evaluate(() => (window as unknown as { blocked: string[] }).blocked)).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    await release(page);
     await fixture.close();
   }
 });
@@ -163,7 +208,7 @@ test('packaged private dev renders saved scenes for the configured artist and ke
     await expect(page.getByRole('status').filter({ hasText: 'Pending' })).toBeVisible();
     await expect(page.getByText(/generation is disabled/i)).toHaveCount(0);
   } finally {
-    await page.close();
+    await release(page);
     await fixture.close();
   }
 });
