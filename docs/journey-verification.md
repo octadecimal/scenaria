@@ -667,8 +667,10 @@ Still open from these runs:
   survived the backing cleanup in part. The frame wasn't flagged, so the
   inspector offered no retry. A fix changes the frame extraction and needs its
   own workflow version and comparison.
-- **The later parser change** is covered by synthetic tests only. No live build
-  has used those wordings.
+- **The later parser change** hasn't run in a full UI build. Its requests ran
+  directly on the provider for two everyday Temple wordings with two seeds
+  each. All eight props passed the silhouette check, and all four backgrounds
+  were free of statues and frames.
 
 ### Engineering delivery and remaining acceptance
 
