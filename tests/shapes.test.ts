@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { OperationInput, Refinement, ShapeDrawing, SubmitRefinement, type ShapeOp } from '../libs/contracts/index.ts';
-import { detachedShare, drawingDenoise, hasRoom, lightTone, minRoomMargin, outlineBounds, redraw, roomMargins,
+import { drawingBudget, drawingWork, opWork, OperationInput, Refinement, ShapeDrawing, SubmitRefinement,
+  type ShapeOp } from '../libs/contracts/index.ts';
+import { detachedShare, drawingDenoise, fitStroke, hasRoom, lightTone, minRoomMargin, nudgePart, outlineBounds, redraw, roomMargins,
   shapeRoom, simplifyStroke, strokeCurve, widestStretch } from '../libs/shapes/index.ts';
 import { scene } from '../libs/testing/index.ts';
 
@@ -35,6 +36,67 @@ test('a drawing must stay inside its room', () => {
   assert.equal(drawing(...Array.from({ length: 8 }, () => long)), true);
   assert.equal(drawing(...Array.from({ length: 9 }, () => long)), false);
   assert.equal(drawing({ ...stroke, extra: 1 }), false);
+});
+
+test('a drawing has a work budget, checked when it is sent and again before it is drawn', () => {
+  const room = { x: 0, y: 0, width: 500, height: 500 };
+  // One stroke of the largest brush, crossing the room 511 times.
+  const zigzag: ShapeOp = { tool: 'brush', color: '#743e28', size: 30,
+    points: Array.from({ length: 512 }, (_, i) => i % 2 ? { x: 500, y: 500 } : { x: 0, y: 0 }) };
+  assert.ok(opWork(zigzag) > drawingBudget);
+  assert.equal(ShapeDrawing.safeParse({ room, ops: [zigzag] }).success, false);
+  const picture = () => ({ ...room, rgba: new Uint8Array(500 * 500 * 4), alpha: new Uint8Array(500 * 500) });
+  assert.throws(() => redraw(picture(), [zigzag], room), /Drawing is too large/);
+  // Many small strokes add up to the same budget.
+  const dense: ShapeOp = { ...zigzag, points: zigzag.points.slice(0, 12) };
+  assert.ok(opWork(dense) < drawingBudget);
+  assert.equal(ShapeDrawing.safeParse({ room, ops: Array.from({ length: 16 }, () => dense) }).success, false);
+  // A generous drawing fits: every stroke an artist can make by hand in the room.
+  const loops: ShapeOp = { tool: 'brush', color: '#743e28', size: 30,
+    points: Array.from({ length: 200 }, (_, i) => ({ x: 250 + 200 * Math.cos(i / 8), y: 250 + 200 * Math.sin(i / 8) })) };
+  const stretched: ShapeOp = { tool: 'stretch', box: { x: 100, y: 400, width: 100, height: 80 }, width: 300 };
+  assert.equal(opWork(stretched), 300 * 80);
+  const drawing = ShapeDrawing.parse({ room, ops: [loops, loops, stretched] });
+  assert.ok(drawingWork(drawing.ops) < drawingBudget / 2);
+  const drawn = redraw(picture(), drawing.ops, room);
+  assert.equal(drawn.alpha[250 * 500 + 450], 255);
+  // Two points make one straight run, costed by the box it crosses.
+  const line: ShapeOp = { tool: 'erase', size: 30, points: [{ x: 0, y: 0 }, { x: 500, y: 500 }] };
+  assert.equal(opWork(line), 38 ** 2 + 538 ** 2);
+});
+
+test('the editor keeps only as much of a stroke as the drawing has room for', () => {
+  const room = { x: 0, y: 0, width: 500, height: 500 };
+  const fits = (ops: ShapeOp[]) => ShapeDrawing.safeParse({ room, ops }).success;
+  const zigzag = { tool: 'brush' as const, color: '#743e28', size: 30,
+    points: Array.from({ length: 512 }, (_, i) => i % 2 ? { x: 500, y: 500 } : { x: 0, y: 0 }) };
+  assert.equal(fits([zigzag]), false);
+  // The stroke stops where the budget does, and what is kept can be sent.
+  const kept = fitStroke(room, [], zigzag)!;
+  assert.ok(kept.points.length > 20 && kept.points.length < 512);
+  assert.deepEqual(kept.points, zigzag.points.slice(0, kept.points.length));
+  assert.equal(fits([kept]), true);
+  assert.equal(fits([{ ...zigzag, points: zigzag.points.slice(0, kept.points.length + 1) }]), false);
+  // A stroke that fits is kept whole, and a full drawing takes no more.
+  const more = fitStroke(room, [kept], zigzag);
+  assert.ok(!more || more.points.length < 3 && fits([kept, more]));
+  const small = { ...stroke, points: [{ x: 30, y: 80 }, { x: 50, y: 70 }] };
+  assert.deepEqual(fitStroke(room, [], small), small);
+  assert.equal(fitStroke(room, Array.from({ length: 64 }, () => small), small), undefined);
+});
+
+test('the part to stretch stays inside the room when the keyboard moves or resizes it', () => {
+  const part = { x: 40, y: 150, width: 16, height: 12 };
+  assert.deepEqual(nudgePart(part, room, 4, 0, false), { ...part, x: 44 });
+  assert.deepEqual(nudgePart(part, room, 4, 0, false), nudgePart({ ...part, x: 44 }, room, 4, 0, false));
+  assert.deepEqual(nudgePart(part, room, 0, 4, true), { ...part, height: 16 });
+  // Growing stops at the room's edge, and shrinking at the smallest part.
+  assert.deepEqual(nudgePart({ ...part, width: 20 }, room, 4, 0, true), { ...part, width: 20 });
+  assert.deepEqual(nudgePart({ ...part, height: 22 }, room, 0, 4, true), { ...part, height: 22 });
+  assert.deepEqual(nudgePart({ ...part, width: 8, height: 6 }, room, -4, -4, true), { ...part, width: 8, height: 6 });
+  // A part too near the edge to hold the smallest size keeps to the room.
+  const edge = nudgePart({ x: 56, y: 168, width: 4, height: 4 }, room, -4, -4, true);
+  assert.ok(edge.x + edge.width <= 60 && edge.y + edge.height <= 172);
 });
 
 test('a shape request carries its drawing, and the painted region is the room', () => {

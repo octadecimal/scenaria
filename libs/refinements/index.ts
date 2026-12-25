@@ -531,7 +531,9 @@ function retiredReference(tx: Snapshot, project: string, record: Artwork, spec: 
   if (!run || !input?.maskId || operation.kind !== 'regenerate' || spec.role !== 'prop'
     || (!spec.prior && !equal(input, spec.parent))
     || !equal(linkedArtwork(tx, project, input.id).variant, input)
-    || input.sourceId !== operation.sourceId || !equal(input.crop.region, operation.region)
+    || input.sourceId !== operation.sourceId
+    // A drawn shape change paints the prop's room, which holds its crop.
+    || !(operation.drawing ? holds(operation.region, input.crop.region) : equal(input.crop.region, operation.region))
     || !equal(input.crop.source, operation.dimensions)
     || !equal(record.variant.crop.region, operation.region) || !equal(record.variant.crop.source, operation.dimensions)
     || !record.derivatives.includes(String(settings.originalId))

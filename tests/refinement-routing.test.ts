@@ -11,7 +11,7 @@ import { creativeWorker } from '../apps/worker/creative.ts';
 import { runTurn } from '../apps/worker/runner.ts';
 import { getArtwork } from '../libs/artwork/index.ts';
 import type { BuiltScene, Region } from '../libs/contracts/index.ts';
-import { MissingReference } from '../libs/jobs/index.ts';
+import { MissingReference, reportIssue } from '../libs/jobs/index.ts';
 import { openDatabase } from '../libs/persistence/src/index.ts';
 import { insertAccount } from '../libs/projects/index.ts';
 import { getJob } from '../libs/queue/index.ts';
@@ -362,6 +362,32 @@ test('only a wider base, steps, leaves and handles open the drawing step', () =>
     assert.equal(shape(prompt), 'structural', prompt);
   }
   assert.equal(shape('Widen the base and turn it blue'), 'unclassified');
+  // "The same" describes what stays only at the very start, and only until it says how the prop should now be.
+  for (const prompt of ['Make the same statue bronze with a wider base', 'Make the same statue taller with two handles',
+    'Make the same statue blue with a large leaf', 'The same statue in bronze with a wider base',
+    'The same statue as a teapot with two handles', 'The same statue made of gold with a wider base']) {
+    assert.notEqual(classifyRefinement(prompt, 'Left statue').kind, 'shape', prompt);
+  }
+  // A pattern wins, even after a description.
+  for (const prompt of ['Give the same statue stripes with a large leaf', 'The same striped statue with a wider base',
+    'Add two handles with a zigzag pattern', 'Add a spotted leaf']) {
+    assert.notEqual(classifyRefinement(prompt, 'Left statue').kind, 'shape', prompt);
+  }
+  // Size and form words describe a part only right before it. Elsewhere they resize or reshape the whole prop.
+  for (const prompt of ['Make the statue bigger and add two handles', 'Make it larger with a wider base',
+    'Make it round and add a leaf', 'Make it long with a wider base', 'A wider base, much bigger']) {
+    assert.notEqual(classifyRefinement(prompt, 'Left statue').kind, 'shape', prompt);
+  }
+  // A leaf or handle the prop already has is changed, not added.
+  for (const prompt of ['Make the leaf bigger', 'Make the handles bigger', 'Make the leaf small', 'Make the handles curved',
+    'Make its handles large', 'Curve both handles']) {
+    assert.notEqual(classifyRefinement(prompt, 'Left statue').kind, 'shape', prompt);
+  }
+  // Counts may be digits.
+  assert.equal(shape('Add 2 curved handles'), 'brush');
+  assert.equal(shape('Make the base wider with 2 steps'), 'stretch');
+  // A material on the named base stays with the base: the tested wording has one.
+  assert.equal(shape('Give it a wider bronze pedestal'), 'stretch');
   // A prop's own name never counts as a request.
   assert.equal(shape('Make it weathered bronze', 'Leaf'), 'material');
   assert.equal(shape('Polish the leaf', 'Leaf'), 'unclassified');
@@ -404,6 +430,11 @@ test('a drawn shape change runs the redrawn outline in the prop\'s room and keep
   assert.equal((await draw('bad-room', 'Add two large curved handles', handles({ ...room, width: room.width - 2 }))).statusCode, 409);
   assert.equal((await draw('bad-prompt', 'Add wings', handles(room))).statusCode, 409);
   assert.equal((await draw('bad-size', 'Add two large curved handles', { room, ops: [] })).statusCode, 400);
+  // A drawing that would take too long to draw is refused before it is saved.
+  const corners = Array.from({ length: 512 }, (_, i) => i % 2 ? { x: 56, y: 168 } : { x: 0, y: 76 });
+  assert.equal((await draw('too-much', 'Add two large curved handles',
+    { room, ops: [{ tool: 'brush', color: '#743e28', size: 30, points: corners }] })).statusCode, 400);
+  assert.equal(db.read(tx => tx.get('SELECT count(*) AS n FROM refinements WHERE project=?', scope.projectId))?.n, 0);
   assert.equal((await draw('outside', 'Add two large curved handles',
     { room, ops: [{ tool: 'brush', color: '#743e28', size: 6, points: [{ x: 70, y: 110 }] }] })).statusCode, 400);
   // The same words without a drawing keep today's method.
@@ -453,6 +484,55 @@ test('a drawn shape change runs the redrawn outline in the prop\'s room and keep
   assert.ok(live.state === 'built' && leftVariant(live) === last);
   assert.ok(live.variants.some(v => v.id === last) && live.variants.some(v => v.id === leftVariant(scene)));
   await backupPoint(dir, memoryStore());
+});
+
+test('a hosted worker blocks a restored outline job, and a retired outline retry upgrades with its drawing', async t => {
+  const { artworkRoot, db, app, scope, base, artist, room, draw } = await localFixture(t);
+  const server = await redesignProvider(true);
+  t.after(server.close);
+  const local = creativeWorker(db, artworkRoot, { localMaterialRouting: true });
+  const post = (url: string, payload: object) => app.inject({ method: 'POST', url: base + url, headers: artist, payload });
+  const state = (id: string) => db.read(tx => getJob(tx, scope.projectId, id))!;
+
+  // A store restored onto a hosted worker never reaches Structure Control (D55).
+  const restored = (await draw('restored', 'Add two large curved handles', handles(room))).json();
+  let traffic = 0;
+  const probe = async () => { traffic++; throw new Error('Unexpected traffic'); };
+  await runTurn(db, { probe, available: probe, run: probe }, creativeWorker(db, artworkRoot).handler);
+  assert.equal(traffic, 0);
+  assert.equal(state(restored.id).blockedReason, 'unknown_workflow');
+
+  const original = (await draw('source', 'Add two large curved handles', handles(room))).json();
+  await runTurn(db, local.provider(server.origin), local.handler);
+  assert.equal(state(original.id).state, 'completed');
+  const candidate = (state(original.id).checkpoint as { candidate: string }).candidate;
+  const old = db.read(tx => frozen(tx, scope.projectId, original.id));
+  const issueId = db.write(tx => reportIssue(tx, scope.projectId, original.id, { elementId: 'left', text: 'Check the handles' }));
+  const path = '/jobs/' + original.id + '/control';
+  const action = { kind: 'retryElement', elementId: 'left', issueId };
+  const repeat = await post(path, { ...action, requestId: 'repeat' });
+  assert.equal(repeat.statusCode, 200, repeat.body);
+  // The version is retired (D70). The repeat blocks, and only an explicit upgrade moves it on.
+  db.write(tx => {
+    for (const id of [original.id, repeat.json().id]) {
+      tx.run("UPDATE refinements SET spec=json_set(spec,'$.workflow.version','retired') WHERE job=?", id);
+    }
+    tx.run("UPDATE artwork_variants SET record=json_set(record,'$.workflow.version','retired') WHERE id=?", candidate);
+  });
+  await runTurn(db, { probe, available: probe, run: probe }, local.handler);
+  assert.equal(traffic, 0);
+  assert.equal(state(repeat.json().id).blockedReason, 'unknown_workflow');
+  const details = (await app.inject({ url: base + '/refinements/' + repeat.json().id, headers: artist })).json();
+  assert.equal(details.canUpgrade, true);
+  const upgraded = await post(path, { ...action, requestId: 'upgrade', workflow: 'latest', upgradeOf: repeat.json().id });
+  assert.equal(upgraded.statusCode, 200, upgraded.body);
+  const next = db.read(tx => frozen(tx, scope.projectId, upgraded.json().id));
+  assert.deepEqual(next.workflow, { id: 'flux-outline', version: 'v1' });
+  assert.deepEqual(next.operation, old.operation);
+  assert.deepEqual(next.designInput, old.designInput);
+  // The room still holds the registered crop, and the upgrade paints from the same drawing.
+  await runTurn(db, local.provider(server.origin), local.handler);
+  assert.equal(state(upgraded.json().id).state, 'completed');
 });
 
 test('a shape change stays off without the local worker and rejects a part that came out separate', async t => {

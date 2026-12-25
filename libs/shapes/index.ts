@@ -1,7 +1,7 @@
 // The drawn shape change (D41). The editor previews a drawing with this code
 // and the provider paints from it, so both see the same altered picture. It
 // runs in the browser too: no Node or image library imports.
-import { stretchLeft, type BuiltScene, type Dimensions, type Point, type Region, type ShapeDrawing,
+import { drawingBudget, drawingWork, ShapeDrawing, stretchLeft, type BuiltScene, type Dimensions, type Point, type Region,
   type ShapeOp } from '../contracts/index.ts';
 
 /** Both tested settings. A brushed part needs more freedom to look painted. */
@@ -203,12 +203,21 @@ function strokeCoverage(points: readonly Point[], size: number, picture: Dimensi
   // Sample pixel centers.
   const path = points.map(({ x, y }) => ({ x: x - origin.x - 0.5, y: y - origin.y - 0.5 }));
   const reach = radius + 1;
-  const left = Math.max(0, Math.floor(Math.min(...path.map(p => p.x)) - reach));
-  const top = Math.max(0, Math.floor(Math.min(...path.map(p => p.y)) - reach));
-  const right = Math.min(picture.width - 1, Math.ceil(Math.max(...path.map(p => p.x)) + reach));
-  const bottom = Math.min(picture.height - 1, Math.ceil(Math.max(...path.map(p => p.y)) + reach));
+  // A long stroke has too many points to spread into one call.
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const { x, y } of path) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  const left = Math.max(0, Math.floor(minX - reach));
+  const top = Math.max(0, Math.floor(minY - reach));
+  const right = Math.min(picture.width - 1, Math.ceil(maxX + reach));
+  const bottom = Math.min(picture.height - 1, Math.ceil(maxY + reach));
   const width = Math.max(0, right - left + 1), height = Math.max(0, bottom - top + 1);
   const coverage = new Uint8Array(width * height);
+  const far = (radius + 0.5) ** 2;
   let a = path[0]!;
   for (const b of path) {
     const dx = b.x - a.x, dy = b.y - a.y;
@@ -217,7 +226,10 @@ function strokeCoverage(points: readonly Point[], size: number, picture: Dimensi
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
         const t = Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1)));
-        const distance = Math.hypot(x - a.x - t * dx, y - a.y - t * dy);
+        const ox = x - a.x - t * dx, oy = y - a.y - t * dy, square = ox * ox + oy * oy;
+        // Most pixels in the box lie outside the brush.
+        if (square >= far) continue;
+        const distance = Math.sqrt(square);
         const value = Math.round(255 * Math.min(1, Math.max(0, radius + 0.5 - distance)));
         const i = (y - top) * width + x - left;
         if (value > coverage[i]!) coverage[i] = value;
@@ -262,6 +274,8 @@ function stretch(picture: Picture, op: Extract<ShapeOp, { tool: 'stretch' }>, or
 export function redraw(picture: Picture, ops: readonly ShapeOp[], origin: Point, light = lightTone(picture)) {
   const { width, height, rgba, alpha } = picture;
   if (rgba.length !== width * height * 4 || alpha.length !== width * height) throw new RangeError('Expected a room-sized picture');
+  // Submission checks the same budget, so this only stops a drawing that skipped it.
+  if (drawingWork(ops) > drawingBudget) throw new RangeError('Drawing is too large');
   for (const op of ops) {
     if (op.tool === 'stretch') {
       stretch(picture, op, origin, light);
@@ -284,6 +298,33 @@ export function redraw(picture: Picture, ops: readonly ShapeOp[], origin: Point,
     }
   }
   return picture;
+}
+
+/** Whether these changes make a drawing the API accepts. The editor asks before it keeps one. */
+export function fitsDrawing(room: Region, ops: readonly ShapeOp[]) {
+  return ShapeDrawing.safeParse({ room, ops }).success;
+}
+
+/** As much of a stroke, from its start, as the drawing still has room for. */
+export function fitStroke<Stroke extends Exclude<ShapeOp, { tool: 'stretch' }>>(room: Region, ops: readonly ShapeOp[],
+  stroke: Stroke): Stroke | undefined {
+  for (let count = stroke.points.length; count > 0; count--) {
+    const kept = count === stroke.points.length ? stroke : { ...stroke, points: stroke.points.slice(0, count) };
+    if (fitsDrawing(room, [...ops, kept])) return kept;
+  }
+}
+
+/** The part to stretch after an arrow key: moved, or resized from its top left corner, inside the room. */
+export function nudgePart(part: Region, room: Region, dx: number, dy: number, resize: boolean): Region {
+  const right = room.x + room.width, bottom = room.y + room.height;
+  // The room's edge wins over the smallest size.
+  return resize ? {
+    ...part, width: Math.min(right - part.x, Math.max(8, part.width + dx)),
+    height: Math.min(bottom - part.y, Math.max(6, part.height + dy)),
+  } : {
+    ...part, x: Math.max(room.x, Math.min(right - part.width, part.x + dx)),
+    y: Math.max(room.y, Math.min(bottom - part.height, part.y + dy)),
+  };
 }
 
 /** The widest a part can grow around its center inside the room. */

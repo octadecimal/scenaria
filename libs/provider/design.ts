@@ -83,7 +83,10 @@ export function matchesRetiredTrial(evidence: unknown, family: string, processin
 // altered picture then supplies the edges, the starting colors and the mask.
 export function drawOutline(source: Uint8Array, size: Dimensions, room: Region, drawing: ShapeDrawing | undefined,
   sourceId: string, prior?: PriorMask) {
-  if (!drawing || !equal(drawing.room, room)) throw new ProviderError('failed', 'Expected a drawing for this room');
+  // The contract bounds the drawing's size and work. Check it again before any pixel is touched.
+  if (!drawing || !equal(drawing.room, room) || !ShapeDrawing.safeParse(drawing).success) {
+    throw new ProviderError('failed', 'Expected a drawing for this room');
+  }
   const inside = prior && Region.safeParse(prior.region).success && prior.region.x >= room.x && prior.region.y >= room.y
     && prior.region.x + prior.region.width <= room.x + room.width
     && prior.region.y + prior.region.height <= room.y + room.height;

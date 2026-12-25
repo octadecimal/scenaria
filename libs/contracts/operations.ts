@@ -42,10 +42,37 @@ export function stretchLeft(box: Region, width: number) {
   return box.x - Math.floor((width - box.width) / 2);
 }
 
+/** The pixel work one drawing may ask of the browser and the worker. */
+export const drawingBudget = 16_000_000;
+
+/**
+ * About how many pixels a change visits when it is drawn. A stroke is curved
+ * in steps of 2.5 pixels, and each step covers a square around the brush.
+ */
+export function opWork(op: ShapeOp) {
+  if (op.tool === 'stretch') return op.width * op.box.height;
+  const { points, size } = op;
+  let work = (size + 8) ** 2;
+  for (let i = 1; i < points.length; i++) {
+    const dx = Math.abs(points[i]!.x - points[i - 1]!.x), dy = Math.abs(points[i]!.y - points[i - 1]!.y);
+    // Two points are joined by one straight run. More are curved.
+    work += points.length < 3 ? (dx + size + 8) * (dy + size + 8)
+      : Math.max(2, Math.ceil(Math.hypot(dx, dy) / 2.5)) * (size + 8) ** 2;
+  }
+  return work;
+}
+
+export function drawingWork(ops: readonly ShapeOp[]) {
+  let work = 0;
+  for (const op of ops) work += opWork(op);
+  return work;
+}
+
 export const ShapeDrawing = z.strictObject({ room: Region, ops: z.array(ShapeOp).min(1).max(64) })
   .refine(({ room, ops }) => {
     const right = room.x + room.width, bottom = room.y + room.height;
     return ops.reduce((count, op) => count + ('points' in op ? op.points.length : 0), 0) <= 4096
+      && drawingWork(ops) <= drawingBudget
       && ops.every(op => {
         if (op.tool !== 'stretch') {
           return op.points.every(({ x, y }) => x >= room.x && x <= right && y >= room.y && y <= bottom);

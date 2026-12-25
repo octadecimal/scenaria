@@ -41,11 +41,16 @@ const bases = new Set(['base', 'pedestal', 'plinth']);
 const widening = new Set(['wide', 'wider', 'widen', 'widened', 'broad', 'broader', 'broaden']);
 const stepping = new Set(['step', 'steps', 'stepped']);
 const additions = new Set(['leaf', 'leaves', 'handle', 'handles']);
-// Everything else a shape-only instruction may say: how to add it, how many, how big and where.
+// Everything else a shape-only instruction may say: how to add it, how many and where.
 const shaping = new Set(('please give make add adding attach put it its this that the a an my prop object item to on onto of '
-  + 'with and as so at in out from each either both side sides top stem one two three four pair single new another growing '
-  + 'much far lot bit little slightly large larger big bigger small long short thin thick huge tiny curved curving curly '
-  + 'round rounded looping sweeping pointed pointing sticking left right up down upward upwards outward outwards').split(' '));
+  + 'with and as so at in out from each either both side sides top stem one two three four 1 2 3 4 pair single new another '
+  + 'growing much far lot bit little slightly pointing sticking left right up down upward upwards outward outwards').split(' '));
+// How big or what form. These count only right before the part they describe: "a large
+// curved handle". On their own they resize or reshape the whole prop, which is untested.
+const describing = new Set(('large larger big bigger small long short thin thick huge tiny curved curving curly round '
+  + 'rounded looping sweeping pointed').split(' '));
+// "Make the handles curved" changes a part that is already there. An added part is new.
+const existing = new Set(['the', 'its', 'this', 'that', 'both', 'each', 'either']);
 
 function words(text: string, label: string) {
   const split = (value: string) => value.replace(/['’]s\b/g, '').split(/[^a-z0-9]+/).filter(Boolean);
@@ -67,20 +72,35 @@ function words(text: string, label: string) {
 function shapeOnly(text: string, label: string): 'stretch' | 'brush' | undefined {
   // "The same seated stone lion, with a wider base" first describes what stays.
   // That description asks for nothing, up to the "with", "on", "and" or "but" that follows it.
-  const request = text.replace(/\bsame\b[^,.;:]*?(?=\b(?:with|on|and|but|plus)\b|[,.;:]|$)/g, 'prop ');
+  // Only at the very start: anywhere else "same" could hide a second change. The description
+  // also ends where it starts to say how the prop should now be ("in bronze", "as a lion").
+  const request = text.replace(/^(?:the |this )?same\b[^,.;:]*?(?=\b(?:with|on|and|but|plus|in|as|of|made|now|only|except|while)\b|[,.;:]|$)/, 'prop ');
+  // A pattern is a surface request, whatever else the words say.
+  if (patternPrompt.test(text)) return;
   const all = words(request, label);
+  const part = (word: string) => bases.has(word) || stepping.has(word) || additions.has(word);
+  const adjective = (word: string) => describing.has(word) || widening.has(word) || shades.has(word) || materials.has(word);
   if (!all.every((word, i) => {
-    if (bases.has(word) || widening.has(word) || stepping.has(word) || additions.has(word) || shaping.has(word)) return true;
+    if (part(word) || widening.has(word) || shaping.has(word)) return true;
+    // The noun these adjectives lead to.
+    const noun = all.slice(i + 1).find(value => !adjective(value)) ?? '';
+    if (describing.has(word)) return part(noun);
     // A color or material right before a part describes that part: the artist paints an
     // added part in its own color, and a stretched base keeps the material it has.
-    const part = all.slice(i + 1).find(value => !shades.has(value) && !materials.has(value)) ?? '';
-    return (shades.has(word) && additions.has(part)) || (materials.has(word) && bases.has(part));
+    return (shades.has(word) && additions.has(noun)) || (materials.has(word) && bases.has(noun));
   })) return;
   // Widening and steps are tested on a base only, never on a whole prop or an added part.
   const base = all.some(word => bases.has(word));
   const stretch = all.some(word => widening.has(word) || stepping.has(word));
+  const added = all.findIndex(word => additions.has(word));
+  if (added >= 0) {
+    // The first mention must introduce the part, not point at one the prop already has.
+    let before = added - 1;
+    while (before >= 0 && adjective(all[before]!)) before--;
+    if (existing.has(all[before] ?? '')) return;
+  }
   if (stretch) return base ? 'stretch' : undefined;
-  return all.some(word => additions.has(word)) ? 'brush' : undefined;
+  return added >= 0 ? 'brush' : undefined;
 }
 
 function normalize(text: string) {
