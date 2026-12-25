@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dimensions } from '../../../libs/contracts/index.ts';
-import { artwork } from '../home/Artwork.tsx';
 import { denied } from '../home/http.ts';
 import type { Access, DocumentSession } from './session.ts';
 
@@ -10,7 +9,7 @@ type Request = { id: string; visible: () => boolean; size?: Dimensions };
 type Listener = (url: string | null) => void;
 type Task = { request: Request; listeners: Map<Listener, () => boolean>; controller?: AbortController };
 
-function source({ client, signal, expire }: Pick<Access, 'client' | 'signal' | 'expire'>, session: DocumentSession) {
+function source({ signal, expire }: Pick<Access, 'signal' | 'expire'>, session: DocumentSession) {
   const waiting = new Map<string, Task>();
   const cache = new Map<string, string | null>();
   let running = 0;
@@ -19,10 +18,7 @@ function source({ client, signal, expire }: Pick<Access, 'client' | 'signal' | '
     let image: ImageBitmap;
     if (bytes && size && bytes.length === size.width * size.height * 4) {
       image = await createImageBitmap(new ImageData(new Uint8ClampedArray(bytes), size.width, size.height));
-    } else {
-      const response = await artwork(client.file(id), session.path, active);
-      image = await createImageBitmap(await response.blob());
-    }
+    } else image = await session.picture(id, active);
     try {
       active.throwIfAborted();
       const canvas = document.createElement('canvas');
@@ -90,8 +86,8 @@ function source({ client, signal, expire }: Pick<Access, 'client' | 'signal' | '
     },
   };
 }
-export function useThumbnails(client: Access['client'], signal: AbortSignal, expire: Access['expire'], session: DocumentSession) {
-  const thumbnails = useMemo(() => source({ client, signal, expire }, session), [client, signal, expire, session]);
+export function useThumbnails(signal: AbortSignal, expire: Access['expire'], session: DocumentSession) {
+  const thumbnails = useMemo(() => source({ signal, expire }, session), [signal, expire, session]);
   useEffect(() => {
     signal.addEventListener('abort', thumbnails.clear);
     return () => {

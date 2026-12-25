@@ -51,6 +51,11 @@ single [scene controller](../scene/README.md) through subsequent job and
 revision events. Fetch private artwork through the current project session.
 Clear the decoded images when that session ends.
 
+`LiveScene` reads, sends and keeps everything through its
+[`DocumentSession`](session.ts) and a narrow job client. Keep requests and
+browser storage behind them, because a tour runs the same editor on an
+[in-memory sample](../tours/sample.ts) that must not reach a project.
+
 Use the shared Chat history for issue links, including earlier pages.
 Use Compare concept to review the assembly. Use source coordinates for
 corrections and compare each candidate with its registered effects.

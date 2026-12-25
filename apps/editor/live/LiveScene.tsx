@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { JobControl, JobView, SubmitRefinement, type ComparisonReceipt,
+import { JobControl, SubmitRefinement, type ComparisonReceipt,
   type JobSnapshot, type Region, type ShapeDrawing, type SubmitComparison } from '../../../libs/contracts/index.ts';
 import { JobHttpError } from '../../../libs/job-client/index.ts';
 import { planRefinementRoute, workflowMethodLabel } from '../../../libs/refinements/routing.ts';
 import { sceneView } from '../../../libs/renderer/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
 import { controlJob, GenerationReady, JobStatus, useChatHistory, type IssueEntry } from '../home/Jobs.tsx';
-import { denied } from '../home/http.ts';
+import { denied, type Session } from '../home/http.ts';
 import type { SceneController } from '../scene/controller.ts';
 import type { Inspection } from '../scene/Canvas.tsx';
 import { SceneEditor } from '../scene/SceneEditor.tsx';
@@ -16,11 +16,12 @@ import { WorkbenchIcon, WorkbenchSection } from '../Workbench.tsx';
 import { useConversationChat } from './ConversationChat.tsx';
 import { projectConversation, type ComparisonMethod, type ConversationComparison } from './conversation.ts';
 import { Thumbnail, useThumbnails } from './Thumbnail.tsx';
-import { resource, type Access, type DocumentSession } from './session.ts';
+import type { Access, DocumentSession, SceneClient } from './session.ts';
 import { shapeRoom } from '../../../libs/shapes/index.ts';
 import { cutoutIn, drawingRoom, savedDrawing, SideBySide, useShapeStep, type ShapeRequest } from './shape.tsx';
 
-type Props = Access & {
+type Props = Pick<Access, 'project' | 'signal' | 'expire'> & {
+  account: Omit<Session, 'csrfToken'>; client: SceneClient;
   controller: SceneController; document: DocumentSession; snapshot: JobSnapshot;
   status: ReactNode; info: ReactNode; conceptId: string | undefined;
   offline: boolean; refresh: () => Promise<void>;
@@ -103,7 +104,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     return next;
   });
   const shape = useShapeStep({
-    scene, files: document.artwork, projectId: project.projectId, load: document.image,
+    scene, files: document.artwork, drawings: document.drawings, load: document.image,
     ready: ready && !account.generationDisabled, paint: paintShape,
     changed: elementId => {
       // A run on the old artwork is no longer followed here. It stays in Chat, and its result stays a candidate.
@@ -145,7 +146,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [roomKey]);
   const saved = variant && element?.kind === 'prop' && !shape.step
-    ? savedDrawing(project.projectId, selected, variant.id, room?.room) : undefined;
+    ? savedDrawing(document.drawings, selected, variant.id, room?.room) : undefined;
   const groups = snapshot.comparisons ?? [];
   const selectedGroups = groups.filter(group => group.request.elementId === selected);
   const ownGroup = selectedGroups.at(-1);
@@ -264,7 +265,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     const target = scene.hierarchy.elements.find(e => e.id === elementId);
     if (!target || !('assetId' in target)) return;
     void show(elementId, async () => {
-      const item = await resource(document.path, '/candidates/' + id, Candidate, signal);
+      const item = await document.read('/candidates/' + id, Candidate);
       if (item.elementId !== elementId || item.artwork.variant.id !== id || item.jobId !== jobId ||
         item.artwork.variant.assetId !== target.assetId || (design && item.variantId !== design.group.request.variantId)) {
         throw new Error('Candidate does not match selection');
@@ -352,7 +353,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     wait(true);
     fail('');
     try {
-      const job = await resource(document.path, path, JobView, signal, account.csrfToken, command.data);
+      const job = await document.send(path, command.data);
       requests.current.delete(key);
       if (endedWithoutResult(job)) {
         const outcome = job.state === 'failed' ? 'failed' : 'was ' + job.state;
@@ -436,7 +437,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     // A prop being painted shows that run with its own drawing. No other drawing opens under it.
     const running = painting.get(elementId);
     if (running) {
-      const kept = savedDrawing(project.projectId, elementId, running.variantId, shapeRoom(scene, elementId)?.room);
+      const kept = savedDrawing(document.drawings, elementId, running.variantId, shapeRoom(scene, elementId)?.room);
       if (!kept) return;
       [text, drawing, run] = [kept.prompt, kept.drawing, false];
     }
@@ -506,7 +507,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const method = item?.artwork.workflow && workflowMethodLabel(item.artwork.workflow.id);
   const conversation = projectConversation(snapshot, [reader.history], scene, item && redesign
     ? { actionId: redesign.group.request.actionId, jobId: item.jobId } : undefined);
-  const thumbnails = useThumbnails(client, signal, expire, document);
+  const thumbnails = useThumbnails(signal, expire, document);
   const displayedPair = displayedGroup && conversation.comparisons.get(displayedGroup.request.actionId);
   function resolveTarget({ actionId, elementId, jobId }: ComparisonTarget) {
     const pair = conversation.comparisons.get(actionId);
@@ -606,7 +607,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
                 else fail('Job control was not confirmed. Check the current state.');
               } finally { wait(false); }
             }} /> : <p>Unavailable</p>}
-        {open && job?.state === 'blocked' && <Blocked path={document.path} jobId={job.id} jobs={snapshot.jobs}
+        {open && job?.state === 'blocked' && <Blocked document={document} jobId={job.id} jobs={snapshot.jobs}
           {...{ scene, signal, expire, send }} ready={false} />}
         {job?.state === 'failed' && <p>No usable image returned. Check the local worker.</p>}
         {job?.state === 'cancelled' && <p>Stopped without a result.</p>}
@@ -999,7 +1000,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     }} chat={(_, canGenerate) => <>
       <div className="conversation-project"><GenerationReady value={ready && canGenerate}>{info}</GenerationReady></div>
       {!account.generationDisabled && snapshot.jobs.filter(job => job.state === 'blocked' && !job.comparisonId).map(job =>
-        <Blocked key={job.id} path={document.path} jobId={job.id} jobs={snapshot.jobs}
+        <Blocked key={job.id} document={document} jobId={job.id} jobs={snapshot.jobs}
           {...{ scene, signal, expire, send }} ready={ready && canGenerate}
           redraw={account.localMaterialRouting && !shape.step && !mode ? draw : undefined}
           painting={elementId => painting.has(elementId)} />)}

@@ -1,0 +1,285 @@
+import { ChatPage, JobSnapshot, SubmitRefinement, type BuiltScene, type ChatMessage, type JobControl, type JobPayload, type JobView,
+  type Point, type VariantRef, type Workflow } from '../../../libs/contracts/index.ts';
+import { JobHttpError } from '../../../libs/job-client/index.ts';
+import { outlineWorkflow, planRefinementRoute } from '../../../libs/refinements/routing.ts';
+import { applyEdit, LockError, SceneConflict, type EditCommand } from '../../../libs/scene/index.ts';
+import type { SavedDrawing } from '../live/drawings.ts';
+import type { Candidate } from '../live/inspection.tsx';
+import type { DocumentSession, SceneClient } from '../live/session.ts';
+import { SceneController } from '../scene/controller.ts';
+import { Rejected } from '../scene/revisions.ts';
+
+type ChatEntry = JobSnapshot['chat']['entries'][number];
+type Change = Extract<JobPayload, { kind: 'refine' }>['change'];
+
+/** What a request asks for: the prop, the change, and the artwork it had when it was asked. */
+export type SampleRequest = { elementId: string; change: Change; original: VariantRef };
+/** A finished prop as RGBA. It keeps the original's crop and pivot unless it says otherwise. */
+export type SampleResult = { picture: Uint8Array; crop?: VariantRef['crop']; pivot?: Point };
+
+/** What one tour brings to the sample. The sample copies it and never changes it. */
+export type SampleInput = {
+  name: string; scene: BuiltScene; conceptId: string;
+  // Decoded RGBA, by picture. Samples share these bytes.
+  pictures: ReadonlyMap<string, Uint8Array>;
+  jobs: readonly JobView[];
+  // Prompts, updates and issues, oldest first.
+  chat: readonly { jobId: string; message: ChatMessage }[];
+  // Nothing means this tour has no result for that request. The job then ends without one.
+  result: (request: SampleRequest) => SampleResult | undefined | Promise<SampleResult | undefined>;
+};
+
+/** The newest 50 entries before a cursor, oldest first, as the server pages Chat. */
+export function chatPage(rows: readonly ChatEntry[], before = Number.MAX_SAFE_INTEGER) {
+  const window = rows.filter(entry => entry.sequence < before).slice(-51);
+  const entries = window.slice(-50);
+  return ChatPage.parse({ entries, before: window.length > 50 ? entries[0]!.sequence : null });
+}
+
+const steps = 5;
+const refused = (error: unknown) => error instanceof SceneConflict || error instanceof LockError;
+
+/**
+ * A project that exists only in memory, for the real editor to run on. It can't
+ * reach a project: it holds no address, file path, session token or event stream.
+ */
+export function createSample(input: SampleInput, { confirm, stepMs = 480 }: {
+  confirm: (question: string) => boolean; stepMs?: number;
+}) {
+  const ownerId = 'sample';
+  const stop = new AbortController();
+  const listeners = new Set<() => void>();
+  const pictures = new Map(input.pictures);
+  const drawings = new Map<string, SavedDrawing>();
+  const requests = new Map<string, SampleRequest>();
+  const candidates = new Map<string, Omit<Candidate, 'current' | 'currentRevision' | 'superseded' | 'pivot'>>();
+  let scene = structuredClone(input.scene);
+  let jobs = [...input.jobs];
+  let revisions = 0;
+  // The one job being worked on. A new object for each run, so a late result can't finish another run.
+  let running: { id: string; timer?: ReturnType<typeof setTimeout> } | undefined;
+
+  const rows: ChatEntry[] = [];
+  function say(jobId: string, message: ChatMessage) {
+    const job = jobs.find(item => item.id === jobId)!;
+    rows.push({ sequence: rows.length + 1, jobId, requestId: job.requestId, attempt: job.attempt, message });
+  }
+  for (const { jobId, message } of input.chat) say(jobId, message);
+  const read = () => JobSnapshot.parse({ projectId: scene.projectId, jobs, chat: chatPage(rows), cursor: rows.length });
+  let snapshot = read();
+  function publish() {
+    snapshot = read();
+    listeners.forEach(listener => listener());
+  }
+  function update(id: string, changes: Partial<JobView>) {
+    jobs = jobs.map(job => job.id === id ? { ...job, ...changes } : job);
+    publish();
+  }
+
+  // The sample's shadows and glows are part of its art, so these pictures are empty.
+  function addEffects({ crop: { output }, effects }: VariantRef) {
+    for (const id of Object.values(effects ?? {})) {
+      if (!pictures.has(id)) pictures.set(id, new Uint8Array(output.width * output.height * 4));
+    }
+  }
+  scene.variants.forEach(addEffects);
+
+  function prop(id: string) {
+    const element = scene.hierarchy.elements.find(node => node.id === id);
+    const variant = element?.kind === 'prop' && scene.variants.find(item => item.id === element.variantId);
+    return element?.kind === 'prop' && variant ? { element, variant } : undefined;
+  }
+
+  function work() {
+    const next = !running && !stop.signal.aborted && jobs.find(job => job.state === 'queued');
+    if (!next) return;
+    const run: NonNullable<typeof running> = running = { id: next.id };
+    let step = Math.round(next.progress * steps);
+    update(next.id, { state: 'running' });
+    const tick = () => {
+      if (++step >= steps) return void finish(run);
+      run.timer = setTimeout(tick, stepMs);
+      update(run.id, { progress: step / steps });
+    };
+    run.timer = setTimeout(tick, stepMs);
+  }
+  function halt() {
+    clearTimeout(running?.timer);
+    running = undefined;
+  }
+  async function finish(run: NonNullable<typeof running>) {
+    const request = requests.get(run.id)!;
+    let result: SampleResult | undefined;
+    try { result = await input.result(request); } catch (error) { console.error('Sample result failed', error); }
+    if (running !== run || stop.signal.aborted) return;
+    const { elementId, change, original } = request;
+    const { name } = prop(elementId)!.element;
+    running = undefined;
+    if (result) {
+      const id = run.id + '-result';
+      const { crop = original.crop, pivot = original.pivot } = result;
+      const variant: VariantRef = { ...original, id, crop, pivot, maskId: id + '-mask',
+        effects: { shadow: id + '-shadow', glow: id + '-glow' } };
+      pictures.set(id, result.picture);
+      addEffects(variant);
+      const workflow: Workflow | undefined = change.kind === 'shape' ? outlineWorkflow
+        : change.kind === 'prompt' ? planRefinementRoute(change.prompt, name, original, true).workflow : undefined;
+      candidates.set(id, { jobId: run.id, elementId, variantId: original.id, artwork: { variant, ...(workflow && { workflow }),
+        ...(change.kind !== 'mask' && { settings: { operation: { prompt: change.prompt,
+          ...(change.kind === 'shape' && { drawing: change.drawing }) } } }) } });
+      say(run.id, { kind: 'summary', text: name + ' variant is ready.' });
+      update(run.id, { state: 'completed', progress: 1, result: { kind: 'candidate', elementId, variantId: id } });
+    } else {
+      say(run.id, { kind: 'summary', text: 'This sample has no result ready for that request on ' + name + '. Nothing changed.' });
+      update(run.id, { state: 'failed' });
+    }
+    work();
+  }
+
+  function submit(command: object) {
+    const { requestId, payload } = SubmitRefinement.parse(command);
+    const { elementId, change } = payload;
+    const repeated = jobs.find(job => job.requestId === requestId);
+    if (repeated) return repeated;
+    const original = prop(elementId)?.variant;
+    if (!original || original.id !== payload.variantId || scene.revisionId !== payload.revisionId) throw new JobHttpError(409);
+    const id = 'sample-job-' + (requests.size + 1);
+    requests.set(id, { elementId, change, original });
+    jobs = [...jobs, { id, requestId, state: 'queued', progress: 0, pauseRequested: false, attempt: 1, warning: null, result: null }];
+    const { revisionId, variantId } = payload;
+    say(id, change.kind === 'mask' ? { kind: 'action', action: { kind: 'refine', elementId, revisionId, variantId } }
+      : { kind: 'prompt', prompt: change.prompt, elementId });
+    publish();
+    work();
+    return jobs.find(job => job.id === id)!;
+  }
+  function control(id: string, action: JobControl) {
+    const { state } = jobs.find(job => job.id === id) ?? {};
+    const active = state === 'queued' || state === 'running';
+    const next = action.kind === 'cancel' && (active || state === 'paused') ? 'cancelled'
+      : action.kind === 'pause' && active ? 'paused' : action.kind === 'resume' && state === 'paused' ? 'queued' : undefined;
+    if (!next) throw new JobHttpError(409);
+    if (running?.id === id) halt();
+    say(id, { kind: 'action', action });
+    update(id, { state: next });
+    work();
+    return jobs.find(job => job.id === id)!;
+  }
+
+  function edit(command: EditCommand, confirmation?: string) {
+    const receipt = applyEdit(scene, command, { actor: 'artist', revisionId: 'sample-' + ++revisions, confirmation });
+    scene = receipt.scene;
+    return receipt;
+  }
+  const session: DocumentSession['session'] = {
+    ownerId, current: () => ownerId,
+    // Nothing else edits a sample, so no change arrives from elsewhere.
+    subscribe: () => () => {},
+    api: {
+      open: async () => scene,
+      list: async () => [],
+      compare: async () => { throw new Rejected('This sample has no saved history.'); },
+      async save(write) {
+        if (write.path !== '/commands') throw new Rejected('This sample doesn’t keep a history.');
+        const { command, confirmation } = write.body;
+        try { return edit(command, confirmation).scene; } catch (error) {
+          if (!refused(error)) throw error;
+          throw Object.assign(new Rejected('The saved scene changed. Review it before continuing.'), { saved: scene });
+        }
+      },
+    },
+  };
+  function select({ jobId, elementId, variantId, currentRevision, pivot, artwork: { variant } }: Candidate, allowOverride: boolean) {
+    const requestId = crypto.randomUUID();
+    const added = !scene.variants.some(item => item.id === variant.id);
+    const command: EditCommand = { commandId: requestId, expectedRevision: currentRevision, target: elementId,
+      expected: { type: 'SelectVariant', variantId },
+      edit: { type: 'SelectVariant', variantId: variant.id, ...(added && { variant }), initialPivot: pivot } };
+    let receipt: ReturnType<typeof edit>;
+    try { receipt = edit(command); } catch (error) {
+      if (!refused(error)) throw error;
+      if (!allowOverride || !(error instanceof LockError) || !error.confirmation
+        || !confirm('Override protection for this replacement only? The lock will stay on.')) {
+        throw new Rejected('Replacement not applied. Check locks and compare the latest artwork.');
+      }
+      receipt = edit(command, error.confirmation);
+    }
+    say(jobId, { kind: 'action', action: { kind: 'select', requestId, revisionId: currentRevision, elementId, variantId,
+      candidateId: variant.id } });
+    publish();
+    return receipt;
+  }
+  function held(id: string) {
+    if (!pictures.has(id)) throw new Error('The sample has no picture named ' + id);
+  }
+  const document: DocumentSession = {
+    session,
+    artwork: () => pictures,
+    image: async id => held(id),
+    variant: async ({ id, effects }) => [id, ...Object.values(effects ?? {})].forEach(held),
+    async picture(id) {
+      held(id);
+      const { width, height } = [...scene.variants, ...Array.from(candidates.values(), item => item.artwork.variant)]
+        .find(variant => variant.id === id)!.crop.output;
+      return createImageBitmap(new ImageData(new Uint8ClampedArray(pictures.get(id)!), width, height));
+    },
+    async read(suffix, schema) {
+      const item = candidates.get(suffix.replace('/candidates/', ''));
+      const live = item && prop(item.elementId);
+      if (!live) throw new Rejected('This result is unavailable. Compare the latest artwork.');
+      const { artwork: { variant }, variantId } = item;
+      const { variantId: current, pivots } = live.element;
+      // A pivot the artist set still fits a result with the same crop.
+      const kept = variant.crop === requests.get(item.jobId)!.original.crop ? pivots?.[variantId] : undefined;
+      return schema.parse({ ...item, current, currentRevision: scene.revisionId,
+        superseded: current !== variantId && current !== variant.id,
+        pivot: pivots?.[variant.id] ?? kept ?? variant.pivot });
+    },
+    async send(suffix, command) {
+      // The editor can also ask to rebuild a flagged element. A sample has nothing to rebuild it with.
+      if (suffix !== '/refinements') throw new JobHttpError(409);
+      return submit(command);
+    },
+    apply: (item, allowOverride = true) => async () => {
+      const { inverse } = select(item, allowOverride);
+      return { scene, inverse };
+    },
+    drawings: {
+      saved: elementId => drawings.get(elementId),
+      keep(elementId, drawing) {
+        if (drawing) drawings.set(elementId, drawing);
+        else drawings.delete(elementId);
+        return true;
+      },
+    },
+  };
+  const client: SceneClient = {
+    history: async before => chatPage(rows, before),
+    control: async (id, action) => control(id, action),
+    async job(id) {
+      const job = jobs.find(item => item.id === id);
+      if (!job) throw new Rejected('The sample has no such job.');
+      return job;
+    },
+    // Comparing two methods belongs to a local trial, which a sample doesn't offer.
+    comparisonReadiness: async () => ({ enabled: false, eligible: [], limit: '' }),
+    compare: async () => { throw new JobHttpError(409); },
+  };
+  return {
+    client, document, signal: stop.signal, conceptId: input.conceptId,
+    project: { projectId: scene.projectId, sceneId: scene.sceneId, name: input.name },
+    // A sample always behaves like the local app.
+    account: { account: { id: ownerId, username: 'Sample' }, localMaterialRouting: true as const },
+    controller: new SceneController(scene, session, confirm),
+    snapshot: () => snapshot,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    close() {
+      stop.abort();
+      halt();
+    },
+  };
+}
+export type Sample = ReturnType<typeof createSample>;

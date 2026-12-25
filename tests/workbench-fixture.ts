@@ -1,8 +1,11 @@
 import {
-  BuiltScene, ChatPage, ComparisonReceipt, JobSnapshot, type ChatMessage, type Element, type JobView, type VariantRef,
+  BuiltScene, ComparisonReceipt, JobSnapshot, type ChatMessage, type Element, type JobView, type VariantRef,
 } from '../libs/contracts/index.ts';
-import { scene } from '../libs/testing/index.ts';
 import type { Candidate } from '../apps/editor/live/inspection.tsx';
+import { chatPage as workbenchPage } from '../apps/editor/tours/sample.ts';
+import { harborScene } from '../apps/editor/tours/saffron-quay.ts';
+
+export { workbenchPage };
 
 type ChatEntry = JobSnapshot['chat']['entries'][number];
 type Prop = Extract<Element, { kind: 'prop' }>;
@@ -17,60 +20,6 @@ const filler = [
   'Interruption dismissed', 'Placement saved for Stone urn.', 'Refinement requested', 'Right lantern variant is ready.',
   'Candidate selected', 'Snapshot saved before the sign pass.', 'Reels locked.', 'Placement saved for Title sign.',
 ];
-
-// Match chatHistory: take the newest 50 strictly before the cursor, then return them in ascending sequence.
-export function workbenchPage(rows: readonly ChatEntry[], before = Number.MAX_SAFE_INTEGER) {
-  const window = rows.filter(entry => entry.sequence < before).slice(-51);
-  const entries = window.slice(-50);
-  return ChatPage.parse({ entries, before: window.length > 50 ? entries[0]!.sequence : null });
-}
-
-function harborScene() {
-  const document = scene();
-  const { elements, roots } = document.hierarchy;
-  const layout = document.layouts.landscape;
-  const { placements } = layout;
-  const source = { width: 1600, height: 900 };
-  layout.size = source;
-  layout.safeArea = { x: 0, y: 0, ...source };
-  document.grid.opening = { x: 374, y: 174, width: 852, height: 512 };
-  const lantern = elements.find((element): element is Prop => element.id === 'left' && element.kind === 'prop')!;
-  const original = document.variants.find(variant => variant.id === 'left-1')!;
-  const props = [
-    { id: 'urn', name: 'Stone urn' },
-    { id: 'sign', name: 'Title sign' },
-  ];
-  for (const { id, name } of props) {
-    const children = lantern.children.map(child => child.replace('left', id));
-    elements.push({ ...lantern, id, name, children, variantId: id + '-1', assetId: id });
-    for (const [index, child] of lantern.children.entries()) {
-      const sprite = elements.find(element => element.id === child)!;
-      elements.push({ ...sprite, id: children[index]! });
-      placements[children[index]!] = { ...placements[child]! };
-    }
-    placements[id] = { ...placements.left! };
-    document.variants.push({
-      ...original, id: id + '-1', assetId: id,
-      maskId: id + '-cutout', effects: { shadow: id + '-shadow-1', glow: id + '-glow-1' },
-    });
-  }
-  roots.splice(0, roots.length, 'sign', 'left', 'right', 'urn', 'frame', 'reels', 'plate');
-  elements.find(element => element.id === 'frame')!.name = 'Brass frame';
-  elements.find(element => element.id === 'reels')!.name = 'Reels';
-  elements.find(element => element.id === 'plate')!.name = 'Harbor dusk';
-  const bounds = {
-    sign: [584, 40, 432, 112], left: [78, 130, 234, 430], right: [1288, 130, 234, 430],
-    urn: [1296, 640, 218, 220], frame: [350, 150, 900, 560], plate: [2, 2, 1596, 896],
-  } as const;
-  for (const [id, [x, y, width, height]] of Object.entries(bounds)) {
-    const variant = document.variants.find(item => item.assetId === id)!;
-    const pivot = { x: width / 2, y: height / 2 };
-    variant.pivot = pivot;
-    variant.crop = { source, region: { x, y, width, height }, output: { width, height } };
-    placements[id] = { ...placements[id]!, position: { x: x + pivot.x, y: y + pivot.y } };
-  }
-  return document;
-}
 
 export function workbenchStory() {
   const document = harborScene();
