@@ -249,6 +249,37 @@ test('a run that waits, is interrupted or finishes while the artist is elsewhere
   }
 });
 
+test('Save for later says when this browser can’t keep the drawing, and leaves it open', async ({ page }) => {
+  const stack = await redesignPreview(0, undefined, 'default-routing');
+  try {
+    // Browser storage refuses every write until the test frees it. Reading still works.
+    await page.addInitScript(() => {
+      const { setItem } = Storage.prototype;
+      Storage.prototype.setItem = function (key, value) {
+        if (!document.documentElement.dataset.storageFreed) throw new DOMException('Storage is full', 'QuotaExceededError');
+        setItem.call(this, key, value);
+      };
+    });
+    await openLantern(page, stack);
+    const panel = await drawOneChange(page);
+    const save = panel.getByRole('button', { name: 'Save for later', exact: true });
+    await save.click();
+    await expect(panel.getByRole('status')).toHaveText('This browser couldn’t save the drawing. It is still open here.');
+    await expect(page.locator('.shape-pad')).toBeVisible();
+    await expect(panel.getByText('1 change drawn. Takes about 20 seconds.')).toBeVisible();
+    expect(await page.evaluate(key => localStorage.getItem(key), savedKey(stack, 'left'))).toBeNull();
+
+    // Once storage works, the same drawing is kept and the step closes.
+    await page.evaluate(() => { document.documentElement.dataset.storageFreed = 'true'; });
+    await save.click();
+    await expect(page.locator('.shape-pad')).toHaveCount(0);
+    await button(page, 'Continue saved drawing').click();
+    await expect(panel.getByText('1 change drawn. Takes about 20 seconds.')).toBeVisible();
+  } finally {
+    await stack.close();
+  }
+});
+
 test('a result that can’t be used keeps the drawing', async ({ page }) => {
   const stack = await redesignPreview(0, [detachedSeed], 'default-routing');
   try {
