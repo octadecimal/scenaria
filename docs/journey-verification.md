@@ -758,8 +758,13 @@ white stone slabs with no outer edge in view. They count as whole, as three
 cropped kept paintings did, with the picture's edge as their outer edge. So all
 eight golden and bronze paintings qualify.
 
-**Limits.** [The scoring code](../tests/frame-scoring.ts) holds the frozen
-limits. All corrections below came before any candidate ran.
+**Limits.** Every table in this section was scored with the scoring code as
+frozen, which is
+[the version in commit 318a8ba](https://github.com/octadecimal/scenaria/blob/318a8ba4f9dd90ff0994b78009572a36907a9805/tests/frame-scoring.ts).
+[Today's scoring code](../tests/frame-scoring.ts) has the same limits and two
+corrections made after the results were known, described under
+[Scorer corrections](#scorer-corrections). All corrections in this list came
+before any candidate ran.
 
 - The first check flagged four frames that had been judged clean. Their traces
   had cut off dark rims and knobs, so every trace was reread and 13 were
@@ -768,6 +773,12 @@ limits. All corrections below came before any candidate ran.
   to 1.5 scene pixels wide.
 - The warning must catch backdrop bands longer than 8 px, as the plan says. The
   first version looked for bands deeper than 8 px.
+- An inner edge is compared with the marks up to 3 px along the side as well as
+  across it, so that sloping ornament isn't counted as a fault. This was in the
+  code when the limits were frozen, but this list left it out until a review
+  found it. It lets an edge that slopes at 45° sit about 5 px from its mark, and
+  a narrow tooth of ornament can split one band of backdrop into two that are
+  each short enough to pass.
 
 Today's cutouts then failed on all 13 frames with a fault found by eye and
 passed on all 13 judged clean. Of six borderline frames, three failed.
@@ -847,15 +858,45 @@ doesn't depend on the cutout it checks.
 
 **Trade-offs.** The candidates were tuned on the same 51 paintings that score
 them. The traces were also used during tuning, to measure how far detected edges
-were off and to locate faults. For candidate 5 that included edge offsets,
-colour profiles at the marked edges and counts of pixels far from the marks, on
-about 17 unscored versions. The frozen scorer never ran on one of them. The kept
-results flattered candidates 2 to 5, as the new paintings show: 30 of 30 clean
-on the kept set and 2 of 8 on the new one. The new paintings were traced once,
-after the freeze, and their inner edges under a cast shadow are the least
-certain marks. The outer edge has no extra pixel for the painting's grid,
-although the reason given for inner edges applies there too. This was noticed
-only after candidate 4 had been scored, so the frozen limit stands.
+were off and to locate faults. For candidate 5 that included edge offsets and
+colour profiles at the marked edges, on about 17 unscored versions. It also
+included, for each version, counts of cutout pixels farther than 2.5, 3.5 and
+4.5 px beyond the marked outer edge, and of rail pixels cut away at those
+depths. 3.5 px is the scorer's own cutoff for the outer edge, and the outer edge
+is where candidate 4 failed. Those counts lacked only the scorer's run length,
+so each version was close to being scored at the outer edge before the one
+recorded score. Candidate 5's clean result on the kept paintings is therefore
+weak evidence, as the new paintings show: 30 of 30 clean on the kept set and 2
+of 8 on the new one. The new paintings were traced once, after the freeze, and
+their inner edges under a cast shadow are the least certain marks. The outer
+edge has no extra pixel for the painting's grid, although the reason given for
+inner edges applies there too. This was noticed only after candidate 4 had been
+scored, so the frozen limit stands.
+
+#### Scorer corrections
+
+A review after the results found two faults in the scoring code. Both are
+corrected in today's code, and the limits are unchanged.
+
+- A rail cut short couldn't be found on a side where the marked rail reaches
+  the edge of the crop, because depth was measured only to unmarked pixels
+  inside the crop. Everything beyond the crop now counts as unmarked. The check
+  for a missing or streaky rail already stopped 3 px before the crop's edge and
+  didn't need the change.
+- An inner edge that started early in some places and late in others was held
+  to the limit once for each direction, so it could be wrong along up to 4% of a
+  side, or for 16 px in a row. Both directions now share the one limit in the
+  plan, and the result still names each kind.
+
+The corrected code was then run once on the cutouts already saved, for today's
+method and all five candidates on the kept paintings, and for today's method
+and candidate 5 on the new ones. This was a diagnostic made after the results
+were known. It decides nothing and nothing was tuned from it. One frame changes:
+a kept frame whose right rail runs off the painting was scored clean for
+candidates 2 and 3 and is cut short along 18 px and 14 px there. Candidate 2
+would have 14 faulty frames and 16 clean, and candidate 3 would have 8 and 22.
+No verdict changes for today's cutouts, candidates 1, 4 or 5, or any new
+painting, so the outcome is the same.
 
 No cutout or warning code is committed, because none won. These are engineering
 results, not artist acceptance.

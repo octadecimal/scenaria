@@ -173,9 +173,14 @@ export function scoreFrame(
       early.push(start < Math.min(...near) - edge - grid);
       late.push(start > Math.max(...near) + edge + grid);
     }
-    for (const [kind, flags] of [['starts-early', early], ['starts-late', late]] as const) {
-      const { longest, total } = runs(flags);
-      if (longest > run || total > share * flags.length) faults.push({ kind, side, pixels: longest });
+    // One limit covers both directions: a run or a share of the side may mix
+    // them. Each kind that is over the limit alone is reported, or both when
+    // only their sum is.
+    const over = ({ longest, total }: ReturnType<typeof runs>) => longest > run || total > share * started.length;
+    const kinds = [['starts-early', runs(early)], ['starts-late', runs(late)]] as const;
+    if (over(runs(early.map((flag, i) => flag || late[i]!)))) {
+      const alone = kinds.filter(([, found]) => over(found));
+      for (const [kind, found] of alone.length ? alone : kinds) faults.push({ kind, side, pixels: found.longest });
     }
 
     // Beyond the ends of the opening, each line crosses a corner and stops
@@ -200,7 +205,11 @@ export function scoreFrame(
 
   const silhouette = labels.map(label => Number(label !== 0));
   const outside = squaredDistance(silhouette, crop);
-  const inside = squaredDistance(silhouette.map(value => 1 - value), crop);
+  // The marks say nothing beyond the crop, so the frame ends there at the latest.
+  const inside = squaredDistance(silhouette.map(value => 1 - value), crop).map((distance, i) => {
+    const x = i % width, y = Math.floor(i / width);
+    return Math.min(distance, Math.min(x + 1, width - x, y + 1, height - y) ** 2);
+  });
   // Marks end at pixel borders, half a pixel before the nearest pixel center.
   const limit = (edge + 0.5) ** 2, band = (edge + 2) ** 2;
   const excess = widestGroup(alpha.map((value, i) => Number(value >= visible && outside[i]! > limit)), crop);
