@@ -1108,8 +1108,13 @@ evidence.
 | Candy kingdom | 8201 | Paper cut | Lollipop in a cupcake | Glass jar of jellybeans |
 | Garden | 8301 | Japanese print | Stone lantern, foot hidden | Bonsai in a blue pot, cut off by the border |
 
-The village prompt names no props, so both methods were asked for "the main
-foreground object". The two cut-off props also got the completion sentence.
+The two methods were not asked for the same thing. Kontext's request names
+the object by the phrase the app reads from the prompt for that side. The
+village prompt names no props, so there Kontext was asked for "the main
+foreground object", and only Kontext's two cut-off props got the completion
+sentence. Today's request is the app's own and never sees the concept. With
+no prop named it asks for the app's default objects: a freestanding
+ornamental object on the left and a lidded vessel on the right.
 Crops are 116 × 220 to 363 × 460 px. Two seeds per prop and method: 32
 paintings, each painted once, none retried or dropped. With 4 concepts, 4
 backgrounds and 16 tuning runs that is the plan's 56. The requests, seeds,
@@ -1150,9 +1155,13 @@ needed, none in the village where two are needed, and 6 failures on the first
 three rows against Today's 0, where at most two more are allowed.
 
 - **Today's design row.** Every one of its props was a different design from
-  the concept's object. Four were another object altogether: the village's
-  "main foreground object" came back as a glass ornament, two painted jars and
-  a miniature village.
+  the concept's object. That is expected, not a fault of the painting: Today
+  never sees the concept, so it can only match the words of the request. Four
+  were another object altogether, all in the village, where its request named
+  the app's default ornament and vessel and not a cottage. They came back as a
+  glass ornament, two painted jars and a miniature village. The row is
+  reported and does not fail Today, and it says nothing about how a named
+  cottage would have come out.
 - **Markers.** On Kontext's 16 props they agreed on every row. They disagreed
   on 2 of 32 props, both Today's lantern, on a row that is only reported. The
   second marker counted a changed shape as a lacking part and the first did
@@ -1173,9 +1182,13 @@ with the app's own code, 16 scenes in all, with the reels hidden and a
 placeholder frame. Hiding a prop changed no pixel outside its box and gave the
 same picture as a scene built without it, with finished background on every
 pixel where it stood, for 32 of 32. Moving one gave the same picture as a
-scene with the prop placed there, for 32 of 32. On one prop 39 pixels just
-outside the moved box differed between the hidden and the moved scene; the
-cause was not checked.
+scene with the prop placed there, for 32 of 32. One count first came out
+wrong: for the crypt's left prop painted Today's way, first seed, 39 pixels
+that differed between the hidden and the moved scene were counted as outside
+the moved box. The cause is the check, not the app. The move amount came out
+as 48.000000000000014 px, the check built the moved box from that unrounded
+number, and so it left out the box's first column. All 39 pixels are in that
+column. With the box at whole pixels the count is 0.
 
 **Sheet.** Sixteen sets, one per object and seed, each showing the concept
 crop and both props enlarged and in the scene under shuffled letters. No prop

@@ -193,4 +193,14 @@ test('an incomplete set of results cannot qualify', () => {
   assert.equal(qualify(all.slice(1)).qualifies, false);
   assert.equal(qualify(all.filter(result => result.concept !== 'concept-3')).qualifies, false);
   assert.equal(qualify(all.map(result => result.concept === 'concept-3' ? { ...result, concept: 'concept-2' } : result)).qualifies, false);
+  // Sixteen of each method and eight in each concept, but split six and two between the methods.
+  const swap = (concept: string, method: Method, to: string) => {
+    let moved = 0;
+    return (result: (typeof all)[number]) => result.concept === concept && result.method === method && moved++ < 2 ? { ...result, concept: to } : result;
+  };
+  const uneven = all.map(swap('concept-0', 'kontext', 'concept-1')).map(swap('concept-1', 'today', 'concept-0'));
+  assert.equal(uneven.filter(result => result.method === 'kontext').length, 16);
+  assert.equal(uneven.filter(result => result.concept === 'concept-0').length, 8);
+  assert.equal(qualify(uneven).complete, false);
+  assert.equal(qualify(uneven).qualifies, false);
 });

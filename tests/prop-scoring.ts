@@ -186,7 +186,8 @@ export function qualify(results: { concept: string; method: Method; faults: Prop
   const passed = kontext.filter(({ faults }) => passes(faults)).length;
   const sharedFailures = { today: shared('today'), kontext: shared('kontext') };
   const complete = kontext.length === 16 && of('today').length === 16 && concepts.length === 4
-    && concepts.every(concept => results.filter(result => result.concept === concept).length === 8);
+    && concepts.every(concept => (['today', 'kontext'] as const).every(method =>
+      of(method).filter(result => result.concept === concept).length === 4));
   return {
     passed, perConcept, sharedFailures, complete,
     qualifies: complete && passed >= 12 && Object.values(perConcept).every(count => count >= 2)
