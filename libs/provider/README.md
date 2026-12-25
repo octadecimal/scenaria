@@ -109,7 +109,7 @@ upload rejections fail. Never automatically resubmit an interrupted prompt.
 | regenerate (repair) | flux-variant/v1 | Full-color reference at 512 long side, guidance 3.5 and denoise 0.68 |
 | regenerate (unmasked reference) | flux-variant/v2 | Desaturated reference at 512 long side, guidance 4 and denoise 0.74 |
 | regenerate | flux-variant/v4 | Isolated prop at 768 long side, guidance 4, denoise 0.74, then BiRefNet-general and support recovery |
-| regenerate (local test) | flux-control/v1 | Canny edges at 0.1/0.3, guidance 4, full denoise, control strength 0.7 through 80% of sampling |
+| regenerate (loopback opt-in) | flux-control/v1 | Canny edges at 0.1/0.3, guidance 4, full denoise, control strength 0.7 through 80% of sampling |
 | regenerate (local test) | flux-kontext/v1 | Reference latent at the planned render size, guidance 2.5 and full denoise |
 | inpaint (explicit) | flux-scenery/v1 | Empty latent at scene dimensions, opaque output from written scenery direction |
 | regenerate (explicit) | flux-artwork/v2 | Empty latent at 768 long side, segmentation, registered frame cleanup and a prop silhouette check |
