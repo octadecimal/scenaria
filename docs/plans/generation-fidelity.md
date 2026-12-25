@@ -184,17 +184,18 @@ report. Don't tune on the new paintings.
 - **Merge:** on green
 - **Depends on:** Slice 1
 
-**Outcome** Evidence and a blind sheet for the owner on four ways to paint a
+**Outcome** Evidence and a sheet for the owner on four ways to paint a
 frame. The app doesn't change.
 
 The [frame request](../../apps/worker/directions.ts) carries no style: a frame
 the artist named gets nothing from the concept, and a default-named one gets
 only its material and ornament. Props get the concept's art style phrase. Of
-Slice 1's eight new golden and bronze paintings, three ran off the picture. In
-an informal trial on one concept, Kontext kept the concept's own frame where
-today's request painted a generic picture frame. It invented a different
-bottom rail each time and once an inner molding that shrank the opening. None
-of its frames has been through fitting.
+Slice 1's eight new golden and bronze paintings, the picture's edge cut two
+along most of a side and a third at its corner ornaments. In an informal trial
+on one concept, Kontext kept the concept's own frame where today's request
+painted a generic picture frame. It invented a different bottom rail each time
+and once an inner molding that shrank the opening. None of its frames has been
+through fitting.
 
 Each written arm adds one thing to the one before.
 
@@ -202,8 +203,8 @@ Each written arm adds one thing to the one before.
 | --- | --- |
 | Today | Unchanged. It opens "Paint one isolated, straight-on rectangular reel frame with four complete rails and all outer edges in view." |
 | Style | Today's, opening instead "*Style* game asset illustration of one isolated, straight-on rectangular reel frame with four complete rails and all outer edges in view." |
-| Style with room | Style's, with "In a *W* by *H* crop, place the opening *L* pixels from the left and *T* from the top." replaced by "The frame is *W* by *H* pixels, with its opening *L* pixels from its left edge and *T* from its top. Center it with clear empty backdrop on all four sides, each about a tenth of the image." |
-| Kontext | The concept's crop of the frame's region, with "Replace everything around the *name*, and the view through its opening, with a plain flat light gray background. Keep the *name* exactly as it is, with the same colors, shading and painted style." Where the concept lacks a rail, add "Add a matching *side* rail so the frame has four complete rails." |
+| Style with room | Style's, with its two sentences on the crop and the approved margins replaced by "On a frame *W* wide and *H* tall, make the rails *T* thick at the top, *R* on the right, *B* at the bottom and *L* on the left. Center the frame with clear empty backdrop between it and every edge of the image, about a tenth of the image on each side." |
+| Kontext | The concept's crop of the frame's region, with "Replace everything around the *name* with a plain flat light gray background, also inside its opening. Keep the *name* exactly as it is, with the same colors, shading and painted style." Where the concept lacks a rail, add "Add a matching *side* rail so the frame has four complete rails." |
 
 - **Style.** *Style* is the phrase prop requests use, read the same way. A
   concept with no recognized phrase gets "Stylized painted", as props do.
@@ -214,25 +215,34 @@ Each written arm adds one thing to the one before.
   outside the frame, so the frame keeps its painted size. Painting takes about
   half again as long.
 - **Kontext.** It paints at a long side of 1024 px, as tried. *Name* is the
-  frame's name, or "frame". Someone marks which rails each concept lacks, a
-  manual step. The registered `flux-kontext/v1` needs a prior mask, adds
-  redesign wording and refuses an opening. So a runner in `tools/` puts its
-  graph into a job prepared as `flux-artwork`, as
-  [the shape trial](../../tools/trial-shapes.ts) did, and the app's cutout and
-  fitting run unchanged. The app must not import the runner.
+  frame's name without a leading article, or "frame". Someone marks by hand
+  which rails each concept lacks, which the app can't do yet. Its seeds barely
+  differ, so painting a rejected frame again gives nearly the same frame, and
+  rejections would stop builds.
+- **Runner.** A job prepared as `flux-artwork` uploads no crop and finishes at
+  768 px. So a runner in `tools/` builds each arm's graph from the app's
+  workflows at that arm's size and sends Kontext the plain concept crop. It
+  then calls the app's own fitting and opening punch at that size. Those are
+  already exported, so the app doesn't change. Its Today frames must match the
+  app's byte for byte. It takes the painting size as an input and isn't tied
+  to frames, because the prop comparison reuses it. The app must not import it.
 
 The slice covers:
 
 - **Pilot.** Try each arm on two throwaway concepts, with at most three
   rewordings each. Check that Style with room leaves backdrop round the frame
-  and doesn't thicken the rails. Then freeze the wording, settings, concepts,
+  and doesn't thicken the rails. Decide whether Kontext gets the approved
+  crop or a padded one, by the props pulled in and the rails touching the
+  edge. Then freeze the wording, settings, concepts,
   regions, seeds and the limit below.
 - **Concepts.** Write eight new concepts in clearly different styles and
-  generate each once. Each must show a frame. None is the trial's Temple or
+  generate each once, with an empty background from the app's scenery request.
+  Each must show a frame. None is the trial's Temple or
   pirate cove, or a pilot concept. At least six state a style the app
   recognizes. From each, take one frame region and opening as an artist would
   approve them, in varied sizes. At least three lack a rail. Four frames are
-  named by material and ornament and four keep the default name.
+  named by material and ornament and four keep the default name. Those four
+  concepts state a frame finish the app can read.
 - **Paintings.** Seeds 9601 and 9602 for every concept and arm, 64 in all.
   Kontext's seeds barely differ, so the eight concepts are the independent
   cases.
@@ -240,13 +250,14 @@ The slice covers:
   only and score them as Slice 1 did. A frame is clean when it is accepted
   without a fault. Record by eye any scenery or shading brought in, any frame
   cut off by the picture's edge and any changed opening, and the painting time.
-- **Safe to pick.** An arm is safe when it has at most two fewer clean frames
-  than Today, of 16. A rejected frame and a faulty one count the same. With 16
-  frames this catches only a large drop.
+- **Safe to pick.** An arm is safe when, of 16, it has at most two fewer clean
+  frames than Today and at most two more rejected. This catches only a large
+  drop.
 - **Sheet.** All 16 sets go on it. Each shows the concept, then the four frames
-  lettered in shuffled order, at their own size in the concept's background
-  with reels, cut with today's cutout. A rejected painting appears uncut and
-  marked.
+  lettered in shuffled order, at their own size in that concept's empty
+  background with reels, never the concept picture, cut with today's cutout.
+  A rejected painting appears uncut and marked. The concept gives Kontext
+  away, so the sheet is blind only between the three written arms.
 
 The owner's pick is the decision, not a count. On each set they pick the best
 frame or say none is better, for fit with the game, quality and lost detail.
@@ -258,8 +269,14 @@ about 4 of 16 sets.
 
 **Verify** All 64 paintings come from the frozen inputs. The
 [journey report](../journey-verification.md) records the inputs, manual steps,
-counts and safe arms. The sheet holds every set. A later plan revision records
-the owner's pick and opens Slice 6.
+counts and safe arms. The sheet holds every set.
+
+A later plan revision records the owner's pick, and opens Slice 6 or marks it
+`not kept`. If the pick is Kontext, that revision also settles, whichever
+slice adopts it: a workflow of its own, how the app learns which rails a
+concept lacks, D15, and hosted builds. Kontext also starts from an empty
+latent. What conflicts with D15 is using the concept's pixels. If hosted
+builds use another arm, it must be safe too, and Slice 7 tests both.
 
 ### Slice 6: Adopt the picked frame request
 
@@ -272,11 +289,12 @@ the owner's pick and opens Slice 6.
 cutout round. A saved frame keeps its own request and workflow version when it
 is retried (D70), so only frames from new builds change.
 
-Mark this slice `not kept` if the owner says none is better, or picks an arm
-that isn't safe. An unsafe pick still goes to Slice 7 and is adopted with the
-cutout in Slice 2. Sixteen frames can't rule out that a safe pick is somewhat
-worse with today's cutout, which would mean more rejected frames and stopped
-builds. Verify below is the second check.
+Mark this slice `not kept` if the owner says none is better, picks an arm that
+isn't safe, or the pick fails Verify or the owner's test. After a failure,
+Slice 7's revision asks the owner whether the pick goes on. A pick that goes on
+is adopted with the cutout in Slice 2. Sixteen frames can't rule out that a
+safe pick is somewhat worse with today's cutout, which would mean more rejected
+frames and stopped builds. Verify below is the second check.
 
 **Changes for members** Frames follow the concept's style, or keep the
 concept's own frame. With room or Kontext, a frame takes longer to paint.
@@ -289,10 +307,7 @@ The slice covers:
 - **Style with room.** Release a new `flux-artwork` version that paints frames
   at 960 px. Props stay at 768 px, so prove that their pixels don't change for
   the same generated image. The earlier version stays for saved artwork.
-- **Kontext.** The gate's revision must first settle a workflow of its own, a
-  rewrite of D15, which says generated layers start from empty latents, how
-  the app learns which rails a concept lacks, and the owner's decision on
-  hosted builds, which would use the best other arm.
+- **Kontext.** As the revision that records the pick settles it.
 
 **Verify** A script builds both journey themes three times with default names
 and once with a named frame. Each frame request matches the pick. No build
@@ -324,7 +339,8 @@ settled this much (Decisions 4 and 5):
 - Allow a thin strip of shadow beside a rail. Pale blotches and pale outlines
   are faults.
 - Score once, on paintings from new concepts never used before, painted with
-  the picked request, or today's if none was picked. Fix the limits before
+  the picked request and the hosted one if it differs, or today's if none was
+  picked. Fix the limits before
   anyone views those paintings, and mark them before either cutout runs.
 - The owner judges the result on a sheet that shows each frame in a real scene.
   That judgment is Slice 2's gate.
@@ -358,8 +374,8 @@ The slice covers:
   allows, and a build still running on an earlier one stops. Props use the
   same workflow, so prove that their pixels don't change for the same
   generated image.
-- If the owner's pick in Slice 5 wasn't safe with today's cutout, adopt it
-  here as Slice 6 describes.
+- If Slice 6 didn't adopt the owner's pick, adopt it here as Slice 6
+  describes.
 - Add the Slice 7 check to builds and frame retries. A frame it rejects is
   painted again like any other rejected frame, and three in a row still stop
   the build.
@@ -503,14 +519,11 @@ change with their own drawing, which no test has covered yet.
 - **A warning that reads the painting a second way.** It could flag leftover
   strips, but it needs a second rail reader, which is more than a short
   follow-up. Slice 7 rejects broken frames and flags fallbacks instead.
-- **Rejecting every frame that touches the picture's edge.** At Slice 1's
-  size that was three of eight paintings, which alone would stop about one
-  build in 20. Small contacts go to the owner on the sheet instead.
+- **Rejecting every frame that touches the picture's edge.** At Slice 1's size
+  that was three of eight golden and bronze paintings, one of them only at its
+  corner ornaments. That alone would stop about one build in 20. Small contacts
+  go to the owner on the sheet instead.
 - **Room by wording alone.** A frame painted smaller in the same picture is
   stretched back to size and loses detail.
-- **A Room arm without style.** The arms nest instead. Style with room against
-  Style shows what room adds, with one set of paintings fewer.
-- **A formula for the winning request.** Sixteen sets can't carry one. The
-  owner's pick decides.
 - **Other known misses.** Mismatched pairs, "the statue" missing the material
   method, pale polished gold and ragged Keep and Remove edges have other causes.
