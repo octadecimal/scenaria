@@ -902,6 +902,174 @@ painting, so the outcome is the same.
 No cutout or warning code is committed, because none won. These are engineering
 results, not artist acceptance.
 
+### Frame request comparison · 25 December 2026
+
+[Slice 5 of the generation fidelity plan](plans/generation-fidelity.md#slice-5-compare-frame-requests)
+painted frames four ways and ran today's cutout on every painting. The app
+didn't change. `tools/trial-requests.ts` builds each arm's request and graph
+from the app's own wording and workflows, and fits and cuts with the app's own
+functions. Its tests hold a Today frame and a prop at the app's size to the app's result
+byte for byte on synthetic paintings. The owner's pick on the sheet is the decision.
+These are engineering results, not artist acceptance, and they recommend no
+arm.
+
+**Pilot.** Two throwaway concepts, an ice palace and a jungle gateway: the two
+concept pictures, two backgrounds and 22 frame paintings, none counted.
+
+- All four arms keep the plan's wording. Style with room was reworded twice.
+  Neither rewording widened the margin beyond what a change of seed does, and
+  each had one rejection where the plan's wording had none.
+- Style with room left backdrop on every side of the frame in 4 of 4
+  paintings, about 2% to 9% of the picture and not the tenth it asks for. On
+  the gateway a painted patch of ground reached the left edge both times,
+  though the posts stayed clear. It didn't thicken the rails.
+- Kontext gets the approved crop. A crop padded by a tenth pulled in the wall
+  beside the gateway and added a stone base. Neither crop pulled in a prop.
+- Kontext's two seeds differed more than expected in how large the frame was
+  painted.
+
+**Inputs.** Eight concepts written for this test, each generated once with
+`flux-concept/v1` at 1152 × 672 px with the seed shown, and an empty
+background from the app's scenery request with the seed plus 100.
+
+| Concept | Seed | Scene | Style stated | Frame | Lacks |
+| --- | --- | --- | --- | --- | --- |
+| c2 | 9502 | Candy kingdom | Polished cartoon | Default name, pink frosted finish with gumdrop studs | None |
+| c3 | 9503 | Coral reef | Watercolor | Named: coral with pearl and shell ornaments | Bottom rail |
+| c4 | 9504 | 1920s casino lounge | Art deco | Default name, polished brass finish with sunburst inlays | None |
+| c5 | 9505 | Viking fjord | Low poly | Named: carved oak with iron studs | None |
+| c6 | 9506 | Mountain shrine | Ukiyo-e | Default name, red lacquered finish with gold trim | None |
+| c7 | 9507 | Frontier town | Comic book | Default name, weathered wood finish with rope trim | None |
+| c9 | 9509 | Graveyard | Ink wash | Named: wrought iron with thorn vines | Bottom rail |
+| c12 | 9512 | Circus ring | Paper cut | Named: red velvet curtains with gold tassels | Bottom rail |
+
+Each concept also names a prop on the left and one on the right. The concept
+texts stay with the private evidence.
+
+Twelve concepts were written. Two showed no frame to take a region from and
+were replaced before the freeze. Two more, written to lack a rail, came out
+with four and weren't used. No arm painted any of the four.
+
+Regions are 560 to 1152 px wide and openings 414 × 420 to 1004 × 446 px.
+Today and Style painted at a long
+side of 768 px, Style with room at 960 and Kontext at 1024 from the approved
+crop, with seeds 9601 and 9602: 64 paintings, each painted once, none retried
+or dropped. The concept texts, regions, every request, the seeds, the runner,
+the scoring code and the limit were hashed before the first counted painting.
+
+**Manual steps.**
+
+- Regions and openings were taken by eye on a 50 px grid, and the rails each
+  concept lacks were marked by hand.
+- Every painting was marked by eye from the uncut picture before its cutout,
+  scene or score was opened: whole rails, edges cut off by the picture,
+  scenery or shading brought in, and the opening. The runner cuts as it
+  paints, and its accepted or rejected lines for the first 12 paintings had
+  been read before those were marked.
+- The 36 accepted frames with four rails were traced on the uncut painting:
+  the outer edge from a hand-read box, with color tests for watercolor, comic
+  and ink frames, and the opening from a hand-read box or the enclosed
+  backdrop. Shadows and washes were kept out by hand. Every trace was checked
+  on an overview before any score ran, and the traces were hashed.
+- After the first score, each flagged frame was compared with its painting.
+  Eight of the 36 traces were wrong in one of three ways and were corrected:
+  an opening edge set at the foot of a shadow (c4, Style with room), an
+  opening edge 2 px inside a rail (c5, Style), and backdrop enclosed between
+  branch and rail filled in as rail on all six traced thorn frames of c9. The
+  same step ran on the two rope frames of c7 and left their traces unchanged.
+  No verdict changed: the same six frames were clean before and after.
+- Two accepted frames have no four whole rails and weren't traced: a lattice
+  that runs off every edge of the picture (Style with room, c6) and an arch on
+  a railed platform (Kontext, c9). They count as accepted and not clean.
+
+**Counts.** Of 16 paintings for each arm, with today's cutout:
+
+| Arm | Accepted | Rejected | Clean | Faulty or not traced | Painting time, median |
+| --- | --- | --- | --- | --- | --- |
+| Today | 8 | 8 | 0 | 8 | 20.0 s |
+| Style | 11 | 5 | 3 | 8 | 14.4 s |
+| Style with room | 11 | 5 | 2 | 9 | 19.8 s |
+| Kontext | 8 | 8 | 1 | 7 | 29.7 s |
+
+Every rejection was "Generated frame has no measurable four-sided opening".
+Times include loading a model whenever the workflow changed, which is why
+Today's median is above Style's. The ranges were 9 to 49 s for Today, 9 to 35 s
+for Style, 13 to 25 s for Style with room and 17 to 104 s for Kontext.
+
+| By eye, of 16 | Today | Style | Style with room | Kontext |
+| --- | --- | --- | --- | --- |
+| Four rails | 14 | 13 | 12 | 13 |
+| An edge cut off by the picture | 9 | 11 | 5 | 2 |
+| Scenery or shading brought in | 9 | 11 | 9 | 15 |
+| Changed opening | 6 | 8 | 7 | 13 |
+
+- "Four rails" counts a painting with a solid side all the way round its
+  opening. That includes a frame that fills the picture, a different frame
+  from the concept's, and a stage or an added rail as the bottom side. It
+  leaves out curtains with no bottom, a lattice, and a tray edge, sand strip
+  or railing standing in for a rail. All 36 traced frames are among them.
+- "Changed opening" counts an opening that isn't plain backdrop or differs
+  from the concept's: a panel or wall painted inside it, a wash or stain round
+  its border, the concept's scenery or panel kept in it, or a narrower or
+  smaller opening. For the written arms it was a painted panel or wall in all
+  but three paintings, which had a wash or a stain. For Kontext it was kept
+  scenery or a kept panel in 11, a shaded panel in one and a narrower opening
+  in one.
+- The written arms mostly brought in soft shadows. On c3, Style painted a
+  watercolor wash on both sides of every rail. On c12, all six written
+  paintings are stage curtains with a floor and no bottom rail, and all were
+  rejected. On c6, both Style with room paintings are lattices that run off
+  the picture.
+- Kontext kept the concept's scenery inside the opening on c3, c5, c6 and c7,
+  and all eight of those paintings were rejected. On c4 it kept the black
+  panel, a glass rim and a green fringe. On c5 and c6 its second seed
+  repainted a different frame. It added ground shadows on c2 and c12. On c9 it
+  added a bottom rail on legs above a strip of landscape once, and a railing
+  on a platform the other time.
+- The cutout's faults on accepted frames were mostly cast shadows kept under
+  and beside rails, rail corners and knots cleared, an arch squared off by the
+  rectangular opening, and rails cut at the region's edge.
+
+**Safe arms.** An arm is safe when, of 16, it has at most two fewer clean
+frames than Today and at most two more rejected. Today has none clean and 8
+rejected, so Style, Style with room and Kontext are all safe. The rule catches
+only a large drop, and with no clean Today frame the clean half of it can't
+fail here.
+
+**Limits.**
+
+- The traces were made once, by one marker, with helpers instead of Slice 1's
+  point-by-point tracing. Soft watercolor and ink edges are ambiguous by
+  several pixels, and shaded gaps on the thorn frames may still be marked as
+  rail, so some of their faults may be trace error. All six thorn frames have
+  faults on three or four sides either way.
+- An independent checker saw eight of the traces under neutral names and
+  made their own enlargements. Three agree with their paintings, three have
+  minor errors and two have serious ones. The serious ones were a cast shadow
+  traced as rail out to the picture's edge on two sides, and a shadow band
+  under a top rail traced as rail with two stud highlights left out. The
+  minor ones were small gaps between branch and rail left as rail, 5 to 10 px
+  of ground glow under a stage, and a 4 px groove marked as opening, with about
+  3 px of drop shadow along the bottom edge of that same frame. All but the
+  small gaps and that 3 px of shadow were corrected and those frames scored
+  again. No verdict
+  changed: both serious errors were on frames already faulty, and the one
+  clean frame among the five stayed clean. The other 28 traces weren't checked
+  this way and a similar share probably has errors, so one frame's verdict is
+  weaker here than in the frame cutout comparison.
+- Sixteen paintings an arm, from eight concepts, can show only large
+  differences.
+
+**Sheet.** Sixteen set images and one local page hold every set: the concept,
+then the four frames lettered in an order shuffled from the freeze hashes, at
+their own size in that concept's empty background with reels. Accepted frames
+are cut with today's cutout and rejected paintings are shown uncut and marked.
+The page was opened from disk in Chromium at 1440 px and 390 px wide. All 16
+sets and their pictures loaded, a pick and a note survived a reload, the copy
+text was right, the enlarged view opened, and no arm name, seed or verdict was
+on the page. The key is a separate file. The paintings, sheet and key stay
+private.
+
 ### Engineering delivery and remaining acceptance
 
 The engineering delivery covers the packaged worker, deterministic browser
