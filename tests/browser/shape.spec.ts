@@ -356,6 +356,10 @@ test('the hosted app offers no repaint for a finished or a rejected drawing', as
     await page.getByLabel('Refinement prompt').fill(shapePrompt);
     await expect(page.locator('.conversation-route')).toContainText('Will run: Standard variant');
     await expect(page.getByText(/It can’t be used, and nothing changed\./).first()).toBeVisible();
+    // The rejected run's card is loaded and nothing is being compared. It offers no repaint either.
+    await expect(page.getByRole('img', { name: 'Original and result, side by side' })).toHaveCount(0);
+    await expect(button(page, 'Try again')).toHaveCount(0);
+    await expect(button(page, 'Edit the drawing')).toHaveCount(0);
     await button(page, 'Compare candidate 1').click();
     await expect(button(page, 'Apply candidate')).toBeVisible();
     await expect(button(page, 'Try again')).toHaveCount(0);
