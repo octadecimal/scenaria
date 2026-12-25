@@ -497,7 +497,7 @@ export function useShapeStep({ scene, files, projectId, load, paint, ready, runn
     inspector = <div className="shape-controls" ref={panel}>{running}</div>;
   } else if (step) {
     const count = ops.length;
-    const max = part ? Math.max(100, Math.floor(widest / part.width * 100)) : 100;
+    const max = part ? Math.max(100, Math.round(widest / part.width * 100)) : 100;
     const percent = part ? Math.round(width / part.width * 100) : 100;
     const toolButton = (id: Tool, label: string) => <Button aria-pressed={tool === id} disabled={sending}
       onClick={() => { choose(id); focus(label); }}>{label}</Button>;
