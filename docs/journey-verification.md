@@ -729,23 +729,34 @@ These are engineering results. The owner's merge approval adopts the change.
 
 No candidate won, so the app keeps today's frame cutout and nothing changes for
 artists. The [plan](plans/generation-fidelity.md#slice-1-compare-frame-cutouts)
-sets the rules. This section records the results on the 51 kept paintings.
+sets the rules. Five candidates were scored on the 51 kept paintings. The fifth
+passed every requirement there, then failed on the 12 new paintings.
 
 **Order.** Twelve new paintings were generated first with the unchanged request:
 golden, carved bronze and white stone frames, each with seeds 9401 to 9404. The
 kept paintings were then marked, the limits checked against today's cutouts and
-frozen, and four candidates scored once each. The new paintings haven't been
-viewed or scored. The plan scores them only with a final candidate, and there
-isn't one, so they are still unused.
+frozen, and four candidates scored once each. The fourth failed. The owner then
+allowed a fifth and last candidate, with the limits, marks and scoring code
+unchanged. It was frozen, scored once on the kept paintings and passed. The
+warning was built on the kept paintings and frozen with it. Only then were the
+new paintings viewed, marked and scored once, with today's cutout and the fifth
+candidate. Nothing was tuned afterwards.
 
-**Marks.** Of the 51 paintings, 33 have four whole rails on a plain backdrop,
-four have whole rails on a busy backdrop, and 14 don't have four whole rails.
-Both edges of the 37 whole frames were traced with a snapping helper, then
-checked and corrected on enlarged overlays. A second, independent marker traced
-five paintings without seeing the first traces. Both markers were automated, not
-people. Over 38,228 edge points, 95% agree within 2.9 px, 90% within 2.6 px and
-99% within 6.5 px. The 95% figure is 2.7 px for outer edges and 4.0 px for inner
-edges, so inner edges are the less certain ones. The edge limit is 3 px.
+**Marks.** Of the 51 kept paintings, 33 have four whole rails on a plain
+backdrop, four have whole rails on a busy backdrop, and 14 don't have four whole
+rails. Both edges of the 37 whole frames were traced with a snapping helper,
+then checked and corrected on enlarged overlays. A second, independent marker
+traced five paintings without seeing the first traces. Both markers were
+automated, not people. Over 38,228 edge points, 95% agree within 2.9 px, 90%
+within 2.6 px and 99% within 6.5 px. The 95% figure is 2.7 px for outer edges
+and 4.0 px for inner edges, so inner edges are the less certain ones. The edge
+limit is 3 px.
+
+The 12 new paintings were traced the same way, once. All have a plain backdrop
+and four unbroken rails. Four are cropped by the picture's edge, two of them
+white stone slabs with no outer edge in view. They count as whole, as three
+cropped kept paintings did, with the picture's edge as their outer edge. So all
+eight golden and bronze paintings qualify.
 
 **Limits.** [The scoring code](../tests/frame-scoring.ts) holds the frozen
 limits. All corrections below came before any candidate ran.
@@ -761,6 +772,8 @@ limits. All corrections below came before any candidate ran.
 Today's cutouts then failed on all 13 frames with a fault found by eye and
 passed on all 13 judged clean. Of six borderline frames, three failed.
 
+**Kept paintings.**
+
 | Method | Rejected | Fell back | Other accepted frames with a fault | Other accepted frames without a fault |
 | --- | --- | --- | --- | --- |
 | Today's cutout | 19 | Not applicable | 16 | 16 |
@@ -768,37 +781,84 @@ passed on all 13 judged clean. Of six borderline frames, three failed.
 | 2. Edges read from many lines at once, lost rails filled from the painting | 16 | 5 | 13 | 17 |
 | 3. As 2, with edges found by hue and straight outer edges filled | 16 | 5 | 7 | 23 |
 | 4. As 3, with one outer edge per side and trimmed fills | 16 | 5 | 3 | 27 |
+| 5. As 4, with the outer edge placed by three more rules | 16 | 5 | 0 | 30 |
 
-Candidate 4 against each requirement:
+Candidate 4 failed on three frames, two of them golden seeds. Each fault was at
+the outer edge and one pixel past the limit. Registration stretches a thin rail
+to about twice its painted size, so an error of one or two painting pixels at
+the outer edge passes the limit. Candidate 5 changed three things, none of which
+names a painting, seed or description:
+
+- A straight outer edge that lands in a dark line in shade moves to the middle
+  of that line.
+- Where most of a side's outline sits at one depth, half-covered pixels are
+  kept up to that depth. Elsewhere they are kept where they continue a
+  neighbouring line's sharp outline and differ in colour from the backdrop.
+- A dent in the outline is filled only from the first pixel that differs in
+  colour from the backdrop beyond the edge.
+
+The other 27 clean frames kept their scores, and four of them changed by a few
+pixels.
+
+**New paintings.** Each was scored once.
+
+| Method | Rejected | Fell back | Accepted with a fault | Accepted without a fault |
+| --- | --- | --- | --- | --- |
+| Today's cutout | 6: two golden, four white stone | Not applicable | 5 | 1 |
+| Candidate 5 | 4, all white stone | 0 | 6 | 2 |
+
+Candidate 5 accepted all eight golden and bronze paintings and cleaned one that
+today's cutout breaks. Of its six faulty frames, one golden frame that is
+cropped by the picture lost parts of all four rails. Three bronze frames keep a
+dark band of shadow under the whole top rail and shadow outside the outer edge.
+One golden frame keeps shadow outside, and one frame of thin rods keeps a 15 px
+strip outside.
+
+**Candidate 5 against each requirement.**
 
 | Requirement | Result |
 | --- | --- |
-| No accepted frame fails unless it fell back | **Fail.** Three of 30 fail, including two golden seeds. |
+| No accepted frame fails, in either set, unless it fell back | **Fail.** Kept: 0 of 30 fail. New: 6 of 8 fail. |
 | At most five kept paintings fall back | Pass, 5. Two are clean, one lacks part of a rail and two keep backdrop. |
-| Paintings without four whole rails are rejected | Pass, 14 of 14 |
+| Paintings without four whole rails are rejected | Pass, 14 of 14 kept. No new painting lacks whole rails. |
 | Kept paintings that are clean today are still accepted | Pass, 16 of 16 |
-| All four golden seeds are accepted | Pass, 4 of 4. Today accepts two. |
-| At most two rejections with whole rails on a plain backdrop | Pass, 1, a pale frame on a pale wall |
-| New golden, bronze and white stone paintings | Not run, because no candidate was final |
-| Warning | Not built, because no candidate was final. It would have to catch 11 of today's cutouts. |
+| All four golden seeds are accepted | Pass, 4 of 4, all without a fault. Today accepts two. |
+| At most two kept rejections with whole rails on a plain backdrop | Pass, 1, a pale frame on a pale wall |
+| At most one new golden or bronze rejection, and no fallback | Pass, 0 rejected and 0 fell back, of 8 that qualify |
+| White stone, reported only | All four rejected by both methods |
+| Warning catches every missing rail and backdrop band | **Fail** on candidate 5's new cutouts. See below. |
+| Warning flags at most 1 in 5 clean frames | Pass. See below. |
 
-The three faults are all at the outer edge, and each is one pixel past the
-3 px limit. One frame keeps a thin strip of pale backdrop beside its left rail
-and is cut short along part of the bottom. One golden frame keeps an extra row
-along the whole bottom. Another is cut short at its top left corner. Among the
-frames that didn't fall back, candidate 4 removed every other fault in today's
-cutouts, including the Round 3 Temple blocks and the Round 3 Beach band.
+**Warning.** The check reads the rails from the painting as candidate 5 does and
+compares a cutout with that reading. It was tried in three versions on the kept
+paintings before the freeze.
+
+| Cutouts | Missing rails and bands caught | Clean frames flagged | Rough edges |
+| --- | --- | --- | --- |
+| Today's, kept | 11 of 11, including Round 3 Temple | 2 of 14, leaving out two it can't read | 5 of 5 flagged |
+| Candidate 5's, kept | 3 of 3, all fallbacks | 0 of 30. Two clean fallbacks are always flagged. | None to flag |
+| Today's, new | 5 of 5 | 0 of 1 | None |
+| Candidate 5's, new | **0 of 6** | 0 of 2 | None |
+
+On a cutout that candidate 5 made itself, the check compares the cutout with the
+same reading that produced it. It can therefore report only a fallback, and it
+missed all six of candidate 5's faulty new frames. It needs a reading that
+doesn't depend on the cutout it checks.
 
 **Trade-offs.** The candidates were tuned on the same 51 paintings that score
 them. The traces were also used during tuning, to measure how far detected edges
-were off and to locate faults in outputs that had already been scored. The
-results may therefore flatter candidates 2 to 4, and only unseen paintings can
-show how well the method carries over. The outer edge has no extra pixel for the
-painting's grid, although the reason given for inner edges applies there too.
-This was noticed only after candidate 4 had been scored, so the frozen limit
-stands.
+were off and to locate faults. For candidate 5 that included edge offsets,
+colour profiles at the marked edges and counts of pixels far from the marks, on
+about 17 unscored versions. The frozen scorer never ran on one of them. The kept
+results flattered candidates 2 to 5, as the new paintings show: 30 of 30 clean
+on the kept set and 2 of 8 on the new one. The new paintings were traced once,
+after the freeze, and their inner edges under a cast shadow are the least
+certain marks. The outer edge has no extra pixel for the painting's grid,
+although the reason given for inner edges applies there too. This was noticed
+only after candidate 4 had been scored, so the frozen limit stands.
 
-These are engineering results, not artist acceptance.
+No cutout or warning code is committed, because none won. These are engineering
+results, not artist acceptance.
 
 ### Engineering delivery and remaining acceptance
 
