@@ -55,3 +55,7 @@ export async function read<T>(path: string, schema: z.ZodType<T>, signal: AbortS
   active.throwIfAborted();
   return data;
 }
+
+export function readSession(signal: AbortSignal) {
+  return read('/session', Session, AbortSignal.any([signal, AbortSignal.timeout(5000)]));
+}
