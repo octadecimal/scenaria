@@ -36,14 +36,20 @@ One rule decides each split. An object or frame leaves the setting only when
 the words clearly name it and its place, such as "at each side", "on the left"
 or "flanked by twin tigers". A counted pair such as "with two statues" also
 counts. Everything else stays in the setting as written, so an unclear prompt
-can put an object in the background, but it doesn't lose words or give a prop
-half a phrase. [The corpus](../../tests/directions.test.ts) records what each
+can put an object in the background, but it doesn't give a prop half a phrase or
+drop scenery. [The corpus](../../tests/directions.test.ts) records what each
 kind of wording does.
 
 A name set in **Edit plan** replaces the object that its prop paints. It
 doesn't change the background, so an object mentioned without a position is
 still painted there. To move it out of the background, say where it goes in
 the concept prompt.
+
+Two kinds of wording reach no layer. Notes about the layout or the game, such
+as the grid size, are left out. So is a sentence that only says what to avoid,
+such as "No arch and no doorway" or "No clouds", because naming an unwanted
+object can make the image model paint it. An opening such as "Without a cloud
+in the sky" stays when the sentence goes on to describe the scene.
 
 Known limits:
 
