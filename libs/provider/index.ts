@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { OperationInput, OperationResult, Workflow, type Dimensions, type ImageOperations, type ProbeResult, type ReportOperationSteps } from '../contracts/index.ts';
 import { prepareLayer, type LayerResolver } from './layers.ts';
 import { observeSampler } from './progress.ts';
-import { lookup, prepareConcept, ProviderError, segmenter } from './workflows.ts';
+import { lookup, outlineId, prepareConcept, ProviderError, segmenter } from './workflows.ts';
 
 export { ConceptProvenance, ProviderError, selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow } from './workflows.ts';
 
@@ -118,7 +118,8 @@ export function createComfyProvider(endpoint: string, {
   z.int().positive().max(900_000).parse(timeoutMs);
 
   function allowsLocalRedesign(workflow: Workflow) {
-    return localRedesign === true || (localRedesign === 'control' && workflow.id === 'flux-control');
+    return localRedesign === true
+      || (localRedesign === 'control' && (workflow.id === 'flux-control' || workflow.id === outlineId));
   }
 
   async function probe(workflow: Workflow, cancellation?: AbortSignal): Promise<ProbeResult> {

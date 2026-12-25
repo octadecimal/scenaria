@@ -26,6 +26,66 @@ const mark = z.strictObject({
   points: z.array(Point).min(1),
 });
 
+// A drawn shape change. All coordinates are pixels of the prop's source picture.
+// Strokes are already simplified, so a few hundred points draw a long one.
+const stroke = { size: z.int().min(3).max(30), points: z.array(Point).min(1).max(512) };
+export const ShapeOp = z.discriminatedUnion('tool', [
+  z.strictObject({ tool: z.literal('brush'), color: z.string().regex(/^#[0-9a-f]{6}$/), ...stroke }),
+  z.strictObject({ tool: z.literal('erase'), ...stroke }),
+  // The part keeps its center and grows to `width`. It never narrows.
+  z.strictObject({ tool: z.literal('stretch'), box: Region, width: z.int().positive() }),
+]);
+export type ShapeOp = z.infer<typeof ShapeOp>;
+
+/** Where a stretched part starts after it has grown around its center. */
+export function stretchLeft(box: Region, width: number) {
+  return box.x - Math.floor((width - box.width) / 2);
+}
+
+/** The pixel work one drawing may ask of the browser and the worker. */
+export const drawingBudget = 16_000_000;
+
+/**
+ * About how many pixels a change visits when it is drawn. A stroke is curved
+ * in steps of 2.5 pixels, and each step covers a square around the brush.
+ */
+export function opWork(op: ShapeOp) {
+  if (op.tool === 'stretch') return op.width * op.box.height;
+  const { points, size } = op;
+  let work = (size + 8) ** 2;
+  for (let i = 1; i < points.length; i++) {
+    const dx = Math.abs(points[i]!.x - points[i - 1]!.x), dy = Math.abs(points[i]!.y - points[i - 1]!.y);
+    // Two points are joined by one straight run. More are curved.
+    work += points.length < 3 ? (dx + size + 8) * (dy + size + 8)
+      : Math.max(2, Math.ceil(Math.hypot(dx, dy) / 2.5)) * (size + 8) ** 2;
+  }
+  return work;
+}
+
+export function drawingWork(ops: readonly ShapeOp[]) {
+  let work = 0;
+  for (const op of ops) work += opWork(op);
+  return work;
+}
+
+export const ShapeDrawing = z.strictObject({ room: Region, ops: z.array(ShapeOp).min(1).max(64) })
+  .refine(({ room, ops }) => {
+    const right = room.x + room.width, bottom = room.y + room.height;
+    return ops.reduce((count, op) => count + ('points' in op ? op.points.length : 0), 0) <= 4096
+      && drawingWork(ops) <= drawingBudget
+      && ops.every(op => {
+        if (op.tool !== 'stretch') {
+          return op.points.every(({ x, y }) => x >= room.x && x <= right && y >= room.y && y <= bottom);
+        }
+        const { box, width } = op;
+        const left = stretchLeft(box, width);
+        return box.width >= 4 && box.height >= 4 && width >= box.width
+          && box.x >= room.x && box.y >= room.y && box.x + box.width <= right && box.y + box.height <= bottom
+          && left >= room.x && left + width <= right;
+      });
+  }, 'Drawing lies outside its room');
+export type ShapeDrawing = z.infer<typeof ShapeDrawing>;
+
 export const Workflow = z.strictObject({ id: Id, version: Id });
 export type Workflow = z.infer<typeof Workflow>;
 
@@ -41,14 +101,17 @@ export const OperationInput = z.strictObject({
     z.strictObject({ kind: z.literal('extract'), ...source, region: Region }),
     z.strictObject({ kind: z.literal('inpaint'), ...source, regions: z.array(Region).min(1), prompt }),
     z.strictObject({ kind: z.literal('refine'), ...source, maskId: Id, marks: z.array(mark).min(1) }),
-    z.strictObject({ kind: z.literal('regenerate'), ...source, region: Region, prompt }),
+    z.strictObject({ kind: z.literal('regenerate'), ...source, region: Region, prompt,
+      drawing: ShapeDrawing.exactOptional() }),
   ]),
 }).refine(({ operation }) => {
   const { dimensions } = operation;
   switch (operation.kind) {
     case 'concept': return true;
-    case 'extract':
-    case 'regenerate': return contains(dimensions, operation.region);
+    case 'extract': return contains(dimensions, operation.region);
+    // A drawing's room is the region that is painted again.
+    case 'regenerate': return contains(dimensions, operation.region) && (!operation.drawing
+      || (['x', 'y', 'width', 'height'] as const).every(key => operation.drawing!.room[key] === operation.region[key]));
     case 'inpaint': return operation.regions.every(region => contains(dimensions, region));
     case 'refine': return operation.marks.every(stroke => stroke.points.every(({ x, y }) =>
       x >= 0 && x < dimensions.width && y >= 0 && y < dimensions.height));

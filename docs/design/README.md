@@ -49,8 +49,8 @@ remain available. Multi-element prompts, conversation branches and repeated
 autonomous refinement can follow later.
 
 Based on the [matched redesign comparison](#matched-prompted-redesign-evidence)
-and owner verdicts (21–22 December 2026), targeted prop refinement
-distinguishes four cases:
+and owner verdicts (21–22 and 25 December 2026), targeted prop refinement
+distinguishes five cases:
 
 - **Precise whole-prop color.** Route exact whole-prop color requests to the
   offline direct color adjustment, which preserves silhouette coverage without
@@ -62,19 +62,34 @@ distinguishes four cases:
   owner-accepted matched results (Temple statue and held-out bird statue) and
   one clean end-to-end courtyard trial. Show which method will run, keep
   original and candidate artwork separate, and preserve both across reopen.
+- **Approved drawn shape changes.** A wider base, pedestal or plinth, steps
+  on one, and added leaves or handles use the **redrawn outline**
+  (`flux-outline/v1`), from a drawing the artist makes on the prop. The
+  [shape comparison and sketch test](#matched-prompted-redesign-evidence)
+  passed every run, and the owner accepted the method on 25 December 2026
+  with the artist drawing the change. The altered picture supplies the edges,
+  the starting colors and the mask. Denoise is 0.80 when the drawing has a
+  brush stroke and 0.74 otherwise. The whole prop is painted again, so the
+  editor says so before and after. The redesign crop grows inside the prop's
+  source picture to give the drawing room: up to a quarter of the prop's
+  width each side, a tenth of its height above and a twentieth below, stopping
+  at the picture edge, the reel opening and a neighbouring prop. That keeps
+  the room near the crops Slice 3 tested. A prop without room, and the
+  hosted app, keep `flux-variant/v4` and say why.
 - **Unpromoted surface and structural requests.** Rigid surface patterns
   (Kontext passed 2/2 engineering checks on one prop, with artist acceptance
   only on an earlier trial image), broad color changes (Structure Control
-  passed 2/2 with flatter shading on one prop), and structural additions or
-  reorientations remain outside the new default route and continue on the
-  existing `flux-variant/v4` path until further held-out evidence and artist
-  verdicts warrant promotion.
+  passed 2/2 with flatter shading on one prop), and other structural changes
+  remain outside the default routes and continue on the existing
+  `flux-variant/v4` path until further held-out evidence and artist verdicts
+  warrant promotion. That includes rotation, a taller prop, widening a whole
+  prop, and a request that mixes a shape change with any other change.
 - **Exclusions.** Garment-only recoloring on figures is unsupported in the
   first milestone because no tested method preserved pose and changed cloth
   color together (0/2 across all three methods). Hosted use of Structure
-  Control and Kontext remains disabled under D55 because both share the
-  FLUX.1 dev non-commercial license family; any hosted enablement requires
-  separate license review and authorization.
+  Control, the redrawn outline and Kontext remains disabled under D55 because
+  they share the FLUX.1 dev non-commercial license family; any hosted
+  enablement requires separate license review and authorization.
 
 **D42 · Save and reopen before export.** The first batch ends when the
 artist can reopen the project in Scenerra and continue editing with the
@@ -718,8 +733,27 @@ six failed redesigns that prompted the comparison failed the same limits.
 - **Limits.** This is one prop for each request. The redrawn outline ran at
   a median of 18–24 seconds, against about 15 for the other two.
 
-The trial changes no default. `flux-variant/v4` stays in D41 until the owner
-accepts a method and decides who draws the change.
+**Sketch test and verdict (25 December 2026, generation-fidelity/4).** The
+comparison's drawings were exact, shaded shapes made in code. A second test
+repeated its three requests on seeds 1 to 4 with a few flat strokes and
+stretches, as a drawing tool would make them. The strokes were scripted with
+a simulated hand wobble, so no person had drawn one. Crops, wording and
+limits were unchanged. Every render met the numeric limits on blind marks.
+By eye, the leaf passed 4 of 4 with plain strokes. The handles passed 0 of 4
+with plain strokes and 4 of 4 once the tool smoothed each stroke: it keeps
+the points that leave a straight run by more than 3 source pixels and curves
+through them. The base failed twice with brushed faces, 0 of 4 each, and
+passed 4 of 4 with stretches only, once the tool gave each stretched part a
+lit top edge. The edge covers 22% of the part's height, 3 to 8 source
+pixels, in the mean color of the prop's pixels between the 85th and 95th
+percentile of brightness. The [study notes](../plans/mockups/generation-fidelity/README.md#what-the-sketch-test-showed)
+have the table.
+
+The owner accepted the redrawn outline on the comparison's sheets, with the
+artist drawing the change, and approved the drawing tool's mockup. D41 now
+routes a wider base, steps, leaves and handles to it. Other shape requests
+stay on `flux-variant/v4`. A drawing that mixes stretches and brush strokes
+and a drawing made by a person were first checked when the tool was built.
 
 **Study 1, Temple of the Sun.** One fixed 1152 × 672 FLUX.1 dev FP8 render
 on a 12 GB RTX 4070 Ti, seed 78219031, took about 172 seconds. Guided

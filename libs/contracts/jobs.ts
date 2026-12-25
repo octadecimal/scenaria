@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Dimensions, Id, Point, Region } from './geometry.ts';
 import { ApprovedBreakdown } from './scene.ts';
-import { EventEnvelope, JobState, OperationSteps } from './operations.ts';
+import { EventEnvelope, JobState, OperationSteps, ShapeDrawing } from './operations.ts';
 
 export const buildDependencyUnavailable = 'The saved workflow or a required dependency is unavailable.';
 
@@ -32,6 +32,8 @@ export const Refinement = z.strictObject({
     z.strictObject({ kind: z.literal('mask'), marks: z.array(z.strictObject({
       mode: z.enum(['keep', 'remove']), radius: z.number().positive(), points: z.array(Point).min(1),
     })).min(1) }),
+    // A shape change the artist drew. The drawing travels with the request.
+    z.strictObject({ kind: z.literal('shape'), prompt: text, drawing: ShapeDrawing }),
   ]),
 });
 export const SubmitComparison = z.strictObject({

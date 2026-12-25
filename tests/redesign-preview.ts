@@ -66,13 +66,15 @@ export async function redesignPreview(port = 0, plannedSeeds?: readonly number[]
     }
     api = await createApi({ db, origin, key: randomBytes(32), artworkRoot, localComparison,
       ...(defaultRouting && { localMaterialRouting: true }),
+      // Planned seeds under default routing pin each run's seed. The method still comes from the request.
+      ...(defaultRouting && plannedSeeds && { localDesign: { family: 'flux-control' as const, seed: job => planSeed(job).seed } }),
       ...(family && { localDesign: { family, seed: job => planSeed(job).seed } }) });
     const digest = await hash('test');
     const ownerId = database.write(tx => insertAccount(tx, 'artist', digest));
     const scope = await seedRedesignScene(database, path, ownerId);
     const fake = fixture = await redesignProvider(localComparison || defaultRouting);
     const worker = creativeWorker(database, artworkRoot, {
-      localRedesign: !!family, localComparison, localMaterialRouting: defaultRouting,
+      localRedesign: !!family || (defaultRouting && !!plannedSeeds), localComparison, localMaterialRouting: defaultRouting,
     });
     const adapter = worker.provider(fake.origin);
     let expectedRun: { input: OperationInput; entry: ManifestEntry } | undefined;

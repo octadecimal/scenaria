@@ -10,12 +10,13 @@ import { appendChat, MissingReference, readJob, submitJob } from '../jobs/index.
 import type { Snapshot, Transaction } from '../persistence/src/index.ts';
 import { withinBrushBudget } from '../provider/masks.ts';
 import { isDesignProcessing, matchesDesign, matchesRetiredTrial } from '../provider/design.ts';
-import { isTrialDesign, lookupLayer, selectLayerWorkflow, selectRepairWorkflow } from '../provider/workflows.ts';
+import { isTrialDesign, lookupLayer, outlineId, selectLayerWorkflow, selectRepairWorkflow } from '../provider/workflows.ts';
 import { getJob, InvalidTransition, type Job } from '../queue/index.ts';
 import { editScene, openRevision, openScene, RevisionConflict } from '../revisions/index.ts';
 import { EditCommand } from '../scene/index.ts';
 import { ColorEdit, colorTarget, colorWorkflow } from './color.ts';
-import { classifyRefinement, planRefinementRoute } from './routing.ts';
+import { classifyRefinement, outlineWorkflow, planRefinementRoute } from './routing.ts';
+import { shapeRoom } from '../shapes/index.ts';
 
 type Scope = { ownerId: string; projectId: string };
 type Request = z.infer<typeof SubmitRefinement>;
@@ -222,8 +223,12 @@ export function bindDesign(tx: Snapshot, project: string, spec: Spec): Spec {
     return { ...spec, workflow: { id: workflow.id, version: 'v2' } };
   }
   if (spec.role !== 'prop') return unmasked();
+  // A drawn shape change paints the prop's room, which holds its crop.
+  const drawn = workflow.id === outlineId;
+  if (drawn !== !!operation.drawing) throw new MissingReference();
   const registered = (variant: VariantRef) => variant.sourceId === operation.sourceId
-    && equal(variant.crop.region, operation.region) && equal(variant.crop.source, operation.dimensions);
+    && equal(variant.crop.source, operation.dimensions)
+    && (drawn ? holds(operation.region, variant.crop.region) : equal(variant.crop.region, operation.region));
   // retryInputs verified this archived reference against its publication.
   // Do not follow an unregistered graph as a legacy unmasked repair.
   if (prior && isTrialDesign(workflow.id) && spec.designInput) {
@@ -256,11 +261,21 @@ export function bindDesign(tx: Snapshot, project: string, spec: Spec): Spec {
   }
 }
 
+function holds(room: Region, crop: Region) {
+  return crop.x >= room.x && crop.y >= room.y && crop.x + crop.width <= room.x + room.width
+    && crop.y + crop.height <= room.y + room.height;
+}
+
+// Structure Control runs for default routes only on the local worker (D41, D55).
+function routedFamily(id: string) {
+  return id === 'flux-control' || id === outlineId;
+}
+
 function requireDesignAccess({ workflow, routed }: Pick<Spec, 'workflow' | 'routed'>,
   local?: LocalDesign, defaultMaterialRouting = false) {
   if (!isTrialDesign(workflow.id)) return;
   if (local) return;
-  if (defaultMaterialRouting && routed && workflow.id === 'flux-control') return;
+  if (defaultMaterialRouting && routed && routedFamily(workflow.id)) return;
   throw new InvalidTransition();
 }
 
@@ -323,11 +338,12 @@ export function validateFrozenInputs(tx: Snapshot, job: Job, spec: Spec, row = t
     bound.designRun = designRun(bound.workflow, spec.designRun.seed);
   }
   if (spec.routed) {
-    // The grant must come from the source job or from a direct material prompt.
+    // The grant must come from the source job or from a direct material or shape request.
     const { operation } = expected;
     const direct = 'payload' in request && !request.upgradeOf && operation.kind === 'regenerate'
-      && classifyRefinement(operation.prompt, target(scene, spec.elementId).name).kind === 'material';
-    if (job.comparisonId || spec.workflow.id !== 'flux-control' || !(expected.routed || direct)) {
+      && classifyRefinement(operation.prompt, target(scene, spec.elementId).name).kind
+        === (spec.workflow.id === outlineId ? 'shape' : 'material');
+    if (job.comparisonId || !routedFamily(spec.workflow.id) || !(expected.routed || direct)) {
       throw new MissingReference();
     }
     bound.routed = true;
@@ -404,15 +420,34 @@ export function refinementInputs(tx: Snapshot, scene: BuiltScene, request: Reque
   const record = getArtwork(tx, scene.projectId, id);
   const bounds = sourceBounds(record);
   const registrationBounds = bounds ? { sourceBounds: bounds } : {};
+  // Restore and explicit upgrades both stay in the original workflow family.
   const source = { sourceId, dimensions: crop.source };
+  const upgraded = request.upgradeOf ? tx.get(
+    "SELECT spec ->> '$.workflow.id' AS family FROM refinements WHERE project=? AND job=?",
+    scene.projectId, request.upgradeOf)?.family : undefined;
+  if (request.upgradeOf && typeof upgraded !== 'string') throw new InvalidTransition();
+  if (change.kind === 'shape') {
+    // The drawing names its own method. It runs only for a request that routes
+    // to it, in the room this revision gives the prop.
+    const { drawing, prompt } = change;
+    const room = shapeRoom(scene, elementId)?.room;
+    if ((request.upgradeOf && upgraded !== outlineId) || (recorded && recorded.id !== outlineId)
+      || !room || !equal(room, drawing.room)
+      || planRefinementRoute(prompt, target(scene, elementId).name, base.parent, true, true).kind !== 'shape') {
+      throw new InvalidTransition();
+    }
+    const routed = request.upgradeOf ? frozen(tx, scene.projectId, request.upgradeOf).routed
+      : defaultMaterialRouting || undefined;
+    // Later Keep strokes may reveal paint anywhere in the room.
+    return { ...base, sourceBounds: room, operation: { kind: 'regenerate', ...source, region: room, prompt, drawing },
+      workflow: selectLayerWorkflow('regenerate', outlineWorkflow, 'latest'), ...(routed && { routed }) };
+  }
   const operation = change.kind === 'mask'
     ? { kind: 'refine' as const, ...source, maskId: maskId!, marks: change.marks }
     : { kind: 'regenerate' as const, ...source, region: crop.region, prompt: change.prompt };
-  // Restore and explicit upgrades both stay in the original workflow family.
-  const family = request.upgradeOf ? tx.get(
-    "SELECT spec ->> '$.workflow.id' AS family FROM refinements WHERE project=? AND job=?",
-    scene.projectId, request.upgradeOf)?.family : recorded?.id ?? local?.family;
-  if (request.upgradeOf && typeof family !== 'string') throw new InvalidTransition();
+  const family = request.upgradeOf ? upgraded : recorded?.id ?? local?.family;
+  // A drawing is the only way into the redrawn outline.
+  if (family === outlineId) throw new InvalidTransition();
   if (operation.kind === 'regenerate' && (isTrialDesign(family) || (local && family === 'flux-variant'))) {
     const workflow = selectLayerWorkflow('regenerate', { id: family, version: 'v1' }, 'latest');
     // An explicit upgrade keeps the source job's grant.
@@ -496,7 +531,9 @@ function retiredReference(tx: Snapshot, project: string, record: Artwork, spec: 
   if (!run || !input?.maskId || operation.kind !== 'regenerate' || spec.role !== 'prop'
     || (!spec.prior && !equal(input, spec.parent))
     || !equal(linkedArtwork(tx, project, input.id).variant, input)
-    || input.sourceId !== operation.sourceId || !equal(input.crop.region, operation.region)
+    || input.sourceId !== operation.sourceId
+    // A drawn shape change paints the prop's room, which holds its crop.
+    || !(operation.drawing ? holds(operation.region, input.crop.region) : equal(input.crop.region, operation.region))
     || !equal(input.crop.source, operation.dimensions)
     || !equal(record.variant.crop.region, operation.region) || !equal(record.variant.crop.source, operation.dimensions)
     || !record.derivatives.includes(String(settings.originalId))
@@ -568,7 +605,7 @@ export function retryInputs(tx: Snapshot, scope: Scope, request: Retry, revision
     ? getArtwork(tx, projectId, Id.parse(record.settings.maskVariantId ?? record.settings.inputVariantId)).variant
     : undefined;
   return { ...base, ...registrationBounds, prior: record.variant, maskInput, workflow: selected, operation,
-    ...(routed && selected.id === 'flux-control' && { routed }) };
+    ...(routed && routedFamily(selected.id) && { routed }) };
 }
 
 // Restore retains registered variants but restores earlier pivot choices.

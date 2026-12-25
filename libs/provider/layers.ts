@@ -8,7 +8,9 @@ import { recoverMolding } from './molding.ts';
 import { boundaryPlate } from './boundary-plate.ts';
 import { lightingGuide } from './lighting-plate.ts';
 import { clearInterior } from './plate-opening.ts';
-import { designGuide, designPrompt, designReferenceSaturation, isDesignProcessing, renderSize } from './design.ts';
+import { designGuide, designPrompt, designReferenceSaturation, drawOutline, isDesignProcessing, isOutlineProcessing,
+  renderSize } from './design.ts';
+import { drawingDenoise } from '../shapes/index.ts';
 import { repairFlatRegions, sceneryGuide } from './scenery.ts';
 import { recoverSupport } from './support.ts';
 import { registerFrame } from './frame-registration.ts';
@@ -55,12 +57,18 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
     if (error instanceof ProviderError && error.kind === 'failed') reject('Invalid layer source');
     throw new ProviderError('unavailable', 'Layer source unavailable');
   }
-  const { source, opening, prior } = resolved;
+  const { source, opening } = resolved;
+  let { prior } = resolved;
   if (!(source instanceof Uint8Array) || source.length !== width * height * 4
     || source.some((v, i) => i % 4 === 3 && v !== 255)) reject('Expected an opaque source');
   signal.throwIfAborted();
   const seed = parsed.data.seed ?? randomInt(2 ** 32);
-  const { model, settings, processing } = entry;
+  const { model, processing } = entry;
+  const drawing = operation.kind === 'regenerate' ? operation.drawing : undefined;
+  const outline = isOutlineProcessing(processing);
+  // Only the redrawn outline paints from a drawing, and it always needs one.
+  if (outline !== !!drawing) reject('Expected a drawing with the redrawn outline only');
+  const settings = drawing ? { ...entry.settings, denoise: drawingDenoise(drawing) } : entry.settings;
   const base = { requestId, workflow, provider: 'comfyui', model };
   const image = prefix + '.png';
   if (operation.kind === 'inpaint' && processing === 'scenery-v1') {
@@ -90,8 +98,13 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
     const independent = processing === 'artwork-v2';
     const design = isDesignProcessing(processing);
     if (design && (!sampling || opening)) reject('Expected a prop redesign');
-    const original = independent ? undefined : await sharp(source, { raw: { ...size, channels: 4 } })
+    let original: Uint8Array<ArrayBuffer> | undefined = independent ? undefined : await sharp(source, { raw: { ...size, channels: 4 } })
       .extract({ ...output, left: region.x, top: region.y }).raw().toBuffer();
+    if (outline) {
+      const drawn = drawOutline(source, size, region, drawing, operation.sourceId, prior);
+      original = drawn.rgba;
+      prior = drawn.prior;
+    }
     const guide = design ? designGuide(original!, operation.sourceId, region, prior) : undefined;
     const render = sampling ? renderSize(output, design || independent ? 768 : 512) : output;
     const referenceSaturation = design ? designReferenceSaturation
@@ -135,6 +148,8 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
           ? await sharp(decoded, { raw: { ...render, channels: 4 } })
             .resize({ ...output, fit: 'fill' }).raw().toBuffer()
           : original!);
+        // At some sizes the resize rounds an opaque alpha down to 254. Hidden pixels stay fully opaque.
+        if (sampling && !registeredFrame) for (let i = 3; i < unmasked.length; i += 4) unmasked[i] = 255;
         const alpha = registeredFrame?.alpha ?? (sampling
           ? await sharp(coverage, { raw: { ...render, channels: 1 } })
             .resize({ ...output, fit: 'fill' }).greyscale().raw().toBuffer()
