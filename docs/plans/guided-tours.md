@@ -124,6 +124,10 @@ The sheet is a 285 KB PNG of drawn, synthetic art. Keep it a PNG. The
 - **Back to my work** and **Exit** remove the sample and show the project or
   Home again. The project reconnects and reads the latest scene, as it does
   after a sign-out check. Reloading the page also ends the tour.
+- **Nothing else leaves the page.** In the sample, the Scenaria name in the bar
+  isn't a link, because following it would unload the hidden project. **Tours**
+  is unavailable while Home is creating a project, because the page then moves
+  to that project by itself.
 - **Loaded on demand.** The button, menu and list of tours are in the main
   bundle. The player, sample and artwork load when a tour starts. Like a
   project, a tour loads `pixi.js/unsafe-eval` first, because the hosted app's
@@ -140,8 +144,9 @@ The sheet is a 285 KB PNG of drawn, synthetic art. Keep it a PNG. The
   data and the state of marked controls, never the wording on the page.
 - **One way to move.** **Back**, **Replay** and **Resume tour** rebuild the
   sample and replay the earlier steps instantly. **Next** goes straight on when
-  the step is done. Otherwise it also rebuilds, and performs the skipped step.
-  Nothing tries to repair a sample the person has changed.
+  the step is done, and performs it in place when nothing has touched the sample
+  since the last step. After a takeover or a partly played step it rebuilds
+  first. Nothing tries to repair a sample the person has changed.
 - **Finding controls.** Steps use a small, typed list of names, written as
   `data-tour` attributes on the real controls and looked up only inside the
   sample. Changing a label can't break a step. The player scrolls any target
@@ -155,6 +160,11 @@ The sheet is a 285 KB PNG of drawn, synthetic art. Keep it a PNG. The
   drag can fail or do nothing. A check in Chromium confirmed that cutout marks
   would ignore one. One shared helper skips capture for untrusted events. Slice
   2 uses it for the divider, and Slices 3 and 5 for the canvas and the marks.
+- **Ending a drag.** The divider and the marks end a drag only when capture is
+  lost, so a simulated one would stay open and block the next real one. Make
+  both also end on release and on cancel, as the canvas does. The player always
+  finishes with a release. If a person takes over midway, it cancels its own
+  drag before their press reaches the control.
 - **Confirmations.** While the tour acts, it answers the editor's question
   itself and the card says the editor asks first. When a person acts, they get
   the real dialog.
@@ -188,11 +198,12 @@ The sheet is a 285 KB PNG of drawn, synthetic art. Keep it a PNG. The
 
 ### Keeping tours correct
 
-- **One browser journey for each tour**, in CI, against the built app. It uses
-  reduced motion and chooses **Next** through every step, so it performs every
-  action without waiting, and checks the sample after each step. Aim for under
-  20 seconds each. Only Slice 2 also plays a tour in full, on Playwright's
-  simulated clock, which other suites already use.
+- **One browser journey for each tour**, in CI, against the built app, with two
+  passes. The first uses reduced motion and chooses **Next** through every step,
+  checking the sample after each. The second plays the tour once in full at
+  normal motion, on Playwright's simulated clock, which other suites already
+  use. Aim for under 30 seconds for both. Slice 2 proves first that the
+  simulated clock works with the canvas.
 - **Copy matches the editor.** When a step clicks a button, the journey checks
   that the card names the button by its current label.
 - **Nothing leaves the sample.** Each journey records every request from the
@@ -204,14 +215,19 @@ The sheet is a 285 KB PNG of drawn, synthetic art. Keep it a PNG. The
 
 ## Slices
 
-Slice 1 comes first, then Slice 2. Slices 3, 4 and 5 can then be built in
-parallel. Each keeps its steps and sample data in its own file and adds one line
-to the list of tours. Slice 6 is the last tour without a gate, so the owner
-tests the whole set there.
+Slice 1 comes first, then Slice 2. Slices 3, 4 and 5 don't need each other, but
+build and merge them one at a time, in any order. Each keeps its steps and
+sample in its own file, yet all three add to the list of tours and the names of
+controls, and some edit the same editor files. Slice 6 is the last tour without
+a gate, so the owner tests the whole set there.
 
-No slice deploys, bills or starts generation. Merging this plan also accepts
-`on green` for Slices 3, 4 and 5, in place of the hands-on test
-[AGENTS.md](../../AGENTS.md#checks) asks for when behavior changes.
+No slice deploys, bills or starts generation.
+
+**Merging on green.** [AGENTS.md](../../AGENTS.md#checks) asks for the owner's
+approval of each revision, and hands-on testing when behavior changes. Merging
+this plan accepts `on green` for Slices 1, 3, 4 and 5 in place of both. Slice 1
+is an exception to the usual rule that a slice with a `Risk` waits for testing:
+it changes nothing the owner can see, and a test written first covers the risk.
 
 **Known issue, fixed separately.** With 19 layers listed, **Compare candidate**
 and **Apply candidate** sit at the bottom of the Inspector and can be out of
@@ -221,6 +237,7 @@ view at 1440 × 900. Don't build a workaround into a tour.
 
 - **Status:** authorized on Dec 25, 2026
 - **Merge:** on green
+- **Risk:** data
 - **Touches:** `apps/editor/live/**`, `apps/editor/home/Jobs.tsx`, `apps/editor/tours/**`, `tests/workbench-*.ts`, `tests/tours*.test.ts`, `tests/browser/**`
 
 **Outcome** The real `LiveScene` runs on an in-memory sample that has no way to
@@ -233,19 +250,26 @@ The slice covers:
   [The sample can't reach a project](#the-sample-cant-reach-a-project) behind
   `DocumentSession`: reading and sending project data, loading a picture, and
   keeping a drawing. Keep every error, retry and access rule, and the current
-  storage key for saved drawings.
+  storage key for saved drawings. Keeping a drawing must still report failure.
 - Narrow the client that `LiveScene`, `useChatHistory` and `controlJob` accept.
 - Move the Saffron Quay scene and its artwork into `apps/editor/tours/`, and
   point the tests at them.
-- Add the sample: its scene, a short Chat, edits, one job at a time with
-  progress, a prepared result for the urn, applying it, and drawings kept in
-  memory. Every sample starts fresh and shares nothing but decoded artwork.
+- Add the sample: edits, one job at a time with progress, applying a result, and
+  drawings kept in memory. Every sample starts fresh and shares nothing but
+  decoded artwork.
+- Give each tour its own input to the sample: a scene, its pictures, its Chat,
+  jobs and issues, and a function that returns a job's result. Later tours then
+  add a file instead of changing the sample. The first input is the urn's.
 - Mount it in a browser test the way `workbench-chat.tsx` mounts its story.
 
-Judged as carrying no named risk: the server contract and stored data stay the
-same, and existing suites cover saving, applying, drawing and lost replies.
+`Risk` is data because **Save for later** closes the drawing step only when the
+browser confirms it kept the drawing. Losing that answer in the move would throw
+the drawing away, and no test covers it today. The server contract and stored
+data stay the same. Expect about 850 changed lines, many of them moved.
 
-**Verify** The existing editor suites pass without changed expectations. In the
+**Verify** Before the move, add a test where browser storage fails: **Save for
+later** says so and the drawing stays open. It passes before and after the move.
+The existing editor suites pass without changed expectations. In the
 sample, selecting the urn, generating, comparing, applying, undoing and redoing
 work while the test blocks every request and fails on any attempt. Saving a
 drawing in the sample leaves `localStorage` untouched.
@@ -282,7 +306,10 @@ The slice covers:
   tour only when there is one.
 - **Entry and return.** One button beside the account name serves Home, concept
   review and the editor. Save first, hide the project and restore it, as
-  proposed above. Also handle a sign-out in another tab during a tour.
+  proposed above, with the limits on leaving the page. Also handle a sign-out in
+  another tab during a tour.
+- **Drags.** Add the capture helper and make the divider end a drag on release
+  and cancel. The pane dividers use the same control, so check them too.
 - **Player.** Build the parts of [How a tour runs](#how-a-tour-runs) that this
   tour needs. Keep the steps in their own file. The player is a small state
   machine with one function for every jump, tested without a browser. If it
@@ -290,20 +317,26 @@ The slice covers:
 - **Access and size**, as proposed above.
 
 `Risk` is data because a mistake in hiding or restoring an open project could
-lose someone's edits. At about 950 changed lines, a third of them tests, this is
-the largest slice. The menu, player and first tour can only be judged together.
+lose someone's edits. Expect about 1,050 changed lines, a third of them tests.
+Keep it whole, because the owner can only judge the menu, player and first tour
+together. If it passes about 1,200, split where the risk is: ship tours from Home
+first, and add starting from an open project as Slice 2a.
 
 **Verify**
 
 - Unit tests with a fake clock cover pausing, taking over during every kind of
   action, **Next** after a step is done, skipped or half done, **Back** from
   each step, quick repeated presses, a failed step and leaving midway.
-- The browser journey plays the tour in full once and by **Next** once. It also
-  takes over with a click, a key and a click with no press before it.
+- The browser journey passes both ways. It also takes over with a click, a key
+  and a click with no press before it. It takes over while the tour drags the
+  divider, then drags the same divider for real.
+- With reduced motion, **Next** through an untouched tour never rebuilds the
+  sample.
 - Starting from a project with a slow save waits for it. A conflict or lost
   connection blocks the start. After the tour, selection, an unsent prompt, a
   mark, a drawing and undo are still there, a change made elsewhere has
-  arrived, and one more edit saves.
+  arrived, and one more edit saves. The Scenaria name in the sample goes
+  nowhere, and **Tours** can't start while Home is creating a project.
 - The tour also runs on the hosted server's test with its security policy, and
   the browser reports no violation.
 - Opening Home or a project loads no tour code or sample artwork.
@@ -339,8 +372,10 @@ The slice covers:
   one, offer **Replay** and **Back to my work**.
 
 **Verify** The journey for this tour passes, and a real drag, resize and locked
-adjustment still pass their existing tests. **Play all** runs both tours, stops
-when someone takes over, resumes and ends correctly.
+adjustment still pass their existing tests. Taking over while the tour drags the
+prop cancels that drag, and a real drag of the same prop then works. **Play all**
+runs every tour in the list, read from the list itself, stops when someone takes
+over, resumes and ends correctly.
 
 ### Slice 4: Draw a shape change
 
@@ -392,17 +427,19 @@ The slice covers:
 - **Sample.** Make the bad edge in the browser by leaving some of the sample's
   concept around the right lantern's tassel. The clean lantern is the result
   for any marks, and the card says this tour uses a saved result.
-- **Marks** through the shared capture helper. Real strokes don't change.
+- **Marks** through the shared capture helper, ending on release and cancel. A
+  canceled stroke leaves no mark. Real strokes don't change.
 
 **Verify** The journey for this tour passes, with both marks drawn on the
-source. Existing tests for marks, including interrupted ones, still pass.
+source. Taking over during a simulated stroke leaves no mark, and a real stroke
+then works. Existing tests for marks, including interrupted ones, still pass.
 
 ### Slice 6: Find earlier work
 
 - **Status:** authorized on Dec 25, 2026
 - **Merge:** after testing
 - **Depends on:** Slice 3, Slice 4, Slice 5
-- **Touches:** `apps/editor/tours/**`, `apps/editor/live/ConversationChat.tsx`, `apps/editor/scene/History.tsx`, `tests/tours*.test.ts`, `tests/browser/**`
+- **Touches:** `apps/editor/tours/**`, `apps/editor/live/ConversationChat.tsx`, `apps/editor/live/LiveScene.tsx`, `apps/editor/scene/History.tsx`, `apps/editor/scene/SceneEditor.tsx`, `tests/tours*.test.ts`, `tests/browser/**`
 
 **Outcome** A tour of finding an old prompt, reopening its result and restoring
 an earlier scene. It completes the ungated set.
