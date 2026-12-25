@@ -98,11 +98,10 @@ have the same gap, and Slice 5 compares Kontext for them.
 3. **A fifth frame candidate** (25 Dec 2026). After the fourth candidate
    failed, the owner allowed one more attempt, the last. The limits, marks and
    scoring code stayed as frozen.
-6. **Layers that look like the concept** (25 Dec 2026). Plainer design, a
+7. **Props that look like the concept** (25 Dec 2026). Plainer design, a
    different look and soft detail all matter to the owner. Compare Kontext with
    today's build under frozen criteria, and change no default before the owner's
-   verdict on the sheet. Slice 8 does this for props. The owner asked to add
-   Kontext to Slice 5's frame comparison, so frames are judged there.
+   verdict on the sheet. Slice 8 does this for props.
 
 ## Slices
 
@@ -326,8 +325,8 @@ change with their own drawing, which no test has covered yet.
 - **Status:** authorized on Dec 25, 2026
 - **Merge:** on green
 
-**Outcome** A scored comparison and a sheet for the owner's verdict (Decision 6).
-The app doesn't change.
+**Outcome** A scored comparison and a sheet for the owner's verdict (Decision 7).
+The app doesn't change. Merging approves the methods and limits proposed here.
 
 | Method | How it works |
 | --- | --- |
@@ -336,76 +335,78 @@ The app doesn't change.
 
 The slice covers:
 
-- **Same finishing.** Prepare both as the current `flux-artwork` version at its
-  768 px long side, and record the version. For Kontext, swap in the
-  `flux-kontext/v1` graph, its settings and the plain crop, as
-  [Slice 3's trial code](../../tools/trial-shapes.ts) did for another graph. The
-  app's cutout, checks and lighting then run unchanged. The trial used 1024, but
-  [earlier Kontext runs](../design/README.md#matched-prompted-redesign-evidence)
-  kept fine detail at 768.
+- **Same finishing.** Prepare and finish both as the current `flux-artwork`
+  version, with Kontext's own graph and settings swapped in. Record the version.
+  The app's cutout, silhouette check and lighting apply unchanged. So does the
+  build's check of each layer, which rejects a prop that enters the reel opening.
 - **Shared runner.** Slice 5 needs the same Kontext step. Whichever is built
-  first writes it under `tools/`, and the other reuses it. Neither waits, but
-  their GPU runs must not overlap. Kontext's license keeps it on Desktop (D41,
-  D55).
+  first writes it in `tools/`, for any picture, request, seed, region and size,
+  with or without an opening. The other reuses it. Neither waits, but their GPU
+  runs must not overlap. Kontext stays on Desktop (D41, D55). Props paint at
+  768 px, not Slice 5's 1024, to match today's props.
+  [Earlier Kontext runs](../design/README.md#matched-prompted-redesign-evidence)
+  kept fine detail at that size.
 - **Concepts.** Tune on the trial's Temple and dark cove. Score four new ones: a
   watercolor village whose prompt names no props, a dark crypt in oil paint, a
   bright paper-cut candy kingdom, and a Japanese garden print with one prop
-  partly hidden and one cut off. Take the first of six fixed seeds that shows
-  these. If none cuts a prop off, cut it with the crop.
+  partly hidden and one cut off. The last three prompts name one prop per side.
+  Take the first of six fixed seeds that fits. Failing that, take the first with
+  two props, cut one with the crop if needed, and report what is missing.
 - **Fixed first.** Before any method runs, fix the requests, two seeds per prop,
-  the reel opening and hand-set crops with a tenth to spare around each object.
-  List its visible parts and mark where it meets the ground. Both methods share
-  one background per concept. That is 56 runs: 4 concepts, 4 backgrounds, 16 for
-  tuning Kontext with a revision, and 32 scored.
-- **Object names.** Use the element's own name, or the phrase the app reads from
-  the prompt for that side. With neither, say "the main foreground object".
-  Don't type a name to rescue a wrong object.
+  the opening and hand-set crops, with a tenth to spare around each object where
+  the picture allows. List its visible parts and mark where it meets the ground.
+  Both methods share one background per concept. That is 56 runs: 4 concepts, 4
+  backgrounds, 16 for tuning Kontext, revision included, and 32 scored.
+  Passed-over concepts add at most 20.
+- **Object names.** Elements keep their default names, so [object] is the phrase
+  the app reads from the prompt for that side, or "the main foreground object"
+  without one.
 - **Missing parts.** Asking Kontext to add something loosened the look. Only a
-  cut-off prop gets "Complete the part that is cut off", with its crop shrunk on
-  a gray canvas to leave room. Count that as a manual step.
-- **Freeze.** On the trial's saved paintings, the chest's backdrop patches must
-  fail and clean props pass. Correct the limits if not, then freeze them before
-  any new run. Kontext gets at most one revision, on the tuning concepts and the
-  same for every object: its wording, the backdrop's gray, or a larger render
-  reduced to 768. Then score the new concepts once.
+  cut-off prop also gets "Complete the part that is cut off". Its crop isn't
+  padded, so it may come back smaller.
+- **Freeze.** On the trial's saved cutouts, scaled to their scene crops, the
+  chest's backdrop patches must fail and clean props pass. Correct the limits if
+  not, then freeze them before any new run. Kontext gets at most one revision of
+  its wording or the backdrop's gray, on the tuning concepts and the same for
+  every object. Then score the new concepts once.
 
-| A prop fails when, in scene pixels | Applies to |
+| A prop fails when, counting scene pixels at least half opaque | Applies to |
 | --- | --- |
 | The app's own checks reject it | Both |
-| Backdrop, scenery or painted shadow remains: an 8 by 8 square fits inside the leftover pixels, marked by eye, that are at least half opaque | Both |
+| An 8 by 8 square fits inside leftover backdrop, scenery or painted shadow, marked by eye | Both |
 | It touches the crop's edge for more than 8 px in a row | Both |
 | By eye, it is another object, lacks a listed part or gains one nobody asked for | Kontext |
-| Its base is off the marked ground line by more than 5% of the crop's height, unless it was cut off | Kontext |
+| The app's contact point is over 5% of the crop's height off the ground line, unless the prop was cut off | Kontext |
 
-Today's method never sees the concept, so report its last two rows without
-failing it. The app retries a rejected prop with a new seed. Nothing is retried
-here, so both methods look worse than in a build.
+A rejected prop skips the other rows. Today's method never sees the concept, so
+report its last two rows without failing it. Unlike a build, nothing is retried,
+so both methods look worse here.
 
 **Verify** Kontext qualifies with 12 of 16 passes on the new concepts, including
-at least two in each, so that three styles can't hide a fourth that fails. Its
-seeds barely differ, so 16 results are closer to 8 independent cases. Over the
-same 16 crops and seeds, it must also fail the first three rows no more often
-than today's method.
+at least two in each, so that three styles can't hide a fourth that fails. At
+most two more of its 16 results than of today's may fail any of the first three
+rows. Its seeds barely differ, so 16 results are closer to 8 cases, and one bad
+prop counts twice.
 
-- **Marking.** Two markers judge shuffled, unnamed files, and a disagreement
-  counts as a failure. The methods look different, so this isn't truly blind.
-- **What D15 asks for.** Assemble each background and its two props with the
-  app's own code, without a frame. Hide, then move, each prop alone. Finished
-  scenery shows where it was, and only the prop and its effects change. List
-  every manual step.
+- **Marking.** Two markers judge shuffled, unnamed files. A disagreement is a
+  failure. The methods look different, so this isn't truly blind.
+- **What D15 asks for.** Assemble each background and its accepted props with the
+  app's own code, hiding the reels and a placeholder frame. Hide, then move, each
+  prop alone. Finished scenery shows where it was, and only the prop and its
+  effects change. List every manual step.
 - **Reported only.** The pale halo: the share of the outline at least 40 of 255
-  levels lighter than both the prop and the scenery beside it. Clipped-glow
-  warnings. How often a second seed clears a fault.
+  levels lighter than what is on both sides. Clipped-glow warnings. How often a
+  second seed clears a fault.
 - **The owner's sheet.** Show every scored result beside its concept crop,
-  enlarged and in the scene. Is Kontext closer to the concept than today's in
-  design, in look and in detail? With its faults shown, should it replace
-  today's for new scenes? Qualifying is not a yes.
+  enlarged and in the scene. A rejected painting appears uncut and marked. Is
+  Kontext closer to the concept than today's in design, look and detail? Should
+  it replace today's for new scenes? Qualifying is not a yes.
 
 Synthetic tests in CI cover each measured limit. Record the results in the
 [journey report](../journey-verification.md), and show the sheet either way.
 
 Adoption would first need a new D15, and answers on hosted builds, Retry, object
-names, missing parts and room for glow.
+names, missing parts, and placement and glow when a prop fills its crop.
 
 ## Considered and set aside
 
