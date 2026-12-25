@@ -58,7 +58,7 @@ const ofFrame = `(?: (?:of|beside|near|next to) (?:the )?(?:${reelFrame}|scene|i
 const side = '(?:the )?(?:(?:far|upper|lower|top|bottom)[ -])*(left|right)(?: (?:side|corner|edge|foreground))?';
 const eachSide = '(?:the )?(?:(?:each|either|both|opposite) (?:(?:far|upper|lower) )?(?:sides?|corners?|ends?)|(?:lower|bottom|front) corners?'
   + '|left and (?:the |on the )?right(?: sides?)?)';
-const posture = '(?:stands|sits|rests|lies|is|are|(?<=s )(?:stand|sit|rest|lie))';
+const posture = '(?:stands|sits|rests|lies|is|are|(?<=s |(?<!speci)men )(?:stand|sit|rest|lie))';
 // A position ends its phrase. "To the left through a village" is a route.
 const phraseEnd = `(?=$|[,.!?:)]| (?:and|with|while|holding|wearing|${posture})\\b)`;
 const anySide = side.replace('(left|right)', '(?:left|right)');
@@ -68,6 +68,8 @@ const position = new RegExp(`(?:${onePerSide}|(?:,? one)?,? \\b(?:(?:on|at|to|in
 const sideLead = new RegExp(`(?:^|, (?:and )?| and |,? with )(?:(?:the )?(left|right)(?:: | (?:prop|subject|side|object)(?:: | (?:is|being|has|shows) | (?=${article} )))|(?:on|at|to|in) ${side}${ofFrame}(?:, | (?=(?:${article}|there|${posture}) )))`, 'gi');
 
 const exclusion = /^(?:no|without|remove)\b/i;
+// Ends a list of things to avoid: "logos", "or numbers", "cars and signs".
+const avoided = /^(?:(?:and|or|nor) )?(?:[\w-]+ and )?(?![\w-]*light$)[\w-]+$|\b(?:or|nor)\b|^(?:[\w-]+ )?(?:buttons?|icons?|labels?|lettering|letters|logos?|menus?|numbers?|signage|signs?|symbols?|text|watermarks?|words)$/i;
 const command = /^(?:and )?(?:add|arrange|cent(?:er|re)|include|keep|place|position|put|set|show|use)\b ?/i;
 const placementCommand = /^(?:arrange|cent(?:er|re)|place|position|put)\b/i;
 const stageCommand = /^(?:place|put|set) (?:the |this )?(?:scene|game|action|reels?|it)\b.*? (?=in |on |at )/i;
@@ -140,7 +142,7 @@ const irregular: Record<string, string> = {
 };
 // The first ending that matches applies.
 const endings: [RegExp, string][] = [
-  [/ss$|us$|^(?:atlas|canvas|christmas|gas|axis|chrysalis|ibis|iris|oasis|tennis|anubis|osiris)$/i, '$&'], [/^(were?wol|wol|el|shel|cal|hal|lea|shea|thie|loa|scar|hoo|dwar)ves$/i, '$1f'],
+  [/ss$|us$|^(?:atlas|canvas|christmas|gas|axis|chrysalis|ibis|iris|oasis|tennis|anubis|osiris)$|(?:abdo|speci|regi|\bo|sta)men$/i, '$&'], [/men$/i, 'man'], [/^(were?wol|wol|el|shel|cal|hal|lea|shea|thie|loa|scar|hoo|dwar)ves$/i, '$1f'],
   [/^(cook|gen|zomb|pix|t|p)ies$/i, '$1ie'], [/ies$/i, 'y'], [/(cact|octop|walr|hippopotam)uses$/i, '$1us'],
   [/(potat|tomat|her|torped|volcan)oes$/i, '$1o'], [/(ss|sh|ch|x|zz)es$/i, '$1'], [/s$/i, ''],
 ];
@@ -340,9 +342,11 @@ function framePhrase(clause: string) {
   // "A frame of palm trees" is a view, not a reel frame.
   if (!reel && /^ of /i.test(after) && !frameStyle.test(described) && !finishDetail(after.slice(4).split(/ and /i, 1)[0]!)) return;
   const scene = / (?:in|inside|within|against|around|before|amid|at) (?=(?:an?|the) )/i.exec(after);
-  if (scene && isPlace(after.slice(scene.index + scene[0].length))) {
+  const place = scene ? after.slice(scene.index + scene[0].length) : '';
+  // "In a floral design" describes the frame.
+  if (scene && setsPlace(place) && !/\b(?:concept|design|theme)$/i.test(headNoun(place))) {
     return { finish: clause.slice(start, found.index + found[0].length + scene.index),
-      setting: [clause.slice(0, boundary?.index ?? 0), after.slice(scene.index + scene[0].length)].filter(Boolean).join(' in ') };
+      setting: [clause.slice(0, boundary?.index ?? 0), place].filter(Boolean).join(' in ') };
   }
   const detailed = / (?:with|has|have) /i.test(after);
   let end = 0;
@@ -412,7 +416,8 @@ function scenery(clause: string) {
 
 // A sentence can open with "Without a cloud in the sky" and still set the scene.
 function setsScene(note: string) {
-  return note.split(', ').slice(1).some(clause => clause.split(' ').length > 3 && !/\b(?:or|nor)\b/i.test(clause));
+  const parts = note.replace(/[.!?]+$/, '').split(/,? but |, /i).slice(1);
+  return parts.slice(parts.findLastIndex(part => avoided.test(part)) + 1).some(part => !layoutDetail(part));
 }
 
 export function readDirection(direction: string) {

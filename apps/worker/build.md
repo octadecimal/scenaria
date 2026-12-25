@@ -48,8 +48,8 @@ the concept prompt.
 Two kinds of wording reach no layer. Notes about the layout or the game, such
 as the grid size, are left out. So is a sentence that only says what to avoid,
 such as "No arch and no doorway" or "No clouds", because naming an unwanted
-object can make the image model paint it. An opening such as "Without a cloud
-in the sky" stays when the sentence goes on to describe the scene.
+object can make the image model paint it. When such a sentence goes on to
+describe the scene, as in "No clouds, warm marble arches", all of it stays.
 
 Known limits:
 
@@ -61,6 +61,12 @@ Known limits:
   stays in the background.
 - "A sphinx and a falcon" that only flank the scene stay in the background,
   because nothing says which side each is on.
+- After words about what to avoid, a single word such as "fog", or a clause with
+  "or", counts as one more thing to avoid.
+- "A courtyard and a golden frame" and "a gold-and-lapis frame" leave the frame
+  in the setting. "A courtyard with a golden frame" works.
+- Few verbs are recognized for how an object rests. "A wagon wheel leans on the
+  right" keeps "leans" in the prop's description.
 
 The worker saves the opaque plate first, then the frame and props.
 `buildPreview.previews` lists their image IDs in that order. The final
