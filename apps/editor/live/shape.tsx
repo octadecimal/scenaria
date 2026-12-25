@@ -397,7 +397,7 @@ export function useShapeStep({ scene, files, projectId, load, paint, ready, runn
   // What to show while a prop's drawing is being painted, if it is.
   running: (elementId: string) => ReactNode;
   // The open drawing was closed because its artwork or room changed elsewhere.
-  changed: () => void;
+  changed: (elementId: string) => void;
   load: (id: string, size: Dimensions) => Promise<void>;
   paint: (request: ShapeRequest) => Promise<boolean>;
 }) {
@@ -417,14 +417,16 @@ export function useShapeStep({ scene, files, projectId, load, paint, ready, runn
   const room = step?.found.room;
   const drawn = useMemo(() => step && redraw(copy(step.base), ops, step.found.room), [step, ops]);
   const used = useMemo(() => drawingWork(ops), [ops]);
+  // A drawing holds 64 changes and 4096 points. A stroke past either stops as it starts.
+  const spare = ops.length < 64 && ops.reduce((count, op) => count + ('points' in op ? op.points.length : 0), 0) < 4096;
   const running = step && runningFor(step.elementId);
   const current = step && prop(scene, step.elementId);
   const stale = !!step && (current?.variant.id !== step.variantId || !same(shapeRoom(scene, step.elementId)?.room, room));
   // The artwork or its room changed under the drawing. Its strokes no longer fit.
   useEffect(() => {
-    if (!stale) return;
+    if (!stale || !step) return;
     close();
-    changed();
+    changed(step.elementId);
     // Only the change itself closes the drawing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stale]);
@@ -555,7 +557,7 @@ export function useShapeStep({ scene, files, projectId, load, paint, ready, runn
 
   const overlay = step && drawn && <Pad key={step.variantId} step={step} picture={drawn} tool={tool}
     brush={tool === 'brush' ? { color, size } : { color: '#3a3633', size: eraseSize }}
-    allow={points => opWork({ tool: 'erase', size: tool === 'brush' ? size : eraseSize, points }) <= drawingBudget - used}
+    allow={points => spare && opWork({ tool: 'erase', size: tool === 'brush' ? size : eraseSize, points }) <= drawingBudget - used}
     part={part} showOriginal={showOriginal} busy={sending || !!running} stroke={stroke} choosePart={movePart} keys={keys} say={say} />;
 
   let inspector: ReactNode;

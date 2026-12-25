@@ -16,11 +16,13 @@ export function endedWithoutResult(job: JobView) {
   return ['failed', 'cancelled', 'blocked'].includes(job.state);
 }
 
-export function Blocked({ path, signal, expire, jobId, jobs, scene, ready, send, redraw }: {
+export function Blocked({ path, signal, expire, jobId, jobs, scene, ready, send, redraw, painting }: {
   path: string; signal: AbortSignal; expire: () => void; jobId: string; jobs: JobView[];
   scene: BuiltScene; ready: boolean; send: (path: string, body: object) => Promise<string | undefined>;
   // Reopen a drawn shape change: paint it again, or edit it first.
   redraw?: ((elementId: string, prompt: string, drawing: ShapeDrawing, run: boolean) => void) | undefined;
+  // Whether a prop's drawing is being painted now. Its older drawings wait until that run ends.
+  painting?: ((elementId: string) => boolean) | undefined;
 }) {
   const [details, show] = useState<z.infer<typeof Details>>();
   const [failed, fail] = useState(false);
@@ -91,8 +93,8 @@ export function Blocked({ path, signal, expire, jobId, jobs, scene, ready, send,
       if (upgradedBy) show({ ...details, upgradedBy });
     }}>Use latest workflow</Button>}
     {drawing && redraw && operation.kind === 'regenerate' && <div className="scene-row">
-      <Button disabled={!ready} onClick={() => redraw(elementId, operation.prompt, drawing, true)}>Try again</Button>
-      <Button onClick={() => redraw(elementId, operation.prompt, drawing, false)}>Edit the drawing</Button>
+      <Button disabled={!ready || painting?.(elementId)} onClick={() => redraw(elementId, operation.prompt, drawing, true)}>Try again</Button>
+      <Button disabled={painting?.(elementId)} onClick={() => redraw(elementId, operation.prompt, drawing, false)}>Edit the drawing</Button>
     </div>}
   </div>;
 }

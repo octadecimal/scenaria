@@ -4,7 +4,7 @@ import { claimNext, settle } from '../../libs/queue/index.ts';
 import { frozen } from '../../libs/refinements/index.ts';
 import { openScene } from '../../libs/revisions/index.ts';
 import { redesignPreview } from '../redesign-preview.ts';
-import { detachedSeed } from '../redesign-provider.ts';
+import { baselineSeed, colorPrompt, detachedSeed } from '../redesign-provider.ts';
 
 type Stack = Awaited<ReturnType<typeof redesignPreview>>;
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -133,6 +133,8 @@ test('a shape request opens the drawing step, paints from the drawing and keeps 
     await expect(button(page, 'Side by side')).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
     // The result takes keyboard focus to its view controls.
     await expect(button(page, 'Side by side')).toBeFocused();
+    // The finished drawing now travels with the candidate. Nothing stays saved in this browser.
+    expect(await page.evaluate(key => localStorage.getItem(key), savedKey(stack, 'left'))).toBeNull();
     expect(stack.fake.methods.at(-1)).toBe('ControlNetApplyAdvanced');
     const spec = stack.db.read(tx => {
       const row = tx.get('SELECT job FROM refinements WHERE project=? ORDER BY rowid DESC LIMIT 1', stack.scope.projectId);
@@ -235,6 +237,7 @@ test('a run that waits, is interrupted or finishes while the artist is elsewhere
     finish();
     await expect.poll(() => jobs().map(job => job.state).sort(), { timeout: 15_000 }).toEqual(['completed', 'interrupted']);
     // The finished run opens nothing here and clears only its own prop's drawing.
+    await expect.poll(() => page.evaluate(key => localStorage.getItem(key), savedKey(stack, 'left'))).toBeNull();
     await button(page, 'Left lantern').click();
     await expect(button(page, 'Compare candidate 1')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole('img', { name: 'Original and result, side by side' })).toHaveCount(0);
@@ -282,6 +285,81 @@ test('without the local generator a shape request keeps today’s method and no 
     await expect(button(page, 'Generate variant')).toBeVisible();
     await expect(button(page, 'Draw the change')).toHaveCount(0);
     await expect(button(page, 'Continue saved drawing')).toHaveCount(0);
+  } finally {
+    await stack.close();
+  }
+});
+
+test('an artwork change from elsewhere closes the drawing, says so and leaves the prop drawable', async ({ page }) => {
+  const stack = await redesignPreview(0, undefined, 'default-routing');
+  try {
+    await openLantern(page, stack);
+    // A recolor waits as a candidate. It keeps the outline, so the prop keeps its room.
+    await page.getByLabel('Refinement prompt').fill(colorPrompt);
+    await button(page, 'Generate variant').click();
+    await expect(button(page, 'Compare candidate 1')).toBeVisible({ timeout: 15_000 });
+
+    // A drawing is being painted when another tab applies the recolor.
+    const panel = await drawOneChange(page);
+    let finish = () => {};
+    stack.fake.gates.set('/prompt', new Promise<void>(resolve => { finish = resolve; }));
+    await button(page, 'Paint from drawing').click();
+    await expect(panel.getByRole('heading', { name: 'Painting Left lantern' })).toBeVisible();
+    const other = await page.context().newPage();
+    await other.goto(stack.origin);
+    await other.getByRole('button', { name: /Redesign baseline/ }).click();
+    await button(other, 'Left lantern').click();
+    await button(other, 'Compare candidate 1').click();
+    await button(other, 'Apply candidate').click();
+    await saved(other);
+    await other.close();
+
+    // The drawing no longer fits. It closes with a notice, and the old run is no longer followed here.
+    await expect(page.getByText('This prop’s artwork or its room changed, so the drawing was closed. Draw the change again on the latest version.'))
+      .toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.shape-pad')).toHaveCount(0);
+    await page.getByLabel('Refinement prompt').fill(shapePrompt);
+    await expect(button(page, 'Draw the change')).toBeEnabled();
+    // The old run's result stays a candidate. It never opens over the new version.
+    finish();
+    await expect(button(page, 'Compare candidate 2')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('img', { name: 'Original and result, side by side' })).toHaveCount(0);
+    await button(page, 'Draw the change').click();
+    await expect(panel.getByRole('heading', { name: 'Draw the change' })).toBeVisible();
+    await expect(panel.getByText('Nothing is drawn yet. Change the outline first.')).toBeVisible();
+  } finally {
+    await stack.close();
+  }
+});
+
+test('the hosted app offers no repaint for a finished or a rejected drawing', async ({ page }) => {
+  const stack = await redesignPreview(0, [baselineSeed, detachedSeed], 'default-routing');
+  try {
+    await openLantern(page, stack);
+    const panel = await drawOneChange(page);
+    await button(page, 'Paint from drawing').click();
+    await expect(button(page, 'Try again')).toBeVisible({ timeout: 15_000 });
+    await button(page, 'Try again').click();
+    await expect(panel.getByRole('status')).toHaveText('The result couldn’t be used, and nothing changed. Your drawing is kept.',
+      { timeout: 15_000 });
+    await panel.getByRole('button', { name: 'Discard drawing', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Chat' }).getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
+
+    // The same project without the local generator, as the hosted app reports it.
+    await page.route('**/session**', async route => {
+      const response = await route.fetch();
+      const text = await response.text();
+      await route.fulfill({ response, body: text.replace('"localMaterialRouting":true,', '').replace(/,?"localMaterialRouting":true/, '') });
+    });
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    await page.getByLabel('Refinement prompt').fill(shapePrompt);
+    await expect(page.locator('.conversation-route')).toContainText('Will run: Standard variant');
+    await expect(page.getByText(/It can’t be used, and nothing changed\./).first()).toBeVisible();
+    await button(page, 'Compare candidate 1').click();
+    await expect(button(page, 'Apply candidate')).toBeVisible();
+    await expect(button(page, 'Try again')).toHaveCount(0);
+    await expect(button(page, 'Edit the drawing')).toHaveCount(0);
   } finally {
     await stack.close();
   }

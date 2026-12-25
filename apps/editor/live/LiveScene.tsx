@@ -17,6 +17,7 @@ import { useConversationChat } from './ConversationChat.tsx';
 import { projectConversation, type ComparisonMethod, type ConversationComparison } from './conversation.ts';
 import { Thumbnail, useThumbnails } from './Thumbnail.tsx';
 import { resource, type Access, type DocumentSession } from './session.ts';
+import { shapeRoom } from '../../../libs/shapes/index.ts';
 import { cutoutIn, drawingRoom, savedDrawing, SideBySide, useShapeStep, type ShapeRequest } from './shape.tsx';
 
 type Props = Access & {
@@ -65,7 +66,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   // A drawn result opens side by side with the original, then in the scene.
   const [sideBySide, setSideBySide] = useState(true);
   // The drawn changes being painted now, by prop. Each is followed to its own result.
-  const [painting, follow] = useState<ReadonlyMap<string, string>>(new Map());
+  const [painting, follow] = useState<ReadonlyMap<string, { jobId: string; variantId: string }>>(new Map());
   const arrived = useRef(false);
   const pairView = useRef<HTMLDivElement>(null);
   const [tool, choose] = useState<Mark['mode']>('keep');
@@ -104,9 +105,13 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const shape = useShapeStep({
     scene, files: document.artwork, projectId: project.projectId, load: document.image,
     ready: ready && !account.generationDisabled, paint: paintShape,
-    changed: () => fail('This prop’s artwork or its room changed, so the drawing was closed. Draw the change again on the latest version.'),
+    changed: elementId => {
+      // A run on the old artwork is no longer followed here. It stays in Chat, and its result stays a candidate.
+      release(elementId);
+      fail('This prop’s artwork or its room changed, so the drawing was closed. Draw the change again on the latest version.');
+    },
     running: elementId => {
-      const jobId = painting.get(elementId);
+      const jobId = painting.get(elementId)?.jobId;
       if (!jobId) return;
       const paintJob = snapshot.jobs.find(job => job.id === jobId);
       return <>
@@ -375,7 +380,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     const jobId = await send('/refinements', { payload: { kind: 'refine', elementId, variantId, revisionId: scene.revisionId,
       change: { kind: 'shape', prompt: text, drawing } } });
     if (!jobId) return false;
-    follow(previous => new Map(previous).set(elementId, jobId));
+    follow(previous => new Map(previous).set(elementId, { jobId, variantId }));
     write(previous => {
       if (previous.get(elementId)?.text !== text) return previous;
       const next = new Map(previous);
@@ -386,19 +391,29 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   }
   // Open a drawn result as soon as it arrives. A run that ends without one keeps the drawing.
   // Each run answers for its own prop, wherever the artist is by then.
-  const paintJobs = [...painting].map(([elementId, jobId]) => ({ elementId, jobId, job: snapshot.jobs.find(job => job.id === jobId) }));
-  const paintStates = paintJobs.map(({ jobId, job }) => jobId + ':' + job?.state).join();
+  const paintJobs = [...painting].map(([elementId, { jobId, variantId }]) => {
+    const live = scene.hierarchy.elements.find(node => node.id === elementId);
+    return { elementId, jobId, job: snapshot.jobs.find(job => job.id === jobId),
+      moved: !live || !('variantId' in live) || live.variantId !== variantId };
+  });
+  const paintStates = paintJobs.map(({ jobId, job, moved }) => jobId + ':' + job?.state + ':' + moved).join();
   useEffect(() => {
-    for (const { elementId, jobId, job } of paintJobs) {
+    for (const { elementId, jobId, job, moved } of paintJobs) {
+      // The prop's artwork changed under the run, here or elsewhere. Its result stays a candidate and opens nothing.
+      if (moved) {
+        release(elementId);
+        continue;
+      }
       if (!job) continue;
       if (job.state === 'completed') {
         release(elementId);
-        shape.finish(elementId);
         // Only the prop being looked at opens its result. Another keeps it as a candidate.
         if (job.result?.kind === 'candidate' && elementId === selected && !mode) {
           arrived.current = true;
           compareCandidate(job.result.variantId, jobId, elementId);
         }
+        // Last, so that leaving the step for the result can't save the finished drawing again.
+        shape.finish(elementId);
       } else if (endedWithoutResult(job) || job.state === 'interrupted') {
         release(elementId);
         shape.tell(elementId, job.state === 'blocked' ? 'The result couldn’t be used, and nothing changed. Your drawing is kept.'
@@ -418,6 +433,13 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     if (window.document.activeElement === window.document.body) pairView.current?.querySelector('button')?.focus();
   }, [drawnOpen]);
   function draw(elementId: string, text: string, drawing?: ShapeDrawing, run = false) {
+    // A prop being painted shows that run with its own drawing. No other drawing opens under it.
+    const running = painting.get(elementId);
+    if (running) {
+      const kept = savedDrawing(project.projectId, elementId, running.variantId, shapeRoom(scene, elementId)?.room);
+      if (!kept) return;
+      [text, drawing, run] = [kept.prompt, kept.drawing, false];
+    }
     const route = planRefinementRoute(text, scene.hierarchy.elements.find(node => node.id === elementId)?.name ?? '',
       { maskId: 'm', effects: {}, crop: { region: { width: 1, height: 1 }, output: { width: 1, height: 1 } } }, true, true);
     if (elementId !== selected) select(elementId);
@@ -426,8 +448,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     review(undefined);
     fail('');
     setPending(true);
-    // A prop already being painted shows that run. It starts no second one.
-    shape.open(elementId, text, route.kind === 'shape' ? route.tool : 'brush', drawing, run && !painting.has(elementId),
+    shape.open(elementId, text, route.kind === 'shape' ? route.tool : 'brush', drawing, run,
       () => !signal.aborted && generation.current === token).catch(() => {
       if (!signal.aborted && generation.current === token) fail('The drawing can’t open on this artwork. Check the latest version and its room.');
     }).finally(() => {
@@ -726,10 +747,10 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         <p className="shape-warning">The whole prop was painted again. Check the details away from your drawing before you apply.</p>
         {/* Painting from a drawing needs the local generator. */}
         {!account.generationDisabled && account.localMaterialRouting && <>
-          <Button disabled={!ready || pending || !!outdated || item.current !== item.variantId || !room}
+          <Button disabled={!ready || pending || !!outdated || item.current !== item.variantId || !room || painting.has(selected)}
             onClick={() => draw(selected, pair.prompt, pair.drawing, true)}>Try again</Button>
           <p className="shape-quiet">Paints the same drawing again. Each try comes out a little different.</p>
-          <Button disabled={pending || !!outdated || item.current !== item.variantId || !room}
+          <Button disabled={pending || !!outdated || item.current !== item.variantId || !room || painting.has(selected)}
             onClick={() => draw(selected, pair.prompt, pair.drawing)}>Edit the drawing</Button>
         </>}
       </>}
@@ -980,7 +1001,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       {!account.generationDisabled && snapshot.jobs.filter(job => job.state === 'blocked' && !job.comparisonId).map(job =>
         <Blocked key={job.id} path={document.path} jobId={job.id} jobs={snapshot.jobs}
           {...{ scene, signal, expire, send }} ready={ready && canGenerate}
-          redraw={account.localMaterialRouting && !shape.step && !mode ? draw : undefined} />)}
+          redraw={account.localMaterialRouting && !shape.step && !mode ? draw : undefined}
+          painting={elementId => painting.has(elementId)} />)}
       <GenerationReady value={ready && canGenerate}>{chat.timeline}</GenerationReady>
     </>} />;
 }
