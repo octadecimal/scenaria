@@ -20,7 +20,8 @@ prompt that asks for a different shape gives one.
 Both faults need the same kind of comparison and approval, so they share a new
 plan. [Prompted redesign](prompted-redesign.md) is complete and covers changes
 that keep a prop's shape. [workspace/22](workspace.md#slice-22-two-complete-creative-journeys)
-owns the two artist journeys, which can resume after Slice 2. They don't need
+owns the two artist journeys, which can resume after Slice 2 or when the frame
+track ends. They don't need
 shape changes: step 3 asks for "a visible change", and material and color
 redesigns already gave one in both themes.
 
@@ -97,16 +98,20 @@ pedestal had no room to grow, but the other two did and still missed.
    cutout." Compare today's request with the concept's style added and with
    more room around the frame. The owner judges them side by side, and the
    cutout round uses the one they pick.
+6. **Kontext joins the comparison** (25 Dec 2026). After an informal trial the
+   owner said: "add Kontext to #165's frame comparison", the revision that
+   added Slice 5. They judge every way of painting frames on one sheet, and the
+   cutout round uses the winner. Props are planned separately.
 
-The limits, arms and tests in Slices 5 to 7 are proposals that merging this
-revision approves.
+The arms, samples and limit in Slices 5 and 6 are proposals that merging this
+revision approves. Slice 7's limits come in a later revision.
 
 ## Slices
 
 Slices 1 and 3 are independent. Don't run their GPU jobs at the same time, and
 let frames go first. Slices 5, 6 and 7 follow Slice 1 in that order and sit
-after it below, out of number order. Keep paintings, private prompts and marks outside the
-repository.
+after it below, out of number order. Keep paintings, private prompts and marks
+outside the repository.
 
 ### Slice 1: Compare frame cutouts
 
@@ -179,202 +184,152 @@ report. Don't tune on the new paintings.
 - **Merge:** on green
 - **Depends on:** Slice 1
 
-**Outcome** Evidence and a blind sheet for the owner on how the frame is
-painted. The app doesn't change.
+**Outcome** Evidence and a blind sheet for the owner on four ways to paint a
+frame. The app doesn't change.
 
-Two causes are tested apart (Decision 5). The
-[frame request](../../apps/worker/directions.ts) carries no style: a frame the
-artist named gets nothing from the concept, and a default-named one gets only
-its material and ornament. Props get the concept's art style phrase. And of
-Slice 1's eight new golden and bronze paintings, three ran off the picture.
+The [frame request](../../apps/worker/directions.ts) carries no style: a frame
+the artist named gets nothing from the concept, and a default-named one gets
+only its material and ornament. Props get the concept's art style phrase. Of
+Slice 1's eight new golden and bronze paintings, three ran off the picture. In
+an informal trial on one concept, Kontext kept the concept's own frame where
+today's request painted a generic picture frame. It invented a different
+bottom rail each time and once an inner molding that shrank the opening. None
+of its frames has been through fitting.
+
+Each written arm adds one thing to the one before.
 
 | Arm | Request |
 | --- | --- |
-| Today | Unchanged |
-| Style | Today's, starting with the concept's art style phrase as prop requests do, for named and default-named frames alike |
-| Room | Today's, painted on a canvas an eighth larger on every side, with the request giving the larger crop and margins |
-| Both | Style and Room together |
+| Today | Unchanged. It opens "Paint one isolated, straight-on rectangular reel frame with four complete rails and all outer edges in view." |
+| Style | Today's, opening instead "*Style* game asset illustration of one isolated, straight-on rectangular reel frame with four complete rails and all outer edges in view." |
+| Style with room | Style's, with "In a *W* by *H* crop, place the opening *L* pixels from the left and *T* from the top." replaced by "The frame is *W* by *H* pixels, with its opening *L* pixels from its left edge and *T* from its top. Center it with clear empty backdrop on all four sides, each about a tenth of the image." |
+| Kontext | The concept's crop of the frame's region, with "Replace everything around the *name*, and the view through its opening, with a plain flat light gray background. Keep the *name* exactly as it is, with the same colors, shading and painted style." Where the concept lacks a rail, add "Add a matching *side* rail so the frame has four complete rails." |
 
-The app paints the frame's region with a long side of 768 px, and fitting
-stretches the painted frame to fill the region. So a frame painted smaller in
-the same picture would lose detail. The Room arm paints a long side of 960 px
-instead, which keeps the frame's painted size and costs about half again as
-much painting time. Both is a separate arm because the cutout round uses the
-pick, and an untested mix can't be the pick.
+- **Style.** *Style* is the phrase prop requests use, read the same way. A
+  concept with no recognized phrase gets "Stylized painted", as props do.
+  "Painted" alone isn't recognized. A frame name that states its own style
+  wins, and the request then opens "Game asset illustration of".
+- **Room.** The region and rail thicknesses stay as approved. Only the canvas
+  grows, from a long side of 768 px to 960. Fitting already removes backdrop
+  outside the frame, so the frame keeps its painted size. Painting takes about
+  half again as long.
+- **Kontext.** It paints at a long side of 1024 px, as tried. *Name* is the
+  frame's name, or "frame". Someone marks which rails each concept lacks, a
+  manual step. The registered `flux-kontext/v1` needs a prior mask, adds
+  redesign wording and refuses an opening. So a runner in `tools/` puts its
+  graph into a job prepared as `flux-artwork`, as
+  [the shape trial](../../tools/trial-shapes.ts) did, and the app's cutout and
+  fitting run unchanged. The app must not import the runner.
 
 The slice covers:
 
-- **Scenes.** Write two concepts for this test in clearly different styles,
-  such as a sunlit painted temple and a neon pixel-art arcade, and generate a
-  background for each. Use two region sizes, Slice 1's and one with half again
-  the rail room, and a default-named and a named frame. That is eight scenes.
-- **Paintings.** Seeds 9601 to 9603 in every scene and arm, 96 in all. Fewer
-  than 24 an arm can't show a difference of a quarter.
-- **Marks.** Before any cutout runs, record by eye whether each painting has
-  four whole rails on a plain backdrop, with no scenery or shading brought in,
-  and where a rail touches the picture's edge. Trace the rails as Slice 1 did.
-- **Sheet.** For seeds 9601 and 9602, show each scene's four frames side by
-  side in its own background with reels, at their own size, cut with today's
-  cutout and lettered in shuffled order. A rejected painting appears uncut and
-  marked. That is 16 sets. In each the owner marks every frame usable or not,
-  for fit with the game, quality and lost detail, and picks the best.
+- **Pilot.** Try each arm on two throwaway concepts, with at most three
+  rewordings each. Check that Style with room leaves backdrop round the frame
+  and doesn't thicken the rails. Then freeze the wording, settings, concepts,
+  regions, seeds and the limit below.
+- **Concepts.** Write eight new concepts in clearly different styles and
+  generate each once. Each must show a frame. None is the trial's Temple or
+  pirate cove, or a pilot concept. At least six state a style the app
+  recognizes. From each, take one frame region and opening as an artist would
+  approve them, in varied sizes. At least three lack a rail. Four frames are
+  named by material and ornament and four keep the default name.
+- **Paintings.** Seeds 9601 and 9602 for every concept and arm, 64 in all.
+  Kontext's seeds barely differ, so the eight concepts are the independent
+  cases.
+- **Counts.** Run today's cutout on all 64. Trace the rails of accepted frames
+  only and score them as Slice 1 did. A frame is clean when it is accepted
+  without a fault. Record by eye any scenery or shading brought in, any frame
+  cut off by the picture's edge and any changed opening, and the painting time.
+- **Safe to pick.** An arm is safe when it has at most two fewer clean frames
+  than Today, of 16. A rejected frame and a faulty one count the same. With 16
+  frames this catches only a large drop.
+- **Sheet.** All 16 sets go on it. Each shows the concept, then the four frames
+  lettered in shuffled order, at their own size in the concept's background
+  with reels, cut with today's cutout. A rejected painting appears uncut and
+  marked.
 
-An arm qualifies when, against Today on the same 24 paintings, it has at most
-two more of each of these: paintings without four whole rails on a plain
-backdrop, paintings today's cutout rejects, and accepted frames with a fault
-under the Slice 1 score. Report the same counts with the fifth candidate, and
-frames cut off along more than a quarter of a side. These limits are fixed
-before any painting.
+The owner's pick is the decision, not a count. On each set they pick the best
+frame or say none is better, for fit with the game, quality and lost detail.
+Then they pick one request, and the best one other than Kontext. D41 and D55
+keep Kontext out of the hosted app because of its non-commercial license.
+"None is better than today's" is a valid answer. The report says which arms are
+safe and how many sets and concepts each won. Luck alone would give an arm
+about 4 of 16 sets.
 
-**Verify** An arm wins when it qualifies, the owner finds it usable in at least
-four more sets than Today, and picks it as best more often than any other
-qualifying arm. A tie goes to the arm that changes less. If none wins, today's
-request stays, Slice 6 is marked `not kept` and Slice 7 uses today's request.
-Record the results in the [journey report](../journey-verification.md).
+**Verify** All 64 paintings come from the frozen inputs. The
+[journey report](../journey-verification.md) records the inputs, manual steps,
+counts and safe arms. The sheet holds every set. A later plan revision records
+the owner's pick and opens Slice 6.
 
 ### Slice 6: Adopt the picked frame request
 
 - **Status:** authorized on Dec 25, 2026
 - **Merge:** after testing
 - **Depends on:** Slice 5
-- **Gates:** the owner picks a request on Slice 5's sheet
+- **Gates:** a plan revision that records the owner's pick on Slice 5's sheet
 
-**Outcome** New builds and **Regenerate frame** paint frames with the picked
-request. It doesn't wait for the cutout: an arm can win only if it is no worse
-with today's cutout.
+**Outcome** New builds paint frames with the picked request, ahead of the
+cutout round. A saved frame keeps its own request and workflow version when it
+is retried (D70), so only frames from new builds change.
 
-**Changes for members** Frames follow the concept's style, keep their ornament
-inside the picture, or both, as picked. With more room, a frame takes about
-half again as long to paint.
+Mark this slice `not kept` if the owner says none is better, or picks an arm
+that isn't safe. An unsafe pick still goes to Slice 7 and is adopted with the
+cutout in Slice 2. Sixteen frames can't rule out that a safe pick is somewhat
+worse with today's cutout, which would mean more rejected frames and stopped
+builds. Verify below is the second check.
+
+**Changes for members** Frames follow the concept's style, or keep the
+concept's own frame. With room or Kontext, a frame takes longer to paint.
 
 The slice covers:
 
-- Update D15 first, with the comparison and the verdict. D15 says layers use
-  the concept's written theme and style. Frames lost the style when each layer
-  was given only its own part of the direction.
-- A saved frame keeps its request until the artist regenerates it. If the
-  canvas changes, release the workflow version D70 needs.
+- Update D15 first, with the comparison and the owner's pick.
+- **Style.** Only the request changes. Each frame saves its request, so no new
+  workflow version is needed.
+- **Style with room.** Release a new `flux-artwork` version that paints frames
+  at 960 px. Props stay at 768 px, so prove that their pixels don't change for
+  the same generated image. The earlier version stays for saved artwork.
+- **Kontext.** The gate's revision must first settle a workflow of its own, a
+  rewrite of D15, which says generated layers start from empty latents, how
+  the app learns which rails a concept lacks, and the owner's decision on
+  hosted builds, which would use the best other arm.
 
 **Verify** A script builds both journey themes three times with default names
-and once with a named frame. Each frame request matches the picked arm, and no
-more frames are rejected than today's request gave in Slice 5. The owner then
-tests a build of each theme.
+and once with a named frame. Each frame request matches the pick. No build
+stops at the frame, and at most three of the eight frames have their first
+painting rejected, which is today's rate. The owner then tests a build of each
+theme.
 
 ### Slice 7: Finish the frame cutout
 
 - **Status:** authorized on Dec 25, 2026
 - **Merge:** on green
 - **Depends on:** Slice 5
-- **Gates:** the owner picks a request on Slice 5's sheet, or says none wins
+- **Gates:** a plan revision, approved by the owner, that sets this slice's
+  limits for the picked request, once Slice 6 is merged or not kept
 
 **Outcome** One revised cutout, a check that rejects broken and cut-off frames,
-and a verdict from paintings nobody has seen. The owner gets a sheet that shows
-each frame in a real scene. If the test passes, the cutout, the check and the
-revised scoring are committed for Slice 2. The app doesn't use them yet.
+and a verdict from paintings nobody has seen. If it passes, the cutout, the
+check and the revised scoring are committed for Slice 2. The app doesn't use
+them yet.
 
-Decision 4 sets the direction.
-[The comparison](../journey-verification.md#frame-cutout-comparison--25-december-2026)
-has the results this builds on.
+This is an outline. The limits, counts and odds depend on the picked request,
+above all if it is Kontext, so the gate's revision sets them. The owner has
+settled this much (Decisions 4 and 5):
 
-The slice covers:
-
-- **Seen paintings.** Slice 1's 63 paintings and Slice 5's 96 are for tuning
-  only. Any measurement may be used on them, including the scoring code. Their
-  results aren't evidence, and the report may say only whether they got worse.
-- **Fresh paintings.** First, generate 40 with the picked request, or today's
-  if none won: Slice 5's eight scenes, seeds 9501 to 9505. Record their hashes
-  and don't open them.
-- **Scoring.** Use the scoring code as corrected in Slice 1, with the strip
-  rule below. Deeper leftovers and missing, misplaced or cut-short rails fail
-  as before.
-- **Limits.** They were set on paintings in today's style. Measure the same
-  strips and edge contacts on the picked request's Slice 5 paintings and report
-  where they sit. A limit may be tightened, never loosened. Commit the revised
-  scoring. The limits are then frozen.
-- **Check.** A frame it rejects is painted again. It rejects a broken frame,
-  reading only the finished cutout and the approved opening: on each side,
-  count the solid pixels on every line across the rail, and reject when a run
-  longer than 8 px has under half that side's middle count. It also rejects a
-  frame whose rail touches the picture's edge along more than a quarter of a
-  side, read from the painting before it is fitted.
-- **Candidate.** Start from the fifth candidate. Score at most three revisions
-  on the seen paintings, then freeze one with the check.
-- **Warning.** Drop Slice 1's warning, which compared a cutout with the reading
-  that made it. A frame that falls back to today's cutout is always flagged.
-  Nothing else is flagged.
-- **Fresh test.** Only after the freeze, view and mark the fresh paintings as
-  Slice 1 did, tracing six of them twice. Score them once, with today's cutout
-  and the frozen candidate. Tune nothing afterwards.
-
-| Leftover artwork beside a rail, longer than 8 px | Verdict |
-| --- | --- |
-| Any pixel more than 16 px from the marked rail | Fault |
-| Paler than the rail beside it by more than 10, and more than 15 from its hue | Fault. It is backdrop, which shows as blotches or a pale outline. |
-| Anything else | A thin strip. Not a fault. List it with its depth, length, lightness and hue. |
-
-Color is CIELAB, against the middle color of the rail within 15 px. Lightness
-is the value 90% of the strip stays under. Hue leaves lightness out.
-
-This is looser than Slice 1 and was written after seeing results. The depth
-limit has room: accepted strips reach 12 px and the next leftover seen is at
-53 px. The color rule rests on little. Among seen strips paler than their rail,
-those on three accepted frames reach hue 11 and those on two faulty cutouts
-start at 20. Round 3 Temple's debris is dark, so it passes the score. The owner
-called that cutout decent.
-
-Of the 45 seen paintings with whole rails, leaving out white stone, a rail
-touches the picture's edge in four: two along 75% to 98% of a side and two
-along 4% to 11%. On the 81 stored cutouts from both methods, the broken-frame
-part of the check rejects all five with a rail under half solid and none of
-the other 76. The edge part isn't built or tried yet.
-
-**Verify** The frozen candidate passes only if all of these hold on the fresh
-paintings:
-
-- Every painting is rejected that lacks four whole rails, or whose rail touches
-  the picture's edge along more than a quarter of a side. The rest qualify.
-- At least 24 of the 40 qualify. If not, report a painting problem instead of
-  a verdict.
-- No accepted frame has a rail under half solid, and at most four have any
-  other fault. A frame that fell back gets no exemption. A fault that appears
-  under only one of two tracings counts.
-- At most seven qualifying paintings are rejected.
-- At most 16 of the 40 are rejected for any reason. At that rate three
-  rejections in a row stop about one build in 16. Today it is about one in 8.
-- Report rejections for each scene, each frame that touches the picture's edge
-  at all, and each shadow band deeper than 8 px.
-
-| If the cutout's true rate is | It passes that line about |
-| --- | --- |
-| 1 faulty frame in 20 | 99 times in 100 |
-| 1 in 10 | 87 in 100 |
-| 1 in 4 | 16 in 100 |
-| 15 of 100 qualifying paintings rejected | 93 in 100 |
-| 30 of 100 | 28 in 100 |
-| 30 of 100 paintings rejected for any reason | 94 in 100 |
-| 50 of 100 | 13 in 100 |
-
-The figures assume 30 qualifying paintings and 27 accepted frames.
-
-On Slice 1's paintings, the frozen candidate must reject the broken golden
-frame, and still accept without a fault at least 28 of the 30 kept frames the
-fifth candidate cleaned. This is a floor, not evidence.
-
-Synthetic tests in CI cover a thin strip that passes, a leftover deeper than
-16 px, a pale strip beside a dark rail of another hue, a missing piece of rail,
-a frame with a bite out of one rail and a frame that runs off the picture.
-
-The sheet shows every fresh painting, lettered in shuffled order without
-verdicts, with its cutout at its own size in its scene's background with
-reels. Rejected paintings appear as rejected. A second sheet shows each thin
-strip, edge contact and fault enlarged four times and outlined, with a key.
-The owner judges the first sheet before opening the second. That judgment is
-Slice 2's gate.
-
-There is one fresh set and one scoring. If the candidate fails, stop and
-report. The frame track then ends, today's cutout stays and Slice 2 is marked
-`not kept`. No cutout or check code is committed. Record the results in the
-[journey report](../journey-verification.md) either way.
+- Start from the fifth candidate, with at most three revisions, tuned only on
+  paintings already seen.
+- Reject a broken frame, or one the picture's edge cuts off badly, so that it
+  is painted again.
+- Allow a thin strip of shadow beside a rail. Pale blotches and pale outlines
+  are faults.
+- Score once, on paintings from new concepts never used before, painted with
+  the picked request, or today's if none was picked. Fix the limits before
+  anyone views those paintings, and mark them before either cutout runs.
+- The owner judges the result on a sheet that shows each frame in a real scene.
+  That judgment is Slice 2's gate.
+- If the candidate fails, the frame track ends, today's cutout stays and
+  Slice 2 is marked `not kept`.
 
 ### Slice 2: Adopt the better frame cutout
 
@@ -398,10 +353,13 @@ rough edge on a frame the new cutout made.
 The slice covers:
 
 - Update D15 first, with the comparison and the verdict.
-- Release a new `flux-artwork` version and retire v2. Saved artwork stays. A
-  retry on it warns and offers the new version, as D70 allows, and a build
-  still running on v2 stops. Props use the same workflow, so prove that their
-  pixels don't change for the same generated image.
+- Release a new `flux-artwork` version and retire the earlier ones. Saved
+  artwork stays. A retry on it warns and offers the new version, as D70
+  allows, and a build still running on an earlier one stops. Props use the
+  same workflow, so prove that their pixels don't change for the same
+  generated image.
+- If the owner's pick in Slice 5 wasn't safe with today's cutout, adopt it
+  here as Slice 6 describes.
 - Add the Slice 7 check to builds and frame retries. A frame it rejects is
   painted again like any other rejected frame, and three in a row still stop
   the build.
@@ -550,5 +508,9 @@ change with their own drawing, which no test has covered yet.
   build in 20. Small contacts go to the owner on the sheet instead.
 - **Room by wording alone.** A frame painted smaller in the same picture is
   stretched back to size and loses detail.
+- **A Room arm without style.** The arms nest instead. Style with room against
+  Style shows what room adds, with one set of paintings fewer.
+- **A formula for the winning request.** Sixteen sets can't carry one. The
+  owner's pick decides.
 - **Other known misses.** Mismatched pairs, "the statue" missing the material
   method, pale polished gold and ragged Keep and Remove edges have other causes.
