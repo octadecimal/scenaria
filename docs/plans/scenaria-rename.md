@@ -1,11 +1,12 @@
 # Scenaria rename outside the editor
 
-**Status:** active
+**Status:** complete
 
 Requested on 22 December 2026 after the DNS change and extended on 23 December
-to every remaining internal name. Slices 1 and 2 are merged. The other slices
-are proposed and merge on green when picked. Merging this plan authorizes no
-deployment or live switch. See the [planning index](../plans.md).
+to every remaining internal name. All twelve slices and both live switches were
+finished on 23 and 24 December. The old installation, its data and its backups
+are retained, and deleting them needs a separate decision. See the
+[planning index](../plans.md).
 
 **Goal** Contributors and operators see Scenaria in every current name, from
 the repository to the running services and stored state. Existing projects and
@@ -157,8 +158,10 @@ These combinations are never valid:
 
 ## Slices
 
-Slices 1 and 2 are merged. Slices 3 and 5 to 11 can start in parallel as soon as
-the build coordinator picks them. Slice 4 waits for Slice 3 to merge
+This section keeps the order and conditions the slices were built under.
+
+Slices 3 and 5 to 11 could start in parallel once the build coordinator picked
+them. Slice 4 waits for Slice 3 to merge
 (Decision 5). Slice 12 closes the work after the other slices land and the
 host is verified. Slices 8 to 11 can start against the names agreed here.
 
@@ -492,11 +495,8 @@ Rules:
 
 ### Slice 12: Close the rename
 
-- **Status:** in progress
+- **Status:** merged in #157
 - **Merge:** on green
-- **Depends on:** Slice 4, Slice 5, Slice 6, Slice 7, Slice 8, Slice 9, Slice 10, Slice 11
-
-Picked for a build by the user on 2026-12-23.
 
 **Merge hold** Don't merge on green checks alone or enable auto-merge. Wait until
 Switch 2 is verified on the host and the owner approves turning on
@@ -727,6 +727,38 @@ Keep both switches off after a rollback, because master no longer matches the
 host. The deploy tag isn't needed while they are off. Either repair forward and
 ask for a new window, or revert the held PRs together through one reviewed PR
 and restore the old tag before enabling anything. Don't reverse Switch 1.
+
+### Switch 2 results
+
+**Rehearsal, 24 December 2026.** The exact final artifact, built from
+`b293fa2` (#150), and the archived old release `e0155b6` ran on a disposable
+Ubuntu x64 machine with synthetic data and a stand-in provider, interface and
+tunnel. The forward move, a restart, rollback, another restart and a second
+forward move all passed. A queued job arrived paused and did not run. An
+old-format recovery point was restored with the old release, translated and
+verified, and the new reader refused it directly. An earlier run also covered
+rollback from a failure before any backup existed.
+
+Rehearsal and review corrected the runbook before the move:
+
+- The tunnel's dynamic user could not have read `config.yml`.
+- The worker backup would have copied only a link.
+- The readiness check did not wait for the connector.
+- Rollback from an early failure could have left the old worker enabled.
+- `cloudflared` has no command to rename a tunnel.
+
+**Move, 24 December 2026 (Pacific).** The site was closed for about 45 seconds.
+Every table's row count and all 68 artwork digests matched the verified backup.
+There was no pending job. The new installation serves `b293fa2`, only the new
+worker account reaches the provider, old sessions are signed out, and the
+[edge recovery checks](../../apps/hosted/dev/EDGE.md#recovery-checks) that need
+no account passed. Rollback was not needed. A signed-in session has since saved
+scene changes and completed an image job.
+
+**Access.** The deploy variables, key, account and Tailscale tag now use the new
+name, and the old tag and its grant are gone. The tunnel is named `scenaria`
+with the same ID and credential. R2 backups were not configured on this host,
+so there was no schedule to move.
 
 ## Considered and set aside
 

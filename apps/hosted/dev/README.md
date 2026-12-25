@@ -116,6 +116,10 @@ and refinement workflows. It has no local trial opt-ins.
 
 ## Switch 2: move to the Scenaria installation
 
+The move was completed on 24 December 2026. The
+[results](../../../docs/plans/scenaria-rename.md#switch-2-results) record what
+ran. These steps stay as the record of the move and its rollback.
+
 Follow [Switch 2 in the rename plan](../../../docs/plans/scenaria-rename.md#switch-2-the-hosted-installation)
 in exact step order. The shared VPS hosts other services, so every command
 below targets only the `scenerra-dev`/`scenerra-tunnel` and
@@ -241,6 +245,9 @@ ingress:
   - service: http_status:404
 EOF
 ```
+
+Stage the files with LF line endings. An archive made on Windows can convert
+them to CRLF, which the checks below refuse.
 
 From a root-owned staging directory `<STAGE_DIR>` containing the reviewed
 `apps/hosted/dev` files, render and validate the firewall files as root
