@@ -780,6 +780,27 @@ test('a matched pair becomes one subject for each prop and leaves the scenery', 
   }
 });
 
+test('everyday wording for a pair of props and a golden frame reaches the right layers', async t => {
+  for (const { direction, subject } of [
+    { direction: 'A moonlit bamboo garden with two bronze tigers', subject: 'a bronze tiger' },
+    { direction: 'A moonlit bamboo garden, a golden frame and two bronze tigers.', subject: 'a bronze tiger' },
+    { direction: 'A moonlit bamboo garden, golden frame, a bronze tiger on each side of the reels', subject: 'a bronze tiger' },
+    { direction: 'A moonlit bamboo garden with an iron lantern on each side.', subject: 'an iron lantern' },
+  ]) {
+    const prompts = await defaultLayerPrompts(t, direction);
+    for (const prompt of [prompts.left, prompts.right]) assert.ok(prompt.includes(`illustration of ${subject}.`), prompt);
+    assert.match(prompts.background, /moonlit bamboo garden/i);
+    assert.doesNotMatch(prompts.background, /tiger|lantern|golden/i);
+    if (direction.includes('golden')) assert.match(prompts.frame, /golden frame/i);
+  }
+  // Distant or built features that come in twos belong to the scenery.
+  for (const setting of ['A desert plateau with two pale moons', 'A harbor with two stone towers', 'A garden with two koi in the pond']) {
+    const prompts = await defaultLayerPrompts(t, setting);
+    assert.ok(prompts.background.includes(setting), prompts.background);
+    assert.match(prompts.left, /freestanding ornamental object/i);
+  }
+});
+
 test('complete placed objects keep their identity out of the scenery whatever their details', async t => {
   for (const { direction, left, right } of [
     { direction: 'A tidal cave with green light. A copper diving bell with a round window and three riveted feet stands on the left. '

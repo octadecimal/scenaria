@@ -609,8 +609,9 @@ the request text differed.
 - The background can still add objects of its own when the theme names none.
   Parasols and deck chairs appeared in 2 of 3 short beach backgrounds with
   the old request and 1 of 3 with the new one.
-- The parser reads placement words. An object mentioned without a position
-  still reaches the background.
+- The parser reads placement words, and a counted pair such as "with two
+  statues". A single object, or several different ones, mentioned without a
+  position still reach the background.
 - A concept variation that lists only objects leaves the background without
   a theme.
 

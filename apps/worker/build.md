@@ -32,9 +32,10 @@ each request receives only its own part:
   others are lidded vessels. The image model can't choose a subject itself.
 
 An element name replaces the object taken from the prompt. The parser reads
-placement words such as "at each side", "on the left" and "flanked by". An
-object mentioned without any placement still reaches the background, so
-name it in **Edit plan** or say where it goes.
+placement words such as "at each side", "on the left" and "flanked by", and
+a counted pair such as "with two statues". Any other object mentioned without
+a position still reaches the background, so name it in **Edit plan** or say
+where it goes.
 
 The worker saves the opaque plate first, then the frame and props.
 `buildPreview.previews` lists their image IDs in that order. The final

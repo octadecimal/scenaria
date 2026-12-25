@@ -21,6 +21,12 @@ const pairPlacement = new RegExp('\\s*(?:,\\s*)?(?:\\b(?:one|stand|sit|rest|stan
   + '|\\bflank(?:s|ing)?\\s+(?:the\\s+)?(?:[\\w-]+\\s+){0,3}?(?:frame|reels?|opening|scene|sides?)\\b)', 'i');
 const flankedBy = /,?\s*\bflanked\s+by\s+([^,.]+)/i;
 const pairCount = /\b(?:two|twin|paired|matching|a\s+(?:match(?:ed|ing)\s+)?pair\s+of)\s+/gi;
+// "with two statues" names the props even when it gives no position. Features
+// of the place that come in twos, or sit somewhere in it, stay in the scenery.
+const countedPair = /(?:^(?:and\s+)?|\s+(?:with|and|featuring)\s+)((?:two|twin|(?:a\s+)?(?:match(?:ed|ing)\s+)?pair\s+of)\s+.+)$/i;
+const sceneFeature = new RegExp('\\b(?:moon|sun|planet|star|cloud|mountain|peak|hill|cliff|island|valley|river|waterfall|lake|tree|palm|tower|spire|temple|castle'
+  + '|house|building|pyramid|bridge|wall|window|door|doorway|arch|gate|column|pillar|level|floor|staircase|path|road|ship|boat|reel|row|rail|frame)(?:e?s)?\\b'
+  + '|\\bdistant\\b|\\b(?:in|over|above|behind|beyond|under|beneath|across|along|through|near|by|at)\\b|\\bon\\s+(?:an?|the)\\b', 'i');
 const lighting = /\b(?:light|sunlight|moonlight|lighting|illumination|shadows?|glow|highlights?|lit)\b/i;
 const placement = /\b(?:centered|centred|flanks?|flanked|in the (?:cent(?:er|re)|middle))\b/i;
 const sceneRoles = /\b(?:reels?|slot symbols?|(?:foreground )?props?|foreground (?:objects?|subjects?))\b|\b(?:left|right|frame)\s*:/i;
@@ -39,7 +45,7 @@ const frameGeometry = /\b(?:opening|aperture|grid|rails?)\b/i;
 const frameNoun = /(?<![\p{L}\p{N}-])(?:(?:reel|picture)\s+)?frame(?:\s+rails)?(?![\p{L}\p{N}-])/iu;
 const frameAdjectives = /^(?:[\p{L}\p{N}'’-]+\s+){0,8}$/u;
 const frameRelation = /\b(?:beside|near|next|in|on|at|to|of|for|above|beneath|under|around|between|and|or)\b/i;
-const frameStyle = /\b(?:arched|ornate|decorative|rectangular|carved|engraved|gilded|lacquered|wooden|metal)\b/i;
+const frameStyle = /\b(?:arched|ornate|decorative|rectangular|carved|engraved|gilded|lacquered|wooden|metal|golden)\b/i;
 const materials = '(?:acrylic|alabaster|brass|bronze|ceramic|chrome|copper|enamel|glass|gold|iron|ivory|jade|lacquer|marble|oak|pearl|porcelain|silver|steel|stone|wood)';
 const frameMaterial = new RegExp(`\\b${materials}[.!?]?$`, 'i');
 const pairedMaterials = new RegExp(`\\b(${materials})\\s+and\\s+(?=${materials}\\b)`, 'gi');
@@ -73,7 +79,7 @@ function singular(noun: string) {
 
 // Both sides share the identity of a matched pair. Each prop paints one of it.
 function pairMember(text: string) {
-  const plural = subjectName(text.replace(pairCount, '').trim().replace(/^(?:(?:separate|distinct|identical|matching|individual)\s+)+/i, ''));
+  const plural = subjectName(text.replace(pairCount, '').trim().replace(/^(?:(?:an?|one|the|separate|distinct|identical|matching|individual)\s+)+/i, ''));
   if (!plural) return;
   const [, head = '', tail = ''] = /^(.*?)((?:\s+(?:on|atop|upon|with|of|in|that|which|holding|from|made|under)\b.*)?)$/is.exec(plural) ?? [];
   const one = (noun: string) => (/^[aeiou]/i.test(noun) ? 'an ' : 'a ') + noun.replace(/[\w-]+$/, singular);
@@ -171,7 +177,10 @@ function readNote(note: string) {
     } else if (afterFrame && finishDetail(clause)) {
       finish.push(clause);
     } else if (!directed) {
-      setting.push(clause);
+      const counted = countedPair.exec(clause);
+      const subject = counted && !sceneFeature.test(counted[1]!) ? pairMember(counted[1]!) : undefined;
+      if (subject) pair ??= subject;
+      setting.push(subject ? clause.slice(0, counted!.index) : clause);
       afterFrame = false;
     }
   }
