@@ -202,7 +202,6 @@ const art = {
     const [mid, light, dark] = tones[v % 3];
     c.fillStyle = light; c.beginPath(); c.moveTo(98, 526); c.lineTo(194, 526); c.lineTo(204, 562); c.lineTo(88, 562); c.fill();
     c.fillStyle = dark; c.fillRect(88, 562, 116, 44);
-    c.strokeStyle = '#a8774f'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(120 + v * 9, 606); c.lineTo(128 + v * 9, 594); c.lineTo(140 + v * 9, 598); c.stroke();
     c.fillStyle = '#d9a868'; for (const x of [130, 162]) { c.beginPath(); c.ellipse(x, 534, 13, 8, 0, 0, 7); c.fill(); }
     c.fillStyle = mid; c.beginPath(); c.ellipse(146, 468, 41, 64, 0, 0, 7); c.fill();
     c.fillStyle = light; c.beginPath(); c.ellipse(146, 484, 25, 40, 0, 0, 7); c.fill();
@@ -321,7 +320,9 @@ function compose(prop, base, ops, painted, detach) {
       const { x, y, w, h } = op.box, tmp = layer(), nw = w * op.f, nx = x + w / 2 - nw / 2;
       tmp.getContext('2d').drawImage(out, 0, 0);
       c.clearRect(x, y, w, h); c.drawImage(tmp, x, y, w, h, nx, y, nw, h);
-      if (painted) { c.globalCompositeOperation = 'source-atop'; c.fillStyle = '#fff2'; c.fillRect(nx, y, nw, 2); c.fillStyle = '#0002'; c.fillRect(nx, y + h - 2, nw, 2); c.globalCompositeOperation = 'source-over'; }
+      // The tool adds a lit top edge to each stretched part, in the prop's own light tone, so steps read as steps.
+      c.globalCompositeOperation = 'source-atop'; c.fillStyle = prop.swatches[0];
+      c.fillRect(nx, y, nw, Math.max(3, Math.min(8, Math.round(h * .22)))); c.globalCompositeOperation = 'source-over';
       continue;
     }
     c.lineWidth = op.size;
@@ -485,7 +486,8 @@ function log(entry) { S.log.push(entry); }
 function start() {
   const prop = props[S.selected], prompt = S.prompt.trim(), route = routeFor(prompt, prop); if (!route) return;
   log({ you: prompt });
-  if (route.draw) { S.request = prompt; S.mode = 'draw'; S.tool = 'brush'; S.part = null; S.stretching = null; log({ text: 'Drawing the change on ' + prop.name + '.' }); S.prompt = ''; render(); $('insp').querySelector('button')?.focus(); return; }
+  if (route.draw) { S.request = prompt; S.mode = 'draw'; S.stretching = null;
+    S.tool = /\b(wider|broader|widen)\b/i.test(prompt) ? 'stretch' : 'brush'; S.part = S.tool === 'stretch' ? defaultPart(prop) : null; log({ text: 'Drawing the change on ' + prop.name + '.' }); S.prompt = ''; render(); $('insp').querySelector('button')?.focus(); return; }
   S.request = prompt; S.prompt = ''; run(route.method, false);
 }
 function run(method, fromDrawing) {
@@ -584,9 +586,9 @@ function renderInspector() {
           on: { click: () => { S.color = hex; renderInspector(); $('insp').querySelector('.swatches [aria-pressed=true]')?.focus(); } } })),
         el('label', {}, well, 'Other'))),
       range('Size · ' + S.size + ' source px', 3, 30, S.size, v => { S.size = v; }),
-      el('p', { class: 'quiet', text: 'Paint the new part as a flat shape. Strokes are smoothed for you. Shading comes later.' }));
+      el('p', { class: 'quiet', text: 'For an added part, such as a leaf or a handle. Paint it as a flat shape. Strokes are smoothed for you, and shading comes later.' }));
     } else if (S.tool === 'stretch') {
-      kids.push(el('p', { class: 'quiet', text: 'Drag a box over the part to widen, or move the box with the arrow keys. Then set its width.' }),
+      kids.push(el('p', { class: 'quiet', text: 'For a wider part, such as a base. Drag a box over it, or move the box with the arrow keys, then set its width. Each stretched part gets a lit top edge, so two parts read as two steps.' }),
         range('Width · ' + Math.round(f * 100) + '%', 100, Math.max(100, Math.round(max * 100)), Math.round(f * 100), v => stretchTo(v / 100), !S.part || max <= 1),
         el('p', { class: 'quiet', text: !S.part ? 'No part chosen yet.' : max <= 1 ? 'No room to widen this part.' : 'Up to ' + Math.round(max * 100) + '% fits in the room.' }));
     } else kids.push(range('Size · ' + S.eraseSize + ' source px', 3, 30, S.eraseSize, v => { S.eraseSize = v; }),

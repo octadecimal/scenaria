@@ -24,9 +24,10 @@ result comes out.
 1. Select **Left statue** and type "Make the base much wider with two steps".
    The composer names Structure Control and says a drawing comes first. Choose
    **Draw the change**.
-2. Choose **Stretch**. Drag a box over the lower half of the base, or move the
-   box with the arrow keys, and raise **Width**. Do the same for the upper half
-   with a smaller width. The dashed line is the room, and the labels count
+2. **Stretch** is already chosen, with a box on the base. Shrink the box to
+   the upper half with Shift and the arrow keys, or drag a new one, and raise
+   **Width**. Move the box to the lower half and widen it more. Each stretched
+   part gets a lit top edge, so the two read as steps. The dashed line is the room, and the labels count
    what is left on each side. The slider stops where the room ends.
 3. Choose **Fruit** from the examples and draw a leaf with **Brush**. The prop
    has no green, so use **Other**. Drag past the dashed line to see a stroke
@@ -46,28 +47,41 @@ Everything except a freehand stroke works by keyboard. The layout holds from
 
 ### What the sketch test showed
 
-Slice 3's drawings were made in code. A rough-sketch test
-on 25 December repeated its three requests on four seeds with strokes placed
-by hand and a simulated wobble. It is a feasibility reading, not a
-qualification. The pictures stay outside the repository.
+Slice 3's drawings were made in code. A rough-sketch test on 25 December
+repeated its three requests on four seeds with strokes placed by hand and a
+simulated wobble. It is a feasibility reading, not a qualification. The
+pictures stay outside the repository.
 
-- All 24 renders met Slice 3's numeric limits. The differences were by eye.
+Every render met Slice 3's numeric limits on blind marks. The differences
+were by eye: the same prop, painted and not drawn on, no smear, and the new
+part joined to the body.
+
+| Request | Sketch | By eye |
+| --- | --- | --- |
+| Large leaf | Plain flat strokes | 4 of 4 |
+| Large leaf | Same strokes, smoothed by the tool | 4 of 4 |
+| Two handles | Plain flat strokes | 0 of 4, wobbly |
+| Two handles | Same strokes, smoothed by the tool | 4 of 4 |
+| Wider base, two steps | Stretches, plus brushed faces | 0 of 4, lumps |
+| Wider base, two steps | The same, smoothed by the tool | 0 of 4, rails |
+| Wider base, two steps | Stretches only, with a lit top edge added by the tool | 4 of 4 |
+
 - Flat strokes in one color were painted with light and material in every
   run. The artist doesn't need to shade, and a small unfilled gap was painted
   over.
-- The result follows the outline almost stroke for stroke. Plain wobbly
-  strokes gave wobbly handles, 0 of 4 by eye. With each stroke smoothed by the
-  tool, the same strokes gave clean handles, 4 of 4. The leaf passed 4 of 4
-  both ways.
-- Stretching made the base wider. Brushing flat faces onto it came out as
-  lumps and rails, 0 of 4 with or without smoothing. Two stretched strips
-  with no edge between them mostly read as one block. A base drawn with
-  stretches alone wasn't tested.
+- The result follows the outline almost stroke for stroke, so the tool
+  smooths each stroke.
+- The base took three tries. Brushing flat faces onto a stretched base failed
+  twice. Two stretched strips with no edge between them mostly read as one
+  block. On the third try the tool gave each stretched part a lit top edge in
+  the prop's own light tone, and nothing was brushed. All four came out as two
+  clean steps.
 
 ### Choices for the owner
 
-- **Tools.** Brush, Stretch and Erase, with Undo and Reset. Brush colors come
-  from the prop, with one free color for parts the prop lacks.
+- **Tools.** Stretch for a wider part and Brush for an added part, with Erase,
+  Undo and Reset. Brush colors come from the prop, with one free color for
+  parts the prop lacks. Stretch adds its lit top edge without being asked.
 - **Stretch widens only.** A taller or narrower prop wasn't tested.
 - **Room.** Drawing stops at the dashed line. A prop with no room keeps
   today's method, with a reason.
