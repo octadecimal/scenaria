@@ -147,8 +147,10 @@ async function stage(store: Store, project: string, spec: Publication, record: A
   }
   if (role === 'prop' && (!cut?.effects || !layer.lighting || !cut.alpha.some(Boolean))) return;
   // A drawn part must come out joined to the prop. Other redesigns aren't checked for this.
-  if (operation.kind === 'regenerate' && operation.drawing
-    && (!cut || detachedShare(cut.alpha, dimensions) > detachedLimit)) return;
+  if (operation.kind === 'regenerate' && operation.drawing) {
+    if (!cut) return;
+    if (detachedShare(cut.alpha, dimensions) > detachedLimit) return 'detached' as const;
+  }
   if (role === 'background') {
     if (operation.kind !== 'inpaint') return;
     // Texture and transparency checks work on the frozen removal regions.
@@ -295,6 +297,8 @@ export function refinementHandler(db: Database, artworkRoot: string, localRedesi
       }
       throw error;
     }
+    // Only the joined-part check may say that a drawn part came out separate.
+    if (staged === 'detached') return { kind: 'blocked', reason: 'detached_output' };
     if (!staged) return { kind: 'blocked', reason: 'rejected_output' };
     const step: Advance = { kind: 'advance', progress: 1, checkpoint: { candidate: staged.variant.id } };
     prepared.set(step, { claim: job.claim, spec, insert(tx) {

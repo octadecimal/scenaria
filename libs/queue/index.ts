@@ -24,7 +24,7 @@ export const queueMigrations: readonly Migration[] = [{
 }];
 
 const count = z.int().nonnegative();
-const BlockReason = z.enum(['unknown_workflow', 'missing_dependency', 'rejected_output', 'invalid_artwork']);
+const BlockReason = z.enum(['unknown_workflow', 'missing_dependency', 'rejected_output', 'detached_output', 'invalid_artwork']);
 const Job = z.strictObject({
   id: Id, projectId: Id, requestId: Id, comparisonId: Id.optional(), payload: z.json(),
   state: JobState, progress: z.number().min(0).max(1), checkpoint: z.json(),

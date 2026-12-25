@@ -4,6 +4,7 @@ import sharp from 'sharp';
 import type { ShapeDrawing, ShapeOp } from '../../contracts/index.ts';
 import { matchesDesign } from '../design.ts';
 import { createComfyProvider, selectLayerWorkflow } from '../index.ts';
+import { prepareLayer } from '../layers.ts';
 import { endpoint } from './endpoint.ts';
 
 const checkpoint = 'flux1-dev-fp8.safetensors';
@@ -108,3 +109,31 @@ test('a drawing belongs to the redrawn outline and to its room', async t => {
     { kind: 'failed', message: 'The drawing erased the prop' });
   assert.equal(uploads.length, 0);
 });
+
+// Resizing an opaque picture can round its alpha to 254 at these sizes. The result's
+// hidden pixels must stay fully opaque, or the worker rejects a good painting.
+for (const [width, height] of [[193, 165], [165, 193], [151, 214], [214, 151], [193, 207], [207, 193], [128, 96]] as const) {
+  test(`a painted ${width} by ${height} room keeps every hidden pixel opaque`, async () => {
+    const size = { width: width + 40, height: height + 40 };
+    const area = { x: 20, y: 20, width, height };
+    const prop = { x: 50, y: 50, width: width - 60, height: height - 60 };
+    const picture = Buffer.alloc(size.width * size.height * 4, 255);
+    for (let y = prop.y; y < prop.y + prop.height; y++) {
+      picture.fill(Buffer.of(200, 30, 30, 255), 4 * (y * size.width + prop.x), 4 * (y * size.width + prop.x + prop.width));
+    }
+    const widen: ShapeOp = { tool: 'stretch', box: { ...prop, y: prop.y + prop.height - 16, height: 16 }, width: prop.width + 20 };
+    const job = await prepareLayer({ workflow, requestId: 'sample', seed: 42, operation: {
+      kind: 'regenerate', sourceId: 'tile', dimensions: size, region: area, prompt, drawing: { room: area, ops: [widen] } } },
+    'proof', async () => ({ source: picture,
+      prior: { sourceId: 'tile', region: prop, maskId: 'coverage', alpha: new Uint8Array(prop.width * prop.height).fill(255) } }), signal);
+    const decoded = Buffer.alloc(job.size.width * job.size.height * 4, Buffer.of(8, 40, 150, 0));
+    for (let y = Math.round(job.size.height / 4); y < job.size.height; y++) {
+      decoded.fill(Buffer.of(200, 30, 30, 255), 4 * (y * job.size.width + Math.round(job.size.width / 4)),
+        4 * (y * job.size.width + Math.round(job.size.width * 3 / 4)));
+    }
+    const { variant } = await job.finish(new Uint8Array(decoded));
+    assert.ok(variant);
+    assert.equal(variant.unmasked.length, width * height * 4);
+    assert.equal(variant.unmasked.filter((value, i) => i % 4 === 3 && value !== 255).length, 0);
+  });
+}

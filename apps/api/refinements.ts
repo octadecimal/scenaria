@@ -89,9 +89,11 @@ export function refinementController(db: ReturnType<typeof openDatabase>,
           unknown_workflow: 'The saved workflow is unavailable.',
           missing_dependency: 'A required workflow dependency is missing.',
           rejected_output: operation.kind === 'regenerate' && operation.drawing
-            ? (operation.drawing.ops.some(op => op.tool === 'brush') ? 'The added part came out separate from the prop.'
-              : 'The result didn’t come out as one clean object.') + ' It can’t be used, and nothing changed.'
+            ? 'The painted picture couldn’t be used, and nothing changed. Try again.'
             : 'The result failed the artwork or opening checks.',
+          detached_output: (operation.kind === 'regenerate' && operation.drawing?.ops.some(op => op.tool === 'brush')
+            ? 'The added part came out separate from the prop.' : 'The result didn’t come out as one clean object.')
+            + ' It can’t be used, and nothing changed.',
           invalid_artwork: blockedReason === 'invalid_artwork' && !brushFits(spec)
             ? 'The brush covers too much area. Try fewer strokes or a smaller radius.'
             : 'The saved artwork is missing or damaged.',

@@ -81,7 +81,7 @@ export function Blocked({ path, signal, expire, jobId, jobs, scene, ready, send,
   const next = !released && !failed && details.canUpgrade && upgrade();
   // A rejected drawing can be painted again or changed while its artwork is still selected.
   const drawing = operation.kind === 'regenerate' && operation.sourceId === current.sourceId
-    && details.blockedReason === 'rejected_output' ? operation.drawing : undefined;
+    && (details.blockedReason === 'rejected_output' || details.blockedReason === 'detached_output') ? operation.drawing : undefined;
   return <div className="live-issue">
     <strong>{element.name} · {workflow.id} {workflow.version}</strong>
     <p>{details.warning ?? 'Workflow blocked.'}</p>

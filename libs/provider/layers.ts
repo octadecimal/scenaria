@@ -148,6 +148,8 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
           ? await sharp(decoded, { raw: { ...render, channels: 4 } })
             .resize({ ...output, fit: 'fill' }).raw().toBuffer()
           : original!);
+        // At some sizes the resize rounds an opaque alpha down to 254. Hidden pixels stay fully opaque.
+        if (sampling && !registeredFrame) for (let i = 3; i < unmasked.length; i += 4) unmasked[i] = 255;
         const alpha = registeredFrame?.alpha ?? (sampling
           ? await sharp(coverage, { raw: { ...render, channels: 1 } })
             .resize({ ...output, fit: 'fill' }).greyscale().raw().toBuffer()

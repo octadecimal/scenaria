@@ -558,7 +558,7 @@ test('a shape change stays off without the local worker and rejects a part that 
   await runTurn(db, provider, worker.handler);
   const job = db.read(tx => getJob(tx, scope.projectId, sent.json().id))!;
   assert.equal(job.state, 'blocked');
-  assert.equal(job.blockedReason, 'rejected_output');
+  assert.equal(job.blockedReason, 'detached_output');
   const details = (await app.inject({ url: base + '/refinements/' + job.id, headers: artist })).json();
   assert.equal(details.warning, 'The added part came out separate from the prop. It can’t be used, and nothing changed.');
   assert.equal(details.canUpgrade, false);
@@ -567,4 +567,9 @@ test('a shape change stays off without the local worker and rejects a part that 
   const again = await draw('handles-again', 'Add two large curved handles', details.operation.drawing);
   assert.equal(again.statusCode, 201);
   assert.notEqual(again.json().id, job.id);
+  // Any other rejection of a drawn result doesn't blame the drawing.
+  db.write(tx => tx.run(`UPDATE worker_jobs SET job=json_set(job, '$.blockedReason', 'rejected_output') WHERE id=?`, job.id));
+  const other = (await app.inject({ url: base + '/refinements/' + job.id, headers: artist })).json();
+  assert.equal(other.warning, 'The painted picture couldn’t be used, and nothing changed. Try again.');
+  assert.deepEqual(other.operation.drawing, drawing);
 });
