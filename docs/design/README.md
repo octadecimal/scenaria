@@ -652,13 +652,12 @@ crops, altered pictures, settings, seeds and limits were fixed before the
 first render. All methods shared one crop with room for the change. The runs
 used the app's own preparation, cutout and placement, through
 [trial code](../../tools/trial-shapes.ts) with [these limits](../../tests/shape-scoring.ts).
-Markers who weren't told the method or seed measured the shuffled cutouts, and
-repeated pictures agreed within 0.003 in every ratio. The six failed redesigns
-that prompted the comparison failed the same limits.
+Markers who weren't told the method or seed measured the shuffled cutouts. The
+six failed redesigns that prompted the comparison failed the same limits.
 
 | Request | `flux-variant/v4`, more room | Fresh design, `flux-artwork/v2` | Redrawn outline |
 | --- | ---: | ---: | ---: |
-| Statue: a much wider pedestal with two steps | 0/4 | 7/8 | 8/8 |
+| Statue: a much wider pedestal with two steps | 0/4 | 2/8 | 8/8 |
 | Fruit: a large leaf pointing right | 0/4 | 5/8 | 8/8 |
 | Urn: two large curved handles | 0/4 | 1/4, then 1/4 with revised wording | 8/8 |
 | Same prop, by eye | Always | Never | Always, repainted |
@@ -668,29 +667,52 @@ that prompted the comparison failed the same limits.
   and no urn gained an open handle. The best leaf reached 7.8% of the fruit's
   area against a limit of 8%.
 - **A fresh design changes the shape but not to order.** It is a new object
-  every time. Its pedestals always showed steps, but only three of eight had
-  two steps below the block. One pass had a moulded base and is borderline.
-  A count of exactly two plain steps would give 3/8. Two leaves pointed left
-  and a third missed the length limit by 0.003, so the leaf request fell one
-  pass short of the six needed. Stronger wording didn't make the handles wider.
+  every time. All eight pedestals were wide enough, but five had three steps,
+  one had a single step under a moulded foot, and two had the two requested.
+  Two leaves pointed left and a third measured 0.497 of the fruit's width
+  against 0.5, so the leaf request fell one pass short of the six needed. That
+  miss is within the markers' repeatability, and still counts as a miss.
+  Stronger wording didn't make the handles wider.
+- **How steps were counted.** A step is a low, broad level. A taller block
+  under the statue is the pedestal's body. Independent review prompted this
+  count after all runs were finished. It replaced a looser rule, any two or
+  more set-back levels, chosen after the first four seeds were scored. That
+  rule would give the fresh design 7/8, but the plan asks for two steps. On
+  the stricter count the fresh design passed one of its first four
+  seeds and would have stopped there. The outline's 8/8 counts the slab the
+  statue sits on as the upper step, as drawn before the first render. If that
+  slab never counted, the fresh design would have 3/8 and the outline 0/8.
 - **The redrawn outline follows the drawing.** Every run kept the pose and
   outline and repainted the surface, including the statue's face and the
   stone's color. The new pedestals had no smeared texture but were plainer
   than the original stone.
-- **The drawing's quality carries over.** The first leaf and handles passed
-  the limits but looked drawn on. The method's one revision shaded them like
-  the prop, faded the handles into the body and raised denoise from 0.74 to
-  0.80. The results then looked painted and passed 8/8 again, though most
-  handles still ended in a square cut on the body.
+- **Revised drawing and settings.** The first leaf and handles passed the
+  limits but looked drawn on. The method's one revision shaded them like the
+  prop, faded the handles into the body and raised denoise from 0.74 to 0.80.
+  The results looked painted and passed 8/8 again, though most handles still
+  ended in a square cut on the body. The drawing and denoise changed together,
+  so this doesn't show how much the shading alone helped.
 - **Manual effort.** Someone must draw the change. The pedestal took two
   stretched strips of its own stone, two side extensions and highlights, the
   leaf one outline with light and dark halves, and the handles two curves.
   These were drawn in code, in under two minutes for the set and about a
   minute for the revision. No person was timed. The mask came from the
   drawing. Nothing was fitted or repaired after a render.
-- **Isolation.** No pixel changed outside the old and new prop, shadow and
-  glow. Every base landed within 1.1 scene pixels of the contact point, except
-  one fresh design that touched the crop's edge and landed 17 pixels off.
+- **Isolation and contact.** No pixel changed outside the old and new prop,
+  shadow and glow. Contact was scored vertically only. Every base landed within
+  1.1 scene pixels of the contact point, except one fresh design that touched
+  the crop's edge and landed 17 pixels off. Before placement moved it back, the
+  contact point had shifted sideways in the crop by at most 1.4 pixels with the
+  redrawn outline and 8 with `flux-variant/v4`. A fresh design has no shared
+  position to compare.
+- **Tolerances the plan didn't name.** Specks up to 0.5% of the prop were
+  allowed, and a handle's hole had to be at least 0.3% of it. Both were fixed
+  before the first render, and no verdict depends on them. No cutout had a
+  detached speck, and the smallest hole in a passing run was 4.9%.
+- **Marking repeatability.** Eight pictures were marked twice at another scale
+  in the five later sets, covering seeds 5–8 and both revisions. They agreed
+  within 0.005 in every ratio. The three sets with the first four seeds of the
+  first version repeated identical files, so they have no valid repeat.
 - **Limits.** This is one prop for each request. The redrawn outline ran at
   a median of 18–24 seconds, against about 15 for the other two.
 

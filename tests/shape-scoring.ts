@@ -18,10 +18,14 @@ function width({ left, right }: Span) {
   return right - left;
 }
 
-export function scorePedestal(original: { statue: Span; pedestal: Span }, marked: typeof original) {
-  const ratio = (marks: typeof original) => width(marks.pedestal) / width(marks.statue);
+type PedestalMarks = { statue: Span; pedestal: Span };
+
+/** `steps` and `smeared` are judged by eye on the finished painting. */
+export function scorePedestal(original: PedestalMarks, marked: PedestalMarks & { steps: number; smeared: boolean }) {
+  const ratio = (marks: PedestalMarks) => width(marks.pedestal) / width(marks.statue);
   const gain = ratio(marked) / ratio(original);
-  return { originalRatio: ratio(original), ratio: ratio(marked), gain, pass: gain >= shapeLimits.pedestalGain };
+  return { originalRatio: ratio(original), ratio: ratio(marked), gain, steps: marked.steps, smeared: marked.smeared,
+    pass: gain >= shapeLimits.pedestalGain && marked.steps === 2 && !marked.smeared };
 }
 
 function area(outline: readonly Point[]) {
@@ -36,10 +40,12 @@ function area(outline: readonly Point[]) {
 export function scoreLeaf(marks: { fruit: readonly Point[]; stem: Span;
   leaf?: { outline: readonly Point[]; base: Point; tip: Point } | undefined }) {
   const { fruit, stem, leaf } = marks;
-  if (!leaf) return { right: false, length: 0, area: 0, pass: false };
   const xs = fruit.map(point => point.x);
-  const length = Math.hypot(leaf.tip.x - leaf.base.x, leaf.tip.y - leaf.base.y) / (Math.max(...xs) - Math.min(...xs));
-  const share = area(leaf.outline) / area(fruit);
+  const across = width({ left: Math.min(...xs), right: Math.max(...xs) }), fruitArea = area(fruit);
+  if (!fruitArea) throw new RangeError('Expected a fruit with an area');
+  if (!leaf) return { right: false, length: 0, area: 0, pass: false };
+  const length = Math.hypot(leaf.tip.x - leaf.base.x, leaf.tip.y - leaf.base.y) / across;
+  const share = area(leaf.outline) / fruitArea;
   const right = leaf.tip.x > stem.right;
   return { right, length, area: share,
     pass: right && length >= shapeLimits.leafLength && share >= shapeLimits.leafArea };
@@ -47,7 +53,7 @@ export function scoreLeaf(marks: { fruit: readonly Point[]; stem: Span;
 
 // Flood one region at a time. Covered pixels join diagonally and clear pixels
 // don't, so a closed handle always separates its hole from the outside.
-function regions({ alpha, width: columns, height }: Coverage, covered: boolean) {
+export function regions({ alpha, width: columns, height }: Coverage, covered: boolean) {
   if (alpha.length !== columns * height) throw new RangeError('Mask dimensions differ from coverage');
   const open = alpha.map(value => Number(value >= 128 === covered));
   const found: (Bounds & { area: number; edge: boolean })[] = [];
@@ -84,12 +90,15 @@ export function scoreHandles(marks: { body: Span; total: Span; holes: { left?: B
   const span = width(marks.total) / width(marks.body);
   const prop = regions(coverage, true).reduce((sum, region) => sum + region.area, 0);
   const clear = regions(coverage, false).filter(region => !region.edge && region.area >= prop * shapeLimits.hole);
-  const open = (mark?: Bounds) => !!mark && clear.some(region => {
+  const holes = (mark?: Bounds) => clear.filter(region => {
+    if (!mark) return false;
     const x = (region.left + region.right) / 2, y = (region.top + region.bottom) / 2;
     return x >= mark.left && x <= mark.right && y >= mark.top && y <= mark.bottom;
   });
-  const left = open(marks.holes.left), right = open(marks.holes.right);
-  return { span, left, right, pass: left && right && span >= shapeLimits.handleSpan };
+  const left = holes(marks.holes.left), right = holes(marks.holes.right);
+  // One hole can't serve both handles.
+  const separate = left.some(hole => right.some(other => other !== hole));
+  return { span, left: !!left.length, right: !!right.length, pass: separate && span >= shapeLimits.handleSpan };
 }
 
 export function scoreObject(coverage: Coverage) {
@@ -101,8 +110,9 @@ export function scoreObject(coverage: Coverage) {
   return { detached, clearOfEdge, pass: clearOfEdge && detached <= shapeLimits.detached };
 }
 
-/** Distances are in scene pixels, after placement. Positive means too low. */
+/** Vertical distance in scene pixels, after placement. Positive means too low. */
 export function scoreContact(markedBase: number, pivotY: number, scale: number) {
+  if (!(scale > 0)) throw new RangeError('Expected a positive scale');
   const delta = (markedBase - pivotY) * scale;
   return { delta, pass: Math.abs(delta) <= shapeLimits.contact };
 }

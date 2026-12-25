@@ -10,6 +10,7 @@ import { Dimensions, Region } from '../libs/contracts/index.ts';
 import { prepareLayer } from '../libs/provider/layers.ts';
 import { lookupLayer, selectLayerWorkflow, type Graph } from '../libs/provider/workflows.ts';
 import { propPivot } from '../libs/scene/index.ts';
+import { regions } from '../tests/shape-scoring.ts';
 
 export const Method = z.enum(['variant', 'fresh', 'outline']);
 export type Method = z.infer<typeof Method>;
@@ -44,20 +45,21 @@ export async function prepareShape(input: Shape, prefix: string) {
   new AbortController().signal);
   if (method !== 'outline') return job;
   const denoise = input.denoise ?? lookupLayer(selectLayerWorkflow('regenerate'))!.settings.denoise;
-  return { ...job, graph: startFromPicture(job.graph, denoise) };
+  return { ...job, graph: startFromPicture(job.graph, denoise),
+    // Record the denoise that ran, not Structure Control's own.
+    async finish(decoded: Uint8Array) {
+      const done = await job.finish(decoded);
+      return { ...done, provenance: { ...done.provenance, settings: { ...done.provenance.settings, denoise } } };
+    } };
 }
 
 // A redesign stays at the original contact point. A fresh design has no shared
-// registration, so it also takes the original prop's height.
+// registration, so its main object also takes the original prop's height.
 export function placeShape(method: Method, size: Dimensions, rgba: Uint8Array, originalHeight: number) {
-  let top = size.height, bottom = -1;
-  for (let i = 0; i < size.width * size.height; i++) {
-    if (rgba[i * 4 + 3]! < 128) continue;
-    const y = Math.floor(i / size.width);
-    top = Math.min(top, y);
-    bottom = y;
-  }
-  return { pivot: propPivot(size, rgba), scale: method === 'fresh' ? originalHeight / (bottom - top + 1) : 1 };
+  const parts = regions({ ...size, alpha: rgba.filter((_, i) => i % 4 === 3) }, true);
+  if (!parts.length) throw new Error('The cutout has no solid object');
+  const { top, bottom } = parts.reduce((main, part) => part.area > main.area ? part : main);
+  return { pivot: propPivot(size, rgba), scale: method === 'fresh' ? originalHeight / (bottom - top) : 1 };
 }
 
 const Fixed = z.strictObject({
