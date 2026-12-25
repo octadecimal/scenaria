@@ -219,15 +219,17 @@ Slice 1 comes first, then Slice 2. Slices 3, 4 and 5 don't need each other, but
 build and merge them one at a time, in any order. Each keeps its steps and
 sample in its own file, yet all three add to the list of tours and the names of
 controls, and some edit the same editor files. Slice 6 is the last tour without
-a gate, so the owner tests the whole set there.
+a gate.
 
 No slice deploys, bills or starts generation.
 
-**Merging on green.** [AGENTS.md](../../AGENTS.md#checks) asks for the owner's
-approval of each revision, and hands-on testing when behavior changes. Merging
-this plan accepts `on green` for Slices 1, 3, 4 and 5 in place of both. Slice 1
-is an exception to the usual rule that a slice with a `Risk` waits for testing:
-it changes nothing the owner can see, and a test written first covers the risk.
+**Merging on green.** On 25 December 2026 the owner directed this plan and all
+its slices to merge on green ("Merge all on green"). This replaces the approval
+of each revision and the hands-on testing that
+[AGENTS.md](../../AGENTS.md#checks) asks for, including for the slices with a
+`Risk`. Every check under **Verify** must still pass before a slice merges.
+Slice 7 still waits for its gate. The owner can try the tours at any time after
+they merge.
 
 **Known issue, fixed separately.** With 19 layers listed, **Compare candidate**
 and **Apply candidate** sit at the bottom of the Inspector and can be out of
@@ -277,7 +279,7 @@ drawing in the sample leaves `localStorage` untouched.
 ### Slice 2: Tours menu and Redesign a prop
 
 - **Status:** authorized on Dec 25, 2026
-- **Merge:** after testing
+- **Merge:** on green
 - **Depends on:** Slice 1
 - **Risk:** data
 - **Touches:** `apps/editor/home/**`, `apps/editor/tours/**`, `apps/editor/live/**`, `apps/editor/scene/**`, `apps/editor/Workbench.tsx`, `libs/ui/**`, `tests/tours*.test.ts`, `tests/browser/**`
@@ -344,8 +346,8 @@ first, and add starting from an open project as Slice 2a.
   1440 × 900 and 1100 × 720, and at 1099 px for the message. Check an account
   with generation off.
 
-The owner then plays it, takes over, and starts it from a project with recent
-edits.
+After it merges, invite the owner to play it, take over, and start it from a
+project with recent edits.
 
 ### Slice 3: Arrange the scene and Play all
 
@@ -437,7 +439,7 @@ then works. Existing tests for marks, including interrupted ones, still pass.
 ### Slice 6: Find earlier work
 
 - **Status:** authorized on Dec 25, 2026
-- **Merge:** after testing
+- **Merge:** on green
 - **Depends on:** Slice 3, Slice 4, Slice 5
 - **Touches:** `apps/editor/tours/**`, `apps/editor/live/ConversationChat.tsx`, `apps/editor/live/LiveScene.tsx`, `apps/editor/scene/History.tsx`, `apps/editor/scene/SceneEditor.tsx`, `tests/tours*.test.ts`, `tests/browser/**`
 
@@ -460,13 +462,13 @@ The slice covers:
   The card says both.
 
 **Verify** The journey for this tour passes, and a lock set before restoring
-stays. The owner then runs **Play all** and judges the five tours together:
-pace, wording and order.
+stays. After it merges, invite the owner to run **Play all** and judge the five
+tours together: pace, wording and order.
 
 ### Slice 7: Prompt to scene
 
 - **Status:** authorized on Dec 25, 2026
-- **Merge:** after testing
+- **Merge:** on green
 - **Depends on:** Slice 6
 - **Gates:** the owner decides whether new scenes keep today's layers or use a
   simpler split into background, reels and foreground, with a plan revision
@@ -488,7 +490,7 @@ the concept. That could change most of this tour, so this is an outline:
   form on Home sends its own request and needs the same treatment as Slice 1.
 
 **Verify** The journey for this tour passes. The revision that opens the gate
-sets the rest. The owner then tests it.
+sets the rest.
 
 ## Considered and set aside
 
