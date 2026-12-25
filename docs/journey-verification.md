@@ -684,10 +684,9 @@ Still open from these runs:
 ### Placement wording check · 24 December 2026
 
 Nine prompts from the review, most of which the parser used to garble, ran
-directly on the real provider
-with the final request text, two seeds each and no manual steps. Seven tested
-the background with both props. Two tested the background with the frame. That
-made 50 images. All of them were inspected.
+directly on the real provider with the final request text, two seeds each and
+no manual steps. Seven tested the background with both props. Two tested the
+background with the frame. That made 50 images. All of them were inspected.
 
 | Check | Result |
 | --- | --- |
