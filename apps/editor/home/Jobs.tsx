@@ -28,7 +28,7 @@ export function ChatHistory({ initial, children }: { initial: Page; children: Re
   return <History value={history}>{children}</History>;
 }
 
-export function useChatHistory(snapshot: JobSnapshot, client: Client, expire: () => void) {
+export function useChatHistory(snapshot: JobSnapshot, client: Pick<Client, 'history'>, expire: () => void) {
   const standalone = useState(snapshot.chat);
   const [history, setHistory] = useContext(History) ?? standalone;
   const [earlierFailed, setEarlierFailed] = useState(false);
@@ -118,7 +118,7 @@ export function HistoryControls({ reader, hideEarlier = false, earlierFallback }
 }
 
 export function Chat({ snapshot, client, expire, renderIssue }: {
-  snapshot: JobSnapshot; client: Client; expire: () => void; renderIssue?: (entry: IssueEntry) => ReactNode;
+  snapshot: JobSnapshot; client: Pick<Client, 'history'>; expire: () => void; renderIssue?: (entry: IssueEntry) => ReactNode;
 }) {
   const reader = useChatHistory(snapshot, client, expire);
   return <>
@@ -171,7 +171,7 @@ export function JobStatus({ job, busy, control, production, conceptProgress }: {
   </div>;
 }
 
-export async function controlJob(client: Client, job: JobView, command: JobControl) {
+export async function controlJob(client: Pick<Client, 'control' | 'job'>, job: JobView, command: JobControl) {
   try {
     await client.control(job.id, command);
   } catch (error) {

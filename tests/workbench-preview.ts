@@ -14,7 +14,7 @@ const marker = 'Scenaria Workbench synthetic demo';
 const evidence = process.argv[3];
 const output = await build({
   logLevel: 'error',
-  build: { write: false, cssCodeSplit: false, rolldownOptions: {
+  build: { write: false, cssCodeSplit: false, assetsInlineLimit: Infinity, rolldownOptions: {
     input: 'tests/browser/workbench-chat.tsx', output: { codeSplitting: false },
   } },
 });

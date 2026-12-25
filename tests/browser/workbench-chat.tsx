@@ -9,28 +9,14 @@ import { Button } from '../../libs/ui/index.tsx';
 import { ComparisonReceipt } from '../../libs/contracts/index.ts';
 import { jobClient } from '../../libs/job-client/index.ts';
 import { workbenchPage, workbenchStory } from '../workbench-fixture.ts';
-import atlasUrl from './fixtures/workbench-art.png?inline';
-import regions from './fixtures/workbench-art.json' with { type: 'json' };
+import { saffronPictures } from '../../apps/editor/tours/pictures.ts';
 
 const story = workbenchStory();
 const project = { projectId: story.scene.projectId, sceneId: story.scene.sceneId, name: 'Saffron Quay' };
 const account = { account: { id: 'demo', username: 'Demo' }, csrfToken: 'synthetic' };
-const baseFiles = new Map<string, Uint8Array>();
 const variants = [...story.scene.variants, ...Array.from(story.candidates.values(), item => item.artwork.variant)];
 // Raster layers from the approved offline study, rendered by the real scene editor.
-const atlas = new Image();
-atlas.src = atlasUrl;
-await atlas.decode();
-const surface = document.createElement('canvas');
-const context = surface.getContext('2d', { willReadFrequently: true })!;
-for (const [id, region] of Object.entries(regions)) {
-  const [x, y, width, height] = region as [number, number, number, number];
-  surface.width = width;
-  surface.height = height;
-  context.drawImage(atlas, x, y, width, height, 0, 0, width, height);
-  baseFiles.set(id, new Uint8Array(context.getImageData(0, 0, width, height).data.buffer));
-}
-baseFiles.set('painting', baseFiles.get('harbor-concept')!);
+const baseFiles = new Map(await saffronPictures());
 for (const variant of variants) {
   const { width, height } = variant.crop.output;
   for (const effect of Object.values(variant.effects ?? {})) {

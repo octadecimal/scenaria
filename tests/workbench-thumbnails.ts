@@ -1,9 +1,9 @@
 import sharp from 'sharp';
 import { readFile } from 'node:fs/promises';
-import regions from './browser/fixtures/workbench-art.json' with { type: 'json' };
+import regions from '../apps/editor/tours/saffron-quay.json' with { type: 'json' };
 
 const thumbnails = new Map<string, Promise<Buffer>>();
-const atlas = () => readFile(new URL('./browser/fixtures/workbench-art.png', import.meta.url));
+const atlas = () => readFile(new URL('../apps/editor/tours/saffron-quay.png', import.meta.url));
 
 export function workbenchThumbnail(id: string) {
   if (!Object.hasOwn(regions, id)) return;

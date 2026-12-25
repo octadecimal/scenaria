@@ -4,7 +4,7 @@ import { Id, OperationInput, RetryElement, Workflow, type BuiltScene, type JobVi
 import { Button } from '../../../libs/ui/index.tsx';
 import { denied } from '../home/http.ts';
 import { Rejected } from '../scene/revisions.ts';
-import { resource } from './session.ts';
+import type { DocumentSession } from './session.ts';
 
 const Details = z.object({
   warning: z.string().nullable(), canUpgrade: z.boolean(), elementId: Id, workflow: Workflow,
@@ -16,8 +16,8 @@ export function endedWithoutResult(job: JobView) {
   return ['failed', 'cancelled', 'blocked'].includes(job.state);
 }
 
-export function Blocked({ path, signal, expire, jobId, jobs, scene, ready, send, redraw, painting }: {
-  path: string; signal: AbortSignal; expire: () => void; jobId: string; jobs: JobView[];
+export function Blocked({ document, signal, expire, jobId, jobs, scene, ready, send, redraw, painting }: {
+  document: Pick<DocumentSession, 'read'>; signal: AbortSignal; expire: () => void; jobId: string; jobs: JobView[];
   scene: BuiltScene; ready: boolean; send: (path: string, body: object) => Promise<string | undefined>;
   // Reopen a drawn shape change: paint it again, or edit it first.
   redraw?: ((elementId: string, prompt: string, drawing: ShapeDrawing, run: boolean) => void) | undefined;
@@ -32,18 +32,18 @@ export function Blocked({ path, signal, expire, jobId, jobs, scene, ready, send,
   useEffect(() => {
     const scope = new AbortController();
     const active = AbortSignal.any([signal, scope.signal]);
-    void resource(path, '/refinements/' + jobId, Details, active).then(result => {
+    void document.read('/refinements/' + jobId, Details, active).then(result => {
       fail(false);
       show(result);
     }, error => {
-      // A blocked build or concept has no refinement. The resource helper
+      // A blocked build or concept has no refinement. The read
       // verifies project access before treating its 404 as an absent result.
       if (active.aborted || error instanceof Rejected) return;
       if (denied(error)) expire();
       else fail(true);
     });
     return () => scope.abort();
-  }, [jobId, jobs.length, released, path, signal, expire, attempt]);
+  }, [jobId, jobs.length, released, document, signal, expire, attempt]);
   const recovery = failed ? <>
     <p role="alert">Could not load the saved workflow.</p>
     <Button onClick={() => reload(n => n + 1)}>Retry loading workflow</Button>

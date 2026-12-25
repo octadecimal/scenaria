@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
-import { z } from 'zod';
-import { drawingBudget, drawingWork, Id, opWork, ShapeDrawing, type BuiltScene, type Dimensions, type Point, type Region, type ShapeOp,
+import { drawingBudget, drawingWork, opWork, type BuiltScene, type Dimensions, type Point, type Region, type ShapeDrawing, type ShapeOp,
   type VariantRef } from '../../../libs/contracts/index.ts';
 import { fitsDrawing, fitStroke, hasRoom, nudgePart, outlineBounds, propSwatches, redraw, shapeRoom, simplifyStroke, widestStretch,
   type Picture, type Room, type RoomLimit } from '../../../libs/shapes/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
+import type { Drawings, SavedDrawing } from './drawings.ts';
 
 type Files = ReadonlyMap<string, Uint8Array>;
 export type Tool = ShapeOp['tool'];
@@ -84,25 +84,10 @@ function copy(picture: Picture): Picture {
   return { ...picture, rgba: picture.rgba.slice(), alpha: picture.alpha.slice() };
 }
 
-// Save for later keeps a drawing in this browser, never in the project.
-const Saved = z.object({ variantId: Id, prompt: z.string().min(1).max(8192), drawing: ShapeDrawing });
-type Saved = z.infer<typeof Saved>;
-const savedKey = (projectId: string, elementId: string) => 'scenaria:shape:' + projectId + ':' + elementId;
-
-export function savedDrawing(projectId: string, elementId: string, variantId: string | undefined, room: Region | undefined) {
-  try {
-    const saved = Saved.parse(JSON.parse(localStorage.getItem(savedKey(projectId, elementId)) ?? 'null'));
-    // A drawing fits only the artwork and room it was made in.
-    if (saved.variantId === variantId && same(saved.drawing.room, room)) return saved;
-  } catch { /* Nothing usable is saved. */ }
-}
-
-function keep(projectId: string, elementId: string, saved?: Saved) {
-  try {
-    if (saved) localStorage.setItem(savedKey(projectId, elementId), JSON.stringify(saved));
-    else localStorage.removeItem(savedKey(projectId, elementId));
-    return true;
-  } catch { return false; }
+export function savedDrawing(drawings: Drawings, elementId: string, variantId: string | undefined, room: Region | undefined) {
+  const saved = drawings.saved(elementId);
+  // A drawing fits only the artwork and room it was made in.
+  if (saved && saved.variantId === variantId && same(saved.drawing.room, room)) return saved;
 }
 
 const limitNames: Record<RoomLimit, string> = {
@@ -392,8 +377,8 @@ export type ShapeRequest = { elementId: string; variantId: string; prompt: strin
  * The drawing step for a shape change. The artist alters the prop's outline
  * here, then the whole prop is painted again from that drawing.
  */
-export function useShapeStep({ scene, files, projectId, load, paint, ready, running: runningFor, changed }: {
-  scene: BuiltScene; files: () => Files; projectId: string; ready: boolean;
+export function useShapeStep({ scene, files, drawings, load, paint, ready, running: runningFor, changed }: {
+  scene: BuiltScene; files: () => Files; drawings: Drawings; ready: boolean;
   // What to show while a prop's drawing is being painted, if it is.
   running: (elementId: string) => ReactNode;
   // The open drawing was closed because its artwork or room changed elsewhere.
@@ -522,16 +507,16 @@ export function useShapeStep({ scene, files, projectId, load, paint, ready, runn
     movePart(nudgePart(part, room, dx, dy, event.shiftKey));
     requestAnimationFrame(() => target.focus());
   }
-  const saved = (): Saved | undefined => step && ops.length
+  const saved = (): SavedDrawing | undefined => step && ops.length
     ? { variantId: step.variantId, prompt: step.prompt, drawing: { room: step.found.room, ops } } : undefined;
   function save() {
     if (!step) return;
     const value = saved();
-    if (!keep(projectId, step.elementId, value) && value) return say('This browser couldn’t save the drawing. It is still open here.');
+    if (!drawings.keep(step.elementId, value) && value) return say('This browser couldn’t save the drawing. It is still open here.');
     close();
   }
   function discard() {
-    if (step) keep(projectId, step.elementId);
+    if (step) drawings.keep(step.elementId);
     close();
   }
   async function send(from = step, changes = ops) {
@@ -541,13 +526,13 @@ export function useShapeStep({ scene, files, projectId, load, paint, ready, runn
     setSending(true);
     say('');
     // A reload during the run still finds the drawing here.
-    keep(projectId, elementId, { variantId, prompt, drawing });
+    drawings.keep(elementId, { variantId, prompt, drawing });
     try { await paint({ elementId, variantId, prompt, drawing }); }
     finally { setSending(false); }
   }
   // A prop's result arrived. Its drawing now travels with the candidate. Another prop's drawing is left alone.
   function finish(elementId: string) {
-    keep(projectId, elementId);
+    drawings.keep(elementId);
     if (step?.elementId === elementId) close();
   }
   // A notice about one prop's drawing, shown only while that drawing is open.

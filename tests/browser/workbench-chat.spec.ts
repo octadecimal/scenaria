@@ -14,7 +14,7 @@ let css: string;
 test.beforeAll(async () => {
   const bundle = await build({
     logLevel: 'error',
-    build: { write: false, cssCodeSplit: false, rolldownOptions: { input: 'tests/browser/workbench-chat.tsx', output: { codeSplitting: false } } },
+    build: { write: false, cssCodeSplit: false, assetsInlineLimit: Infinity, rolldownOptions: { input: 'tests/browser/workbench-chat.tsx', output: { codeSplitting: false } } },
   });
   if (!('output' in bundle)) throw new Error('Expected one Workbench browser bundle');
   script = bundle.output.filter(file => file.type === 'chunk').map(file => file.code).join('\n');
