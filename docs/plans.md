@@ -8,4 +8,5 @@ Read the relevant plan and its dependencies. Each plan records its own progress.
 | [Generation fidelity](plans/generation-fidelity.md) | Fixing frame cutouts that lose rails or keep backdrop, making prompted shape changes to a prop work, or making built props look like the concept |
 | [Prompted redesign](plans/prompted-redesign.md) | Comparing and improving prompted changes to a selected prop while preserving its shape and placement |
 | [UI Revision v2](plans/ui-revision-v2.md) | Arranging the scene editor, finding earlier prompts and reviewing candidates in the Workbench |
+| [Guided tours](plans/guided-tours.md) | Adding or changing a tour, the Tours menu or the sample scene, or changing a workflow that a tour shows |
 | [Scenaria rename](plans/scenaria-rename.md) | Finding why the earlier product name remains somewhere, or restoring data or the installation from before the rename |
