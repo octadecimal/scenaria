@@ -11,6 +11,7 @@ redrawn outline for shape changes. No frame change is approved yet.
 
 **Goal** A built frame keeps its four rails with no leftover backdrop, and a
 prompt that asks for a different shape gives one.
+Built props look like the approved concept.
 
 Both faults need the same kind of comparison and approval, so they share a new
 plan. [Prompted redesign](prompted-redesign.md) is complete and covers changes
@@ -18,6 +19,9 @@ that keep a prop's shape. [workspace/22](workspace.md#slice-22-two-complete-crea
 owns the two artist journeys, which can resume after Slice 2. They don't need
 shape changes: step 3 asks for "a visible change", and material and color
 redesigns already gave one in both themes.
+
+On 25 December 2026 the owner also asked for Slice 8, which compares ways to
+make built props look like the concept.
 
 ## Why
 
@@ -63,6 +67,25 @@ existing picture, and [earlier trials](prompted-redesign.md#why) found that
 this ties shape to color. A redesign must also use the original crop. One
 pedestal had no room to grow, but the other two did and still missed.
 
+**Look: built props don't match the concept.** The app paints each layer from
+words alone ([D15](../design/README.md)), so no prop sees the concept. In an
+informal trial on 25 December, FLUX Kontext, an image-editing model already
+installed on Desktop, got the concept crop and was told to clear everything
+around the object. The trial used two concepts and three seeds, judged by the
+agent that ran it.
+
+| Tried | Seen |
+| --- | --- |
+| Today's request | Generic props with a glossy 3D look. Rendering at 1024 instead of 768 didn't visibly help. |
+| A full written description of each prop | Closer pose, parts and materials, but another object. All six sphinxes had animal faces. |
+| Kontext | The concept's design, color and light in 12 of 12, once the wording said to keep the object exactly as it is |
+
+Kontext also left pale backdrop under the chest's coins in 3 of 3 and a pale
+halo on all six props in the dark scene. Its seeds barely differ, so a retry may
+repeat a fault. The wording was tuned on these two concepts, a person's eye
+supplied the object names, and the cutouts skipped the app's finishing. Frames
+have the same gap, and Slice 5 compares Kontext for them.
+
 ## Decisions
 
 1. **Scope and order** (24 Dec 2026). The owner asked for one short plan
@@ -75,6 +98,11 @@ pedestal had no room to grow, but the other two did and still missed.
 3. **A fifth frame candidate** (25 Dec 2026). After the fourth candidate
    failed, the owner allowed one more attempt, the last. The limits, marks and
    scoring code stayed as frozen.
+6. **Layers that look like the concept** (25 Dec 2026). Plainer design, a
+   different look and soft detail all matter to the owner. Compare Kontext with
+   today's build under frozen criteria, and change no default before the owner's
+   verdict on the sheet. Slice 8 does this for props. The owner asked to add
+   Kontext to Slice 5's frame comparison, so frames are judged there.
 
 ## Slices
 
@@ -293,12 +321,109 @@ works by keyboard. Applying, undoing and reopening keep both versions, and
 reloading keeps a saved drawing. The owner then tests each adopted kind of
 change with their own drawing, which no test has covered yet.
 
+### Slice 8: Compare props painted from the concept
+
+- **Status:** authorized on Dec 25, 2026
+- **Merge:** on green
+
+**Outcome** A scored comparison and a sheet for the owner's verdict (Decision 6).
+The app doesn't change.
+
+| Method | How it works |
+| --- | --- |
+| Today | The current `flux-artwork` version paints from the app's written request |
+| Kontext | Gets the concept crop and "Replace everything around [object] with a plain flat light gray background. Keep [object] exactly as it is, with the same colors, shading, lighting and painted style." |
+
+The slice covers:
+
+- **Same finishing.** Prepare both as the current `flux-artwork` version at its
+  768 px long side, and record the version. For Kontext, swap in the
+  `flux-kontext/v1` graph, its settings and the plain crop, as
+  [Slice 3's trial code](../../tools/trial-shapes.ts) did for another graph. The
+  app's cutout, checks and lighting then run unchanged. The trial used 1024, but
+  [earlier Kontext runs](../design/README.md#matched-prompted-redesign-evidence)
+  kept fine detail at 768.
+- **Shared runner.** Slice 5 needs the same Kontext step. Whichever is built
+  first writes it under `tools/`, and the other reuses it. Neither waits, but
+  their GPU runs must not overlap. Kontext's license keeps it on Desktop (D41,
+  D55).
+- **Concepts.** Tune on the trial's Temple and dark cove. Score four new ones: a
+  watercolor village whose prompt names no props, a dark crypt in oil paint, a
+  bright paper-cut candy kingdom, and a Japanese garden print with one prop
+  partly hidden and one cut off. Take the first of six fixed seeds that shows
+  these. If none cuts a prop off, cut it with the crop.
+- **Fixed first.** Before any method runs, fix the requests, two seeds per prop,
+  the reel opening and hand-set crops with a tenth to spare around each object.
+  List its visible parts and mark where it meets the ground. Both methods share
+  one background per concept. That is 56 runs: 4 concepts, 4 backgrounds, 16 for
+  tuning Kontext with a revision, and 32 scored.
+- **Object names.** Use the element's own name, or the phrase the app reads from
+  the prompt for that side. With neither, say "the main foreground object".
+  Don't type a name to rescue a wrong object.
+- **Missing parts.** Asking Kontext to add something loosened the look. Only a
+  cut-off prop gets "Complete the part that is cut off", with its crop shrunk on
+  a gray canvas to leave room. Count that as a manual step.
+- **Freeze.** On the trial's saved paintings, the chest's backdrop patches must
+  fail and clean props pass. Correct the limits if not, then freeze them before
+  any new run. Kontext gets at most one revision, on the tuning concepts and the
+  same for every object: its wording, the backdrop's gray, or a larger render
+  reduced to 768. Then score the new concepts once.
+
+| A prop fails when, in scene pixels | Applies to |
+| --- | --- |
+| The app's own checks reject it | Both |
+| Backdrop, scenery or painted shadow remains: an 8 by 8 square fits inside the leftover pixels, marked by eye, that are at least half opaque | Both |
+| It touches the crop's edge for more than 8 px in a row | Both |
+| By eye, it is another object, lacks a listed part or gains one nobody asked for | Kontext |
+| Its base is off the marked ground line by more than 5% of the crop's height, unless it was cut off | Kontext |
+
+Today's method never sees the concept, so report its last two rows without
+failing it. The app retries a rejected prop with a new seed. Nothing is retried
+here, so both methods look worse than in a build.
+
+**Verify** Kontext qualifies with 12 of 16 passes on the new concepts, including
+at least two in each, so that three styles can't hide a fourth that fails. Its
+seeds barely differ, so 16 results are closer to 8 independent cases. Over the
+same 16 crops and seeds, it must also fail the first three rows no more often
+than today's method.
+
+- **Marking.** Two markers judge shuffled, unnamed files, and a disagreement
+  counts as a failure. The methods look different, so this isn't truly blind.
+- **What D15 asks for.** Assemble each background and its two props with the
+  app's own code, without a frame. Hide, then move, each prop alone. Finished
+  scenery shows where it was, and only the prop and its effects change. List
+  every manual step.
+- **Reported only.** The pale halo: the share of the outline at least 40 of 255
+  levels lighter than both the prop and the scenery beside it. Clipped-glow
+  warnings. How often a second seed clears a fault.
+- **The owner's sheet.** Show every scored result beside its concept crop,
+  enlarged and in the scene. Is Kontext closer to the concept than today's in
+  design, in look and in detail? With its faults shown, should it replace
+  today's for new scenes? Qualifying is not a yes.
+
+Synthetic tests in CI cover each measured limit. Record the results in the
+[journey report](../journey-verification.md), and show the sheet either way.
+
+Adoption would first need a new D15, and answers on hosted builds, Retry, object
+names, missing parts and room for glow.
+
 ## Considered and set aside
 
 - **More `flux-variant/v4` settings.** Five strengths were already tried. They
   either kept the old look or lost the outline.
 - **Kontext for shape changes.** It missed all four tries on 20 December, with
   detached leaves, a lost plinth and a clipped patch.
+- **Larger renders or other style words for today's props.** Neither brought them
+  closer to the concept. Dropping "game asset" kept the 3D look, and flat-painted
+  wording changed the look but not the design.
+- **Matching a Kontext prop's colors to the concept afterwards.** It added little
+  once the wording kept the colors. It remains a backup.
+- **A written description of the concept, for props or the background.** Deferred.
+  It didn't give props the concept's design. It made backgrounds consistent
+  across seeds, but painted an avenue instead of the concept's gateway, and one
+  seed added a pyramid and people. Slice 8 shares one background between methods,
+  so it can't answer this. The owner would first decide who writes it: the
+  artist, or a vision model, which is a new dependency.
 - **Erasing part of Structure Control's outline.** Not run. From the code, the
   erased picture gains a new edge at the cut, the blank area may be read as
   "leave this plain", and starting from noise loses the prop's color.
