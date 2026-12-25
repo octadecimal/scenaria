@@ -11,8 +11,9 @@ import { currentClaim, type Advance, type Job } from '../../libs/queue/index.ts'
 import { initialize, openRevision, openScene } from '../../libs/revisions/index.ts';
 import { provisionalSymbols } from '../../libs/scene/index.ts';
 import {
-  assemble, assessLayer, layerSeed, readImage, renderBuild, stageLayer, subjects, type Issue, type Subject,
+  assemble, assessLayer, layerSeed, readImage, renderBuild, stageLayer, subjects, type Issue,
 } from './build-art.ts';
+import { frameDirection, propDirection, sceneryDirection } from './directions.ts';
 import type { JobLayerResolver } from './layer-provider.ts';
 import type { Handler } from './runner.ts';
 
@@ -61,189 +62,15 @@ function validGeometry(plan: ApprovedBreakdown) {
     && opening.width >= columns && opening.height >= rows && symbols.every(id => provisionalSymbols.includes(id));
 }
 
-const genericProp = /^(?:(left|right)\s+)?(?:subject|prop)$/i;
-const noteBreak = /(?<=[.!?])\s+|[;\r\n]+/;
-const detailBreak = /\s+(?:with|featuring)\s+/i;
-const placementCommand = /^(?:arrange|cent(?:er|re)|place|position|put)\b/i;
-const sidePosition = /\b(?:on|at|to)\s+(?:the\s+)?(?:(?:upper|lower)\s+)?(left|right)\b(?:\s+side\b)?/gi;
-const sideLead = /(?:^|,\s*|\s+and\s+)(?:and\s+)?(?:(left|right)\s*:\s*|(?:on|at|to)\s+(?:the\s+)?(?:(?:upper|lower)\s+)?(left|right)\b(?:\s+side\b)?\s*,\s*)/gi;
-const placement = /\b(?:centered|centred|flanks?|flanked|(?:on|at|to) (?:the )?(?:either side|each side)|in the cent(?:er|re))\b/i;
-const sceneRoles = /\b(?:reels?|slot symbols?|foreground (?:objects?|props?|subjects?))\b|\b(?:left|right|frame|props?)\s*:/i;
-const size = /\b\d+\s*(?:[×x:]|by)\s*\d+\b/gi;
-const frameGeometry = /\b(?:opening|aperture|grid|rails?)\b/i;
-const frameNoun = /(?<![\p{L}\p{N}-])(?:(?:reel|picture)\s+)?frame(?:\s+rails)?(?![\p{L}\p{N}-])/iu;
-const frameAdjectives = /^(?:[\p{L}\p{N}'’-]+\s+){0,5}$/u;
-const frameRelation = /\b(?:beside|near|next|in|on|at|to|of|for|above|beneath|under|around|between|and|or)\b/i;
-const frameStyle = /\b(?:arched|ornate|decorative|rectangular|carved|engraved|gilded|lacquered|wooden|metal)\b/i;
-const frameMaterial = /\b(?:acrylic|alabaster|brass|bronze|ceramic|chrome|copper|enamel|glass|gold|iron|ivory|jade|lacquer|marble|oak|pearl|porcelain|silver|steel|stone|wood)[.!?]?$/i;
-const frameOrnament = /^(?:[\p{L}\p{N}'’-]+\s+){0,4}(?:beading|carvings?|filigree|gears?|inlays?|moldings?|ornaments?|portholes?|reliefs?|scrollwork|studs?|trim)\b/iu;
-
-function compositionDetail(text: string) {
-  return placementCommand.test(text) || text.search(sidePosition) >= 0 || placement.test(text) || sceneRoles.test(text)
-    || (frameGeometry.test(text) && text.search(size) >= 0);
-}
-
-function finishDetail(text: string) {
-  const detail = text.replace(/^(?:and\s+)?(?:with\s+)?/i, '');
-  const head = detail.split(/\s+(?:of|from|with|featuring)\s+/i, 1)[0]!;
-  return !compositionDetail(detail) && (frameMaterial.test(head) || frameOrnament.test(head));
-}
-
-function framePhrase(clause: string) {
-  const noun = frameNoun.exec(clause);
-  if (!noun) return;
-  const before = clause.slice(0, noun.index);
-  const after = clause.slice(noun.index + noun[0].length);
-  const boundary = [...before.matchAll(/\s+(?:with|featuring|behind)\s+/gi)].at(-1);
-  const start = boundary ? boundary.index + boundary[0].length : 0;
-  const adjectives = before.slice(start);
-  // A noun phrase may follow the setting. Reject descriptive verbs, compounds
-  // and references where a different object is positioned beside the frame.
-  if (!frameAdjectives.test(adjectives) || frameRelation.test(adjectives) || /^\s+(?:an?|the)\b/i.test(after)) return;
-  const identified = noun[0].toLowerCase() !== 'frame' || /^\s*:/.test(after) || /^(?:an?|the)\s+/i.test(adjectives)
-    || frameStyle.test(adjectives) || frameMaterial.test(adjectives.trimEnd());
-  if (!identified) return;
-  const joins = [...after.matchAll(/\s+and\s+/gi)];
-  const companion = joins.find((match, i) => !finishDetail(after.slice(match.index + match[0].length, joins[i + 1]?.index)));
-  const end = companion ? noun.index + noun[0].length + companion.index : clause.length;
-  return { setting: clause.slice(0, boundary?.index ?? 0), finish: clause.slice(start, end) };
-}
-
-function layerNotes(raw: string) {
-  const trimmed = raw.trim();
-  if (placementCommand.test(trimmed)) return { setting: '', finish: '' };
-  // A leading side marker owns the object description, including its commas.
-  const lead = trimmed.search(sideLead);
-  const note = lead < 0 ? trimmed : trimmed.slice(0, lead);
-  const setting: string[] = [];
-  const finish: string[] = [];
-  let afterFrame = false;
-  for (const clause of note.split(/,\s*/)) {
-    const phrase = framePhrase(clause);
-    if (phrase) {
-      if (phrase.setting) setting.push(phrase.setting);
-      finish.push(phrase.finish);
-      afterFrame = true;
-    } else if (afterFrame && finishDetail(clause)) {
-      finish.push(clause);
-    } else {
-      setting.push(clause);
-      afterFrame = false;
-    }
-  }
-  return { setting: setting.join(', '), finish: finish.join(', ') };
-}
-
-function contextNote(note: string) {
-  const { setting } = layerNotes(note);
-  return setting.split(/,\s*/).map(part => {
-    const details = part.split(detailBreak);
-    const lead = details[0]!;
-    const theme = lead.replace(/\b\d+-reels?\s+/gi, '')
-      .replace(/\s+reels?\s+(?=(?:in|at|under|amid)\b)/gi, ' style ');
-    if (theme !== lead) details[0] = theme.replace(/\s+slot\b/i, '');
-    const conflict = details.findIndex(compositionDetail);
-    const appearance = conflict < 0 && theme === lead ? part : details.slice(0, conflict < 0 ? details.length : conflict).join(' with ');
-    return appearance.replace(size, '').replace(/\s+slot(?=[.!?]?$)/i, '').replace(/\s{2,}/g, ' ').trim();
-  }).filter(Boolean).join(', ');
-}
-
-function borrowsContext(label: string) {
-  return label.split(/\s+/).length <= 4 && !/[,;\r\n]|[.!?]\s+/.test(label);
-}
-
-// Only short labels borrow context. Keep descriptive directions self-contained
-// and discard concept clauses that specify objects by role, layout or geometry.
-function conceptContext(label: string, direction: string, reference: string) {
-  if (!borrowsContext(label)) return '';
-  const context = direction.split(noteBreak).map(contextNote).filter(Boolean).join(' ');
-  return context ? `\n${reference} (use only details compatible with this layer): ${context}` : '';
-}
-
-function frameContext(direction: string) {
-  const finishes = direction.split(noteBreak).map(layerNotes)
-    .map(({ finish }) => finish.replace(size, '').replace(/\s{2,}/g, ' ').trim()).filter(Boolean).join(' ');
-  return finishes ? `\nFrame material and ornament reference: ${finishes}` : '';
-}
-
-function conceptSubject(direction: string, side: string) {
-  const lighting = /\b(?:light|sunlight|moonlight|lighting|illumination|shadows?|glow|highlights?|lit)\b/i;
-  const isSubject = (subject: string) => subject && !lighting.test(subject.split(detailBreak)[0]!) && !compositionDetail(subject);
-  for (const raw of direction.split(noteBreak)) {
-    const note = raw.trim();
-    const leads = [...note.matchAll(sideLead)];
-    for (const [index, match] of leads.entries()) {
-      if ((match[1] ?? match[2])?.toLowerCase() !== side) continue;
-      const subject = note.slice(match.index + match[0].length, leads[index + 1]?.index)
-        .replace(/[.!?]$/, '').trim();
-      if (isSubject(subject)) return subject;
-    }
-    let start = 0;
-    for (const match of note.slice(0, leads[0]?.index).matchAll(sidePosition)) {
-      const before = note.slice(start, match.index).trim();
-      start = match.index + match[0].length;
-      if (match[1]?.toLowerCase() !== side) continue;
-      const localPhrase = before.replace(/,\s*$/, '').split(/,\s*/).at(-1)!;
-      const subject = localPhrase.split(detailBreak).at(-1)!
-        .replace(/^[,\s]*(?:and\s+)?(?:(?:add|place|position|put)\s+)?/i, '')
-        .replace(/\s+(?:stands?|standing|sits?|sitting|rests?|resting|is|lies)\s*$/i, '')
-        .trim();
-      if (isSubject(subject)) return subject;
-    }
-  }
-  return undefined;
-}
-
-function sceneryOrFrameDirection(subject: Subject, plan: ApprovedBreakdown, artDirection: string) {
-  const { name, kind } = subject;
-  const label = name.trim();
-  const named = kind === 'background' ? !/^(background|scenery)$/i.test(label) : !/^(reel )?frame$/i.test(label);
-  const { x, y, width, height } = plan.grid.opening;
-  const { region } = subject;
-  const left = x - region.x, top = y - region.y;
-  const right = region.width - left - width, bottom = region.height - top - height;
-  const instruction = kind === 'background'
-    ? 'Paint an empty, unobstructed scenic environment edge to edge, with continuous ground and open foreground. '
-      + 'Omit foreground subjects, frames, reels, slot symbols, signage and text.'
-    : 'Paint one isolated, straight-on rectangular reel frame with four complete rails and all outer edges in view. '
-      + `Its single empty central opening has a ${width}:${height} width-to-height ratio. `
-      + `In a ${region.width} by ${region.height} crop, place the opening ${left} pixels from the left and ${top} from the top. `
-      + `Fit the rail thicknesses to the approved margins of ${top} top, ${right} right, ${bottom} bottom and ${left} left pixels. `
-      + 'Align all four inner rails to the opening edges. '
-      + 'Use a plain solid neutral backdrop, also visible through the opening. '
-      + 'Omit scenery, props, reels, symbols and text.';
-  const subjectDirection = named ? `\nApproved ${kind}: ${label}.` : '';
-  const reference = kind === 'background'
-    ? conceptContext(label, artDirection, 'Setting, palette, lighting and style reference')
-    : named ? '' : frameContext(artDirection);
-  return instruction + subjectDirection + reference;
-}
-
-function studioPropDirection(name: string, artDirection: string, primary: boolean) {
-  const label = name.trim();
-  const generic = genericProp.exec(label);
-  const side = generic?.[1]?.toLowerCase();
-  const identity = side && conceptSubject(artDirection, side);
-  const accent = primary ? 'the signature motif'
-    : 'a complementary accessory with a distinct identity and silhouette from the signature motif';
-  const subject = identity ? `Use this object as the isolated subject: ${identity}.`
-    : generic ? `Choose one prominent thematic accent as ${accent}.` : `Approved subject: ${label}.`;
-  return `${subject}\nPaint one prominent, centered standalone object with a clean silhouette. `
-    + 'Frame it so its longest side fills 70–80% of the corresponding image dimension. '
-    + 'Show the entire object and its base or feet, with breathing room on all sides for glow and shadow. '
-    + 'Use a solid neutral studio background. Omit the landscape, horizon, other objects, cast shadows and text. '
-    + 'Leave scene placement to assembly.'
-    + conceptContext(label, artDirection, 'Theme, palette, materials, lighting and art style reference for the isolated object');
-}
-
 function request(job: Job, plan: ApprovedBreakdown, state: State) {
   const layers = subjects(plan);
   const subject = layers[state.previews.length]!;
   const source = { sourceId: plan.conceptId, dimensions: plan.source };
   const { region, name, kind } = subject;
-  const prompt = (kind === 'prop'
-    ? studioPropDirection(name, state.artDirection, subject === layers.find(layer => layer.kind === 'prop'))
-    : sceneryOrFrameDirection(subject, plan, state.artDirection)).slice(0, 8192).toWellFormed();
+  const prompt = (kind === 'background' ? sceneryDirection(name, state.artDirection)
+    : kind === 'frame' ? frameDirection(name, region, plan.grid.opening, state.artDirection)
+      : propDirection(subject, state.artDirection, subject === layers.find(layer => layer.kind === 'prop'))
+  ).slice(0, 8192).toWellFormed();
   const operation: OperationInput['operation'] = kind === 'background'
     ? { kind: 'inpaint', ...source, regions: layers.slice(1).map(e => e.region), prompt }
     : { kind: 'regenerate', ...source, region, prompt };
