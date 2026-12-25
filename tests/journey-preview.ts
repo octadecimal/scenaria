@@ -38,6 +38,8 @@ export async function journeyPreview(port = 0, comfyOrigin?: string) {
   const artworkRoot = join(path, 'art');
   const stop = new AbortController();
   const key = randomBytes(32);
+  // Desktop is a loopback stack, so it uses the approved material default (D41).
+  const localMaterialRouting = !!comfyOrigin;
   let apiPort = 0;
   let api: Awaited<ReturnType<typeof createApi>> | undefined;
   let apiDb: Awaited<ReturnType<typeof openApiDatabase>> | undefined;
@@ -46,7 +48,7 @@ export async function journeyPreview(port = 0, comfyOrigin?: string) {
   let loop: Promise<void> | undefined;
   const startApi = async () => {
     apiDb = await openApiDatabase(database);
-    api = await createApi({ db: apiDb, origin, key, artworkRoot, buildEnabled: true });
+    api = await createApi({ db: apiDb, origin, key, artworkRoot, buildEnabled: true, localMaterialRouting });
     await api.listen(apiPort, '127.0.0.1');
     apiPort = Number(new URL(await api.getUrl()).port);
   };
@@ -79,7 +81,7 @@ export async function journeyPreview(port = 0, comfyOrigin?: string) {
     await migrateApiDatabase(workerDb);
     const digest = await hash('test');
     const owner = workerDb.write(tx => insertAccount(tx, 'artist', digest));
-    const worker = creativeWorker(workerDb, artworkRoot);
+    const worker = creativeWorker(workerDb, artworkRoot, { localMaterialRouting });
     const fixture = comfyOrigin ? undefined : journeyProvider(workerDb, worker.resolve);
     const provider = fixture?.provider ?? worker.provider(comfyOrigin!);
     ui = await preview({
