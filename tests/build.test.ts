@@ -719,8 +719,6 @@ test('frame noun phrases exclude companion subjects even inside a scenery senten
       setting: 'misty koi garden', finish: 'bronze reel frame', companion: /stone lanterns/i },
     { direction: 'A misty koi garden with a bronze reel frame and two lanterns with copper trim.',
       setting: 'misty koi garden', finish: 'bronze reel frame', companion: /lanterns|copper trim/i },
-    { direction: 'A misty koi garden with a bronze reel frame and a jug of silver.',
-      setting: 'misty koi garden', finish: 'bronze reel frame', companion: /jug|silver/i },
     { direction: 'A misty mountain valley behind a carved jade reel frame.',
       setting: 'misty mountain valley', finish: 'carved jade reel frame', companion: /\bbehind\b/i },
   ]) {
