@@ -4,7 +4,8 @@
 
 The owner asked for this plan on 24 December 2026, frames first. Slices 1
 and 3 are comparisons and can start. Slices 2 and 4 would change defaults, so
-each waits for the owner's verdict. No default change is approved yet.
+each waits for the owner's verdict. On 25 December the owner accepted the
+redrawn outline for shape changes. No frame change is approved yet.
 
 [Planning index](../plans.md)
 
@@ -226,33 +227,50 @@ the results and manual effort in
 - **Status:** authorized on Dec 24, 2026
 - **Merge:** after testing
 - **Depends on:** Slice 3
-- **Gates:** the owner accepts a method on Slice 3's sheet, with a decision and
-  approved mockup for who draws the change if the redrawn outline wins
 
-**Outcome** The kinds of shape request that passed use the accepted method.
+Mockup: [Draw a shape change](mockups/generation-fidelity/4.html), with its
+[study notes](mockups/generation-fidelity/README.md)
 
-**Changes for members** Asking for a wider base or an added part changes the
-prop's outline. The composer names the method before it runs and says when it
-will make a new object.
+On 25 December 2026 the owner accepted the redrawn outline on Slice 3's sheets,
+with the artist drawing the change, and approved this mockup.
+
+**Outcome** A wider base or an added leaf or handle uses the redrawn outline,
+from the artist's own drawing.
+
+**Changes for members** Asking for a wider base or an added leaf or handle opens
+a drawing step on the prop. The result follows the drawing, so the outline
+really changes. The composer names the method before it runs, and the tool says
+that the whole prop is painted again.
 
 The slice covers:
 
-- Update D41 first, with the comparison and the verdict.
-- Allow a larger redesign crop where the source image has room, wherever the
-  prop now sits in the scene. Keep its contact point, both versions and the
-  rest of the scene.
-- [Route](../../libs/refinements/routing.ts) only the kinds of request that
-  passed. The leaf and "handles" wording isn't recognized as a shape change
-  today. Untested requests, such as rotation, stay on `flux-variant/v4`.
-- If a fresh design wins, build its request from the saved build description
-  and later redesign prompts, so earlier changes aren't lost. It may run hosted,
-  because builds already use that workflow. Structure Control stays off there
-  (D55).
+- Update D41 first, with the comparison, the sketch test and the verdict.
+- **Drawing step.** Build the approved mockup: Brush, Stretch and Erase, with
+  Undo, Reset, a view of the original, and saving a drawing for later. Smooth
+  each brush stroke. Give each stretched part a lit top edge in the prop's own
+  light tone. Open a "wider" request on Stretch, because brushing faces onto a
+  base failed twice in the sketch test. Stretch only widens.
+- **Room.** Allow a larger redesign crop where the source image has room,
+  wherever the prop now sits in the scene. Drawing stops at its edge. Keep the
+  prop's contact point, both versions and the rest of the scene.
+- **Workflow.** Add a workflow version that takes its edges, starting colors
+  and mask from the drawing, using only models and nodes already installed.
+  Start from the tested settings: denoise 0.74 for a stretched base and 0.80
+  for an added part. The app must not import the trial code. `flux-control/v1`
+  stays as it is for materials.
+- **Routing.** [Route](../../libs/refinements/routing.ts) only wider bases,
+  leaves and handles this way. The leaf and "handles" wording isn't recognized
+  as a shape change today. Untested requests, such as rotation or a taller prop,
+  stay on `flux-variant/v4`.
+- **When it can't run.** A prop without room, or the hosted app, where Structure
+  Control stays off (D55), uses today's method and says why.
 
-**Verify** Each adopted request meets the Slice 3 limits through the app.
-Applying, undoing and reopening keep both versions. Material and color requests
-route as before. The owner then tests each adopted kind of change. If no method
-is accepted, mark this slice `not kept`.
+**Verify** Through the app, from a drawing made with its tools, each of the
+three Slice 3 requests meets that slice's limits on at least three of four
+seeds. Everything except a freehand stroke works by keyboard. Applying, undoing
+and reopening keep both versions, and reopening keeps a saved drawing. Material
+and color requests route as before. The owner then tests each adopted kind of
+change with their own drawing, which no test has covered yet.
 
 ## Considered and set aside
 

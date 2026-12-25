@@ -7,10 +7,10 @@ simulated, and nothing is saved.
 ## Draw a shape change
 
 [Study 1](../../generation-fidelity.md#slice-4-adopt-the-accepted-shape-method)
-uses `1.html`. It is **exploratory**. Only the owner can approve it, and
-Slice 4 can't be built until then.
+uses `4.html`, named for its slice. The owner **approved** it on 25 December
+2026 at the design stage, with the choices listed below.
 
-On 25 December 2026 the owner accepted the redrawn outline with the artist
+Earlier that day the owner accepted the redrawn outline, with the artist
 drawing the change. The study shows the smallest tool for that drawing. It
 follows the Mark source pattern: the canvas zooms to the prop, and the
 Inspector holds the tools.
@@ -27,8 +27,9 @@ result comes out.
 2. **Stretch** is already chosen, with a box on the base. Shrink the box to
    the upper half with Shift and the arrow keys, or drag a new one, and raise
    **Width**. Move the box to the lower half and widen it more. Each stretched
-   part gets a lit top edge, so the two read as steps. The dashed line is the room, and the labels count
-   what is left on each side. The slider stops where the room ends.
+   part gets a lit top edge, so the two read as steps. The dashed line is the
+   room, and the labels count what is left on each side. The slider stops where
+   the room ends.
 3. Choose **Fruit** from the examples and draw a leaf with **Brush**. The prop
    has no green, so use **Other**. Drag past the dashed line to see a stroke
    stop there. Try **Erase**, **Undo**, **Reset** and **Show it on the canvas**.
@@ -77,7 +78,7 @@ part joined to the body.
   the prop's own light tone, and nothing was brushed. All four came out as two
   clean steps.
 
-### Choices for the owner
+### Approved choices
 
 - **Tools.** Stretch for a wider part and Brush for an added part, with Erase,
   Undo and Reset. Brush colors come from the prop, with one free color for
