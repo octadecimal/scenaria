@@ -355,7 +355,7 @@ export function withoutForeground(input: Omit<LayersInput, 'reelMask'>): Rgba {
   return composite(size, names.map(name => layerSprite(name, name, size)), new Map([['background', background], ...(frame ? [['frame', frame] as const] : [])]));
 }
 
-/** The largest rectangle whose every side lies at least nine tenths inside the mask. It stands in for the artist's grid placement. */
+/** The mask's box, with its emptiest side moved in until seven tenths of every side lie inside. It stands in for the artist's grid placement. */
 export function fitGrid(mask: Uint8Array, { width }: Dimensions, placement: Grid): Grid {
   let x0 = Infinity, x1 = -1, y0 = Infinity, y1 = -1;
   mask.forEach((value, i) => {
@@ -369,32 +369,28 @@ export function fitGrid(mask: Uint8Array, { width }: Dimensions, placement: Grid
     return inside / length;
   };
   const row = (y: number) => share(x1 - x0 + 1, i => y * width + x0 + i), column = (x: number) => share(y1 - y0 + 1, i => (y0 + i) * width + x);
-  for (let moved = true; moved && x1 - x0 > placement.columns && y1 - y0 > placement.rows;) {
-    moved = false;
-    if (row(y0) < .9) { y0++; moved = true; }
-    if (row(y1) < .9) { y1--; moved = true; }
-    if (column(x0) < .9) { x0++; moved = true; }
-    if (column(x1) < .9) { x1--; moved = true; }
+  while (x1 - x0 > placement.columns && y1 - y0 > placement.rows) {
+    const shares = [row(y0), row(y1), column(x0), column(x1)], worst = Math.min(...shares);
+    if (worst >= .7) break;
+    const side = shares.indexOf(worst);
+    if (side === 0) y0++; else if (side === 1) y1--; else if (side === 2) x0++; else x1--;
   }
   return { ...placement, opening: { x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1 } };
 }
 
-/** Whether what a frame's removal changed runs along the top and both sides of the reel area. */
+/** Whether what a frame's removal changed stands above the reel area and on both sides of it. A frame open below can be shorter than its opening. */
 export function surrounds(frame: Mask, reel: Uint8Array, { width, height }: Dimensions) {
-  const reach = 24, sides = [[0, -1], [-1, 0], [1, 0]] as const;
-  return sides.every(([dx, dy]) => {
+  return ([[0, -1], [-1, 0], [1, 0]] as const).every(([dx, dy]) => {
     let edge = 0, found = 0;
     for (let i = 0; i < reel.length; i++) {
-      const x = i % width, y = (i - x) / width;
+      let x = i % width + dx, y = Math.floor(i / width) + dy;
       if (reel[i]! < 128 || (reel[i + dy * width + dx] ?? 0) >= 128) continue;
       edge++;
-      for (let r = 1; r <= reach; r++) {
-        const u = x + dx * r, v = y + dy * r;
-        if (u < 0 || v < 0 || u >= width || v >= height) break;
-        if (frame[v * width + u] && reel[v * width + u]! < 128) { found++; break; }
+      for (; x >= 0 && y >= 0 && x < width && y < height; x += dx, y += dy) {
+        if (frame[y * width + x] && reel[y * width + x]! < 128) { found++; break; }
       }
     }
-    return edge > 0 && found >= .6 * edge;
+    return edge > 0 && found >= .4 * edge;
   });
 }
 
@@ -426,7 +422,7 @@ export function frameFromEdit(bare: Rgba, edited: Rgba, size: Dimensions, reel: 
   const inside = reel.map(value => value >= 128 ? 1 : 0);
   let count = 0, gone = 0;
   inside.forEach((value, i) => { if (value) { count++; if (difference[i]! > 13) gone++; } });
-  const whole = fillHoles(frame.map((value, i) => value || inside[i] ? 1 : 0), size);
+  const whole = grow(fillHoles(frame.map((value, i) => value || inside[i] ? 1 : 0), size), size, 1);
   return { frame: { coverage: picture(size, soften(whole, size)), fill: picture(size, bare) }, carriesPanel: gone > count / 2,
     background: picture(size, matchColors(edited, bare, grow(whole, size, rim), size)) };
 }
