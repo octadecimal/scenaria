@@ -254,7 +254,7 @@ test('a person can do every step, and Next goes on with what they did', async ({
 });
 
 test('Play all runs every tour in the list, stops for a person, resumes and ends', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(40_000 * tours.length);
   await page.clock.install();
   await home(page);
   await button(page, 'Tours').click();
