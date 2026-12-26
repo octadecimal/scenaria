@@ -126,7 +126,7 @@ const History = z.record(z.string(), z.object({
   outputs: z.record(z.string(), z.object({ images: z.array(z.record(z.string(), z.string())) })),
 }));
 
-/** Queues one prepared job and returns the saved picture with the seconds ComfyUI spent on it. */
+/** Queues one prepared job and returns its first saved picture, all of them, and the seconds ComfyUI spent on it. */
 export async function render(origin: string, job: Pick<Awaited<ReturnType<typeof prepareRequest>>, 'graph' | 'output' | 'upload'>, client: string) {
   const signal = AbortSignal.timeout(900_000);
   const call = async (path: string, init?: RequestInit) => {
@@ -148,13 +148,15 @@ export async function render(origin: string, job: Pick<Awaited<ReturnType<typeof
       await delay(500, undefined, { signal });
       continue;
     }
-    const image = entry.outputs[job.output]?.images[0];
-    if (entry.status.status_str !== 'success' || !image) throw new Error('ComfyUI could not finish ' + client);
+    const images = entry.outputs[job.output]?.images;
+    if (entry.status.status_str !== 'success' || !images?.length) throw new Error('ComfyUI could not finish ' + client);
     // Waiting in the queue behind other work is not painting time.
     const at = (event: string) => entry.status.messages?.find(([name]) => name === event)?.[1].timestamp;
     const start = at('execution_start'), end = at('execution_success');
     const seconds = typeof start === 'number' && typeof end === 'number' ? (end - start) / 1000 : undefined;
-    return { png: Buffer.from(await (await call('/view?' + new URLSearchParams(image))).arrayBuffer()), seconds };
+    const pngs = await Promise.all(images.map(async image =>
+      Buffer.from(await (await call('/view?' + new URLSearchParams(image))).arrayBuffer())));
+    return { png: pngs[0]!, pngs, seconds };
   }
 }
 

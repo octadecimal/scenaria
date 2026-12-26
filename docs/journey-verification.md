@@ -1194,6 +1194,216 @@ column. With the box at whole pixels the count is 0.
 crop and both props enlarged and in the scene under shuffled letters. No prop
 was rejected, so none appears uncut.
 
+### Layer split comparison · 26 December 2026
+
+[Slice 5 of the layers plan](plans/concept-layers.md#slice-5-compare-ways-to-split-the-concept)
+split the same concepts three ways and compared them with today's Build Scene.
+The app didn't change. `tools/trial-layers.ts` runs all four and
+`tests/layer-scoring.ts` counts them. Its drawing, split and reel area check
+are the repository's shared functions. These are engineering results, not artist
+acceptance, and they recommend nothing. The owner's pick on the private sheet
+is the decision.
+
+- **Today** is Build Scene as it is, with the app's own requests, cutouts,
+  checks and automatic retries. Its props count as its foreground.
+- **Staged** takes the objects off the concept with one Kontext edit each,
+  paints the reel area in a key color with another, and takes the frame off
+  with a last one.
+- **Model** gets the background and the see-through layers from
+  Qwen-Image-Layered in one step, at 768 × 448 px with three layers, then
+  makes the key-color edit.
+- **Mix** is Model, plus one Kontext edit that removes a frame the model left
+  in the background. Where the model separated the frame, the two screens are
+  the same picture.
+
+**Try-outs.** The runner was fixed on concepts seen before: the exploration's
+eight and the ones Slice 4 trusted. The fixes match a fill's color to the
+concept beside it, close gaps in a frame's cover, keep the sliver between a
+frame and its opening with the frame, and place the grid inside an uneven reel
+area. One more edit, for things that hang over a frame, was tried on three
+scenes. It lifted the leaves off one, did nothing on the second and took the
+snow off the third's frame, so it was not adopted. Then the texts, seeds,
+wording, layer rule, runner, limits, marking rules and scorer were hashed, and
+none changed afterwards.
+
+**Inputs.** Fifteen concepts written in ordinary words for this test, each
+painted once with `flux-concept/v1` at 1152 × 672 px. None was dropped or
+painted again. The first fourteen all came out with a frame, also the one whose
+text asked for none, so the fifteenth was painted without the app's frame
+sentence, as the plan allows. The texts stay with the private evidence.
+
+| Kind asked for by the plan | Concepts |
+| --- | --- |
+| Frame that is part of the scenery | Theater, Ski lodge |
+| No bottom rail | Station, Savanna |
+| Dark panel on a dark wall | Library |
+| Leaves or objects over the rails | Station, Witch |
+| No frame | Sunflowers |
+
+Each method ran each concept with seeds 7101 and 7102: 30 runs a method. The
+candidates got one try. Nobody named a layer, moved a grid or repaired a
+picture. A lost connection would have resumed the same job, and none was lost.
+
+**Marking.** Two markers judged 77 different screens on shuffled, unnamed
+files, with only the written rules. They were automated reviewers, a fresh one
+for each group of at most nine screens, and not artists. They agreed on 422 of
+446 answers. A fault either saw counts.
+
+**Results.** Scored once; no mark or file changed after the first score.
+
+| Row | Today | Staged | Model | Mix |
+| --- | --- | --- | --- | --- |
+| Runs | 30 | 30 | 30 | 30 |
+| Stopped without a screen | 4 | 0 | 0 | 0 |
+| Refused the concept without a frame, of 2 | no such check | 2 | 2 | 2 |
+| Refused a concept with a frame, of 28 | no such check | 8 | 7 | 7 |
+| Screens | 26 | 20 | 21 | 21 |
+| Fault: reels | 24 | 5 | 7 | 7 |
+| Fault: frame behind the foreground | 7 | 5 | 9 | 10 |
+| Fault: foreground hidden | 25 | 10 | 16 | 17 |
+| Fault: reels hidden, where the frame separated | 3 of 26 | 12 of 17 | 6 of 8 | 11 of 18 |
+| Fault: the three layers | 8 | 12 | 14 | 15 |
+| Fault: drift | 26 | 19 | 8 | 14 |
+| Screens with no fault in any row | 0 | 0 | 0 | 0 |
+| Frame kept in the background, no fault | 0 | 3 | 13 | 3 |
+| Pixels off the concept at rest that no soft edge explains | not applicable | 0 | 0 | 0 |
+| Pixels more than 10 levels off the concept at rest, middle (range) | 97.5% (82.9 to 99.1%) | 0.03% (0.01 to 0.87%) | 0.16% (0.03 to 0.76%) | 0.16% (0.03 to 1.00%) |
+
+Rows with a fault on each seed, of the six that were marked:
+
+| Concept | Today | Staged | Model | Mix |
+| --- | --- | --- | --- | --- |
+| Theater | 4, 3 | 3 (kept), 3 (kept) | 2 (kept), refused | 2 (kept), refused |
+| Bamboo | 4, 4 | refused, refused | 5, 6 | 5, 6 |
+| Library | 5, 4 | 3, 3 | 1, 2 (kept) | 1, 4 |
+| Station | stopped, stopped | refused, refused | refused, refused | refused, refused |
+| Savanna | 4, 3 | 2, 2 | 4 (kept), 3 (kept) | 4, 3 |
+| Bakery | stopped, stopped | 4, 2 | 2 (kept), 3 | 5, 3 |
+| Rooftop | 5, 5 | refused, refused | refused, refused | refused, refused |
+| Dragon cave | 4, 2 | 5, 4 | 3 (kept), 4 (kept) | 5, 4 |
+| Balloons | 3, 3 | 3, 3 | 1, 2 | 1, 2 |
+| Red planet | 3, 3 | 1, 1 | 1 (kept), 3 | 2, 3 |
+| Ski lodge | 3, 3 | refused, refused | refused, refused | refused, refused |
+| Witch | 3, 3 | 6, 5 | 5 (kept), 4 | 5 (kept), 4 |
+| Diner | 3, 3 | 1 (kept), 2 | 2 (kept), 1 (kept) | 2 (kept), 3 |
+| Lighthouse | 5, 4 | 5, 5 | 4 (kept), 2 (kept) | 5, 5 |
+| Sunflowers | 4, 3 | refused, refused | refused, refused | refused, refused |
+
+"Kept" means the frame stayed in the background, so the reels-hidden row
+wasn't asked. That makes Model's number of rows with a fault look smaller
+beside the others.
+
+- **At rest.** All 62 candidate screens show the concept's own scenery, frame
+  and objects, with at most 1.0% of the pixels more than 10 levels off it.
+  Their faults show when a layer is hidden or moved, or at the reels. Today's
+  screens are new paintings: other scenery, another frame, other objects. On
+  the 26 of them, 82.9 to 99.1% of the pixels are more than 10 levels off the
+  concept. That number is only recorded, and no row counts it. It comes from
+  the saved pictures, outside the reel area. The same count on the saved
+  candidate screens gives the runner's own numbers.
+- **Today.** The scenery row counts an item that isn't where the concept has
+  it, so a repainted background can hardly pass, and it says little about the
+  painting itself. The reels row failed on ragged or cut inner rails and on
+  symbols that stop short of a slanted rail. The drift row failed on a glow
+  around the props. Both builds of Station and of Bakery stopped at a frame
+  with no measurable opening, after three tries. Nineteen frames were rejected
+  in all.
+- **Today's wording.** The app's reader found no frame wording in six of the
+  fifteen texts, four of which describe a frame. Those builds sent the bare
+  frame request, and with the same two seeds they got the same two frames. An
+  artist can type a name for the frame before building. This test had no
+  manual step, so nobody did.
+- **Staged.** The most common faults are halos or scraps of old scenery that
+  move with an object, pieces of the frame left in the background, and slivers
+  of the frame that came off with an object. In Dragon cave and Witch it
+  painted something new where the objects stood: heaps of coins and whole
+  pumpkins. In Bakery and Diner it painted a landscape where the frame's panel
+  was. In Bamboo the edits that removed the objects also removed the frame, so
+  both runs were refused.
+- **Model and Mix.** The most common faults are a shadow, a blurred fill or
+  the object itself left where it stood, and an object that is missing from
+  the foreground because it stayed in the background or came with the frame's
+  layer. Model kept the frame in the background on 13 of 21 screens. The extra
+  edit separated 10 of those, and brought faults behind the reels and at moved
+  edges with it.
+- **Refusals.** Station, Rooftop and Ski lodge were refused by all three on
+  both seeds. The openings in Station and Rooftop were found cleanly, at 31%
+  and 33 to 34% of the picture's width, under Slice 4's limit of 35%. Ski
+  lodge is a window in three parts, and only the middle one was found or the
+  parts counted as split. Theater was refused once by Model and Mix, because
+  the left side of the painted area didn't follow an edge in the concept.
+- **Savanna.** With no bottom rail, the symbols end at a straight line in the
+  grass on every candidate screen, and the markers called that a fault.
+- **The app's proposed grid** would have fitted the reel area on 10 of
+  Staged's 20 screens and 12 of 21 for each of the others. The runner's
+  placement fitted on all of them.
+
+**Trade-offs.** Times are the seconds the card worked on one run, with today's
+retries, on an RTX 4070 Ti with 12 GB. They leave out waiting for a turn and
+the drawing. Peak memory wasn't measured.
+
+| | Today | Staged | Model | Mix |
+| --- | --- | --- | --- | --- |
+| Seconds for a screen, middle (range) | 86 (69 to 168) | 113 (107 to 124) | 124 (119 to 136) | 149 (120 to 162) |
+| Steps on the card, without retries | 4 | 4 | 2 | 2 or 3 |
+| Needs besides the FLUX.1 dev checkpoint, 17.2 GB | Nothing | Kontext, 11.9 GB | Kontext, 11.9 GB, and three files for the layer-splitting model, 30.2 GB | The same as Model |
+| License of what it adds | None | FLUX.1 dev non-commercial family | The same, and Apache 2.0 | The same as Model |
+
+One split by the layer-splitting model took 93 to 104 s and one Kontext edit 25
+to 36 s. Neither the layer-splitting model nor the FLUX.1 checkpoint fits on
+the card whole. All three candidates need Kontext for the key-color edit, and
+Kontext is outside the hosted app today.
+
+**Limits.** Fifteen concepts from one image model and one machine. The two
+seeds repeat the split, not the concept. The symbols are the app's placeholders,
+and some are hard to see on a pale panel in every method. The markers may share
+habits that a person wouldn't. The branch merged newer drawing code after the
+hashes were taken; on four concepts it gave the same 330 pictures and results
+byte for byte.
+
+**Two faults in the runner.** A review found them after the scoring. The counts
+above include them, and the code stays as it ran, with a comment at each place.
+They matter where the foreground is hidden or moved, or the frame is hidden.
+
+- **Staged and Mix:** the edit that takes the frame off replaced the whole
+  background, not only the part behind the frame. Where an object had stood
+  outside the frame, its own fill was lost and the last edit's repainting
+  showed.
+- **Model and Mix:** the runner gives the frame the thin strip between the
+  frame and the reel area. Under a foreground object the frame's layer has no
+  color there, so the strip came out black.
+
+To measure them, a corrected copy drew all 62 candidate screens again from the
+saved jobs. These are the pixels that change by more than 16 levels:
+
+| | Staged | Model | Mix |
+| --- | --- | --- | --- |
+| Screens that change with the foreground hidden or in the drift view | 17 of 20 | 2 of 21 | 12 of 21 |
+| Most on one screen, foreground hidden | 6.4% | 0.02% | 0.9% |
+| Most on one screen, drift view | 0.7% | 0.01% | 0.3% |
+
+Only Dragon cave and Lighthouse on Staged change by more than 1%, on both
+seeds. The second fault shows only in Balloons, on at most 136 pixels.
+
+The markers gave the candidates 108 faults for the frame behind the foreground,
+the hidden foreground and drift. The correction plainly removes four of them,
+all Staged's on Lighthouse: the frame behind the foreground and the hidden
+foreground, on both seeds. Torn patches of sea lay over the frame's corner and
+the table there. No drift fault goes away, and none of Model's or Mix's. So the
+first fault makes Staged look somewhat worse in those two rows.
+
+It also hides leftovers of the frame, which makes the reels-hidden row look
+better. On Dragon cave with seed 7102, Staged and Mix have no fault in that row.
+The corrected screens show a short stub of the frame's posts there, on both
+sides for Staged and on the right for Mix. A person would have to judge it. On
+Lighthouse more of the frame stays in Staged's background, where that row
+already has a fault. Nobody marked the corrected screens.
+
+**Sheet.** All fifteen concepts, each beside the four methods' screens under
+letters shuffled for each concept, with both seeds, spinning and with layers
+hidden. Refused and stopped runs are shown as such, and so is every scene that
+kept its frame in the background.
+
 ### Engineering delivery and remaining acceptance
 
 The engineering delivery covers the packaged worker, deterministic browser
