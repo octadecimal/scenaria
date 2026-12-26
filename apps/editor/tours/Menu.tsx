@@ -84,6 +84,10 @@ export function Tours({ session, scene, start, disabled = false, opened }: {
   useLayoutEffect(() => {
     if (open) (list.current?.querySelector<HTMLElement>('button:enabled') ?? list.current)?.focus();
   }, [open]);
+  // A window that got too narrow turns every button off, and the browser then drops the focus one of them had.
+  useLayoutEffect(() => {
+    if (!wide && list.current?.contains(document.activeElement)) list.current.focus({ preventScroll: true });
+  }, [wide]);
   // A note takes its room from the list, which can cover the row that was just pressed.
   useLayoutEffect(() => {
     if (note) list.current?.querySelector(':focus')?.scrollIntoView({ block: 'nearest' });

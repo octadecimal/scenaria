@@ -716,3 +716,37 @@ test('in a window that is too narrow and low, the note stays whole and the keys 
   await page.keyboard.press('Escape');
   await expect(button(page, 'Tours')).toBeFocused();
 });
+
+for (const [width, height] of [[1099, 720], [320, 400]] as const) {
+  test('a menu open as the window narrows to ' + width + ' × ' + height + ' keeps the keys', async ({ page }) => {
+    await home(page);
+    const menu = page.getByRole('dialog', { name: 'Tours', exact: true });
+    const last = menu.locator('li').getByRole('button').last();
+    await button(page, 'Tours').press('Enter');
+    await expect(button(page, 'Play all')).toBeFocused();
+    await page.setViewportSize({ width, height });
+    await expect(menu.getByRole('status')).toHaveText(/^Tours need a window/);
+    await expect(menu.locator('.tour-list')).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(last).toBeInViewport({ ratio: 1 });
+    // Wide again, focus stays there and Tab goes on to the first button.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(button(page, 'Play all')).toBeEnabled();
+    await expect(menu.locator('.tour-list')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(button(page, 'Play all')).toBeFocused();
+    // Focus that a person moved out of the menu stays where they put it.
+    await button(page, 'Tours').focus();
+    await page.setViewportSize({ width, height });
+    await expect(menu.getByRole('status')).toHaveText(/^Tours need a window/);
+    await expect(button(page, 'Tours')).toBeFocused();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(button(page, 'Play all')).toBeEnabled();
+    await button(page, 'Play all').focus();
+    await page.setViewportSize({ width, height });
+    await expect(menu.locator('.tour-list')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(button(page, 'Tours')).toBeFocused();
+  });
+}
