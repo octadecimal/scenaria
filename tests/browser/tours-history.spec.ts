@@ -177,8 +177,8 @@ for (const [width, height] of [[1440, 900], [1100, 720]] as const) {
 }
 
 test('at normal motion the tour plays to the end by itself, and the scene is restored', async ({ page }) => {
-  // Drawing without graphics hardware takes about 20 s on two cores, and the CI runner is slower.
-  test.setTimeout(60_000);
+  // Drawing without graphics hardware takes about 28 s on two cores, and over 60 s on a slow CI runner.
+  test.setTimeout(120_000);
   await page.clock.install();
   await home(page);
   const finish = await start(page);
