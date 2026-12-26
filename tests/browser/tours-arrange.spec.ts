@@ -121,10 +121,18 @@ test('at normal motion the tour plays to the end by itself', async ({ page }) =>
   for (let time = 0; time < 100 && !await button(page, 'Try it in this sample').isVisible(); time++) {
     await page.clock.runFor(1000);
     const heading = (await card(page).getByRole('heading').textContent())!;
-    if (!steps.has(heading)) await clear(page);
+    if (!steps.has(heading) && heading !== 'That’s the scene arranged') await clear(page);
     steps.add(heading);
   }
+  // The tour can reach its end after the last look.
+  steps.add((await card(page).getByRole('heading').textContent())!);
   expect([...steps]).toEqual([...arrangeSteps.map(step => step.title), 'That’s the scene arranged']);
+  // The end card moves to the middle, over the canvas.
+  await expect(async () => {
+    const { x, y, width, height } = (await card(page).boundingBox())!;
+    expect(Math.abs(x + width / 2 - 720)).toBeLessThan(1);
+    expect(Math.abs(y + height / 2 - 450)).toBeLessThan(1);
+  }).toPass({ timeout: 5000 });
   await urn(page, arranged);
   await finish();
 });

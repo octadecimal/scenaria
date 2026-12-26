@@ -1,4 +1,5 @@
 import { flushSync } from 'react-dom';
+import type { Point } from '../../../libs/contracts/index.ts';
 import type { Control } from './controls.ts';
 import type { Hands } from './player.ts';
 import type { Sample } from './sample.ts';
@@ -15,7 +16,8 @@ export function createHands({ stage, cursor, sample, reduced }: {
 }): Hands & { find: (control: Control) => HTMLElement | undefined; keepFocus: (act: () => void) => void;
   // Hears every event named in `focusEvents`.
   watchFocus: (event: Event) => void } {
-  let dragging: { control: HTMLElement; x: number; y: number; width: number; at: number } | undefined;
+  // The place is where the pointer is now. What it draws on can already be gone when the drag is canceled.
+  let dragging: { control: HTMLElement; place: Point; on: (to: Point) => Point } | undefined;
   const find = (control: Control) => [...stage()!.querySelectorAll<HTMLElement>(`[data-tour="${control}"]`)]
     .find(node => node.getClientRects().length > 0);
   function get(control: Control) {
@@ -70,7 +72,7 @@ export function createHands({ stage, cursor, sample, reduced }: {
     control.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, pointerType: 'mouse', isPrimary: true,
       button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' || type === 'pointercancel' ? 0 : 1, clientX, clientY }));
   }
-  const pointer = (type: string) => send(dragging!.control, type, dragging!.x + dragging!.at, dragging!.y);
+  const pointer = (type: string) => send(dragging!.control, type, dragging!.place.x, dragging!.place.y);
   // The editor must have taken a press in before anything ends it, or it would stay held.
   const down = (act: () => void) => keepFocus(() => flushSync(act));
   function fill(field: HTMLElement, value: string) {
@@ -83,6 +85,10 @@ export function createHands({ stage, cursor, sample, reduced }: {
     const { left, width } = slider.getBoundingClientRect();
     // The middle of the thumb stops short of each end.
     return left + 8 + level(slider as HTMLInputElement) * (width - 16);
+  }
+  /** Where a pixel of the picture under a control is on the page. */
+  function pixel(control: HTMLElement, { x, y }: Point): Point {
+    return new DOMPoint(x, y).matrixTransform(control.querySelector('g')!.getScreenCTM()!);
   }
   /** Where an element of the scene sits on the canvas. */
   function spot(element: string) {
@@ -100,17 +106,22 @@ export function createHands({ stage, cursor, sample, reduced }: {
     scene: () => sample().controller.scene,
     edits: () => sample().controller.edits,
     jobs: () => sample().snapshot().jobs,
-    ready: () => sample().controller.ready && !!stage()?.querySelector('canvas'),
+    // The board has its name once the canvas can draw, and a drag on it needs that. A slow machine takes longer.
+    ready: () => sample().controller.ready && !!stage() && !!find('board'),
     usable: control => !!find(control) && !find(control)!.matches(':disabled'),
     pressed: control => find(control)?.getAttribute('aria-pressed') === 'true',
     value: control => (find(control) as HTMLTextAreaElement | undefined)?.value ?? '',
+    marks: mode => find('marks')?.querySelectorAll(`[data-mark="${mode}"]`).length ?? 0,
     reveal: control => { find(control)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); },
-    point(control) {
+    point(control, start) {
       const node = get(control);
       node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       const { left, top, width, height } = node.getBoundingClientRect();
       cursor()?.classList.remove('dragging');
-      show(node.matches('[type=range]') ? thumb(node) : left + Math.min(width / 2, 110), top + height / 2);
+      if (start) {
+        const { x, y } = pixel(node, start);
+        show(x, y);
+      } else show(node.matches('[type=range]') ? thumb(node) : left + Math.min(width / 2, 110), top + height / 2);
     },
     press: () => { cursor()?.classList.add('press'); },
     click(control) {
@@ -141,18 +152,20 @@ export function createHands({ stage, cursor, sample, reduced }: {
       const { top, height } = node.getBoundingClientRect();
       show(thumb(node), top + height / 2);
     },
-    grab(control) {
+    grab(control, start) {
       const node = get(control);
       const { left, top, width, height } = node.getBoundingClientRect();
       cursor()?.classList.add('dragging');
       // Both the divider and what can be dragged on the canvas move across the board.
-      dragging = { control: node, x: left + width / 2, y: top + height / 2, width: get('board').clientWidth, at: 0 };
+      const board = get('board').clientWidth;
+      const on = (to: Point) => start ? pixel(node, to) : { x: left + width / 2 + to.x * board, y: top + height / 2 + to.y * board };
+      dragging = { control: node, place: on(start ?? { x: 0, y: 0 }), on };
       down(() => pointer('pointerdown'));
     },
-    drag(part) {
-      dragging!.at = part * dragging!.width;
+    drag(to) {
+      dragging!.place = dragging!.on(to);
       pointer('pointermove');
-      show(dragging!.x + dragging!.at, dragging!.y);
+      show(dragging!.place.x, dragging!.place.y);
     },
     drop() {
       pointer('pointerup');

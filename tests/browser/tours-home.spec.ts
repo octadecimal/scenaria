@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { redesignSteps } from '../../apps/editor/tours/redesign-steps.ts';
 import { homePreview } from '../home-preview.ts';
 
@@ -183,17 +183,26 @@ test('at normal motion the tour plays to the end by itself', async ({ page }) =>
   await home(page);
   const finish = await start(page);
   await expect(button(page, 'Pause')).toBeFocused();
-  const splits = new Set<string | null>(), steps = new Set<string>();
+  // Every place the divider goes, because a slow machine misses most of them between two looks.
+  await page.evaluate(() => {
+    const splits = new Set<string>();
+    Object.assign(window, { splits });
+    new MutationObserver(changes => {
+      for (const { target } of changes) if ((target as Element).matches('[role="separator"][aria-label="Compare scenes"]')) splits.add((target as Element).getAttribute('aria-valuenow')!);
+    }).observe(document, { subtree: true, attributeFilter: ['aria-valuenow'] });
+  });
+  const steps = new Set<string>();
   for (let time = 0; time < 100 && !await button(page, 'Try it in this sample').isVisible(); time++) {
     await page.clock.runFor(1000);
-    if (await divider(page).isVisible()) splits.add(await divider(page).getAttribute('aria-valuenow'));
     const heading = await card(page).getByRole('heading').textContent();
     if (!steps.has(heading!)) await clear(page);
     steps.add(heading!);
   }
+  // The tour can reach its end after the last look.
+  steps.add((await card(page).getByRole('heading').textContent())!);
   await expect(button(page, 'Try it in this sample')).toBeFocused();
   expect([...steps]).toEqual([...redesignSteps.map(({ title }) => title), 'That’s a redesign']);
-  expect(splits.size).toBeGreaterThan(2);
+  expect(await page.evaluate(() => (window as unknown as { splits: Set<string> }).splits.size)).toBeGreaterThan(20);
   await expect(variant(page)).toHaveValue('sample-job-1-result');
   await announced(page);
   named(await finish());
@@ -651,3 +660,93 @@ test('focus is in the card as soon as the sample appears, so Escape leaves', asy
   await expect(button(page, 'Tours')).toBeFocused();
   await expect(page.locator('.tour-stage')).toHaveCount(0);
 });
+
+for (const [width, height] of [[1440, 300], [1440, 500], [1100, 720]] as const) {
+  test('at ' + width + ' × ' + height + ' the menu’s note stays whole, and every tour stays in reach', async ({ page, context }) => {
+    await home(page, { width, height });
+    const menu = page.getByRole('dialog', { name: 'Tours', exact: true });
+    const rows = menu.locator('li').getByRole('button');
+    const last = rows.last();
+    await button(page, 'Tours').press('Enter');
+    await expect(button(page, 'Play all')).toBeFocused();
+    // The lowest window can't hold the list, whatever the font and however many tours there are.
+    if (height === 300) await expect(last).not.toBeInViewport({ ratio: 1 });
+    await context.setOffline(true);
+    const whole = async (row: Locator) => {
+      await expect(menu.getByRole('status')).toHaveText('You’re offline. Reconnect, then start a tour.');
+      await expect(menu.getByRole('status')).toBeInViewport({ ratio: 1 });
+      await expect(row).toBeFocused();
+      await expect(row).toBeInViewport({ ratio: 1 });
+    };
+    // The note takes its room from the list as it appears, and the row that was pressed stays in view.
+    for (let index = 0; index < await rows.count(); index++) {
+      await page.keyboard.press('Tab');
+      await expect(rows.nth(index)).toBeFocused();
+      await expect(rows.nth(index)).toBeInViewport({ ratio: 1 });
+    }
+    await page.keyboard.press('Enter');
+    await whole(last);
+    for (let index = await rows.count() - 2; index >= 0; index--) {
+      await page.keyboard.press('Shift+Tab');
+      await whole(rows.nth(index));
+    }
+    // The same with a pointer, from the top of a menu without a note.
+    await page.keyboard.press('Escape');
+    await button(page, 'Tours').click();
+    await expect(menu.getByRole('status')).toHaveText('');
+    await rows.first().hover();
+    await page.mouse.wheel(0, 5000);
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await last.click();
+    await whole(last);
+  });
+}
+
+test('in a window that is too narrow and low, the note stays whole and the keys scroll the tours', async ({ page }) => {
+  await home(page, { width: 320, height: 400 });
+  const menu = page.getByRole('dialog', { name: 'Tours', exact: true });
+  const last = menu.locator('li').getByRole('button').last();
+  await button(page, 'Tours').press('Enter');
+  await expect(menu.getByRole('status')).toHaveText('Tours need a window at least 1100 px wide. Widen this window to start one.');
+  await expect(last).not.toBeInViewport();
+  await expect(menu.getByRole('status')).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('End');
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(menu.getByRole('status')).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+  await expect(button(page, 'Tours')).toBeFocused();
+});
+
+for (const [width, height] of [[1099, 720], [320, 400]] as const) {
+  test('a menu open as the window narrows to ' + width + ' × ' + height + ' keeps the keys', async ({ page }) => {
+    await home(page);
+    const menu = page.getByRole('dialog', { name: 'Tours', exact: true });
+    const last = menu.locator('li').getByRole('button').last();
+    await button(page, 'Tours').press('Enter');
+    await expect(button(page, 'Play all')).toBeFocused();
+    await page.setViewportSize({ width, height });
+    await expect(menu.getByRole('status')).toHaveText(/^Tours need a window/);
+    await expect(menu.locator('.tour-list')).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(last).toBeInViewport({ ratio: 1 });
+    // Wide again, focus stays there and Tab goes on to the first button.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(button(page, 'Play all')).toBeEnabled();
+    await expect(menu.locator('.tour-list')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(button(page, 'Play all')).toBeFocused();
+    // Focus that a person moved out of the menu stays where they put it.
+    await button(page, 'Tours').focus();
+    await page.setViewportSize({ width, height });
+    await expect(menu.getByRole('status')).toHaveText(/^Tours need a window/);
+    await expect(button(page, 'Tours')).toBeFocused();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(button(page, 'Play all')).toBeEnabled();
+    await button(page, 'Play all').focus();
+    await page.setViewportSize({ width, height });
+    await expect(menu.locator('.tour-list')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(button(page, 'Tours')).toBeFocused();
+  });
+}

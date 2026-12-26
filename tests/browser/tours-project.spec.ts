@@ -33,6 +33,8 @@ async function signIn(page: Page, url: string) {
 }
 
 async function withLantern(page: Page, run: (stack: Stack) => Promise<void>, size = { width: 1440, height: 900 }) {
+  // Building the project takes most of this, and a busy machine takes over 30 s for the whole test.
+  test.setTimeout(60_000);
   const stack = await redesignPreview(0, undefined, 'default-routing');
   try {
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -318,15 +320,17 @@ test('every gesture held in a project ends before a tour hides it', async ({ pag
     await saved(page);
 
     // A press on a button counts too: letting go is what clicks it.
-    // A layer far enough down the list that the open menu doesn't cover it.
-    const lockButton = button(page, 'Lock Garden');
-    await lockButton.hover();
+    // This one is far enough down that the open menu doesn't cover it.
+    await button(page, 'Hide').hover();
     await page.mouse.down();
     await startHeld(page);
     await page.mouse.up();
     await covered(page);
-    expect(lock(stack, 'plate')).toBe('all');
+    expect(pose(stack).visible).toBe(false);
     await exit(page);
+    await button(page, 'Undo').click();
+    await expect.poll(() => pose(stack).visible).toBe(true);
+    await saved(page);
 
     await button(page, 'Refine cutout').click();
     const overlay = page.getByRole('img', { name: 'Mark source' });

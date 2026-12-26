@@ -716,18 +716,18 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         {!redesign && method && <span className="conversation-chip">{method}</span>}
       </div>
       {inspection.revealed && <p>Hidden artwork is visible only during review.</p>}
-      {!redesign && !(pair && sideBySide) && <label>Zoom · {zoom}×<input type="range" min="1" max="5" step=".5" value={zoom}
+      {!redesign && !(pair && sideBySide) && <label>Zoom · {zoom}×<input {...tour('zoom')} type="range" min="1" max="5" step=".5" value={zoom}
         aria-label="Zoom" onChange={e => scale(Number(e.target.value))} /></label>}
       {mode?.kind === 'mask' && <>
         <div className="scene-row">{(['keep', 'remove'] as const).map(name =>
-          <Button key={name} aria-pressed={tool === name} onClick={() => choose(name)}>
+          <Button key={name} {...tour(name)} aria-pressed={tool === name} onClick={() => choose(name)}>
             {name === 'keep' ? 'Keep' : 'Remove'}
           </Button>)}</div>
-        <label>Radius · {radius} source px<input type="range" min="1" max="36" value={radius}
+        <label>Radius · {radius} source px<input {...tour('radius')} type="range" min="1" max="36" value={radius}
           onChange={e => resize(Number(e.target.value))} /></label>
         <div className="scene-row">
           <Button disabled={!marks.length || mode.drawing} onClick={() => paint(list => list.slice(0, -1))}>Undo mark</Button>
-          <Button aria-busy={busy} disabled={!ready || !marks.length || mode.drawing || submitted(mode)} tone="primary"
+          <Button {...tour('refine-marks')} aria-busy={busy} disabled={!ready || !marks.length || mode.drawing || submitted(mode)} tone="primary"
             onClick={() => refine({ kind: 'mask', marks })}>Refine marked area</Button>
         </div>
         {!mode.drawing && submitted(mode) && <p>These marks were submitted. Change them to refine again.</p>}
@@ -821,7 +821,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           kind: 'retryElement', issueId: flag.issueId, elementId: selected, strategy: strategies.get(flag.issueId) || undefined,
         })}>Retry element</Button>}
       </div>)}
-      {!account.generationDisabled && element?.kind === 'prop' && variant.maskId && <Button disabled={pending} onClick={() =>
+      {!account.generationDisabled && element?.kind === 'prop' && variant.maskId && <Button {...tour('refine')} disabled={pending} onClick={() =>
         show(selected, async () => {
           await document.image(variant.sourceId, variant.crop.source);
           return { kind: 'mask', id: variant.id, marks: [] };
@@ -913,7 +913,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       flag: id => {
         const issue = issues.findLast(issue => issue.elementId === id);
         const name = scene.hierarchy.elements.find(e => e.id === id)?.name;
-        return issue && <Button className="live-flag" aria-label={'Inspect ' + name} title={issue.text}
+        return issue && <Button {...tour(`flag-${id}`)} className="live-flag" aria-label={'Inspect ' + name} title={issue.text}
           onClick={() => compareIssue(issue, issue.jobId)}>!</Button>;
       },
       chatHeader: chat.header, chatTop: chat.top, chatRail: chat.rail,
