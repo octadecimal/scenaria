@@ -401,6 +401,29 @@ for (const [name, step, act, ready] of own) {
   });
 }
 
+test('a new sample waits for its canvas before the tour works on it', async ({ page }) => {
+  await home(page, { reduced: true });
+  const finish = await start(page);
+  for (let step = 1; step < 5; step++) await next(page, step);
+  // The editor names the canvas once it can draw. On a slow machine that comes well after the rest of the sample.
+  await page.evaluate(() => {
+    const seen = new Set([document.querySelector('.tour-stage [data-tour="board"]')]);
+    new MutationObserver(() => {
+      const board = document.querySelector('.tour-stage [data-tour="board"]');
+      if (!board || seen.has(board)) return;
+      seen.add(board);
+      board.removeAttribute('data-tour');
+      setTimeout(() => { board.setAttribute('data-tour', 'board'); }, 500);
+    }).observe(document.body, { subtree: true, childList: true, attributeFilter: ['data-tour'] });
+  });
+  // Going back rebuilds the sample, and drags its divider at once.
+  await button(page, 'Back').click();
+  await at(page, 4);
+  await expect(status(page)).toHaveText('Paused');
+  await expect(divider(page)).toBeVisible();
+  await finish(true);
+});
+
 test('the applied edge shows the sea beside the tassel, and Undo brings the strip back', async ({ page }) => {
   await home(page, { reduced: true });
   await start(page);

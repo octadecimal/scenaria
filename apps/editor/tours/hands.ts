@@ -106,7 +106,8 @@ export function createHands({ stage, cursor, sample, reduced }: {
     scene: () => sample().controller.scene,
     edits: () => sample().controller.edits,
     jobs: () => sample().snapshot().jobs,
-    ready: () => sample().controller.ready && !!stage()?.querySelector('canvas'),
+    // The board has its name once the canvas can draw, and a drag on it needs that. A slow machine takes longer.
+    ready: () => sample().controller.ready && !!stage() && !!find('board'),
     usable: control => !!find(control) && !find(control)!.matches(':disabled'),
     pressed: control => find(control)?.getAttribute('aria-pressed') === 'true',
     value: control => (find(control) as HTMLTextAreaElement | undefined)?.value ?? '',
