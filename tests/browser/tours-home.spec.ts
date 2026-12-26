@@ -306,6 +306,35 @@ test('a real drag takes over from the tour’s own, and dividers let go on relea
   }
 });
 
+for (const pause of [false, true]) {
+  test('a tour starts again while the tour’s own drag is held' + (pause ? ', once paused' : ''), async ({ page }) => {
+    await page.clock.install();
+    await home(page);
+    await start(page);
+    for (let step = 0; step < 5; step++) {
+      await button(page, 'Next').click();
+      await expect(card(page)).toContainText(step + 2 + ' of 8');
+      await expect(button(page, 'Next')).toBeEnabled();
+    }
+    // Time stops in the middle of the drag.
+    await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 500);
+    const dragging = page.locator('.tour-cursor.dragging');
+    await expect(async () => {
+      await page.clock.runFor(100);
+      await expect(dragging).toBeVisible({ timeout: 1 });
+    }).toPass({ intervals: [10] });
+    if (pause) await button(page, 'Pause').click();
+    await button(page, 'Tours').click();
+    await expect(card(page).getByRole('status')).toHaveText('Paused');
+    await page.clock.resume();
+    // Pausing leaves the divider held.
+    await expect(dragging).toBeVisible();
+    await row(page).click();
+    await expect(card(page)).toContainText('1 of 8');
+    await expect(card(page).getByRole('status')).toHaveText(/^Playing/);
+  });
+}
+
 // What a person did in a step, whether that leaves everything ready for the next one, and what a rebuild takes back.
 const own: [string, number, (page: Page) => Promise<unknown>, boolean][] = [
   ['their own words for the urn', 3, page => page.getByLabel('Refinement prompt').fill('Make it red paper'), true],
