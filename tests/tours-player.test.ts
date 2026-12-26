@@ -18,8 +18,8 @@ const steps: readonly Step[] = [
 function open(t: TestContext, { reduced = false, list = steps }: { reduced?: boolean; list?: readonly Step[] } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   t.mock.method(console, 'error', () => {});
-  const page = { builds: 0, held: false, missing: '', log: [] as string[], text: '', clicked: new Set<string>(), drag: undefined as number | undefined, dragged: false, result: true };
-  const reset = () => Object.assign(page, { text: '', clicked: new Set(), drag: undefined, dragged: false, log: [] });
+  const page = { builds: 0, held: false, missing: '', log: [] as string[], text: '', clicked: new Set<string>(), drag: undefined as number | undefined, dragged: false, result: true, cursor: '' };
+  const reset = () => Object.assign(page, { text: '', clicked: new Set(), drag: undefined, dragged: false, log: [], cursor: '' });
   const see: Pick<Hands, 'usable' | 'pressed' | 'value'> = {
     usable: control => control !== page.missing && (control === 'candidate' ? page.result && page.clicked.has('generate')
       : control === 'apply' ? page.dragged : true),
@@ -28,8 +28,10 @@ function open(t: TestContext, { reduced = false, list = steps }: { reduced?: boo
   };
   const player = createPlayer({ steps: list, reduced: () => reduced, held: () => page.held,
     async restage() { reset(); page.builds++; },
-    hands: { ...see, scene: () => { throw new Error('No scene here'); }, ready: () => true, reveal() {}, point() {}, press() {},
-      click(control) { page.clicked.add(control); page.log.push('click ' + control); },
+    hands: { ...see, scene: () => { throw new Error('No scene here'); }, edits: () => 0, jobs: () => [], ready: () => true, reveal() {},
+      point(control) { page.cursor = 'on ' + control; },
+      press() { page.cursor = 'pressing'; },
+      click(control) { page.cursor = 'clicked'; page.clicked.add(control); page.log.push('click ' + control); },
       write(_, text) { page.text = text; },
       grab() { page.drag = 0; },
       drag(part) { page.drag = part; },
@@ -86,16 +88,23 @@ test('pausing stops time in the middle of an action, and a hidden window does to
 });
 
 for (const [name, step, ready] of [
-  ['reading', 0, () => true],
-  ['clicking', 1, () => true],
+  ['reading', 0, page => !page.cursor],
+  ['moving to a button', 1, page => page.cursor === 'on layer-urn'],
+  ['pressing a button', 1, page => page.cursor === 'pressing'],
+  ['moving to a field', 2, page => page.cursor === 'on prompt' && !page.text],
   ['typing', 2, page => page.text === 'Br'],
-  ['dragging', 3, page => (page.drag ?? 0) > 0.1],
+  ['moving to a divider', 3, page => page.cursor === 'on divider' && page.drag === undefined],
+  ['dragging', 3, page => (page.drag ?? 0) > 0.1 && page.drag! < 0.4],
   ['waiting', 4, page => page.clicked.has('generate')],
+  ['resting', 4, page => page.clicked.has('generate')],
 ] as [string, number, (page: ReturnType<typeof open>['page']) => boolean][]) {
   test('taking over while ' + name + ' stops the tour at once', async t => {
     const { page, player, run, into, reach } = open(t);
     page.result = name !== 'waiting';
     await into(step, () => ready(page));
+    // Past the click itself, and into the wait or the rest that follows it.
+    if (step === 4) await run(600);
+    assert.equal(player.state().done, false);
     player.takeOver();
     assert.equal(player.state().status, 'yours');
     assert.equal(page.log.at(-1) === 'cancel', name === 'dragging');

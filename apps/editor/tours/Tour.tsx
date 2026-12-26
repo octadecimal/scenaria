@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '../../../libs/ui/index.tsx';
 import { HomeLink } from '../BrandMark.tsx';
@@ -164,16 +164,22 @@ function Tour({ listing, session, pictures, tours, exit }: {
     : status === 'yours' ? done ? '✓ Done. Choose Next when you’re ready.' : 'Your turn. ' + (step.ask ?? 'Look around, then choose Next.')
     : status === 'paused' ? 'Paused' : 'Playing. Click in the editor to take over.';
   const limit = watchOnly(listing, session);
+  // The tour's own changes leave the editor alone. Drawing it again between a person's input and React reading that
+  // input would put the old value back.
+  const editor = useMemo(() => shown && <SampleScene key={shown.count} sample={shown.sample} status={
+    // The editor's own shortcuts stay out of the tour's buttons.
+    <div className="tour-bar" onKeyDown={event => event.stopPropagation()}>
+      <span className="tour-chip">Sample scene</span>
+      {tours(player.pause)}
+      <Button tone="quiet" onClick={exit}>Exit</Button>
+    </div>} />, [shown, player, tours, exit]);
+  // Screen readers hear a step from one string of its own. The parts on screen would each be read, and then all again.
+  const spoken = !shown || busy === 'rebuilding' ? '' : (over ? [end.title + '.', end.body]
+    : [`Step ${index + 1} of ${steps.length}. ${step.title}.`, step.body, step.note, !index && limit]).filter(Boolean).join(' ');
   const leave = <Button tone="quiet" onClick={exit}>Back to my work</Button>;
   return <>
     <HomeLink value={false}><div className="tour-stage" ref={stage} aria-busy={!!busy}>
-      {shown && <SampleScene key={shown.count} sample={shown.sample} status={
-        // The editor's own shortcuts stay out of the tour's buttons.
-        <div className="tour-bar" onKeyDown={event => event.stopPropagation()}>
-          <span className="tour-chip">Sample scene</span>
-          {tours(player.pause)}
-          <Button tone="quiet" onClick={exit}>Exit</Button>
-        </div>} />}
+      {editor}
     </div></HomeLink>
     {status !== 'exploring' && <div className="ember">
       <div className="tour-ring" ref={ring} aria-hidden="true" hidden />
@@ -182,17 +188,16 @@ function Tour({ listing, session, pictures, tours, exit }: {
           <path d="M2 2v19l5-4.6 3.4 7.6 3.6-1.6-3.4-7.4H18z" fill="#fffaf5" stroke="#1d1a19" strokeWidth="1.6" strokeLinejoin="round" />
         </svg>
       </div>
-      <section className="tour-card" ref={card} role="dialog" aria-label={listing.name + ' tour'} aria-describedby="tour-text tour-hint"
+      <section className="tour-card" ref={card} role="dialog" aria-label={listing.name + ' tour'} aria-describedby="tour-hint"
         onKeyDown={event => { if (event.key === 'Escape') exit(); }}>
-        <div id="tour-text" aria-live="polite" aria-atomic="true">
-          {over ? <><h2>{end.title}</h2><p>{end.body}</p></> : <>
-            <div className="tour-count"><span>{listing.name}</span><span><span className="tour-hint">Step </span>{index + 1} of {steps.length}</span></div>
-            <h2>{step.title}</h2>
-            <p>{step.body}</p>
-            {step.note && <p className="tour-aside">{step.note}</p>}
-            {!index && limit && <p className="tour-aside">{limit}</p>}
-          </>}
-        </div>
+        {over ? <><h2>{end.title}</h2><p>{end.body}</p></> : <>
+          <div className="tour-count"><span>{listing.name}</span><span><span className="tour-hint">Step </span>{index + 1} of {steps.length}</span></div>
+          <h2>{step.title}</h2>
+          <p>{step.body}</p>
+          {step.note && <p className="tour-aside">{step.note}</p>}
+          {!index && limit && <p className="tour-aside">{limit}</p>}
+        </>}
+        <div className="tour-hint" aria-live="polite" aria-atomic="true">{spoken}</div>
         <p id="tour-hint" className="tour-hint">Press F6 to move between this card and the highlighted control. Press Escape here to leave the tour.</p>
         {!over && !index && <div className="tour-pair">
           <div><Picture {...pair} pixels={pictures.get(pair.before)!} />Before</div>

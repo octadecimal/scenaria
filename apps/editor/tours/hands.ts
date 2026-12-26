@@ -40,6 +40,8 @@ export function createHands({ stage, cursor, sample, reduced }: {
   return {
     find, keepFocus,
     scene: () => sample().controller.scene,
+    edits: () => sample().controller.edits,
+    jobs: () => sample().snapshot().jobs,
     ready: () => sample().controller.ready && !!stage().querySelector('canvas'),
     usable: control => !!find(control) && !find(control)!.matches(':disabled'),
     pressed: control => find(control)?.getAttribute('aria-pressed') === 'true',

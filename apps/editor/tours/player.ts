@@ -1,9 +1,12 @@
-import type { BuiltScene } from '../../../libs/contracts/index.ts';
+import type { BuiltScene, JobView } from '../../../libs/contracts/index.ts';
 import type { Control } from './controls.ts';
 
-/** What a step can ask of the sample: its own scene, and the state of marked controls. Never the wording on the page. */
+/** What a step can ask of the sample: its saved data, and the state of marked controls. Never the wording on the page. */
 export type View = {
   scene: () => BuiltScene;
+  // How many edits Undo would take back.
+  edits: () => number;
+  jobs: () => readonly JobView[];
   // In view and enabled.
   usable: (control: Control) => boolean;
   pressed: (control: Control) => boolean;
@@ -12,7 +15,7 @@ export type View = {
 type Test = (see: View) => boolean;
 
 export type Action =
-  | { click: Control; unless?: Test }
+  | { click: Control }
   | { type: string; into: Control }
   // Each number is how far from its start the control goes next, as a part of the scene's width.
   | { drag: Control; by: readonly number[] }
@@ -29,7 +32,8 @@ export type Step = {
   // Reading time before and after the actions.
   before: number; after: number;
   act?: readonly Action[];
-  // Ready for the next step. Without it, nothing a person does counts as this step.
+  // The next step can go on from here: true only when the sample is just as the tour itself would leave it, apart
+  // from choices no later step depends on. Next rebuilds otherwise. Without it, nothing a person does counts.
   done?: Test;
 };
 
@@ -121,7 +125,6 @@ export function createPlayer({ steps, hands, restage, held, reduced }: {
     const rest = (ms: number) => wait(mine, quick, waited => waited >= (quick ? 1 : ms));
     if ('rest' in action) return quick ? undefined : rest(action.rest);
     if ('until' in action) return until(mine, quick, () => action.until(hands));
-    if ('click' in action && action.unless?.(hands)) return;
     const control = 'click' in action ? action.click : 'type' in action ? action.into : action.drag;
     await until(mine, quick, () => hands.usable(control));
     if ('type' in action && hands.value(control) === action.type) return;

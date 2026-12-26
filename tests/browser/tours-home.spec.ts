@@ -36,8 +36,15 @@ async function start(page: Page) {
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   await page.evaluate(() => {
-    const clicks: string[][] = [];
-    Object.assign(window, { clicks });
+    const clicks: string[][] = [], said: string[] = [];
+    Object.assign(window, { clicks, said });
+    // Screen readers hear each change of this region, and an empty one says nothing.
+    let last = '';
+    new MutationObserver(() => {
+      const text = document.querySelector('.tour-card [aria-live]')?.textContent ?? '';
+      if (text !== last && text) said.push(text);
+      last = text;
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
     addEventListener('click', ({ isTrusted, target }) => {
       const control = !isTrusted && target instanceof Element && target.closest('.tour-stage button');
       if (!control) return;
@@ -60,6 +67,17 @@ async function start(page: Page) {
     await expect(page.locator('[data-first-sample]')).toHaveCount(rebuilt ? 0 : 1);
     return page.evaluate(() => (window as unknown as { clicks: string[][] }).clicks);
   };
+}
+
+/** Each step was announced once, whole and in one piece, and so was the end. */
+async function announced(page: Page) {
+  expect(await page.evaluate(() => (window as unknown as { said: string[] }).said)).toEqual([
+    ...redesignSteps.map(({ title, body, note }, index) => ['Step ' + (index + 1) + ' of 8. ' + title + '.', body, note].filter(Boolean).join(' ')),
+    'That’s a redesign. Select, describe, compare, apply. Your original stays saved if you change your mind.',
+  ]);
+  const region = page.locator('.tour-card [aria-live]');
+  await expect(region).toHaveCount(1);
+  await expect(region.locator('*')).toHaveCount(0);
 }
 
 /** The tour clicked these buttons, and its words name each one as the editor labels it now. */
@@ -113,8 +131,8 @@ test('with reduced motion and only a keyboard, Next performs every step on one s
       - button "Next"
       - status: Paused
   `);
-  await expect(card(page)).toHaveAccessibleDescription(/^Redesign a prop.*Press F6 to move between/);
-  await expect(page.locator('#tour-text')).toHaveAttribute('aria-live', 'polite');
+  await expect(card(page)).toHaveAccessibleDescription(
+    'Press F6 to move between this card and the highlighted control. Press Escape here to leave the tour.');
 
   await page.keyboard.press('Tab');
   await expect(button(page, 'Next')).toBeFocused();
@@ -148,6 +166,7 @@ test('with reduced motion and only a keyboard, Next performs every step on one s
   await expect(button(page, 'Try it in this sample')).toBeFocused();
   await expect(variant(page)).toHaveValue('sample-job-1-result');
   await expect(button(page, 'Redo')).toBeDisabled();
+  await announced(page);
   named(await finish());
 
   // Leaving shows Home as it was.
@@ -174,6 +193,7 @@ test('at normal motion the tour plays to the end by itself', async ({ page }) =>
   expect([...steps]).toEqual([...redesignSteps.map(({ title }) => title), 'That’s a redesign']);
   expect(splits.size).toBeGreaterThan(2);
   await expect(variant(page)).toHaveValue('sample-job-1-result');
+  await announced(page);
   named(await finish());
   // The sample stays open to try, and a new tour can start from it.
   await button(page, 'Try it in this sample').click();
@@ -286,6 +306,105 @@ test('a real drag takes over from the tour’s own, and dividers let go on relea
   }
 });
 
+// What a person did in a step, whether that leaves everything ready for the next one, and what a rebuild takes back.
+const own: [string, number, (page: Page) => Promise<unknown>, boolean][] = [
+  ['their own words for the urn', 3, page => page.getByLabel('Refinement prompt').fill('Make it red paper'), true],
+  ['words for another prop', 3, async page => {
+    await button(page, 'Left lantern').click();
+    await page.getByLabel('Refinement prompt').fill('Make it red paper');
+  }, false],
+  ['words for another prop, in the next step', 4, async page => {
+    await button(page, 'Left lantern').click();
+    await page.getByLabel('Refinement prompt').fill('Make it red paper');
+  }, false],
+  ['words with History open over the Inspector', 3, async page => {
+    await page.getByLabel('Refinement prompt').fill('Make it red paper');
+    await button(page, 'History').click();
+  }, false],
+  ['words with Chat closed', 3, async page => {
+    await page.getByLabel('Refinement prompt').fill('Make it red paper');
+    await button(page, 'Collapse Chat').click();
+  }, false],
+  ['a candidate with the Inspector closed', 5, async page => {
+    await button(page, 'Generate variant').click();
+    await expect(button(page, 'Compare candidate 1')).toBeVisible();
+    await button(page, 'Collapse Inspector').click();
+  }, false],
+  ['the urn, with its cutout open', 2, async page => {
+    await button(page, 'Stone urn').click();
+    await button(page, 'Refine cutout').click();
+    await expect(button(page, 'Refine marked area')).toBeVisible();
+  }, false],
+  ['a request made too early', 4, async page => {
+    await button(page, 'Generate variant').click();
+    await expect(button(page, 'Compare candidate 1')).toBeVisible();
+    await page.getByLabel('Refinement prompt').fill('Make it red paper');
+  }, false],
+  ['a candidate they isolated', 5, async page => {
+    await button(page, 'Generate variant').click();
+    await button(page, 'Compare candidate 1').click();
+    await button(page, 'Isolated').click();
+  }, true],
+  ['a candidate they applied early', 5, async page => {
+    await button(page, 'Generate variant').click();
+    await button(page, 'Compare candidate 1').click();
+    await button(page, 'Apply candidate').click();
+    await expect(variant(page)).toHaveValue('sample-job-1-result');
+  }, false],
+  ['a scene edited before comparing', 6, async page => {
+    await button(page, 'Hide').click();
+    await button(page, 'Compare candidate 1').click();
+    await expect(button(page, 'Apply candidate')).toBeEnabled();
+  }, false],
+  ['an edit they undid before comparing', 6, async page => {
+    await button(page, 'Hide').click();
+    await button(page, 'Undo').click();
+    await button(page, 'Compare candidate 1').click();
+    await expect(button(page, 'Apply candidate')).toBeEnabled();
+  }, true],
+  ['an edit after applying', 7, async page => {
+    await button(page, 'Apply candidate').click();
+    await expect(variant(page)).toHaveValue('sample-job-1-result');
+    await page.getByLabel('X', { exact: true }).fill('300');
+    await page.keyboard.press('Enter');
+  }, false],
+  ['an edit before applying', 7, async page => {
+    await button(page, 'Done reviewing').click();
+    await button(page, 'Hide').click();
+    await button(page, 'Compare candidate 1').click();
+    await button(page, 'Apply candidate').click();
+    await expect(variant(page)).toHaveValue('sample-job-1-result');
+  }, false],
+  ['Undo and Redo after applying', 7, async page => {
+    await button(page, 'Apply candidate').click();
+    await button(page, 'Undo').click();
+    await button(page, 'Redo').click();
+  }, true],
+  ['Undo without Redo', 8, page => button(page, 'Undo').click(), false],
+];
+for (const [name, step, act, ready] of own) {
+  test('Next after ' + name + ' in step ' + step + (ready ? ' goes on with it' : ' starts that step’s result again'), async ({ page }) => {
+    await home(page, { reduced: true });
+    const finish = await start(page);
+    const at = (number: number) => expect(card(page)).toContainText(number + ' of 8');
+    async function next(from: number) {
+      await expect(button(page, from === 8 ? 'Finish' : 'Next')).toBeEnabled();
+      await button(page, from === 8 ? 'Finish' : 'Next').click();
+      if (from < 8) await at(from + 1);
+    }
+    for (let number = 1; number < step; number++) await next(number);
+    await act(page);
+    // The card checks on every frame, so give a wrong answer time to show.
+    await page.waitForTimeout(200);
+    await expect(card(page).getByRole('status')).toHaveText(ready ? /^✓ Done/ : /^Your turn/);
+    for (let number = step; number <= 8; number++) await next(number);
+    await expect(button(page, 'Try it in this sample')).toBeVisible();
+    // Nothing follows the last step, so what a person left there stays.
+    await expect(variant(page)).toHaveValue(step === 8 ? 'urn-1' : 'sample-job-1-result');
+    await finish(!ready && step < 8);
+  });
+}
+
 test('Tours needs a wide window and waits while Home creates a project', async ({ page }) => {
   await home(page, { width: 1099 });
   await button(page, 'Tours').click();
@@ -294,17 +413,19 @@ test('Tours needs a wide window and waits while Home creates a project', async (
   await expect(row(page)).toBeDisabled();
   await page.setViewportSize({ width: 1100, height: 900 });
   await expect(menu.getByRole('status')).toBeEmpty();
-  // Closing the menu calls off a tour that is still loading.
   const files = Promise.withResolvers<void>();
   await page.route(lazy, async route => { await files.promise; await route.continue(); });
   await row(page).click();
   await expect(menu.getByRole('status')).toHaveText('Loading the tour…');
-  await page.keyboard.press('Escape');
+  // A window that got too narrow meanwhile gets no tour, and no message is left for when it is wide again.
+  await page.setViewportSize({ width: 1099, height: 900 });
+  const loaded = page.waitForResponse(/\/assets\/saffron/);
   files.resolve();
-  await page.waitForLoadState('networkidle');
+  await loaded;
+  await page.waitForTimeout(500);
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await expect(menu.getByRole('status')).toBeEmpty();
   await expect(card(page)).toHaveCount(0);
-
-  await button(page, 'Tours').click();
   await row(page).click();
   await expect(card(page).getByRole('status')).toHaveText(/^Playing/);
   await page.setViewportSize({ width: 1099, height: 900 });
@@ -334,6 +455,18 @@ test('a tour that can’t load says so and can be tried again', async ({ page })
   await row(page).click();
   await expect(page.getByText('The tour couldn’t load. Check your connection, then try again.')).toBeVisible();
   await page.unroute(lazy);
+  // Closing the menu calls off a tour that is still loading.
+  const files = Promise.withResolvers<void>();
+  await page.route(lazy, async route => { await files.promise; await route.continue(); });
+  await row(page).click();
+  await expect(page.getByText('Loading the tour…')).toBeVisible();
+  await page.keyboard.press('Escape');
+  const loaded = page.waitForResponse(/\/assets\/saffron/);
+  files.resolve();
+  await loaded;
+  await page.waitForTimeout(500);
+  await expect(card(page)).toHaveCount(0);
+  await button(page, 'Tours').click();
   await row(page).click();
   await expect(card(page)).toBeVisible();
 });

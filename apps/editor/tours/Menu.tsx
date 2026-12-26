@@ -56,7 +56,8 @@ export function Tours({ session, start, disabled = false, opened }: {
     tell('Loading the tour…');
     try {
       const loaded = await load();
-      if (!wanted() || !matchMedia(roomy).matches) return;
+      if (!wanted()) return;
+      if (!matchMedia(roomy).matches) return tell('');
       show(false);
       start(listing, loaded);
     } catch (error) {
