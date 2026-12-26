@@ -457,9 +457,8 @@ test('Tours needs a wide window and waits while Home creates a project', async (
   await expect(button(page, 'Tours')).toBeDisabled();
   created.resolve();
   await expect(page).toHaveURL(/\/project\//);
-  // Slice 2a adds Tours to an open project.
   await expect(button(page, 'Sign out')).toBeVisible();
-  await expect(button(page, 'Tours')).toHaveCount(0);
+  await expect(button(page, 'Tours')).toBeEnabled();
 });
 
 for (const [width, height] of [[1440, 900], [1100, 720]] as const) {

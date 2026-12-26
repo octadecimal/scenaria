@@ -74,7 +74,7 @@
 .workbench-bar.app-bar { gap: 6px; padding: 0 10px 0 16px; min-width: 0; }
 .workbench-bar .brand, .workbench-bar .app-status { flex: none; }
 .workbench-bar .brand-mark { flex: none; }
-.workbench-bar .app-location { margin-left: 8px; }
+.workbench-bar .app-location { flex-shrink: 100; margin-left: 8px; }
 .workbench-bar .app-status { margin: 0 8px; }
 .workbench-bar .ember-button, .workbench-tools summary {
   min-height: 28px;
@@ -293,7 +293,8 @@
 @media (width < 760px) {
   .workbench-bar .app-location { display: none; }
   .workbench-bar .app-status { margin: 0; }
-  .workbench-bar .user-menu { min-width: 0; }
+  /* No tour can start in a window this narrow, and Sign out needs the room. */
+  .workbench-bar .tour-entry { display: none; }
 }
 
 @media (width < 520px) {
@@ -311,5 +312,5 @@
   color: var(--muted);
   font: 600 11px/16px ui-monospace, Consolas, monospace;
 }
-.workbench-bar .user-menu { gap: 6px; font-size: 12px; }
+.workbench-bar .user-menu { gap: 6px; min-width: 0; font-size: 12px; }
 .workbench-bar .user-menu > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
