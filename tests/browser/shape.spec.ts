@@ -193,7 +193,7 @@ test('a shape request opens the drawing step, paints from the drawing and keeps 
   }
 });
 
-test('moving the box with the keyboard leaves focus wherever the artist puts it next', async ({ page }) => {
+test('moving the box or undoing leaves focus wherever the artist puts it next', async ({ page }) => {
   const stack = await redesignPreview(0, undefined, 'default-routing');
   try {
     await openLantern(page, stack);
@@ -213,6 +213,19 @@ test('moving the box with the keyboard leaves focus wherever the artist puts it 
     await part.press('ArrowRight');
     await expect.poll(async () => (await part.boundingBox())!.x).toBe(x);
     await expect(part).toBeFocused();
+    // Undo moves focus on by itself, but not from where the artist has already gone.
+    const undo = inspector(page).getByRole('button', { name: 'Undo', exact: true });
+    await undo.focus();
+    await undo.evaluate((control: HTMLButtonElement, slider) => {
+      control.click();
+      slider!.focus();
+    }, await width.elementHandle() as unknown as HTMLElement);
+    await expect(undo).toBeDisabled();
+    await page.evaluate(() => new Promise(resolve => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+    await expect(width).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await undo.press('Enter');
+    await expect(button(page, 'Brush')).toBeFocused();
   } finally {
     await page.close();
     await stack.close();
