@@ -215,11 +215,9 @@ test('moving the box or undoing leaves focus wherever the artist puts it next', 
     await expect(part).toBeFocused();
     // Undo moves focus on by itself, but not from where the artist has already gone.
     const undo = inspector(page).getByRole('button', { name: 'Undo', exact: true });
-    await undo.focus();
-    await undo.evaluate((control: HTMLButtonElement, slider) => {
-      control.click();
-      slider!.focus();
-    }, await width.elementHandle() as unknown as HTMLElement);
+    // A real key, because Undo leaves focus alone after a simulated click. This runs within it, after the editor's own handler.
+    await width.evaluate(slider => { addEventListener('click', () => { slider.focus(); }, { once: true }); });
+    await undo.press('Enter');
     await expect(undo).toBeDisabled();
     await page.evaluate(() => new Promise(resolve => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
     await expect(width).toBeFocused();

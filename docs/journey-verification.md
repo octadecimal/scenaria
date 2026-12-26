@@ -1313,7 +1313,7 @@ cutout" and the prompt box are offered on every prop with a mask.
 | Reel frame | None unless flagged. Then "Retry element". |
 | Runtime reels | None. |
 | Prop | "Refine cutout" and "Refine Left subject" with "Generate variant". "Retry element" when flagged. |
-| Artwork, Glow, Shadow | None. Chat says "Select a prop to refine it.", as it does for every layer that isn't a prop. |
+| Artwork, Glow, Shadow | None. Chat says "Select a prop to refine it.", as it does for every layer that isn't a prop. In a scene with no props it says "This scene has no props to refine." No build makes one yet. Changed by Slice 2. |
 
 | Name | What the member does and sees | Proof |
 | --- | --- | --- |
@@ -1384,8 +1384,8 @@ Each needs the owner's answer before Slice 8 drops or changes it.
 | `review-check-positions` | Should concept review still ask the artist to check the proposed positions? |
 | `review-reel-grid` | Should the artist still set the number of columns and rows? |
 | `review-group-and-order` (order) | Groups are dropped, but should "Move up" and "Move down" go with them? |
-| `review-invalid-plan` | Which plan checks stay when a plan has no frame or props? |
-| `review-rail-room` | Should the grid placement still need room for rails when the plan has no frame? |
+| `review-invalid-plan` | Which plan checks stay when a plan has no frame or props? Since Slice 2 such a plan is valid, but today's build stops before painting it. |
+| `review-rail-room` | Should the grid placement still need room for rails when the plan has no frame? Since Slice 2 it does not. |
 | `review-zoom` | Keep zoom in concept review? |
 | `review-variations` | Keep more concepts and side-by-side comparison? |
 | `review-confirm` | What should the confirmation say once layers come from the concept? |

@@ -16,13 +16,11 @@ type Props = Access & {
   projectInfo: (action: ReactNode, includeComparisons?: boolean) => ReactNode; editPlan: ReactNode;
 };
 
-const layerOrder = { background: 0, frame: 1, prop: 2 };
-const layerLabels = { background: 'Background', frame: 'Frame', prop: 'Prop' };
-
 function nextLayer(plan: ApprovedBreakdown, staged: number) {
-  // Staged previews are published in worker order, with props in approved order.
-  return plan.elements.filter(e => 'region' in e)
-    .sort((a, b) => layerOrder[a.kind] - layerOrder[b.kind])[staged];
+  // Staged previews are published in worker order: the background, a frame, then the rest as approved.
+  const layers = plan.elements.filter(e => 'region' in e);
+  const first = layers.filter(e => e.kind === 'background').concat(layers.filter(e => e.kind === 'frame'));
+  return first.concat(layers.filter(e => !first.includes(e)))[staged];
 }
 
 export function Live(props: Props) {
@@ -102,7 +100,7 @@ export function Live(props: Props) {
         <div role="status">
           <h1>{heading}</h1>
           {unavailable && <p>{buildDependencyUnavailable}</p>}
-          {layer && <p>Stopped at {layerLabels[layer.kind]} · {layer.name}</p>}
+          {layer && <p>Stopped at {layer.kind[0]!.toUpperCase() + layer.kind.slice(1)} · {layer.name}</p>}
           {stopped && editPlan && <p>{unavailable
             ? 'Restore the workflow or dependency, then use Edit plan to review and confirm a new build.'
             : 'Use Edit plan to review the plan, then confirm a new build.'}</p>}

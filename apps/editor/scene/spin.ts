@@ -3,6 +3,15 @@ export type Turn = { offset: number; stop?: { at: number; distance: number } };
 
 // Cells each second.
 const speed = 11;
+// Milliseconds. A page that is held up for longer feels stuck.
+const slow = 50;
+const longest = 1000;
+/**
+ * How long to leave the page alone after a frame that took this many milliseconds, so that Stop always
+ * answers: as long as a slow frame took, but at most a second. A frame seems to take as long as the tab
+ * was hidden or the computer slept, and the reels must not wait that long again.
+ */
+export const restAfter = (took: number) => took > slow ? Math.min(took, longest) : 0;
 /** Reduced motion holds the reels here instead of moving them. */
 export const heldOffset = 0.5;
 

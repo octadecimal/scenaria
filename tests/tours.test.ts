@@ -2,9 +2,14 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { z } from 'zod';
 import type { Candidate } from '../apps/editor/live/inspection.tsx';
+import { drawSample, widerUrn } from '../apps/editor/tours/draw.ts';
 import { redesignSample } from '../apps/editor/tours/redesign.ts';
 import { createSample, type Sample, type SampleJob } from '../apps/editor/tours/sample.ts';
 import { Rejected } from '../apps/editor/scene/revisions.ts';
+import { basePicture } from '../apps/editor/live/cutout.ts';
+import { outlineBounds, redraw, shapeRoom } from '../libs/shapes/index.ts';
+import { harborScene } from '../apps/editor/tours/saffron-quay.ts';
+import type { ShapeOp } from '../libs/contracts/index.ts';
 
 // The browser test reads candidates through the editor's own schema.
 const candidate = z.unknown() as z.ZodType<Candidate>;
@@ -193,4 +198,71 @@ test('a tour can start only with finished jobs, and a finished result must bring
     { ...finished, id: 'bare', result: { kind: 'candidate', elementId: 'urn', variantId: 'bare-result' } },
   ];
   assert.equal(jobs.length, 3);
+});
+
+/** Flat pictures the size of the sample's own. The urn is a light block on a dark plate, and the concept shows another one. */
+function quay() {
+  const flat = (width: number, height: number, tone: number) => new Uint8Array(width * height * 4).map((_, i) => i % 4 === 3 ? 255 : tone);
+  const urn = flat(218, 220, 200);
+  for (let i = 0; i < 218 * 220; i++) {
+    const x = i % 218, y = Math.floor(i / 218);
+    if (x < 20 || x >= 198 || y < 10 || y >= 210) urn[i * 4 + 3] = 0;
+  }
+  return new Map([['harbor-concept', flat(1600, 900, 90)], ['plate-1', flat(1596, 896, 10)], ['urn-1', urn],
+    ['comparison-2-flux-control-result', flat(218, 220, 120)]]);
+}
+const { room } = shapeRoom(harborScene(), 'urn')!;
+const base = { x: room.x + 75, y: 830, width: 178, height: 20 };
+const stretched: ShapeOp = { tool: 'stretch', box: base, width: 260 };
+const brushed: ShapeOp = { tool: 'brush', color: '#ff0000', size: 12, points: [{ x: base.x + 170, y: 700 }, { x: base.x + 215, y: 720 }] };
+
+for (const [name, ops] of [['the base stretched', [stretched]], ['something else', [brushed]]] as const) {
+  test('in the drawing tour, the result of ' + name + ' is that drawing, and can be drawn on again', async t => {
+    const pictures = quay();
+    const before = structuredClone(pictures);
+    const sample = open(t, drawSample(pictures));
+    await ready(t, sample);
+    const original = sample.controller.scene.variants.find(({ id }) => id === 'urn-1')!;
+    const paint = async (list: readonly ShapeOp[]) => {
+      const { id } = await ask(sample, { kind: 'shape', prompt: shape.prompt, drawing: { room, ops: list } });
+      await t.waitFor(() => assert.equal(job(sample, id).state, 'completed'));
+      return sample.document.read('/candidates/' + id + '-result', candidate);
+    };
+    const item = await paint(ops);
+    const { variant } = item.artwork;
+    const files = sample.document.artwork();
+    const drawing = redraw(basePicture(original, room, files)!, ops, room);
+    // The stone urn is what a drawing starts from, not the one in the concept.
+    assert.deepEqual([...drawing.rgba.subarray(4 * (room.width * 100 + 150), 4 * (room.width * 100 + 150) + 3)], [200, 200, 200]);
+    const picture = files.get(variant.id)!;
+    const alpha = drawing.alpha.map((_, i) => picture[i * 4 + 3]!);
+    assert.deepEqual(alpha, drawing.alpha);
+    assert.equal(outlineBounds(alpha, room)!.width, ops[0] === stretched ? 260 : outlineBounds(drawing.alpha, room)!.width);
+    assert.ok(outlineBounds(alpha, room)!.width > 178);
+    assert.deepEqual(variant.crop, { source: { width: 1600, height: 900 }, region: room, output: { width: room.width, height: room.height } });
+    // It stands where the original does.
+    assert.deepEqual({ x: variant.crop.region.x + variant.pivot.x, y: variant.crop.region.y + variant.pivot.y },
+      { x: original.crop.region.x + original.pivot.x, y: original.crop.region.y + original.pivot.y });
+
+    sample.controller.applyCandidate(item.currentRevision, sample.document.apply(item, true));
+    await t.waitFor(() => assert.equal(live(sample), variant.id));
+    await ready(t, sample);
+    // The next drawing starts from the shape that was just applied.
+    const next = basePicture(variant, room, files)!;
+    for (let i = 0; i < alpha.length; i++) if (alpha[i] === 255) assert.equal(next.rgba[i * 4], picture[i * 4]);
+    const again = await paint([{ ...brushed, points: [{ x: room.x + 20, y: 700 }, { x: base.x + 40, y: 720 }] }]);
+    const wide = outlineBounds(alpha, room)!, wider = outlineBounds(alpha.map((_, i) => files.get(again.artwork.variant.id)![i * 4 + 3]!), room)!;
+    assert.ok(wider.x < wide.x);
+    // The prepared bronze urn has the shape it was built with, so it can't stand in for this one.
+    const { id } = await ask(sample);
+    await t.waitFor(() => assert.equal(job(sample, id).state, 'failed'));
+    assert.deepEqual(pictures, before);
+  });
+}
+
+test('the drawing tour’s opening card shows the base wider than the urn', () => {
+  const { width, height, rgba } = widerUrn(quay());
+  const alpha = Uint8Array.from({ length: width * height }, (_, i) => rgba[i * 4 + 3]!);
+  assert.deepEqual({ width, height }, { width: room.width, height: room.height });
+  assert.ok(outlineBounds(alpha, { width, height })!.width > 178 * 1.2);
 });

@@ -1,11 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '../../../libs/ui/index.tsx';
 import { HomeLink } from '../BrandMark.tsx';
 import { arrangeSteps } from './arrange-steps.ts';
 import { arrangeSample } from './arrange.ts';
+import { drawSteps } from './draw-steps.ts';
+import { drawSample, widerUrn } from './draw.ts';
 import type { Session } from '../home/http.ts';
-import { createHands } from './hands.ts';
+import { createHands, focusEvents } from './hands.ts';
 import { roomy, tooNarrow, tours as listed, watchOnly, type Listing } from './list.ts';
 import { useMedia } from './Menu.tsx';
 import { pictureSize, saffronPictures } from './pictures.ts';
@@ -24,7 +26,9 @@ type Script = {
   end: { title: string; body: string };
 };
 /** A picture placed on the opening card, in the card picture's own pixels. */
-type Layer = { id: string; x: number; y: number; width: number; height: number };
+type Layer = { x: number; y: number; width: number; height: number } & ({ id: string }
+  // One that the sample's artwork doesn't hold.
+  | { make: (pictures: Pictures) => { width: number; height: number; rgba: Uint8Array } });
 
 const urn = { id: 'urn-1', x: 0, y: 0, width: 218, height: 220 };
 // The corner of the scene that the second tour arranges, from 1100 × 460 of the 1600 × 900 scene.
@@ -41,26 +45,29 @@ const scripts: Record<Listing['id'], Script> = {
     pair: { width: 500, height: 440, before: [...corner, { ...urn, x: 196, y: 180 }],
       after: [...corner, { id: 'urn-1', x: -47, y: 145, width: 288, height: 290 }] },
     end: { title: 'That’s the scene arranged', body: 'Select, drag, resize and lock. Undo takes back one change at a time.' } },
+  draw: { sample: drawSample, steps: drawSteps,
+    pair: { width: 328, height: 253, before: [{ ...urn, x: 55, y: 22 }], after: [{ make: widerUrn, x: 0, y: 0, width: 328, height: 253 }] },
+    end: { title: 'That’s a drawn change', body: 'Ask, draw, paint, compare, apply. Your original stays saved if you change your mind.' } },
 };
 
 export async function openTour() {
   return { Tour: Series, pictures: await saffronPictures() };
 }
 
-/** One of the opening card's pictures, each layer scaled from the size it was drawn at. */
-function Picture({ layers, pictures, width, height }: { layers: readonly Layer[]; pictures: Pictures; width: number; height: number }) {
+/** One of the opening card's pictures, each layer scaled from the size it was drawn at. Drawn once, not with every change to the card. */
+const Picture = memo(function Picture({ layers, pictures, width, height }: { layers: readonly Layer[]; pictures: Pictures; width: number; height: number }) {
   return <canvas aria-hidden="true" width={width} height={height} ref={canvas => {
     const context = canvas?.getContext('2d');
     for (const layer of context ? layers : []) {
-      const source = pictureSize(layer.id);
+      const source = 'make' in layer ? layer.make(pictures) : { ...pictureSize(layer.id), rgba: pictures.get(layer.id)! };
       const art = document.createElement('canvas');
       art.width = source.width;
       art.height = source.height;
-      art.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(pictures.get(layer.id)!), source.width, source.height), 0, 0);
+      art.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(source.rgba), source.width, source.height), 0, 0);
       context!.drawImage(art, layer.x, layer.y, layer.width, layer.height);
     }
   }} />;
-}
+});
 
 // Keys that only look around. Any other key in the editor takes over.
 const looking = ['Tab', 'Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'PageUp', 'PageDown', 'F6'];
@@ -108,8 +115,7 @@ function Tour({ listing, session, pictures, tours, exit, play }: Props & { play:
   const [shown, show] = useState<{ sample: Sample; count: number }>();
   const [{ hands, player }] = useState(() => {
     const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const hands = createHands({ stage: () => stage.current!, cursor: () => cursor.current, sample: () => current.current!, reduced,
-      acting: () => player.acting() });
+    const hands = createHands({ stage: () => stage.current, cursor: () => cursor.current, sample: () => current.current!, reduced });
     const player = createPlayer({ steps, hands, reduced, held: () => document.hidden || !matchMedia(roomy).matches,
       onward: series && following ? onward : undefined,
       async restage() {
@@ -143,7 +149,7 @@ function Tour({ listing, session, pictures, tours, exit, play }: Props & { play:
     function move(event: KeyboardEvent) {
       if (event.key !== 'F6' || player.state().status === 'exploring') return;
       event.preventDefault();
-      const usable = 'textarea, button:enabled, [tabindex]';
+      const usable = 'textarea, input:enabled, button:enabled, [tabindex]';
       const control = steps[player.state().step]!.ring;
       const target = control && hands.find(typeof control === 'function' ? control(hands) : control);
       const inside = card.current?.contains(document.activeElement);
@@ -151,12 +157,15 @@ function Tour({ listing, session, pictures, tours, exit, play }: Props & { play:
         : card.current?.querySelector<HTMLElement>('[data-first]'))?.focus();
     }
     const kinds = ['pointerdown', 'click', 'keydown', 'input'];
+    // First, because taking over ends the hold on focus that a click has to undo.
+    for (const kind of focusEvents) addEventListener(kind, hands.watchFocus, true);
     // Before the editor sees the event, so a simulated drag has ended when a real one begins.
     for (const kind of kinds) addEventListener(kind, takeOver, true);
     addEventListener('keydown', move, true);
     return () => {
       for (const kind of kinds) removeEventListener(kind, takeOver, true);
       removeEventListener('keydown', move, true);
+      for (const kind of focusEvents) removeEventListener(kind, hands.watchFocus, true);
     };
   }, [hands, player, steps]);
 
@@ -188,7 +197,11 @@ function Tour({ listing, session, pictures, tours, exit, play }: Props & { play:
         if (step.side === 'below') [left, top] = [target.left - 20, target.bottom + 16];
         const scene = (step.side === 'canvas' || step.side === 'chat') && hands.find('scene')?.getBoundingClientRect();
         // Beside the canvas, over Chat, when the step needs the whole scene in view.
-        if (scene && step.side === 'chat') [left, top] = [scene.left - width - 18, scene.bottom - height - 14];
+        if (scene && step.side === 'chat') {
+          [left, top] = [scene.left - width - 18, scene.bottom - height - 14];
+          // Above a control that is at the bottom of Chat itself.
+          if (target.right > left && target.left < left + width && target.bottom > top) top = Math.min(top, target.top - height - 18);
+        }
         // A narrow canvas can't hold the whole card, which then gives way on the left, clear of the Inspector.
         else if (scene) [left, top] = [Math.min(scene.left + 18, scene.right - width - 18), scene.bottom - height - 14];
       }
@@ -256,9 +269,9 @@ function Tour({ listing, session, pictures, tours, exit, play }: Props & { play:
         <div className="tour-hint" aria-live="polite" aria-atomic="true">{spoken}</div>
         <p id="tour-hint" className="tour-hint">Press F6 to move between this card and the highlighted control. Press Escape here to leave the tour.</p>
         {!over && !index && <div className="tour-pair">
-          <div><Picture {...pair} layers={pair.before} pictures={pictures} />Before</div>
+          <div><Picture width={pair.width} height={pair.height} layers={pair.before} pictures={pictures} />Before</div>
           <span aria-hidden="true">→</span>
-          <div><Picture {...pair} layers={pair.after} pictures={pictures} />After</div>
+          <div><Picture width={pair.width} height={pair.height} layers={pair.after} pictures={pictures} />After</div>
         </div>}
         {!over && <div className="tour-parts" aria-hidden="true">{steps.map(({ title }, part) =>
           <i key={title} className={part <= index ? 'on' : ''} />)}</div>}

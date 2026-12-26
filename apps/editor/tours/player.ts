@@ -19,6 +19,8 @@ export type Action =
   | { type: string; into: Control }
   // Each number is how far from its start the control goes next, as a part of the scene's width.
   | { drag: Control; by: readonly number[] }
+  // How far along its range the slider goes, from 0 to 1.
+  | { slide: Control; to: number }
   // Press a scene element on the canvas, where no control stands for it.
   | { pick: string }
   | { until: Test }
@@ -48,12 +50,17 @@ export type Hands = View & {
   press: () => void;
   click: (control: Control) => void;
   write: (control: Control, text: string) => void;
+  // How far along its range a slider is, and moving it there.
+  level: (control: Control) => number;
+  slide: (control: Control, part: number) => void;
   // The cursor on a scene element, and a press on it there.
   aim: (element: string) => void;
   pick: (element: string) => void;
   grab: (control: Control) => void;
   drag: (part: number) => void;
   drop: () => void;
+  // The actions so far are over, so focus no longer has to stay where it was.
+  settle: () => void;
   // Let go of everything. A drag in progress is canceled.
   release: () => void;
 };
@@ -78,7 +85,7 @@ const stay = 4000;
 export function playingTime(steps: readonly Step[]) {
   return steps.reduce((sum, { before, after, act = [] }) => sum + lead + before + after + act.reduce((time, action) => time
     + ('rest' in action ? action.rest : 'until' in action ? 0 : travel + settle
-      + ('type' in action ? action.type.length * letter : 'drag' in action ? action.by.length * leg : push)), 0), 0);
+      + ('type' in action ? action.type.length * letter : 'drag' in action ? action.by.length * leg : 'slide' in action ? leg : push)), 0), 0);
 }
 
 /**
@@ -136,7 +143,8 @@ export function createPlayer({ steps, hands, restage, held, reduced, onward }: {
     const rest = (ms: number) => wait(mine, quick, waited => waited >= (quick ? 1 : ms));
     if ('rest' in action) return quick ? undefined : rest(action.rest);
     if ('until' in action) return until(mine, quick, () => action.until(hands));
-    const control = 'click' in action ? action.click : 'type' in action ? action.into : 'drag' in action ? action.drag : 'board';
+    const control = 'click' in action ? action.click : 'type' in action ? action.into : 'drag' in action ? action.drag
+      : 'slide' in action ? action.slide : 'board';
     await until(mine, quick, () => hands.usable(control));
     if ('type' in action && hands.value(control) === action.type) return;
     if ('pick' in action) hands.aim(action.pick);
@@ -152,6 +160,13 @@ export function createPlayer({ steps, hands, restage, held, reduced, onward }: {
       for (let length = whole ? action.type.length : 1; length <= action.type.length; length++) {
         hands.write(control, action.type.slice(0, length));
         await rest(letter);
+      }
+    } else if ('slide' in action) {
+      const from = hands.level(control);
+      const moves = whole ? 1 : leg / frame;
+      for (let move = 1; move <= moves; move++) {
+        hands.slide(control, from + (action.to - from) * move / moves);
+        await rest(whole ? leg : frame);
       }
     } else {
       hands.grab(control);
@@ -183,6 +198,7 @@ export function createPlayer({ steps, hands, restage, held, reduced, onward }: {
         for (const step of steps.slice(how === 'rebuilding' ? 0 : state.step, target)) {
           for (const action of step.act ?? []) await perform(action, mine, true);
         }
+        hands.settle();
       }
       for (const [index, step] of [...steps.entries()].slice(target)) {
         acted = false;
@@ -193,6 +209,7 @@ export function createPlayer({ steps, hands, restage, held, reduced, onward }: {
         await wait(mine, false, waited => waited >= lead + step.before);
         fresh = false;
         for (const action of step.act ?? []) await perform(action, mine, false);
+        hands.settle();
         acted = true;
         set({ done: true });
         await wait(mine, false, waited => waited >= step.after);

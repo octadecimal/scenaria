@@ -14,8 +14,11 @@ type Change = Extract<JobPayload, { kind: 'refine' }>['change'];
 
 /** What a request asks for: the prop, the change, and the artwork it had when it was asked. */
 export type SampleRequest = { elementId: string; change: Change; original: VariantRef };
-/** A finished prop as RGBA. It keeps the original's crop and pivot unless it says otherwise. */
-export type SampleResult = { picture: Uint8Array; crop?: VariantRef['crop']; pivot?: Point };
+/**
+ * A finished prop as RGBA. It keeps the original's crop and pivot unless it says otherwise. `source` is the
+ * whole source picture with the new prop in it, for a tour whose result can be drawn on again.
+ */
+export type SampleResult = { picture: Uint8Array; source?: Uint8Array; crop?: VariantRef['crop']; pivot?: Point };
 
 type Finished = Omit<JobView, 'state' | 'result'> & { state: 'completed' | 'failed' | 'cancelled' };
 /**
@@ -33,8 +36,9 @@ export type SampleInput = {
   jobs: readonly SampleJob[];
   // Prompts, updates and issues, oldest first.
   chat: readonly { jobId: string; message: ChatMessage }[];
+  // It also gets every picture the sample holds by then, with those of earlier results.
   // Nothing means this tour has no result for that request. The job then ends without one.
-  result: (request: SampleRequest) => SampleResult | undefined | Promise<SampleResult | undefined>;
+  result: (request: SampleRequest, pictures: ReadonlyMap<string, Uint8Array>) => SampleResult | undefined | Promise<SampleResult | undefined>;
 };
 
 /** The newest 50 entries before a cursor, oldest first, as the server pages Chat. */
@@ -101,13 +105,14 @@ export function createSample(input: SampleInput, { confirm, stepMs = () => 480 }
   }
 
   /** Hold a finished prop, so that it can be opened, compared and applied. */
-  function hold(jobId: string, request: SampleRequest, { picture, ...changes }: SampleResult): JobView['result'] {
+  function hold(jobId: string, request: SampleRequest, { picture, source, ...changes }: SampleResult): JobView['result'] {
     const { elementId, change, original } = request;
     const { name } = prop(elementId)!.element;
     const id = jobId + '-result';
     const { crop = original.crop, pivot = original.pivot } = changes;
     const variant: VariantRef = { ...original, id, crop, pivot, maskId: id + '-mask',
-      effects: { shadow: id + '-shadow', glow: id + '-glow' } };
+      effects: { shadow: id + '-shadow', glow: id + '-glow' }, ...(source && { sourceId: id + '-source' }) };
+    if (source) pictures.set(variant.sourceId, source);
     pictures.set(id, picture);
     addEffects(variant);
     const workflow: Workflow | undefined = change.kind === 'shape' ? outlineWorkflow
@@ -139,7 +144,7 @@ export function createSample(input: SampleInput, { confirm, stepMs = () => 480 }
   async function finish(run: NonNullable<typeof running>) {
     const request = requests.get(run.id)!;
     let result: SampleResult | undefined;
-    try { result = await input.result(request); } catch (error) { console.error('Sample result failed', error); }
+    try { result = await input.result(request, pictures); } catch (error) { console.error('Sample result failed', error); }
     if (running !== run || stop.signal.aborted) return;
     const { name } = prop(request.elementId)!.element;
     running = undefined;

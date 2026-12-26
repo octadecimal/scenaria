@@ -21,9 +21,25 @@ reduced motion, the reels hold half a cell down instead of moving.
 
 To see it on whole slot screens, build and run
 `node --import tsx tests/reels-preview.ts 4317`, then sign in as `artist` with
-the password `test`. It has a curved frame, an ornate frame and a project with
-no reel mask. Add folders of pictures as further arguments, as the script's
-first lines describe. The console prints its stop file.
+the password `test`. It has a curved frame, an ornate frame, two scenes in
+three layers and a project with no reel mask. Add folders of pictures as further
+arguments, as the script's first lines describe. The console prints its stop file.
+
+## Three layers
+
+A scene split from its concept has a Foreground, a Reels group and a Background.
+The group holds the Frame, the runtime reels and the Panel behind them, so moving
+Reels moves its Frame, symbols, mask and Panel together. A concept that couldn't
+be separated has no Frame or no Panel, and that artwork stays in the Background.
+
+- The tree alone sets the drawing order. Artists can hide, move, resize, lock,
+  reorder and undo each layer like any other.
+- `BuiltScene` accepts one Foreground, as a root, and one Panel, in the group that
+  holds the runtime reels. Each is a full picture with a mask and no glow or shadow.
+- Refining, retrying, masks and shapes are not offered for a Foreground or a Panel.
+  One layer painted again alone would no longer match the others.
+- `layerScene()` in `libs/testing` is a small one with a picture worked out pixel by
+  pixel. No build makes such a scene yet.
 
 ## Integration
 

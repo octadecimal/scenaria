@@ -106,8 +106,8 @@ for (const [width, height] of [[1440, 900], [1100, 720]] as const) {
     const clicks = await finish();
     expect(clicks).toEqual(['Lock Stone urn', 'Undo', 'Undo', 'Redo', 'Redo']);
     for (const label of clicks) expect(arrangeSteps.map(step => [step.title, step.body, step.ask].join(' ')).join(' ')).toContain(label.split(' ')[0]!);
-    // A single tour offers the one after it, and none follows the last.
-    await expect(page.getByRole('button', { name: /^Next: / })).toHaveCount(0);
+    // A single tour offers the one after it.
+    await expect(page.getByRole('button', { name: /^Next: / })).toHaveText('Next: Draw a shape change');
   });
 }
 
