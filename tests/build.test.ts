@@ -1273,14 +1273,16 @@ test('a repair of a newly built frame by the saved method or Regenerate repeats 
       const action = { kind: 'retryElement', elementId: 'frame', issueId, ...(strategy && { strategy }) } as const;
       const { id } = changeJob(tx, projectId, f.id, { ...action, requestId: 'retry-' + (strategy ?? 'saved') });
       freezeRetry(tx, f.scope, id, { ...action, jobId: f.id });
-      return frozen(tx, projectId, id);
+      return { id, ...frozen(tx, projectId, id) };
     });
     assert.equal(spec.prior!.id, variantId);
     assert.deepEqual(spec.workflow, built.workflow);
     assert.deepEqual(spec.operation, built.operation);
+    const calls = w.calls.length;
     await w.turn(refinementHandler(f.db, f.root));
-    const sent = w.calls.at(-1)!;
-    assert.deepEqual([sent.workflow, sent.operation], [built.workflow, built.operation]);
+    assert.deepEqual(w.calls.slice(calls).map(({ workflow, operation }) => ({ workflow, operation })),
+      [{ workflow: built.workflow, operation: built.operation }]);
+    assert.equal(f.state().jobs.find(job => job.id === spec.id)!.state, 'completed');
   }
 });
 
