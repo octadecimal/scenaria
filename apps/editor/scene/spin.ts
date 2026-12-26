@@ -3,6 +3,10 @@ export type Turn = { offset: number; stop?: { at: number; distance: number } };
 
 // Cells each second.
 const speed = 11;
+// Milliseconds. A page that is held up for longer feels stuck.
+const slow = 50;
+/** How long to leave the page alone after a frame that took this many milliseconds, so that Stop always answers. */
+export const restAfter = (took: number) => took > slow ? took : 0;
 /** Reduced motion holds the reels here instead of moving them. */
 export const heldOffset = 0.5;
 

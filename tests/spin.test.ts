@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { turnReels, type Turn } from '../apps/editor/scene/spin.ts';
+import { restAfter, turnReels, type Turn } from '../apps/editor/scene/spin.ts';
 
 test('reels turn until they are stopped, then slow down and rest on the saved scene', () => {
   const length = 9;
@@ -33,4 +33,19 @@ test('a stopping reel can spin again, and a reel at rest stays there', () => {
   const again = turnReels(stopping, 1 / 60, true, 9);
   assert.equal(again.stop, undefined);
   assert.ok(again.offset > 8 && again.offset < 9);
+});
+
+test('slow frames get as much rest as they took, and stop the reels in the same time', () => {
+  assert.equal(restAfter(16.7), 0);
+  assert.equal(restAfter(50), 0);
+  assert.equal(restAfter(300), 300);
+  for (const seconds of [1 / 60, 0.15, 0.6]) {
+    let turn: Turn = { offset: 0.5 };
+    let passed = 0;
+    while (turn.offset) {
+      turn = turnReels(turn, seconds, false, 9);
+      passed += seconds;
+    }
+    assert.ok(passed < 2.5 + seconds, `${passed} s in frames of ${seconds} s`);
+  }
 });
