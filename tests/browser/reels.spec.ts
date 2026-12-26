@@ -6,7 +6,7 @@ import { build } from 'vite';
 import type { BuiltScene } from '../../libs/contracts/index.ts';
 import { clipCoverage, composite, drawScene, gridSprites } from '../../libs/scene/index.ts';
 import { approval, scene, syntheticImages } from '../../libs/testing/index.ts';
-import { slotImages, slotPictures, slotScene, slotSize, type SlotEdge } from '../slot-fixture.ts';
+import { badMasks, slotImages, slotPictures, slotScene, slotSize, type SlotEdge } from '../slot-fixture.ts';
 
 declare const SceneRenderer: typeof import('../../libs/renderer/index.ts');
 declare global { interface Window { reels: {
@@ -107,15 +107,18 @@ function driftScene(masked: boolean) {
   return { doc, images: new Map([['mask', mask]]) };
 }
 
-for (const masked of [true, false]) {
-  test('reels at a fraction of a pixel draw and pick alike ' + (masked ? 'with a mask' : 'without a mask'), async ({ page }) => {
+const fractions = [0, 0.25, 0.5, 0.75];
+const drifts = Object.entries({
+  ...Object.fromEntries(fractions.map(x => ['x ' + x, fractions.map(y => ({ position: { x, y } }))])),
+  'other sizes': [{ position: { x: -20.25, y: -11.5 }, scaleX: 1.25, scaleY: 1.25 },
+    { position: { x: 60.5, y: 40.75 }, scaleX: 0.75, scaleY: 0.625 }],
+});
+for (const masked of [true, false]) for (const [drift, places] of drifts) {
+  test(`reels at a fraction of a pixel draw and pick alike ${masked ? 'with' : 'without'} a mask · ${drift}`, async ({ page }) => {
     const { doc, images } = driftScene(masked);
     await mount(page, images);
     const reels = doc.layouts.landscape.placements.reels!;
     const { width, height } = doc.layouts.landscape.size;
-    const fractions = [0, 0.25, 0.5, 0.75];
-    const places = [...fractions.flatMap(x => fractions.map(y => ({ position: { x, y } }))),
-      { position: { x: -20.25, y: -11.5 }, scaleX: 1.25, scaleY: 1.25 }, { position: { x: 60.5, y: 40.75 }, scaleX: 0.75, scaleY: 0.625 }];
     for (const place of places) {
       Object.assign(reels, { scaleX: 1, scaleY: 1 }, place);
       for (const offset of masked ? [0, 0.5, 0.3] : [0.5, 0.3]) {
@@ -143,6 +146,28 @@ for (const masked of [true, false]) {
     }
   });
 }
+
+test('the editor refuses a reel mask that is not a solid gray picture, as the worker does', async ({ page }) => {
+  const { doc } = driftScene(true);
+  const masks = await badMasks(doc.layouts.landscape.size);
+  await mount(page, new Map(Object.entries({ mask: new Uint8Array(1) })));
+  for (const [name, png] of Object.entries(masks)) {
+    const error = await page.evaluate(async ([doc, png]) => {
+      // Decode it the way an open project does.
+      const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob());
+      const surface = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
+      const context = surface.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      const mask = new Uint8Array(context.getImageData(0, 0, image.width, image.height).data.buffer);
+      const renderer = await SceneRenderer.createSceneRenderer(document.createElement('canvas'));
+      try {
+        renderer.render(SceneRenderer.sceneView(doc, 'reels'), new Map([['mask', mask]]));
+        return 'drawn';
+      } catch (error) { return String(error); } finally { renderer.destroy(); }
+    }, [doc, png.toString('base64')] as const);
+    expect(error, name).toMatch(/solid gray picture/);
+  }
+});
 
 test('no symbol shows outside the mask wherever the reels drift or turn', async ({ page }) => {
   const { doc, images } = driftScene(true);
@@ -211,12 +236,14 @@ test('concept review covers the painting and clips the reels to a mask alike', a
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
 /** Open a preview project in the real editor. */
-async function withEditor(page: Page, name: RegExp, check: (picture: () => Promise<Buffer>, writes: string[]) => Promise<void>) {
+async function withEditor(page: Page, name: RegExp, check: (picture: () => Promise<Buffer>, writes: string[]) => Promise<void>,
+  prepare?: () => Promise<void>) {
   const server = fork('tests/reels-preview.ts', [], { execArgv: ['--import', 'tsx'] });
   const writes: string[] = [];
   try {
     const [url] = await Promise.race([once(server, 'message'), once(server, 'exit').then(() => { throw new Error('Preview failed'); })]);
     await page.setViewportSize({ width: 1500, height: 900 });
+    await prepare?.();
     await page.goto(String(url));
     await page.getByLabel('Username', { exact: true }).fill('artist');
     await page.getByLabel('Password', { exact: true }).fill('test');
@@ -289,6 +316,16 @@ test('Spin turns the reels, Stop brings them to rest, and nothing is edited', as
     await expect.poll(async () => largestDifference(await picture(), rest)).toBe(0);
     await expect(page.getByText(/Artwork unavailable/)).toHaveCount(0);
     expect(errors).toEqual([]);
+  });
+});
+
+test('a scene whose reel mask is not solid gray says so instead of drawing', async ({ page }) => {
+  await withEditor(page, /curved frame/, async () => {
+    await expect(page.getByRole('alert')).toHaveText(/reel mask can’t be used/);
+    await expect(page.locator('.scene-board canvas')).toBeHidden();
+  }, async () => {
+    const { 'half-clear RGBA': body } = await badMasks(slotSize);
+    await page.route('**/files/reel-mask', route => route.fulfill({ contentType: 'image/png', body }));
   });
 });
 

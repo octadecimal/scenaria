@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { flushSync } from 'react-dom';
 import type { BuiltScene, Placement, Point } from '../../../libs/contracts/index.ts';
 import { createSceneRenderer, sceneView, type View } from '../../../libs/renderer/index.ts';
-import { drawScene, reelLength, transformPoint } from '../../../libs/scene/index.ts';
+import { drawScene, reelLength, ReelMaskError, transformPoint } from '../../../libs/scene/index.ts';
 import { Button, capturePointer, Divider, FieldError } from '../../../libs/ui/index.tsx';
 import { tour } from '../tours/controls.ts';
 import type { Change } from './revisions.ts';
@@ -177,9 +177,10 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
           ...(previous && { compare: { before: previous, split: split / 100 } }),
         });
         setError('');
-      } catch {
+      } catch (error) {
         hit.current = undefined;
-        setError('Artwork unavailable. Check the loaded scene.');
+        setError(error instanceof ReelMaskError ? 'This scene’s reel mask can’t be used. It must be a solid gray picture.'
+          : 'Artwork unavailable. Check the loaded scene.');
       }
     };
     paint.current();

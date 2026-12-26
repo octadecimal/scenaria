@@ -12,9 +12,9 @@ import { openDatabase } from '../libs/persistence/src/index.ts';
 import { createProject, insertAccount, projectMigrations } from '../libs/projects/index.ts';
 import { frozen, requestRefinement } from '../libs/refinements/index.ts';
 import { editScene, initialize, openScene, RevisionMissing } from '../libs/revisions/index.ts';
-import { composite, drawScene } from '../libs/scene/index.ts';
+import { composite, drawScene, ReelMaskError } from '../libs/scene/index.ts';
 import { syntheticImages } from '../libs/testing/index.ts';
-import { readBack } from './slot-fixture.ts';
+import { badMasks, readBack } from './slot-fixture.ts';
 import { seedArtwork } from './revision-fixture.ts';
 
 const size = { width: 320, height: 180 };
@@ -26,7 +26,7 @@ const arch = Uint8Array.from({ length: size.width * size.height }, (_, i) => {
   return Math.abs(x) > 104 || y >= 156 || edge < 0 ? 0 : edge < 1 ? 128 : 255;
 });
 
-async function fixture(t: TestContext, maskSize = size) {
+async function fixture(t: TestContext, maskSize = size, picture?: Buffer) {
   const dir = mkdtempSync(join(tmpdir(), 'reel-mask-'));
   const db = openDatabase(join(dir, 'test.sqlite'));
   db.migrate(projectMigrations);
@@ -40,7 +40,7 @@ async function fixture(t: TestContext, maskSize = size) {
   const { plan, command, alternate } = await seedArtwork(db, dir, projectId, sceneId);
   const store = artworkStore(db, join(dir, 'art'));
   // A mask is saved as one gray channel, beside the artwork that brought it.
-  const bytes = await sharp(arch, { raw: { ...size, channels: 1 } }).resize(maskSize).toColourspace('b-w').png().toBuffer();
+  const bytes = picture ?? await sharp(arch, { raw: { ...size, channels: 1 } }).resize(maskSize).toColourspace('b-w').png().toBuffer();
   const id = 'left-with-mask';
   await store.publish(projectId, { variant: { ...alternate, id }, prompt: 'garden', provider: 'fixture', model: 'test',
     workflow: { id: 'test', version: '1' }, settings: {}, references: [], derivatives: ['reel-mask'] },
@@ -51,7 +51,7 @@ async function fixture(t: TestContext, maskSize = size) {
     command.document.grid = { ...command.document.grid, maskId };
     return db.write(tx => initialize(tx, scope, plan, command, 'prompt')).scene;
   };
-  return { db, scope, store, start };
+  return { db, scope, store, start, alternate };
 }
 
 test('a saved reel mask cuts the reels the worker draws, and survives edits and recovery checks', async t => {
@@ -82,4 +82,24 @@ test('a scene cannot name a missing reel mask or one of another size', async t =
   assert.throws(() => missing.start('absent'), RevisionMissing);
   const small = await fixture(t, { width: 160, height: 90 });
   assert.throws(() => small.start('reel-mask'), RevisionMissing);
+});
+
+test('a scene cannot use the reel mask of another project', async t => {
+  const { db, scope, store, start, alternate } = await fixture(t);
+  const other = db.write(tx => createProject(tx, scope.ownerId, { requestId: 'other', name: 'Other' }).project);
+  const png = (channels: 1 | 4, width: number, height: number) =>
+    sharp(new Uint8Array(width * height * channels).fill(255), { raw: { width, height, channels } }).png().toBuffer();
+  await store.publish(other.projectId, { variant: { ...alternate, id: 'theirs', sourceId: 'their-source', maskId: 'their-cutout',
+    effects: { shadow: 'their-shadow', glow: 'their-glow' } }, prompt: 'garden', provider: 'fixture', model: 'test',
+  workflow: { id: 'test', version: '1' }, settings: {}, references: [], derivatives: ['their-mask'] },
+  [...await Promise.all(['theirs', 'their-cutout', 'their-shadow', 'their-glow'].map(async id => ({ id, bytes: await png(4, 40, 80) }))),
+    { id: 'their-source', bytes: await png(4, 320, 180) }, { id: 'their-mask', bytes: await png(1, 320, 180) }]);
+  assert.throws(() => start('their-mask'), RevisionMissing);
+});
+
+test('the worker refuses a reel mask that is not a solid gray picture', async t => {
+  for (const [name, picture] of Object.entries(await badMasks(size))) {
+    const { store, start } = await fixture(t, size, picture);
+    await assert.rejects(renderBuild(store, start('reel-mask')), ReelMaskError, name);
+  }
 });

@@ -1,3 +1,4 @@
+import { crc32 } from 'node:zlib';
 import sharp from 'sharp';
 import type { BuiltScene } from '../libs/contracts/index.ts';
 import { scene } from '../libs/testing/scenes.ts';
@@ -102,6 +103,22 @@ export function readBack(mask: Uint8Array) {
   const rgba = new Uint8Array(mask.length * 4);
   for (const [i, value] of mask.entries()) rgba.set([value, value, value, 255], i * 4);
   return rgba;
+}
+
+/** Pictures that are not a reel mask, as PNG files. Each would read differently in the editor and the worker. */
+export async function badMasks(size: { width: number; height: number }) {
+  const count = size.width * size.height;
+  const png = (pixel: number[], channels: 1 | 2 | 4) => sharp(Uint8Array.from({ length: count * channels },
+    (_, i) => pixel[i % channels]!), { raw: { ...size, channels } }).png().toBuffer();
+  const gray = await sharp(new Uint8Array(count).fill(255), { raw: { ...size, channels: 1 } }).toColourspace('b-w').png().toBuffer();
+  // One gray level can be marked transparent in a chunk of its own, right after the 33-byte header.
+  const chunk = Buffer.from([0, 0, 0, 2, ...Buffer.from('tRNS'), 0, 255, 0, 0, 0, 0]);
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, 10)), 10);
+  return {
+    'clear RGBA': await png([255, 255, 255, 0], 4), 'half-clear RGBA': await png([255, 255, 255, 128], 4),
+    'gray with alpha': await png([255, 0], 2), 'gray with a transparent level': Buffer.concat([gray.subarray(0, 33), chunk, gray.subarray(33)]),
+    color: await png([255, 200, 200, 255], 4),
+  };
 }
 
 /** Full-size pictures for each layer of a slot screen, with nothing outside its own shape. */

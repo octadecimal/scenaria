@@ -41,12 +41,20 @@ export function pixelAt(m: Matrix) {
   };
 }
 
+/** A reel mask that is anything but a solid gray picture. Other kinds would read differently in a browser and in the worker. */
+export class ReelMaskError extends RangeError {}
+
 /** Clip coverage from 0 to 1 at a point in the same coordinates as the sprites. */
 export function clipCoverage({ transform, size: { width, height }, imageId }: Clip, images: ReadonlyMap<string, Uint8Array>) {
   const locate = pixelAt(transform);
   const mask = imageId === undefined ? undefined : images.get(imageId);
   if (imageId !== undefined && mask?.length !== width * height * 4) {
     throw new RangeError('Missing or incorrectly sized mask ' + imageId);
+  }
+  if (mask) for (let i = 0; i < mask.length; i += 4) {
+    if (mask[i] !== mask[i + 1] || mask[i] !== mask[i + 2] || mask[i + 3] !== 255) {
+      throw new ReelMaskError('Reel mask ' + imageId + ' must be a solid gray picture');
+    }
   }
   return (point: Point) => {
     const { u, v } = locate(point);

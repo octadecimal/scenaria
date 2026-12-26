@@ -196,6 +196,12 @@ test('a grid placement with a cell mostly outside the mask does not fit', () => 
   // Exactly half of a cell still fits.
   assert.deepEqual(columns(20, 50).hidden, []);
   assert.deepEqual(columns(21, 50).hidden, [0, 1, 2].map(row => ({ reel: 0, row })));
+  // An empty mask, or one beside the grid, hides every cell.
+  const everyCell = [0, 1, 2].flatMap(row => [{ reel: 0, row }, { reel: 1, row }]);
+  assert.deepEqual(checkReels({ grid, size, mask: new Uint8Array(size.width * size.height) }).hidden, everyCell);
+  const beside = columns(50, 60);
+  assert.deepEqual(beside.hidden, everyCell);
+  assert.equal(beside.fits, false);
   // The flag describes the grid at rest, whatever the spin shows.
   assert.deepEqual(checkReels({ grid, size, mask: rows(45, 80), offset: 0.5 }).hidden,
     [{ reel: 0, row: 0 }, { reel: 1, row: 0 }]);
@@ -219,6 +225,23 @@ test('a mask a whole symbol past the grid is flagged on the reels it affects', (
   const mask = rows(20, 80);
   for (let y = 80; y < 100; y++) mask[y * size.width + 45] = 255;
   assert.deepEqual(checkReels({ grid, size, mask }).beyond, [{ reel: 1, side: 'below' }]);
+});
+
+test('a mask a whole reel past the side of the grid is flagged on the outer reel', () => {
+  // Two reels of 15 px with 15 px free on each side of them.
+  const narrow = { ...grid, opening: { x: 15, y: 20, width: 30, height: 60 } };
+  const check = (from: number, to: number) => {
+    const mask = new Uint8Array(size.width * size.height);
+    for (let y = 20; y < 80; y++) mask.fill(255, y * size.width + from, y * size.width + to);
+    return checkReels({ grid: narrow, size, mask });
+  };
+  const margins = check(1, 59);
+  assert.deepEqual(margins.beyond, []);
+  assert.equal(margins.fits, true);
+  const whole = check(0, 60);
+  assert.deepEqual(whole.beyond, [{ reel: 0, side: 'left' }, { reel: 1, side: 'right' }]);
+  assert.equal(whole.fits, false);
+  assert.equal(whole.passes, true);
 });
 
 test('the check rejects a mask that is not one value for each pixel', () => {

@@ -38,8 +38,8 @@ export const GridPlacement = cells.refine(filled, unfilled);
 export type GridPlacement = z.infer<typeof GridPlacement>;
 
 export const Grid = cells.extend({
-  // Where the symbols may show, added by the build as a gray picture the size of the
-  // concept: 255 shows them, 0 hides them and only the edge is soft. Without one, the
+  // Where the symbols may show, added by the build as a solid gray picture the size
+  // of the concept: 255 shows them, 0 hides them and only the edge is soft. Without one, the
   // opening is the mask.
   maskId: Id.optional(),
 }).refine(filled, unfilled);

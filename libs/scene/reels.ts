@@ -3,7 +3,7 @@ import { composite } from './composite.ts';
 import { gridSprites, type Sprite } from './drawing.ts';
 import { symbolSize } from './symbols.ts';
 
-export type ReelEdge = { reel: number; side: 'above' | 'below' };
+export type ReelEdge = { reel: number; side: 'above' | 'below' | 'left' | 'right' };
 
 export type ReelCell = { reel: number; row: number };
 
@@ -19,7 +19,7 @@ export function checkReels({ grid, size, mask, offset = 0, sprites }: {
   if (mask.length !== width * height) throw new RangeError('Expected one mask value for each pixel');
   const { opening, columns, rows } = grid;
   const maskId = grid.maskId ?? 'reel-mask';
-  const picture = new Uint8Array(mask.length * 4);
+  const picture = new Uint8Array(mask.length * 4).fill(255);
   for (const [i, value] of mask.entries()) picture.fill(value, i * 4, i * 4 + 3);
   const tile = ':tile';
   const solid = new Uint8Array(symbolSize.width * symbolSize.height * 4).fill(255);
@@ -41,6 +41,9 @@ export function checkReels({ grid, size, mask, offset = 0, sprites }: {
   let outside = 0;
   const cell = opening.height / rows;
   const bottom = opening.y + opening.height;
+  const right = opening.x + opening.width;
+  // How far the mask reaches past each side of the grid.
+  const past = { left: 0, right: 0 };
   // How far each reel's mask reaches past its cells, and whether the strip has a symbol there and it shows.
   const edges = Array.from({ length: columns }, (_, reel) => (['above', 'below'] as const)
     .map(side => ({ reel, side, reach: 0, symbol: false, shown: false }))).flat();
@@ -52,6 +55,10 @@ export function checkReels({ grid, size, mask, offset = 0, sprites }: {
       const symbol = drawn[i * 4 + 3]!;
       // One level apart is rounding at a soft edge.
       if (symbol && (!wanted || symbol > whole[i * 4 + 3]! * wanted / 255 + 1)) outside++;
+      if (wanted >= 128) {
+        past.left = Math.max(past.left, opening.x - x);
+        past.right = Math.max(past.right, x + 1 - right);
+      }
       const reel = Math.floor((x + 0.5 - opening.x) * columns / opening.width);
       if (reel < 0 || reel >= columns) continue;
       if (tiles[i * 4 + 3]! < wanted - 1) uncovered++;
@@ -75,8 +82,11 @@ export function checkReels({ grid, size, mask, offset = 0, sprites }: {
   const missing = pick(edge => edge.symbol && !edge.shown);
   // Where only the space between two symbols falls there. Look at these, but they don't fail.
   const empty = pick(edge => edge.reach > 0 && !edge.symbol);
-  // Where the mask reaches so far that an extra whole symbol would show.
+  // Where the mask reaches so far that an extra whole symbol would show, or a whole reel beside the grid.
   const beyond = pick(edge => edge.reach >= cell);
+  const column = opening.width / columns;
+  if (past.left >= column) beyond.push({ reel: 0, side: 'left' });
+  if (past.right >= column) beyond.push({ reel: columns - 1, side: 'right' });
   // Cells with less than half of their area inside the mask at rest.
   const hidden = cells.flatMap(({ pixels, coverage }, i): ReelCell[] =>
     coverage < pixels / 2 ? [{ reel: i % columns, row: Math.floor(i / columns) }] : []);
