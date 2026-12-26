@@ -159,9 +159,75 @@ test('a separated panel takes the painted panel once, with or without a foregrou
     assert.deepEqual([...layers.panel!], [255, 255, 255, 192]);
     assert.deepEqual(rgbAt(reassemble(layers, dimensions, ['foreground']), 0, 0, 1), [192, 192, 192]);
   }
-  // Without coverage of its own it is the painted panel. Fully covered, it mixes the concept in.
+  // Its own color is the fill here too, since no panel pixel lies outside the reel area.
   assert.deepEqual([...run(0, 0).panel!], [255, 255, 255, 128]);
-  assert.deepEqual([...run(0, 255).panel!], [128, 128, 128, 255]);
+  assert.deepEqual([...run(0, 255).panel!], [255, 255, 255, 255]);
+});
+
+test('a separated panel mixes its own color from outside the reel area into the painted panel', () => {
+  const dimensions = { width: 2, height: 1 };
+  const run = (own: number) => splitLayers({
+    concept: paint(3, x => x ? [255, 0, 0] : [0, 0, 0], dimensions), foreground: coverage(() => 0, dimensions),
+    background: flat([0, 0, 0], dimensions), panel: coverage(x => x ? own : 255, dimensions),
+    panelFill: flat([255, 255, 255], dimensions), reelMask: coverage(x => x ? 128 : 0, dimensions),
+  }).panel!;
+  assert.deepEqual([...run(255)], [0, 0, 0, 255, 128, 128, 128, 255]);
+  assert.deepEqual([...run(128)], [0, 0, 0, 255, 170, 170, 170, 192]);
+  assert.deepEqual([...run(0)], [0, 0, 0, 255, 255, 255, 255, 128]);
+});
+
+test('a painted symbol that crosses the soft mask edge leaves nothing behind the runtime symbols', () => {
+  const dimensions = { width: 11, height: 11 };
+  const ring = (x: number, y: number) => Math.min(x, y, 10 - x, 10 - y);
+  const reelMask = coverage((x, y) => [0, 0, 128][ring(x, y)] ?? 255, dimensions);
+  for (const own of [253, 254, 255, undefined]) {
+    const layers = splitLayers({
+      concept: paint(3, (x, y) => y === 5 && ring(x, y) >= 2 ? [255, 0, 0] : [0, 0, 0], dimensions),
+      foreground: coverage(() => 0, dimensions), background: flat([0, 0, 0], dimensions),
+      ...(own && { panel: coverage(() => own, dimensions) }),
+      panelFill: flat([0, 0, 0], dimensions), reelMask,
+    });
+    const drawn = reassemble(layers, dimensions);
+    for (let p = 0; p < 121; p++) assert.deepEqual([...drawn.subarray(p * 4, p * 4 + 3)], [0, 0, 0], `coverage ${own}, pixel ${p}`);
+  }
+});
+
+test('painted symbols inside the mask change no layer', () => {
+  const { frame: framed, panel: separated, ...rest } = input;
+  for (const [name, parts] of Object.entries({
+    both: { frame: framed, panel: separated }, frame: { frame: framed }, panel: { panel: separated }, neither: {},
+  })) {
+    // Where a foreground or frame is solid, the concept shows that layer and no symbol.
+    const run = (symbol: Rgb) => splitLayers({
+      ...rest, ...parts,
+      concept: paint(3, (x, y) => at(mask, x, y) && at(foreground, x, y) < 254 && !('frame' in parts && at(frame, x, y) >= 254)
+        ? over(object, at(foreground, x, y), symbol).map(Math.round) : colorAt(concept, x, y)),
+    });
+    const one = run([255, 0, 255]), other = run([0, 255, 0]);
+    for (const layer of ['background', 'panel', 'frame', 'foreground'] as const) {
+      assert.deepEqual(one[layer], other[layer], `${name}: ${layer}`);
+    }
+  }
+});
+
+test('a rail that stays in the background fades into the panel with no fill between them', () => {
+  const values = [0, 0, 64, 128, 192, 255, 255];
+  const dimensions = { width: values.length, height: 3 };
+  const layers = splitLayers({
+    concept: paint(3, x => x < 5 ? rail : [255, 0, 255], dimensions), foreground: coverage(() => 0, dimensions),
+    background: flat([0, 0, 255], dimensions), panelFill: flat(panelColor, dimensions), reelMask: coverage(x => values[x]!, dimensions),
+  });
+  values.forEach((value, x) => assert.deepEqual(
+    rgbAt(layers.background, x, 1, values.length), over(panelColor, value, rail).map(Math.round), `mask ${value}`));
+});
+
+test('a background with nothing in reach outside the mask takes the method\'s background', () => {
+  const dimensions = { width: 1, height: 1 };
+  const layers = splitLayers({
+    concept: flat([255, 0, 0], dimensions), foreground: coverage(() => 0, dimensions), background: flat([0, 0, 100], dimensions),
+    panelFill: flat([0, 0, 0], dimensions), reelMask: coverage(() => 51, dimensions),
+  });
+  assert.deepEqual([...layers.background], [0, 0, 80, 255]);
 });
 
 test('a painted symbol under a soft front edge in the reel area does not color the front layer', () => {

@@ -20,22 +20,27 @@ method that separates no Frame or Panel leaves it out.
   range of its source, so a resize adds no halo. A four-channel fill is
   weighted by its alpha, so its clear pixels add no color. It is meant for
   enlarging: a much larger picture would alias.
-- **Colors.** A layer that nothing in front covers takes the concept's pixel. Every
-  layer behind another takes the method's fill. Outside the reel area, the
+- **Colors.** Every layer behind another takes the method's fill. Outside the reel
+  area, a layer that nothing in front covers takes the concept's pixel, and the
   frontmost layer that covers a pixel gets the color that brings the stack back
   to the concept's pixel, clamped to 0 to 255. A layer's clear pixels are zero.
-- **Soft front edges in the reel area.** Where the reel mask is above 0, the
-  concept may show a painted symbol, so no color is solved from it. This is how
-  the plan's rule for a pixel that a layer in front covers partly reads there.
-  - A front layer whose given coverage is full still takes the concept's pixel,
-    because that pixel is the layer.
-  - A soft one takes the concept's pixel at the layer's nearest solid pixel with
-    nothing in front, at most 8 px away. Ties go to the upper pixel, then the
-    left one. Frame pixels where the mask is full and Panel pixels where it is
-    above 0 don't count as solid, because they can hold a painted symbol.
-  - With none in reach, the Frame and Panel take their fill. The Foreground has
-    no fill and takes the color drawn behind it, so that edge disappears at rest
-    and adds no tint.
+- **Colors in the reel area.** Where the reel mask is above 0, the concept may show
+  a painted symbol, so no color is solved from it. This is how the plan's rule
+  for a pixel that a layer in front covers partly reads there.
+  - A Foreground or Frame pixel with nothing in front and full given coverage
+    still takes the concept's pixel, because that pixel is the layer.
+  - A softer Foreground or Frame pixel, and the layer the symbols stand on at any
+    coverage, never take the concept's pixel at that spot. With nothing in front,
+    they take it at the layer's nearest solid pixel that nothing covers, at most
+    8 px away. Ties go to the upper pixel, then the left one.
+  - Solid pixels that can hold a painted symbol don't count: for the Frame, where
+    the mask is full, and for the Panel and Background, where it is above 0.
+  - With none in reach, the Frame and Panel take their fill, a Panel without one
+    takes the plain panel color, and the Background takes the method's
+    background. The Foreground has no fill and takes the color drawn behind it,
+    so that edge disappears at rest. Over runtime symbols it still shows, as a
+    faint fringe of that color, so a Foreground edge wider than 8 px can look
+    dirty while the reels spin.
 - **Frame and reel mask.** The Frame keeps its coverage times
   `1 − mask/255`, so it gives way along the mask's soft edge and is clear where
   the mask is full.

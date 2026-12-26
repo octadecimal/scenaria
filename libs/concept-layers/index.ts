@@ -152,7 +152,7 @@ function panelColor(size: Dimensions, concept: Uint8Array, channels: number, mas
   return median(edge);
 }
 
-// How far, in pixels, a soft edge in the reel area looks for its layer's color.
+// How far, in pixels, a layer in the reel area looks for its own color.
 const reach = 8;
 
 // For each pixel, the rows to the nearest marked pixel in its own column, up
@@ -211,12 +211,13 @@ export function splitLayers(input: LayersInput): Layers {
   const backgroundRgba = new Uint8Array(count * 4);
 
   // The nearest pixel within reach where the concept shows the layer itself, or
-  // -1. Ties go to the upper pixel, then the left one.
+  // -1. Layer -1 is the background, which shows wherever nothing covers it
+  // outside the reel area. Ties go to the upper pixel, then the left one.
   const columns: Int8Array[] = [];
   const nearest = (n: number, p: number) => {
-    const { coverage: own, ends } = planes[n]!;
-    const steps = columns[n] ??= columnSteps(q => own[q]! >= 254 && mask[q]! < ends
-      && planes.every((layer, i) => i <= n || !layer.coverage[q]), size);
+    const layer = planes[n], ends = layer?.ends ?? 1;
+    const steps = columns[n + 1] ??= columnSteps(q => (!layer || layer.coverage[q]! >= 254) && mask[q]! < ends
+      && planes.every((front, i) => i <= n || !front.coverage[q]), size);
     const x = p % size.width;
     let found = -1, best = reach * reach, row = none;
     for (let dx = Math.max(-reach, -x); dx <= reach && x + dx < size.width; dx++) {
@@ -259,9 +260,14 @@ export function splitLayers(input: LayersInput): Layers {
     while (top >= 0 && !shown(planes[top]!)) top--;
 
     // The background takes its fill under anything, and the concept otherwise.
-    const source = top >= 0 ? background : { pixels: concept, channels: conceptChannels };
-    for (let c = 0; c < 3; c++) backgroundRgba[i + c] = source.pixels[p * source.channels + c]!;
-    backgroundRgba[i + 3] = top >= 0 && background.channels === 4 ? full(background.pixels[p * 4 + 3]!) : 255;
+    // In the reel area the concept may show a painted symbol, so it takes its
+    // nearest color outside, or its fill. Where the mask is full it needs none.
+    const shows = top >= 0 || reel === 255 ? -1 : reel ? nearest(-1, p) : p;
+    for (let c = 0; c < 3; c++) {
+      backgroundRgba[i + c] = shows >= 0
+        ? concept[shows * conceptChannels + c]! : background.pixels[p * background.channels + c]!;
+    }
+    backgroundRgba[i + 3] = shows < 0 && background.channels === 4 ? full(background.pixels[p * 4 + 3]!) : 255;
     if (reel && !panel) layPanel(backgroundRgba, p, reel);
     let covered = backgroundRgba[i + 3]! / 255;
     for (let c = 0; c < 3; c++) {
@@ -276,14 +282,14 @@ export function splitLayers(input: LayersInput): Layers {
       const given = full(layer.coverage[p]!);
       rgba[i + 3] = layer === panel ? given : shown(layer);
       const alpha = rgba[i + 3]! / 255;
-      // Under another layer, take the fill. In front, a solid pixel is the
-      // concept's own. A soft one is solved outside the reel area. Inside it the
-      // concept may show a painted symbol, so the color comes from the layer's
-      // nearest solid pixel, or failing that from the fill or what is behind.
+      // Under another layer, take the fill. In front, solve outside the reel
+      // area. Inside it, a solid Foreground or Frame pixel is the concept's own.
+      // Elsewhere the concept may show a painted symbol, so the color comes from
+      // the layer's nearest solid pixel, or else from the fill or what is behind.
       const solve = n === top && !reel;
       // Where the panel is all painted, it needs no color of its own.
       const search = n === top && !solve && !(layer === panel && (!given || reel === 255));
-      const near = !search ? -1 : given === 255 ? p : nearest(n, p);
+      const near = !search ? -1 : given === 255 && layer !== panel ? p : nearest(n, p);
       for (let c = 0; c < 3; c++) {
         const under = drawn[c]! * (1 - alpha);
         if (solve) {
