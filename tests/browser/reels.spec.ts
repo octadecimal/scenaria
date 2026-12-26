@@ -170,6 +170,8 @@ async function withEditor(page: Page, name: RegExp, check: (picture: () => Promi
 }
 
 test('Spin turns the reels, Stop brings them to rest, and nothing is edited', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
   await withEditor(page, /ornate frame/, async (picture, writes) => {
     const images = slotImages(await slotPictures('ornate'));
     const rest = await picture();
@@ -201,6 +203,17 @@ test('Spin turns the reels, Stop brings them to rest, and nothing is edited', as
     await button(page, 'Done reviewing').first().click();
     await expect(button(page, 'Spin')).toBeEnabled();
     expect(largestDifference(await picture(), rest)).toBe(0);
+
+    // Leaving takes the canvas away mid-spin. Coming back opens the scene at rest.
+    await button(page, 'Spin').click();
+    await expect(button(page, 'Stop')).toBeVisible();
+    await page.goBack();
+    await page.getByRole('button', { name: /ornate frame/ }).click();
+    await expect(button(page, 'Spin')).toBeEnabled();
+    await expect(page.getByText('Current scene', { exact: true })).toBeVisible();
+    await expect.poll(async () => largestDifference(await picture(), rest)).toBe(0);
+    await expect(page.getByText(/Artwork unavailable/)).toHaveCount(0);
+    expect(errors).toEqual([]);
   });
 });
 

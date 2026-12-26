@@ -115,6 +115,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   const splitKey = inspection?.sides ? 'labeled comparison' : inspection?.label;
   useLayoutEffect(() => { setSplit(undefined); }, [splitKey, selected]);
   const [drag, setDrag] = useState<Drag>();
+  const turn = useRef<Turn>({ offset: 0 });
+  const paint = useRef<() => void>(undefined);
   const [cancelled, setCancelled] = useState(false);
   const layout = scene.layouts.landscape;
   useLayoutEffect(() => { setCancelled(false); }, [localActions, selected]);
@@ -152,6 +154,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     }, () => { if (!disposed) setError('WebGL is unavailable. Check graphics support and reopen.'); });
     return () => {
       disposed = true;
+      // A spin can outlive this canvas. It draws again once the next one is ready.
+      paint.current = undefined;
       instance?.destroy();
       canvas.remove();
       // A hidden scene keeps its state, and must not draw with this renderer when it returns.
@@ -159,8 +163,6 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
       hit.current = undefined;
     };
   }, []);
-  const turn = useRef<Turn>({ offset: 0 });
-  const paint = useRef<() => void>(undefined);
   // A comparison or review always shows the reels at rest.
   const still = !!before || !!inspection;
   useLayoutEffect(() => {
