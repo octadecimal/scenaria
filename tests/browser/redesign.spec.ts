@@ -24,6 +24,7 @@ import {
 } from '../redesign-provider.ts';
 import { scoreDesign } from '../redesign-scoring.ts';
 import { submitOfflineColor } from './offline-color.ts';
+import { saveAndReread } from './reread.ts';
 
 type Stack = Awaited<ReturnType<typeof redesignPreview>>;
 type Candidate = ReturnType<typeof candidate>;
@@ -222,7 +223,7 @@ test('v4 retries the same seed and publishes a scored redesign for Compare, Appl
     await expect(button(page, 'Isolated')).toHaveAttribute('aria-pressed', 'true');
     await button(page, 'In scene').click();
     await expect(page.getByRole('separator', { name: 'Compare scenes' })).toBeVisible();
-    await button(page, 'Apply candidate').click();
+    await saveAndReread(page, () => button(page, 'Apply candidate').click());
     await expect(variant).toHaveValue(item.artwork.variant.id);
     await saved(page);
     const after = scene(stack);
@@ -234,7 +235,7 @@ test('v4 retries the same seed and publishes a scored redesign for Compare, Appl
     ]);
     assertIsolation(oldImage.rgba, newImage.rgba, oldFootprint, newFootprint);
     assertIsolation(oldCanvas, await canvasPixels(page, newImage.rgba), oldFootprint, newFootprint);
-    await variant.selectOption(prior.id);
+    await saveAndReread(page, () => variant.selectOption(prior.id));
     await saved(page);
     expect((await renderBuild(stack.store, scene(stack))).rgba).toEqual(oldImage.rgba);
 

@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { expect, test, type Frame, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { steppedBasePrompt } from '../live-provider.ts';
+import { saveAndReread } from './reread.ts';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 async function signIn(page: Page, username: string) {
@@ -899,7 +900,7 @@ test('whole-prop color keeps the same pivot across comparison, Apply and reopeni
     await button(page, 'Left lantern').click();
     const x = page.getByLabel('Pivot X', { exact: true });
     await x.fill('13');
-    await x.press('Enter');
+    await saveAndReread(page, () => x.press('Enter'));
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();
     const prompt = page.getByLabel('Refinement prompt');
     await prompt.fill('Make this cobalt blue');
@@ -1013,10 +1014,10 @@ test('source corrections and prompted candidates follow the selected instance at
     await expect(canvas).toHaveAttribute('width', '160');
     await expect(divider).toHaveAttribute('aria-valuenow', '21');
     expect(await original!.evaluate(c => c.isConnected)).toBe(true);
-    await button(page, 'Apply candidate').click();
+    await saveAndReread(page, () => button(page, 'Apply candidate').click());
     const variant = page.getByLabel('Artwork variant');
     await expect(variant).toHaveValue(/^(?!left-1$).+/);
-    await button(page, 'Undo').click();
+    await saveAndReread(page, () => button(page, 'Undo').click());
     await expect(variant).toHaveValue('left-1');
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();
     await page.getByLabel('Refinement prompt').fill('Blue glass');
@@ -1395,7 +1396,9 @@ test('a failed identity check keeps unsaved work hidden until the same session i
 test('an interrupted preview unlocks after the owner continues the verified session', async ({ page }) => {
   await withProject(page, async server => {
     await button(page, 'Left lantern').click();
+    const submitted = page.waitForResponse(r => r.url().endsWith('/control'));
     await button(page, 'Retry element').click();
+    expect((await submitted).ok()).toBe(true);
     server.send('finish');
     const preview = button(page, 'Compare candidate 1');
     const held = Promise.withResolvers<void>();
@@ -1426,7 +1429,9 @@ test('an interrupted preview unlocks after the owner continues the verified sess
 test('a retry candidate compares its own registered lighting without changing selection', async ({ page }) => {
   await withProject(page, async server => {
     await button(page, 'Left lantern').click();
+    const submitted = page.waitForResponse(r => r.url().endsWith('/control'));
     await button(page, 'Retry element').click();
+    expect((await submitted).ok()).toBe(true);
     server.send('finish');
     const files: string[] = [];
     page.on('response', response => {
