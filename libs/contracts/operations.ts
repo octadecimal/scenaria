@@ -99,6 +99,8 @@ export const OperationInput = z.strictObject({
       instructions: z.string().optional(), references: z.array(Id),
     }),
     z.strictObject({ kind: z.literal('extract'), ...source, region: Region }),
+    // The source is a picture with its foreground removed. The result is the reel mask, as gray.
+    z.strictObject({ kind: z.literal('reelArea'), ...source }),
     z.strictObject({ kind: z.literal('inpaint'), ...source, regions: z.array(Region).min(1), prompt }),
     z.strictObject({ kind: z.literal('refine'), ...source, maskId: Id, marks: z.array(mark).min(1) }),
     z.strictObject({ kind: z.literal('regenerate'), ...source, region: Region, prompt,
@@ -107,7 +109,8 @@ export const OperationInput = z.strictObject({
 }).refine(({ operation }) => {
   const { dimensions } = operation;
   switch (operation.kind) {
-    case 'concept': return true;
+    case 'concept':
+    case 'reelArea': return true;
     case 'extract': return contains(dimensions, operation.region);
     // A drawing's room is the region that is painted again.
     case 'regenerate': return contains(dimensions, operation.region) && (!operation.drawing
@@ -176,6 +179,11 @@ export const OperationResult = z.strictObject({
     const { operation, variant, opening } = layer;
     const source = operation.dimensions;
     if ('prompt' in operation && (layer.seed === undefined || !layer.settings)) return false;
+    // A whole-picture mask: no crop, no sprites.
+    if (operation.kind === 'reelArea') {
+      return !variant && !opening && layer.seed !== undefined && !!layer.settings
+        && source.width === dimensions.width && source.height === dimensions.height;
+    }
     if (operation.kind === 'inpaint') {
       return !variant && !opening && source.width === dimensions.width && source.height === dimensions.height;
     }

@@ -51,8 +51,11 @@ export function creativeWorker(db: Database, root: string, {
         throw new Error('Comparisons require a loopback provider');
       }
       const redesignAccess = localRedesign || !!trial ? true : localMaterialRouting ? 'control' : false;
-      const concept = createComfyProvider(endpoint, { localRedesign: redesignAccess });
-      const layers = layerProvider(db, endpoint, resolve, redesignAccess);
+      // The local app's flag, which requires a loopback provider, also grants the concept-layer workflows.
+      // The test harnesses' grants don't, and the packaged worker sets neither.
+      const concept = createComfyProvider(endpoint,
+        { localRedesign: redesignAccess, localConceptLayers: localMaterialRouting });
+      const layers = layerProvider(db, endpoint, resolve, redesignAccess, localMaterialRouting);
       return {
         available: concept.available,
         probe: concept.probe,

@@ -420,3 +420,59 @@ preserving unwanted colors. Compare candidates before applying them.
 
 Run `node --test libs/provider/tests/*.test.ts` offline. See the
 [engineering runs](layer-proof.md) for safe prompts and limitations.
+
+## Reel area of a concept
+
+`flux-reel-area/v1` asks FLUX.1 Kontext to paint the inside of a frame one flat
+key color, then finds that area. Its input is the `reelArea` operation: a
+picture with the foreground removed, whose sides are multiples of 16. The
+resolver returns it as `source`. The result's `rgba` is the reel mask as gray:
+255 where symbols may show, 0 where they may not, and one pixel of softening on
+each side of the edge. The layer evidence keeps the painted picture, the seed,
+the key color and the wording.
+
+The workflow has its own grant, `localConceptLayers`. Without it the workflow
+probes as `unknown_workflow` and nothing is sent. The test harnesses' grants
+don't turn it on. In the worker it follows `localMaterialRouting`, which needs
+a loopback provider and which the packaged worker never sets. It uses core
+ComfyUI 0.25.0 nodes, `flux1-dev-fp8.safetensors` in checkpoints and
+`flux1-dev-kontext_fp8_scaled.safetensors` in diffusion models. Kontext shares
+the FLUX.1 dev non-commercial license.
+
+The wording is fixed and names nothing from the concept. The key color is the
+one of bright green, magenta, blue and yellow that the picture uses least.
+
+### The check
+
+[`findReelArea`](reel-area.ts) is pure: the picture, the painted result and the
+key color in, a mask or a refusal out. A pixel counts as painted when its hue
+matches the key color, the color is strong and the pixel changed. So a tint
+that keeps the scene's light still counts, and a patch that already had the
+color doesn't. The largest joined area is kept, holes are filled, and leaks
+and specks are cut off. A refusal begins "This concept has no clear reel area
+inside a frame." and says why. The provider throws it as `ReelAreaRefused`,
+with the painted pixels.
+
+The limits are in `reelAreaLimits`. They are frozen before the comparison's
+first counted run. Sizes are shares of the picture.
+
+| Limit | Value |
+| --- | --- |
+| Hue either side of the key color | 30 degrees |
+| Strongest less weakest channel | at least 64 of 255 |
+| Change from the picture, in one channel | at least 40 of 255 |
+| Leaks and specks cut off | up to 4 px wide |
+| Area | 12% to 70% |
+| Width and height | at least 35% and 30% |
+| Center from the picture's center | within 12% across and 18% down |
+| Share of its bounding box | at least 65% |
+| A second area beside the largest | under 10% of the largest |
+| Picture edge | never touched |
+
+[The tests](tests/reel-area.test.ts) set these on synthetic 576 x 336 pictures:
+an arched opening with bitten corners and a scalloped sill, painted flat and
+tinted; off-center, paired, thin, split, oversized and ragged areas; and pairs
+of shapes and colors on either side of each limit. The hue, strength and change
+thresholds were also tried against the key-color pictures of the exploration,
+which count as already seen.
+

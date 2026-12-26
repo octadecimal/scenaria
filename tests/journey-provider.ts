@@ -104,6 +104,7 @@ export function journeyProvider(db: ReturnType<typeof openDatabase>, resolve: Jo
       let kind: Sample;
       switch (operation.kind) {
         case 'inpaint': kind = 'plate'; break;
+        case 'reelArea': throw new Error('No journey builds from the reel area yet');
         case 'refine': kind = 'marks'; break;
         case 'extract': kind = operation.region.width > operation.dimensions.width / 2 ? 'frame' : 'prop'; break;
         case 'regenerate': {
