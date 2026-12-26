@@ -1256,6 +1256,34 @@ function flags(f: Fixture, jobId: string, elementId: string) {
     .filter(m => m.kind === 'issue').filter(m => m.elementId === elementId).map(m => m.text);
 }
 
+test('a repair of a newly built frame by the saved method or Regenerate repeats its build request', async t => {
+  const f = await confirmed(t);
+  const w = worker(f, currentApproval);
+  await w.until(() => w.read().state === 'completed');
+  const { projectId } = f.scope;
+  const scene = w.scene();
+  assert.ok(scene.state === 'built');
+  const variantId = scene.variants.find(v => v.assetId === 'frame')!.id;
+  const [built, ...others] = w.calls.filter(({ operation }) =>
+    operation.kind === 'regenerate' && operation.region.width === 216);
+  assert.ok(built && !others.length);
+  for (const strategy of [undefined, 'regenerate'] as const) {
+    const spec = f.db.write(tx => {
+      const issueId = reportIssue(tx, projectId, f.id, { elementId: 'frame', text: 'Inspect this layer.' });
+      const action = { kind: 'retryElement', elementId: 'frame', issueId, ...(strategy && { strategy }) } as const;
+      const { id } = changeJob(tx, projectId, f.id, { ...action, requestId: 'retry-' + (strategy ?? 'saved') });
+      freezeRetry(tx, f.scope, id, { ...action, jobId: f.id });
+      return frozen(tx, projectId, id);
+    });
+    assert.equal(spec.prior!.id, variantId);
+    assert.deepEqual(spec.workflow, built.workflow);
+    assert.deepEqual(spec.operation, built.operation);
+    await w.turn(refinementHandler(f.db, f.root));
+    const sent = w.calls.at(-1)!;
+    assert.deepEqual([sent.workflow, sent.operation], [built.workflow, built.operation]);
+  }
+});
+
 test('a build calls an absent rail a gap, and only a frame retry says it may be missing', async t => {
   const f = await confirmed(t);
   // Neither the matte nor the painted picture has a top rail, so extraction can't restore one.
@@ -1368,6 +1396,8 @@ test('cancelling after the scene is saved keeps it, and Chat adds the request bu
   assert.equal(w.read().state, 'cancelled');
   assert.equal(before.state, 'built');
   assert.deepEqual(w.scene(), before);
-  assert.deepEqual(f.state().chat.entries.slice(chat).map(entry => entry.message),
-    [{ kind: 'action', action: { kind: 'cancel' } }]);
+  const { entries } = f.state().chat;
+  assert.deepEqual(entries.slice(chat).map(entry => entry.message), [{ kind: 'action', action: { kind: 'cancel' } }]);
+  // The frame's rail gap was never reported, neither with the scene nor after it.
+  assert.deepEqual(entries.filter(entry => entry.jobId === f.id).map(entry => entry.message.kind), ['action', 'action']);
 });

@@ -1306,7 +1306,7 @@ test('a hierarchy flag uses the latest report and exits History comparison', asy
       const snapshot = await (await route.fetch()).json();
       const prior = snapshot.chat.entries.find((e: { message: { kind: string } }) => e.message.kind === 'issue');
       snapshot.chat.entries.push({ ...prior, sequence: snapshot.cursor, message: { ...prior.message,
-        issueId: 'new', text: 'Inspect the new glow.', region: { x: 12, y: 80, width: 25, height: 26 } } });
+        issueId: 'new', text: 'Inspect the new glow.', region: { x: 275, y: 80, width: 30, height: 26 } } });
       snapshot.jobs.push({ ...snapshot.jobs[0], id: 'refine', requestId: 'refine', result: null,
         state: 'waiting', progress: 0 });
       await route.fulfill({ json: snapshot });
@@ -1337,6 +1337,8 @@ test('a hierarchy flag uses the latest report and exits History comparison', asy
     await expect(button(page, 'History')).toHaveAttribute('aria-pressed', 'false');
     await flag.click();
     await expect(page.getByText('Concept / Scene')).toBeVisible();
+    // The flagged area is at the right edge. Without it, the divider would start in the middle.
+    await expect(page.getByRole('separator', { name: 'Compare scenes' })).toHaveAttribute('aria-valuenow', '81');
     await expect(button(page, 'History')).toHaveAttribute('aria-pressed', 'false');
   });
 });

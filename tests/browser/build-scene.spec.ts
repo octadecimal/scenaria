@@ -2,7 +2,7 @@
 // docs/journey-verification.md names the behaviors these journeys prove.
 import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
-import type { ImageOperations } from '../../libs/contracts/index.ts';
+import { JobSnapshot, type ImageOperations } from '../../libs/contracts/index.ts';
 import { journeyPreview } from '../journey-preview.ts';
 import { themes } from '../journey-provider.ts';
 import { redesignPreview } from '../redesign-preview.ts';
@@ -266,8 +266,20 @@ test('a build shows saved layers, then a scene with these layers, flags and repa
     await expect(button(page, 'Retry element')).toHaveCount(2);
 
     // The synthetic provider returns no usable frame here. Only the job status says so.
-    const entries = () => chat.locator('.conversation-entry').allTextContents();
-    const before = await entries();
+    // The page updates the job's status and Chat separately, so the server's
+    // final snapshot says which messages to wait for before comparing them.
+    const projectId = new URL(page.url()).pathname.split('/').at(-1)!;
+    const entries = async (state: string) => {
+      const response = await page.request.get(`${stack.origin}/projects/${projectId}/jobs`);
+      const { jobs, chat: saved } = JobSnapshot.parse(await response.json());
+      expect(jobs.at(-1)!.state).toBe(state);
+      expect(saved.before).toBeNull();
+      const shown = chat.locator('.conversation-entry');
+      await expect.poll(() => shown.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-chat-anchor'))))
+        .toEqual(saved.entries.map(({ sequence }) => 'entry:' + sequence));
+      return shown.allTextContents();
+    };
+    const before = await entries('completed');
     const calls = stack.fixture!.calls.length;
     await select('Reel frame');
     await page.getByLabel('Retry method').selectOption({ label: 'Regenerate frame' });
@@ -277,7 +289,7 @@ test('a build shows saved layers, then a scene with these layers, flags and repa
     // It paints the frame from words again, as the build did, and tries three times.
     expect(stack.fixture!.calls.slice(calls).map(call => call.workflow)).toEqual(Array(3).fill('flux-artwork/v2'));
     await expect(page.locator('.live-issue').filter({ hasText: 'flux-artwork' })).toHaveCount(0);
-    expect(await entries()).toEqual([...before, expect.stringContaining('Element retry requested')]);
+    expect(await entries('failed')).toEqual([...before, expect.stringContaining('Element retry requested')]);
     await expect(button(page, 'Retry element')).toBeEnabled();
 
     // A returned frame that covers part of the opening fails the worker's checks at once.
@@ -295,13 +307,15 @@ test('a build shows saved layers, then a scene with these layers, flags and repa
     await expect(stopped).toHaveText('Reel frame · biref-cut v4The result failed the artwork or opening checks.', { timeout: 20_000 });
     await expect(page.getByRole('status').filter({ hasText: /^Blocked$/ })).toBeVisible();
     await expect(button(page, 'Compare candidate 1')).toHaveCount(0);
-    expect(await entries()).toEqual([...before, ...Array(2).fill(expect.stringContaining('Element retry requested'))]);
+    const retried = [...before, ...Array(2).fill(expect.stringContaining('Element retry requested'))];
+    expect(await entries('blocked')).toEqual(retried);
     await expect(button(page, 'Retry element')).toBeEnabled();
 
     await page.reload();
     await expect(chat).toContainText(summary);
     await expect(rows).toHaveCount(11);
     await expect(button(page, 'Inspect Reel frame')).toBeVisible();
+    expect(await entries('blocked')).toEqual(retried);
   } finally {
     held.resolve();
     await page.close();
@@ -356,8 +370,13 @@ test('an artist can pause, resume, cancel, retry or dismiss a build, and Chat re
   const run = provider.run;
   const chat = page.getByRole('region', { name: 'Chat' });
   const heading = (name: string) => expect(page.getByRole('heading', { name, exact: true })).toBeVisible({ timeout: 20_000 });
-  const lost: ImageOperations['run'] = async () => { throw new Error('Connection lost'); };
   let gate = Promise.withResolvers<void>();
+  const attempts: Pick<Parameters<ImageOperations['run']>[0], 'workflow' | 'operation'>[] = [];
+  const lost: ImageOperations['run'] = async ({ workflow, operation }) => {
+    attempts.push({ workflow, operation });
+    if (attempts.length > 1) await gate.promise;
+    throw new Error('Connection lost');
+  };
   try {
     await concept(page, stack);
     // The connection drops while a layer is being painted.
@@ -368,13 +387,21 @@ test('an artist can pause, resume, cancel, retry or dismiss a build, and Chat re
     await heading('Build interrupted');
     await expect(warning).toBeVisible();
     await expect(chat.locator('p')).toHaveText([themes[0].prompt, 'Build approved']);
+    expect(attempts).toHaveLength(1);
     await button(page, 'Retry anyway').click();
     await expect(chat).toContainText('Retry requested');
+    // The same layer goes to the provider again, and the connection drops again.
+    await expect.poll(() => attempts.length, { timeout: 20_000 }).toBe(2);
+    expect(attempts[1]).toEqual(attempts[0]);
+    await heading('Building scene');
+    gate.resolve();
     await heading('Build interrupted');
     await button(page, 'Dismiss').click();
     await expect(chat).toContainText('Interruption dismissed');
     await heading('Build cancelled');
     await expect(warning).toHaveCount(0);
+    expect(attempts).toHaveLength(2);
+    gate = Promise.withResolvers<void>();
 
     await button(page, 'Edit plan').first().click();
     provider.run = async (input, signal) => {
