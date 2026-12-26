@@ -108,7 +108,8 @@ function Tour({ listing, session, pictures, tours, exit, play }: Props & { play:
   const [shown, show] = useState<{ sample: Sample; count: number }>();
   const [{ hands, player }] = useState(() => {
     const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const hands = createHands({ stage: () => stage.current!, cursor: () => cursor.current, sample: () => current.current!, reduced });
+    const hands = createHands({ stage: () => stage.current!, cursor: () => cursor.current, sample: () => current.current!, reduced,
+      acting: () => player.acting() });
     const player = createPlayer({ steps, hands, reduced, held: () => document.hidden || !matchMedia(roomy).matches,
       onward: series && following ? onward : undefined,
       async restage() {
@@ -263,13 +264,14 @@ function Tour({ listing, session, pictures, tours, exit, play }: Props & { play:
           <i key={title} className={part <= index ? 'on' : ''} />)}</div>}
         {over ? <div className="tour-end" key="end">
           {counting ? <>
-            <Button tone="primary" onClick={onward}>{next}</Button>
+            <Button tone="primary" aria-disabled={still} onClick={() => { if (!still) onward(); }}>{next}</Button>
             {/* Focus starts here, where the next tour can be held back. */}
-            <Button data-first onClick={() => { void player.toggle(); }}>{counting === 'counting' ? 'Pause' : 'Play'}</Button>
+            <Button data-first aria-disabled={still} onClick={() => { if (!still) void player.toggle(); }}>
+              {counting === 'counting' ? 'Pause' : 'Play'}</Button>
             <Button onClick={player.explore}>Try it in this sample</Button>
           </> : <>
             <Button data-first tone="primary" onClick={player.explore}>Try it in this sample</Button>
-            {next && <Button onClick={onward}>{next}</Button>}
+            {next && <Button aria-disabled={still} onClick={() => { if (!still) onward(); }}>{next}</Button>}
           </>}
           <div className="tour-actions"><Button tone="quiet" onClick={player.replay}>Replay</Button>{leave}</div>
         </div> : status === 'failed' ? <div className="tour-actions" key="failed">
@@ -282,8 +284,8 @@ function Tour({ listing, session, pictures, tours, exit, play }: Props & { play:
             onClick={() => { if (!still) void player.next(); }}>{index === steps.length - 1 ? 'Finish' : 'Next'}</Button>
         </div>}
         {!over && <div className={'tour-state' + (status === 'yours' && done ? ' done' : '')} role="status">{state}</div>}
-        {over && counting && <div className="tour-state" role="status">
-          {counting === 'counting' ? 'The next tour starts in a few seconds.' : 'Paused. The next tour waits for you.'}</div>}
+        {over && (counting || (!wide && next)) && <div className="tour-state" role="status">
+          {!wide ? tooNarrow : counting === 'counting' ? 'The next tour starts in a few seconds.' : 'Paused. The next tour waits for you.'}</div>}
       </section>
     </div>}
   </>;

@@ -4,7 +4,7 @@ import type { Step, View } from './player.ts';
 const start = { x: 1405, y: 750 };
 const pose = (see: View) => see.scene().layouts.landscape.placements.urn!;
 const moved = (see: View) => pose(see).position.x !== start.x || pose(see).position.y !== start.y;
-const resized = (see: View) => pose(see).scaleX !== 1;
+const resized = (see: View) => pose(see).scaleX !== 1 || pose(see).scaleY !== 1;
 function locked(see: View) {
   return !!see.scene().hierarchy.elements.find(element => element.id === 'urn')!.lock;
 }

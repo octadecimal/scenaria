@@ -7,8 +7,10 @@ import type { Sample } from './sample.ts';
 const pointerId = 90210;
 
 /** Works the sample's real controls. Its events are the page's own, so the browser marks them as untrusted. */
-export function createHands({ stage, cursor, sample, reduced }: {
+export function createHands({ stage, cursor, sample, reduced, acting }: {
   stage: () => HTMLElement; cursor: () => HTMLElement | null; sample: () => Sample; reduced: () => boolean;
+  // The tour is still doing something by itself.
+  acting: () => boolean;
 }): Hands & { find: (control: Control) => HTMLElement | undefined; keepFocus: (act: () => void) => void } {
   let dragging: { control: HTMLElement; x: number; y: number; width: number; at: number } | undefined;
   const find = (control: Control) => [...stage().querySelectorAll<HTMLElement>(`[data-tour="${control}"]`)]
@@ -29,12 +31,21 @@ export function createHands({ stage, cursor, sample, reduced }: {
     const held = document.activeElement;
     const restore = () => {
       if (held instanceof HTMLElement && held.isConnected && document.activeElement !== held &&
-        stage().contains(document.activeElement)) held.focus({ preventScroll: true });
+        // A tour that has gone has no stage.
+        stage()?.contains(document.activeElement)) held.focus({ preventScroll: true });
     };
     act();
-    // At once, because a key pressed before the next timer would reach the editor. Again for focus that moves later.
+    // At once, because a key pressed before the next timer would reach the editor.
     restore();
-    setTimeout(restore);
+    // Again for focus that moves later, unless a person has pressed something since, or the tour stopped acting.
+    let stepped = false;
+    const step = (event: Event) => { stepped ||= event.isTrusted; };
+    const kinds = ['pointerdown', 'click', 'keydown'];
+    for (const kind of kinds) addEventListener(kind, step, true);
+    setTimeout(() => {
+      for (const kind of kinds) removeEventListener(kind, step, true);
+      if (!stepped && acting()) restore();
+    });
   }
   function send(control: HTMLElement, type: string, clientX: number, clientY: number) {
     control.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, pointerType: 'mouse', isPrimary: true,

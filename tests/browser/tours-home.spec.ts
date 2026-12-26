@@ -11,10 +11,10 @@ test.beforeAll(async () => {
 test.afterAll(async () => { await demo?.server.close(); });
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
-const card = (page: Page, name = 'Redesign a prop') => page.getByRole('dialog', { name: name + ' tour' });
+const card = (page: Page) => page.getByRole('dialog', { name: 'Redesign a prop tour' });
 const variant = (page: Page) => page.getByLabel('Artwork variant');
 const divider = (page: Page) => page.getByRole('separator', { name: 'Compare scenes' });
-const row = (page: Page, name = 'Redesign a prop') => page.getByRole('button', { name: new RegExp('^' + name) });
+const row = (page: Page) => page.getByRole('button', { name: /^Redesign a prop/ });
 const lazy = /\/assets\/(Tour-|saffron)/;
 
 async function home(page: Page, { width = 1440, height = 900, reduced = false } = {}) {
@@ -31,7 +31,7 @@ const kept = (page: Page) => page.evaluate(async () => JSON.stringify([{ ...loca
   (await indexedDB.databases()).map(({ name }) => name), await caches.keys()]));
 
 /** Start the tour, then record what it asks of the network and storage, and each button it clicks. */
-async function start(page: Page, name?: string) {
+async function start(page: Page) {
   const errors: string[] = [], requests: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
@@ -55,8 +55,8 @@ async function start(page: Page, name?: string) {
   const before = await kept(page);
   await button(page, 'Tours').click();
   page.on('request', request => requests.push(request.method() + ' ' + new URL(request.url()).pathname));
-  await row(page, name).click();
-  await expect(card(page, name).getByRole('status')).not.toHaveText('Setting up the sample scene…');
+  await row(page).click();
+  await expect(card(page).getByRole('status')).not.toHaveText('Setting up the sample scene…');
   // A new sample brings a new editor, so this mark stays for as long as the sample does.
   await page.locator('.tour-stage > *').evaluate(editor => { editor.setAttribute('data-first-sample', ''); });
   return async (rebuilt = false) => {
@@ -92,8 +92,8 @@ function named(clicks: string[][]) {
 }
 
 /** The card is whole, on screen, and leaves the highlighted control clear. */
-const clear = (page: Page, name?: string) => expect(async () => {
-  const { x, y, width, height } = (await card(page, name).boundingBox())!;
+const clear = (page: Page) => expect(async () => {
+  const { x, y, width, height } = (await card(page).boundingBox())!;
   const size = page.viewportSize()!;
   expect(x >= 0 && y >= 0 && x + width <= size.width && y + height <= size.height).toBe(true);
   const ring = await page.locator('.tour-ring').boundingBox();

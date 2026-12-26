@@ -361,3 +361,15 @@ test('each tour takes 30 to 75 seconds, as the menu says', () => {
     assert.equal(time, 'About ' + Math.max(1, Math.round(seconds / 60)) + ' min');
   }
 });
+
+test('the arrange tour counts a change to either scale as a resize', async () => {
+  const { harborScene } = await import('../apps/editor/tours/saffron-quay.ts');
+  for (const axis of ['scaleX', 'scaleY'] as const) {
+    const scene = harborScene();
+    const urn = scene.layouts.landscape.placements.urn!;
+    urn.position = { x: 1197, y: 750 };
+    urn[axis] = 1.3;
+    const see = { scene: () => scene, edits: () => 2, jobs: () => [], usable: () => true, pressed: (control: string) => control === 'layer-urn', value: () => '' };
+    assert.equal(arrangeSteps[3]!.done!(see), true, axis);
+  }
+});

@@ -71,6 +71,8 @@ export type State = {
 const frame = 20;
 const limit = 10_000;
 const lead = 500, travel = 780, push = 260, settle = 300, letter = 40, leg = 880;
+// How often a drag moves. Each move draws the whole canvas again, which is slow without graphics hardware.
+const glide = 2 * frame;
 // How long an end card stays before the next tour.
 const stay = 4000;
 
@@ -157,10 +159,10 @@ export function createPlayer({ steps, hands, restage, held, reduced, onward }: {
       hands.grab(control);
       let from = 0;
       for (const to of action.by) {
-        const moves = whole ? 1 : leg / frame;
+        const moves = whole ? 1 : leg / glide;
         for (let move = 1; move <= moves; move++) {
           hands.drag(from + (to - from) * move / moves);
-          await rest(whole ? leg : frame);
+          await rest(whole ? leg : glide);
         }
         from = to;
       }

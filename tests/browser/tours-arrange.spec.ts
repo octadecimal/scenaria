@@ -290,3 +290,51 @@ test('Play all runs every tour in the list, stops for a person, resumes and ends
   await expect(page.locator('.tour-stage')).toHaveCount(0);
   await expect(button(page, 'Tours')).toBeFocused();
 });
+
+test('a narrow window holds an end card, says why and lets the person go on once it is wide', async ({ page }) => {
+  await home(page, { reduced: true });
+  await button(page, 'Tours').click();
+  await button(page, 'Play all').click();
+  const box = card(page, tours[0]!.name);
+  // Redesign a prop has eight steps.
+  for (let step = 1; step <= 8; step++) {
+    await expect(box).toContainText(step + ' of 8');
+    await button(page, step === 8 ? 'Finish' : 'Next').click();
+  }
+  const state = box.getByRole('status');
+  const next = button(page, 'Next: ' + tours[1]!.name);
+  await expect(state).toHaveText('Paused. The next tour waits for you.');
+  await page.setViewportSize({ width: 1099, height: 900 });
+  await expect(state).toHaveText('Tours need a window at least 1100 px wide. Widen this window to start one.');
+  await expect(button(page, 'Play')).toBeDisabled();
+  await expect(next).toBeDisabled();
+  await button(page, 'Play').click({ force: true });
+  await next.click({ force: true });
+  await expect(state).toHaveText(/^Tours need a window/);
+  await expect(box).toContainText('Tour 1 of');
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await expect(state).toHaveText('Paused. The next tour waits for you.');
+  await button(page, 'Play').click();
+  await expect(state).toHaveText('The next tour starts in a few seconds.');
+  await expect(card(page, tours[1]!.name)).toBeVisible();
+});
+
+// The clock holds the player's timers, so a person can act before the one that gives focus back.
+for (const way of ['a click into a field', 'Tab into the editor'] as const) {
+  test('focus stays where a person puts it with ' + way + ' as the sample appears', async ({ page }) => {
+    await page.clock.install();
+    await home(page);
+    await button(page, 'Tours').click();
+    await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 500);
+    await page.getByRole('button', { name: /^Arrange the scene/ }).click();
+    await expect(page.locator('.tour-stage .workbench')).toBeVisible();
+    const inStage = () => page.evaluate(() => !!document.activeElement!.closest('.tour-stage'));
+    if (way === 'Tab into the editor') {
+      for (let press = 0; press < 4 && !await inStage(); press++) await page.keyboard.press('Shift+Tab');
+    } else await page.getByPlaceholder('Find a prompt or message').click();
+    expect(await inStage()).toBe(true);
+    const held = await page.evaluateHandle(() => document.activeElement);
+    await page.clock.runFor(100);
+    expect(await held.evaluate(node => node === document.activeElement)).toBe(true);
+  });
+}
