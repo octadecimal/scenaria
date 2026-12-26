@@ -253,7 +253,8 @@ test('a real drag takes over from the tour’s own, and dividers let go on relea
     await expect(button(page, 'Next')).toBeEnabled();
   }
   const split = async () => Number(await divider(page).getAttribute('aria-valuenow'));
-  // Stop the clock while the tour holds the divider.
+  // From here time moves only when asked, so the divider stays where the tour holds it.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 500);
   await expect(async () => {
     await page.clock.runFor(100);
     await expect(page.locator('.tour-cursor.dragging')).toBeVisible({ timeout: 1 });
