@@ -1,4 +1,4 @@
-import type { BuiltScene, JobView } from '../../../libs/contracts/index.ts';
+import type { BuiltScene, JobView, Point } from '../../../libs/contracts/index.ts';
 import type { Control } from './controls.ts';
 
 /** What a step can ask of the sample: its saved data, and the state of marked controls. Never the wording on the page. */
@@ -11,6 +11,8 @@ export type View = {
   usable: (control: Control) => boolean;
   pressed: (control: Control) => boolean;
   value: (control: Control) => string;
+  // How many finished marks of each kind the cutout has.
+  marks: (mode: 'keep' | 'remove') => number;
 };
 type Test = (see: View) => boolean;
 
@@ -19,7 +21,9 @@ export type Action =
   | { type: string; into: Control }
   // Each number is how far from its start the control goes next, as a part of the scene's width.
   | { drag: Control; by: readonly number[] }
-  // How far along its range the slider goes, from 0 to 1.
+  // A stroke over the picture under a control, from the first point to the last, in that picture's own pixels.
+  | { mark: Control; along: readonly Point[] }
+  // How far along its range the slider goes, from 0 to 1. One already there is left alone.
   | { slide: Control; to: number }
   // Press a scene element on the canvas, where no control stands for it.
   | { pick: string }
@@ -45,8 +49,8 @@ export type Step = {
 export type Hands = View & {
   ready: () => boolean;
   reveal: (control: Control) => void;
-  // Bring the control into view, with the cursor on it.
-  point: (control: Control) => void;
+  // Bring the control into view, with the cursor on it, or on a pixel of the picture under it.
+  point: (control: Control, start?: Point) => void;
   press: () => void;
   click: (control: Control) => void;
   write: (control: Control, text: string) => void;
@@ -56,8 +60,9 @@ export type Hands = View & {
   // The cursor on a scene element, and a press on it there.
   aim: (element: string) => void;
   pick: (element: string) => void;
-  grab: (control: Control) => void;
-  drag: (part: number) => void;
+  // With a start, each point is a pixel of the picture. Without one, it is how far to go, as parts of the scene's width.
+  grab: (control: Control, start?: Point) => void;
+  drag: (to: Point) => void;
   drop: () => void;
   // The actions so far are over, so focus no longer has to stay where it was.
   settle: () => void;
@@ -85,7 +90,8 @@ const stay = 4000;
 export function playingTime(steps: readonly Step[]) {
   return steps.reduce((sum, { before, after, act = [] }) => sum + lead + before + after + act.reduce((time, action) => time
     + ('rest' in action ? action.rest : 'until' in action ? 0 : travel + settle
-      + ('type' in action ? action.type.length * letter : 'drag' in action ? action.by.length * leg : 'slide' in action ? leg : push)), 0), 0);
+      + ('type' in action ? action.type.length * letter : 'drag' in action ? action.by.length * leg
+        : 'mark' in action ? (action.along.length - 1) * leg : 'slide' in action ? leg : push)), 0), 0);
 }
 
 /**
@@ -144,11 +150,13 @@ export function createPlayer({ steps, hands, restage, held, reduced, onward }: {
     if ('rest' in action) return quick ? undefined : rest(action.rest);
     if ('until' in action) return until(mine, quick, () => action.until(hands));
     const control = 'click' in action ? action.click : 'type' in action ? action.into : 'drag' in action ? action.drag
-      : 'slide' in action ? action.slide : 'board';
+      : 'mark' in action ? action.mark : 'slide' in action ? action.slide : 'board';
+    const start = 'mark' in action ? action.along[0] : undefined;
     await until(mine, quick, () => hands.usable(control));
     if ('type' in action && hands.value(control) === action.type) return;
+    if ('slide' in action && Math.abs(hands.level(control) - action.to) < 0.001) return;
     if ('pick' in action) hands.aim(action.pick);
-    else hands.point(control);
+    else hands.point(control, start);
     if (!quick) await rest(travel);
     const whole = quick || reduced();
     if ('click' in action || 'pick' in action) {
@@ -169,12 +177,12 @@ export function createPlayer({ steps, hands, restage, held, reduced, onward }: {
         await rest(whole ? leg : frame);
       }
     } else {
-      hands.grab(control);
-      let from = 0;
-      for (const to of action.by) {
+      hands.grab(control, start);
+      let from = start ?? { x: 0, y: 0 };
+      for (const to of 'mark' in action ? action.along.slice(1) : action.by.map(x => ({ x, y: 0 }))) {
         const moves = whole ? 1 : leg / frame;
         for (let move = 1; move <= moves; move++) {
-          hands.drag(from + (to - from) * move / moves);
+          hands.drag({ x: from.x + (to.x - from.x) * move / moves, y: from.y + (to.y - from.y) * move / moves });
           await rest(whole ? leg : frame);
         }
         from = to;

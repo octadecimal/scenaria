@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { z } from 'zod';
 import type { Candidate } from '../apps/editor/live/inspection.tsx';
+import { corner, strip } from '../apps/editor/tours/cutout-steps.ts';
+import { cutoutSample, roughLantern } from '../apps/editor/tours/cutout.ts';
 import { drawSample, widerUrn } from '../apps/editor/tours/draw.ts';
 import { redesignSample } from '../apps/editor/tours/redesign.ts';
 import { createSample, type Sample, type SampleJob } from '../apps/editor/tours/sample.ts';
@@ -200,6 +202,22 @@ test('a tour can start only with finished jobs, and a finished result must bring
   assert.equal(jobs.length, 3);
 });
 
+test('asking to rebuild a flagged element ends honestly, and once for the same request', async t => {
+  const sample = open(t);
+  const command = { kind: 'retryElement', requestId: 'rebuild', issueId: 'issue', elementId: 'frame' };
+  const { id, state } = await sample.document.send('/jobs/build/control', command);
+  assert.equal(state, 'running');
+  assert.equal((await sample.document.send('/jobs/build/control', command)).id, id);
+  await t.waitFor(() => assert.equal(job(sample, id).state, 'failed'));
+  const { message } = sample.snapshot().chat.entries.at(-1)!;
+  assert.match(message.kind === 'summary' ? message.text : '', /no result ready for that request on Brass frame/);
+  // The next request is a job of its own.
+  const next = await ask(sample);
+  assert.notEqual(next.id, id);
+  await t.waitFor(() => assert.equal(job(sample, next.id).state, 'completed'));
+  await assert.rejects(sample.document.send('/jobs/build/control', { kind: 'retry', attempt: 1, acknowledged: true }), { status: 409 });
+});
+
 /** Flat pictures the size of the sample's own. The urn is a light block on a dark plate, and the concept shows another one. */
 function quay() {
   const flat = (width: number, height: number, tone: number) => new Uint8Array(width * height * 4).map((_, i) => i % 4 === 3 ? 255 : tone);
@@ -209,7 +227,16 @@ function quay() {
     if (x < 20 || x >= 198 || y < 10 || y >= 210) urn[i * 4 + 3] = 0;
   }
   return new Map([['harbor-concept', flat(1600, 900, 90)], ['plate-1', flat(1596, 896, 10)], ['urn-1', urn],
-    ['comparison-2-flux-control-result', flat(218, 220, 120)]]);
+    ['comparison-2-flux-control-result', flat(218, 220, 120)], ['right-1', lantern()]]);
+}
+/** A lantern's body with its cord, and a tassel like the sample's own. */
+function lantern() {
+  const rgba = new Uint8Array(234 * 430 * 4).fill(255);
+  for (let i = 0; i < 234 * 430; i++) {
+    const x = Math.abs(i % 234 - 117), y = Math.floor(i / 234);
+    if (y < 316 ? x > 80 : y < 356 ? x > 2 : y > 417 || x > 11 + (y - 356) / 12) rgba[i * 4 + 3] = 0;
+  }
+  return rgba;
 }
 const { room } = shapeRoom(harborScene(), 'urn')!;
 const base = { x: room.x + 75, y: 830, width: 178, height: 20 };
@@ -265,4 +292,50 @@ test('the drawing tour’s opening card shows the base wider than the urn', () =
   const alpha = Uint8Array.from({ length: width * height }, (_, i) => rgba[i * 4 + 3]!);
   assert.deepEqual({ width, height }, { width: room.width, height: room.height });
   assert.ok(outlineBounds(alpha, { width, height })!.width > 178 * 1.2);
+});
+
+test('the lantern is cut badly just where the tour marks it, and nowhere else', () => {
+  const pictures = quay();
+  const before = structuredClone(pictures);
+  const { width, height, rgba } = roughLantern(pictures);
+  const clean = pictures.get('right-1')!;
+  const near = (list: readonly { x: number; y: number }[], x: number, y: number) => list.slice(1).some((to, i) => {
+    const from = list[i]!, [dx, dy] = [to.x - from.x, to.y - from.y];
+    const t = Math.max(0, Math.min(1, ((x - from.x) * dx + (y - from.y) * dy) / (dx * dx + dy * dy)));
+    return Math.hypot(x - from.x - t * dx, y - from.y - t * dy) <= 10;
+  });
+  const wrong = { extra: 0, missing: 0 }, marked = { extra: 0, missing: 0 };
+  for (let i = 0; i < width * height; i++) {
+    const [was, now] = [clean[i * 4 + 3]!, rgba[i * 4 + 3]!];
+    if (was === now) {
+      assert.deepEqual(rgba.subarray(i * 4, i * 4 + 4), clean.subarray(i * 4, i * 4 + 4));
+      continue;
+    }
+    const [x, y] = [1288 + i % width, 130 + Math.floor(i / width)];
+    const kind = now ? 'extra' : 'missing';
+    // What came along is the concept's own.
+    if (now) assert.deepEqual([...rgba.subarray(i * 4, i * 4 + 4)], [90, 90, 90, 255]);
+    wrong[kind]++;
+    if (near(now ? strip : corner, x, y)) marked[kind]++;
+  }
+  assert.ok(wrong.extra > 1500 && wrong.missing > 200, JSON.stringify(wrong));
+  assert.ok(marked.extra / wrong.extra > 0.85 && marked.missing / wrong.missing > 0.85, JSON.stringify({ wrong, marked }));
+  assert.deepEqual(pictures, before);
+});
+
+test('in the cutout tour any marks on the flagged lantern bring the clean one', async t => {
+  const pictures = quay();
+  const sample = open(t, cutoutSample(pictures));
+  await ready(t, sample);
+  const flag = sample.snapshot().chat.entries.find(({ message }) => message.kind === 'issue')!.message;
+  assert.equal(flag.kind === 'issue' && flag.elementId, 'right');
+  assert.notDeepEqual(sample.document.artwork().get('right-1'), pictures.get('right-1'));
+  const mark = (elementId: string) => sample.document.send('/refinements', { requestId: 'mark-' + elementId, sourceId: 'painting', maskId: elementId + '-cutout',
+    payload: { kind: 'refine', elementId, variantId: live(sample, elementId), revisionId: sample.controller.scene.revisionId,
+      change: { kind: 'mask', marks: [{ mode: 'keep', radius: 4, points: [{ x: 5, y: 5 }] }] } } });
+  const { id } = await mark('right');
+  await t.waitFor(() => assert.equal(job(sample, id).state, 'completed'));
+  assert.equal(sample.document.artwork().get(id + '-result'), pictures.get('right-1'));
+  const other = await mark('left');
+  await t.waitFor(() => assert.equal(job(sample, other.id).state, 'failed'));
 });

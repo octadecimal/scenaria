@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { drawSteps, wider } from '../../apps/editor/tours/draw-steps.ts';
+import { tours } from '../../apps/editor/tours/list.ts';
 import { homePreview } from '../home-preview.ts';
 
 let demo: Awaited<ReturnType<typeof homePreview>>;
@@ -166,8 +167,8 @@ for (const [columns, rows] of [[1440, 900], [1100, 720]] as const) {
     await page.keyboard.press('Enter');
     await expect(card(page).getByRole('heading')).toHaveText('That’s a drawn change');
     await expect(variant(page)).toHaveValue('sample-job-1-result');
-    // Nothing follows the last tour.
-    await expect(page.getByRole('button', { name: /^Next: / })).toHaveCount(0);
+    const following = tours[tours.findIndex(({ id }) => id === 'draw') + 1]!;
+    await expect(page.getByRole('button', { name: /^Next: / })).toHaveText('Next: ' + following.name);
     named(await finish());
   });
 }

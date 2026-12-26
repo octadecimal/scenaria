@@ -4,6 +4,8 @@ import { Button } from '../../../libs/ui/index.tsx';
 import { HomeLink } from '../BrandMark.tsx';
 import { arrangeSteps } from './arrange-steps.ts';
 import { arrangeSample } from './arrange.ts';
+import { cutoutSteps } from './cutout-steps.ts';
+import { cutoutSample, roughLantern } from './cutout.ts';
 import { drawSteps } from './draw-steps.ts';
 import { drawSample, widerUrn } from './draw.ts';
 import type { Session } from '../home/http.ts';
@@ -37,6 +39,12 @@ const corner = [
   { id: 'frame-1', x: -750, y: -310, width: 900, height: 560 },
   { id: 'right-1', x: 188, y: -330, width: 234, height: 430 },
 ];
+// The tassel of the lowered lantern, from 1300 × 560 of the scene.
+const tassel = [
+  { id: 'plate-1', x: -1328, y: -548, width: 1596, height: 896 },
+  { id: 'urn-1', x: -34, y: 90, width: 218, height: 220 },
+];
+const lantern = { x: -42, y: -330, width: 234, height: 430 };
 const scripts: Record<Listing['id'], Script> = {
   redesign: { sample: redesignSample, steps: redesignSteps,
     pair: { width: 218, height: 220, before: [urn], after: [{ ...urn, id: 'comparison-2-flux-control-result' }] },
@@ -48,6 +56,9 @@ const scripts: Record<Listing['id'], Script> = {
   draw: { sample: drawSample, steps: drawSteps,
     pair: { width: 328, height: 253, before: [{ ...urn, x: 55, y: 22 }], after: [{ make: widerUrn, x: 0, y: 0, width: 328, height: 253 }] },
     end: { title: 'That’s a drawn change', body: 'Ask, draw, paint, compare, apply. Your original stays saved if you change your mind.' } },
+  cutout: { sample: cutoutSample, steps: cutoutSteps,
+    pair: { width: 150, height: 130, before: [...tassel, { ...lantern, make: roughLantern }], after: [...tassel, { ...lantern, id: 'right-1' }] },
+    end: { title: 'That’s a clean edge', body: 'Inspect, mark, refine, compare, apply. Your original stays saved if you change your mind.' } },
 };
 
 export async function openTour() {

@@ -1,4 +1,4 @@
-import { ChatPage, JobSnapshot, SubmitRefinement, type BuiltScene, type ChatMessage, type JobControl, type JobPayload, type JobView,
+import { ChatPage, JobControl, JobSnapshot, SubmitRefinement, type BuiltScene, type ChatMessage, type JobPayload, type JobView,
   type Point, type VariantRef, type Workflow } from '../../../libs/contracts/index.ts';
 import { JobHttpError } from '../../../libs/job-client/index.ts';
 import { outlineWorkflow, planRefinementRoute } from '../../../libs/refinements/routing.ts';
@@ -65,6 +65,8 @@ export function createSample(input: SampleInput, { confirm, stepMs = () => 480 }
   const pictures = new Map(input.pictures);
   const drawings = new Map<string, SavedDrawing>();
   const requests = new Map<string, SampleRequest>();
+  // Which element each request to rebuild a flagged one was about. No tour has a result for those.
+  const rebuilds = new Map<string, string>();
   const candidates = new Map<string, Omit<Candidate, 'current' | 'currentRevision' | 'superseded' | 'pivot'>>();
   let scene = structuredClone(input.scene);
   let revisions = 0;
@@ -142,13 +144,14 @@ export function createSample(input: SampleInput, { confirm, stepMs = () => 480 }
     running = undefined;
   }
   async function finish(run: NonNullable<typeof running>) {
-    const request = requests.get(run.id)!;
+    const request = requests.get(run.id);
     let result: SampleResult | undefined;
-    try { result = await input.result(request, pictures); } catch (error) { console.error('Sample result failed', error); }
+    try { result = request && await input.result(request, pictures); } catch (error) { console.error('Sample result failed', error); }
     if (running !== run || stop.signal.aborted) return;
-    const { name } = prop(request.elementId)!.element;
+    const elementId = request?.elementId ?? rebuilds.get(run.id);
+    const { name } = scene.hierarchy.elements.find(element => element.id === elementId)!;
     running = undefined;
-    if (result) {
+    if (request && result) {
       const held = hold(run.id, request, result);
       say(run.id, { kind: 'summary', text: name + ' variant is ready.' });
       update(run.id, { state: 'completed', progress: 1, result: held });
@@ -159,22 +162,28 @@ export function createSample(input: SampleInput, { confirm, stepMs = () => 480 }
     work();
   }
 
-  function submit(command: object) {
-    const { requestId, payload } = SubmitRefinement.parse(command);
-    const { elementId, change } = payload;
+  /** Add a job for a request, unless the same one already did. */
+  function queue(requestId: string, begin: (id: string) => ChatMessage) {
     const repeated = jobs.find(job => job.requestId === requestId);
     if (repeated) return repeated;
-    const original = prop(elementId)?.variant;
-    if (!original || original.id !== payload.variantId || scene.revisionId !== payload.revisionId) throw new JobHttpError(409);
-    const id = 'sample-job-' + (requests.size + 1);
-    requests.set(id, { elementId, change, original });
+    const id = 'sample-job-' + (requests.size + rebuilds.size + 1);
+    const message = begin(id);
     jobs = [...jobs, { id, requestId, state: 'queued', progress: 0, pauseRequested: false, attempt: 1, warning: null, result: null }];
-    const { revisionId, variantId } = payload;
-    say(id, change.kind === 'mask' ? { kind: 'action', action: { kind: 'refine', elementId, revisionId, variantId } }
-      : { kind: 'prompt', prompt: change.prompt, elementId });
+    say(id, message);
     publish();
     work();
     return jobs.find(job => job.id === id)!;
+  }
+  function submit(command: object) {
+    const { requestId, payload } = SubmitRefinement.parse(command);
+    const { elementId, change, revisionId, variantId } = payload;
+    return queue(requestId, id => {
+      const original = prop(elementId)?.variant;
+      if (!original || original.id !== variantId || scene.revisionId !== revisionId) throw new JobHttpError(409);
+      requests.set(id, { elementId, change, original });
+      return change.kind === 'mask' ? { kind: 'action', action: { kind: 'refine', elementId, revisionId, variantId } }
+        : { kind: 'prompt', prompt: change.prompt, elementId };
+    });
   }
   function control(id: string, action: JobControl) {
     const { state } = jobs.find(job => job.id === id) ?? {};
@@ -259,9 +268,14 @@ export function createSample(input: SampleInput, { confirm, stepMs = () => 480 }
         pivot: pivots?.[variant.id] ?? kept ?? variant.pivot });
     },
     async send(suffix, command) {
-      // The editor can also ask to rebuild a flagged element. A sample has nothing to rebuild it with.
-      if (suffix !== '/refinements') throw new JobHttpError(409);
-      return submit(command);
+      if (suffix === '/refinements') return submit(command);
+      // The editor can also ask to rebuild a flagged element.
+      const action = JobControl.parse(command);
+      if (action.kind !== 'retryElement') throw new JobHttpError(409);
+      return queue(action.requestId, id => {
+        rebuilds.set(id, action.elementId);
+        return { kind: 'action', action };
+      });
     },
     apply: (item, allowOverride = true) => async () => {
       const { inverse } = select(item, allowOverride);

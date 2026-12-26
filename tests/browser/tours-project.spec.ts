@@ -317,15 +317,17 @@ test('every gesture held in a project ends before a tour hides it', async ({ pag
     await saved(page);
 
     // A press on a button counts too: letting go is what clicks it.
-    // A layer far enough down the list that the open menu doesn't cover it.
-    const lockButton = button(page, 'Lock Garden');
-    await lockButton.hover();
+    // This one is far enough down that the open menu doesn't cover it.
+    await button(page, 'Hide').hover();
     await page.mouse.down();
     await startHeld(page);
     await page.mouse.up();
     await covered(page);
-    expect(lock(stack, 'plate')).toBe('all');
+    expect(pose(stack).visible).toBe(false);
     await exit(page);
+    await button(page, 'Undo').click();
+    await expect.poll(() => pose(stack).visible).toBe(true);
+    await saved(page);
 
     await button(page, 'Refine cutout').click();
     const overlay = page.getByRole('img', { name: 'Mark source' });

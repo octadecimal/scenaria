@@ -3,8 +3,10 @@ import { z } from 'zod';
 import { Id, Point, ShapeDrawing, VariantRef, Workflow, type BuiltScene, type Region } from '../../../libs/contracts/index.ts';
 import { conceptView, sceneView } from '../../../libs/renderer/index.ts';
 import { transformPoint, type Matrix } from '../../../libs/scene/drawing.ts';
+import { capturePointer } from '../../../libs/ui/index.tsx';
 import { sourceMatrix } from '../production/brush.ts';
 import type { Inspection } from '../scene/Canvas.tsx';
+import { tour } from '../tours/controls.ts';
 
 export const Candidate = z.object({
   jobId: Id, elementId: Id, variantId: Id, currentRevision: Id, current: Id,
@@ -26,12 +28,15 @@ function Strokes({ brush, matrix, source, crop }: {
   brush: Brush; matrix: Matrix; source: VariantRef['crop']['source']; crop: Region;
 }) {
   const pending = useRef<{ pointer: number; mark: Mark } | null>(null);
+  // Pointers pressed here. A tour's own can't be captured, and draws all the same.
+  const pressed = useRef(new Set<number>());
   const [draft, draw] = useState<Mark>();
   const group = useRef<SVGGElement>(null);
   const { a, b, c, d, tx, ty } = matrix;
   // A conflict or canvas error can remove the SVG before pointer capture is lost.
   const { cancel } = brush;
   useLayoutEffect(() => () => {
+    pressed.current.clear();
     if (!pending.current) return;
     pending.current = null;
     cancel();
@@ -43,9 +48,10 @@ function Strokes({ brush, matrix, source, crop }: {
     const { x, y } = new DOMPoint(e.clientX, e.clientY).matrixTransform(inverse);
     if (e.type === 'pointerdown') {
       if (pending.current || e.button !== 0) return;
-      e.currentTarget.setPointerCapture(e.pointerId);
+      capturePointer(e);
+      pressed.current.add(e.pointerId);
     }
-    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    if (!pressed.current.has(e.pointerId)) return;
     // Split at the source boundary. Do not join a stroke across an excursion.
     const inside = x >= 0 && y >= 0 && x < source.width && y < source.height;
     if (inside) {
@@ -63,17 +69,22 @@ function Strokes({ brush, matrix, source, crop }: {
       draw(undefined);
     }
   }
-  return <svg className="live-marks" aria-label="Mark source" role="img"
+  function end({ type, pointerId }: PointerEvent) {
+    pressed.current.delete(pointerId);
+    // A finished stroke is already committed. Any other leaves no mark, and losing capture ends whichever one is drawn.
+    if (!pending.current || (type !== 'lostpointercapture' && pending.current.pointer !== pointerId)) return;
+    brush.cancel();
+    pending.current = null;
+    draw(undefined);
+  }
+  return <svg {...tour('marks')} className="live-marks" aria-label="Mark source" role="img"
     viewBox={[crop.x, crop.y, crop.width, crop.height].join(' ')} preserveAspectRatio="none"
-    onPointerDown={pointer} onPointerMove={pointer} onPointerUp={pointer}
-    onLostPointerCapture={() => {
-      if (pending.current) brush.cancel();
-      pending.current = null;
-      draw(undefined);
-    }}>
-    <g ref={group} transform={'matrix(' + [a, b, c, d, tx, ty].join(' ') + ')'}>
+    onPointerDown={pointer} onPointerMove={pointer} onPointerUp={event => { pointer(event); end(event); }}
+    onPointerCancel={end} onLostPointerCapture={end}>
+    {/* A press must not land on a line, because a stroke that it cancels takes the line away and the press with it. */}
+    <g ref={group} pointerEvents="none" transform={'matrix(' + [a, b, c, d, tx, ty].join(' ') + ')'}>
       {[...brush.marks, ...draft ? [draft] : []].map(({ mode, points, radius }, i) =>
-        <polyline key={i} fill="none" stroke={mode === 'keep' ? '#4cf7ca' : '#ff5478'}
+        <polyline key={i} data-mark={i < brush.marks.length ? mode : undefined} fill="none" stroke={mode === 'keep' ? '#4cf7ca' : '#ff5478'}
           strokeWidth={2 * radius} strokeLinecap="round" strokeLinejoin="round" opacity=".8"
           points={[points[0]!, ...points].map(p => p.x + ',' + p.y).join(' ')} />)}
     </g>

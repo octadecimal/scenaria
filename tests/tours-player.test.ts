@@ -3,6 +3,7 @@ import test, { type TestContext } from 'node:test';
 import { tours, watchOnly } from '../apps/editor/tours/list.ts';
 import { createPlayer, playingTime, type Hands, type Step } from '../apps/editor/tours/player.ts';
 import { arrangeSteps } from '../apps/editor/tours/arrange-steps.ts';
+import { cutoutSteps } from '../apps/editor/tours/cutout-steps.ts';
 import { drawSteps } from '../apps/editor/tours/draw-steps.ts';
 import { redesignSteps } from '../apps/editor/tours/redesign-steps.ts';
 
@@ -20,7 +21,7 @@ const steps: readonly Step[] = [
 function open(t: TestContext, { reduced = false, list = steps, series = false }: { reduced?: boolean; list?: readonly Step[]; series?: boolean } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   t.mock.method(console, 'error', () => {});
-  const page = { builds: 0, held: false, missing: '', log: [] as string[], text: '', clicked: new Set<string>(), drag: undefined as number | undefined, dragged: false, result: true, cursor: '', onward: 0, slid: [] as number[], settled: 0 };
+  const page = { builds: 0, held: false, missing: '', log: [] as string[], text: '', clicked: new Set<string>(), drag: undefined as number | undefined, dragged: false, result: true, cursor: '', onward: 0, slid: [] as number[], drawn: [] as [number, number][], settled: 0 };
   const reset = () => Object.assign(page, { text: '', clicked: new Set(), drag: undefined, dragged: false, log: [], cursor: '' });
   const see: Pick<Hands, 'usable' | 'pressed' | 'value'> = {
     usable: control => control !== page.missing && (control === 'candidate' ? page.result && page.clicked.has('generate')
@@ -31,8 +32,8 @@ function open(t: TestContext, { reduced = false, list = steps, series = false }:
   const player = createPlayer({ steps: list, reduced: () => reduced, held: () => page.held,
     onward: series ? () => { page.onward++; } : undefined,
     async restage() { reset(); page.builds++; },
-    hands: { ...see, scene: () => { throw new Error('No scene here'); }, edits: () => 0, jobs: () => [], ready: () => true, reveal() {},
-      point(control) { page.cursor = 'on ' + control; },
+    hands: { ...see, scene: () => { throw new Error('No scene here'); }, marks: () => 0, edits: () => 0, jobs: () => [], ready: () => true, reveal() {},
+      point(control, start) { page.cursor = 'on ' + control + (start ? ' at ' + start.x + ',' + start.y : ''); },
       aim(element) { page.cursor = 'on ' + element; },
       pick(element) { page.cursor = 'picked'; page.log.push('pick ' + element); },
       press() { page.cursor = 'pressing'; },
@@ -42,7 +43,7 @@ function open(t: TestContext, { reduced = false, list = steps, series = false }:
       slide(_, part) { page.slid.push(part); },
       settle() { page.settled++; },
       grab() { page.drag = 0; },
-      drag(part) { page.drag = part; },
+      drag({ x, y }) { page.drag = x; page.drawn.push([x, y]); },
       drop() { page.drag = undefined; page.dragged = true; page.log.push('drop'); },
       release() { if (page.drag !== undefined) page.log.push('cancel'); page.drag = undefined; } } });
   t.after(player.stop);
@@ -290,6 +291,39 @@ test('a slider moves on from where it is, stops for a person, and moves at once 
   assert.ok(page.settled > 0);
 });
 
+test('a slider that is already there stays, and takes no time', async t => {
+  const { page, run, at } = open(t, { list: [{ ...card, title: 'Slide', act: [{ slide: 'width', to: 0.2 }, { click: 'paint' }] }] });
+  await run(500 + 1000 + 780 + 260 + 100);
+  assert.deepEqual([page.slid, page.log, at()], [[], ['click paint'], [0, 'playing']]);
+});
+
+const stroke: readonly Step[] = [{ ...card, title: 'Mark', act: [{ mark: 'marks', along: [{ x: 10, y: 5 }, { x: 30, y: 25 }, { x: 30, y: 65 }] }] },
+  { ...card, title: 'Last' }];
+test('a stroke starts at its first point, goes through each of the others and ends', async t => {
+  const { page, into, reach } = open(t, { list: stroke });
+  await into(0, () => page.cursor === 'on marks at 10,5');
+  assert.equal(page.drawn.length, 0);
+  await reach(1);
+  assert.deepEqual([page.drawn[0]!.map(Math.round), page.drawn.at(-1), page.log], [[10, 5], [30, 65], ['drop']]);
+  assert.ok(page.drawn.some(([x, y]) => x === 30 && y === 25));
+  assert.ok(page.drawn.every(([x, y]) => y > 25 ? x === 30 : Math.abs(y - x + 5) < 1e-9));
+  assert.ok(playingTime(stroke) - playingTime(stroke.map(step => ({ ...step, act: [] }))) === 780 + 300 + 2 * 880);
+});
+
+test('taking over in the middle of a stroke cancels it, and Next draws it at once', async t => {
+  const { page, player, run, into, reach } = open(t, { list: stroke });
+  await into(0, () => page.drawn.length > 10);
+  player.takeOver();
+  assert.deepEqual(page.log, ['cancel']);
+  const { length } = page.drawn;
+  await run(5000);
+  assert.equal(page.drawn.length, length);
+  page.drawn = [];
+  player.next();
+  await reach(1);
+  assert.deepEqual([page.drawn, page.log], [[[30, 25], [30, 65]], ['drop']]);
+});
+
 test('the drawing tour says when an account can’t do the same', () => {
   const draw = tours.find(({ id }) => id === 'draw')!;
   const local = { localMaterialRouting: true } as const;
@@ -380,12 +414,12 @@ test('a tour on its own has no time running at its end', async t => {
 test('the arrange tour starts from where the sample’s urn is', async () => {
   const { harborScene } = await import('../apps/editor/tours/saffron-quay.ts');
   const scene = harborScene();
-  const see = { scene: () => scene, edits: () => 0, jobs: () => [], usable: () => true, pressed: (control: string) => control === 'layer-urn', value: () => '' };
+  const see = { scene: () => scene, edits: () => 0, jobs: () => [], marks: () => 0, usable: () => true, pressed: (control: string) => control === 'layer-urn', value: () => '' };
   assert.equal(arrangeSteps[1]!.done!(see), true);
 });
 
 test('each tour takes 30 to 75 seconds, as the menu says', () => {
-  const lists = { redesign: redesignSteps, arrange: arrangeSteps, draw: drawSteps };
+  const lists = { redesign: redesignSteps, arrange: arrangeSteps, draw: drawSteps, cutout: cutoutSteps };
   for (const { id, time } of tours) {
     const seconds = playingTime(lists[id]) / 1000;
     assert.ok(seconds >= 30 && seconds <= 75, id + ' takes ' + seconds + ' seconds');
@@ -400,7 +434,7 @@ test('the arrange tour counts a change to either scale as a resize', async () =>
     const urn = scene.layouts.landscape.placements.urn!;
     urn.position = { x: 1197, y: 750 };
     urn[axis] = 1.3;
-    const see = { scene: () => scene, edits: () => 2, jobs: () => [], usable: () => true, pressed: (control: string) => control === 'layer-urn', value: () => '' };
+    const see = { scene: () => scene, edits: () => 2, jobs: () => [], marks: () => 0, usable: () => true, pressed: (control: string) => control === 'layer-urn', value: () => '' };
     assert.equal(arrangeSteps[3]!.done!(see), true, axis);
   }
 });
