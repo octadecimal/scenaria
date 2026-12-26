@@ -1,12 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
-import { drawingBudget, drawingWork, opWork, type BuiltScene, type Dimensions, type Point, type Region, type ShapeDrawing, type ShapeOp,
-  type VariantRef } from '../../../libs/contracts/index.ts';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { drawingBudget, drawingWork, opWork, type BuiltScene, type Dimensions, type Point, type Region, type ShapeDrawing, type ShapeOp } from '../../../libs/contracts/index.ts';
 import { fitsDrawing, fitStroke, hasRoom, nudgePart, outlineBounds, propSwatches, redraw, shapeRoom, simplifyStroke, widestStretch,
   type Picture, type Room, type RoomLimit } from '../../../libs/shapes/index.ts';
 import { Button } from '../../../libs/ui/index.tsx';
+import { tour, type Control } from '../tours/controls.ts';
+import { basePicture, cutoutIn, defaultPart, type Files } from './cutout.ts';
 import type { Drawings, SavedDrawing } from './drawings.ts';
 
-type Files = ReadonlyMap<string, Uint8Array>;
 export type Tool = ShapeOp['tool'];
 type Step = {
   variantId: string; elementId: string; name: string; prompt: string;
@@ -24,29 +24,6 @@ function prop(scene: BuiltScene, elementId: string) {
   return variant && { element, variant };
 }
 
-/** A cutout placed in a room-sized picture, at its place in the source picture. */
-export function cutoutIn(variant: VariantRef, room: Region, files: Files): Picture | undefined {
-  const cut = files.get(variant.id);
-  const { region, output } = variant.crop;
-  if (!cut || cut.length !== output.width * output.height * 4) return;
-  const rgba = new Uint8Array(room.width * room.height * 4), alpha = new Uint8Array(room.width * room.height);
-  for (let y = 0; y < region.height; y++) {
-    const row = y + region.y - room.y;
-    if (row < 0 || row >= room.height) continue;
-    const sy = Math.min(output.height - 1, Math.floor((y + 0.5) * output.height / region.height));
-    for (let x = 0; x < region.width; x++) {
-      const column = x + region.x - room.x;
-      if (column < 0 || column >= room.width) continue;
-      const sx = Math.min(output.width - 1, Math.floor((x + 0.5) * output.width / region.width));
-      const from = 4 * (sy * output.width + sx), to = row * room.width + column;
-      rgba.set(cut.subarray(from, from + 3), to * 4);
-      rgba[to * 4 + 3] = 255;
-      alpha[to] = cut[from + 3]!;
-    }
-  }
-  return { width: room.width, height: room.height, rgba, alpha };
-}
-
 /** The room a registered prop can be redrawn in, if its outline has any space there. */
 export function drawingRoom(scene: BuiltScene, elementId: string, files: Files): Room | undefined {
   const target = prop(scene, elementId);
@@ -54,19 +31,6 @@ export function drawingRoom(scene: BuiltScene, elementId: string, files: Files):
   const found = shapeRoom(scene, elementId);
   const picture = found && cutoutIn(target.variant, found.room, files);
   return picture && hasRoom(picture.alpha, found.room) ? found : undefined;
-}
-
-// The worker starts from the source picture's own pixels, so the preview does too.
-function basePicture(variant: VariantRef, room: Region, files: Files) {
-  const picture = cutoutIn(variant, room, files);
-  const source = files.get(variant.sourceId);
-  const { width, height } = variant.crop.source;
-  if (!picture || !source || source.length !== width * height * 4) return;
-  for (let y = 0; y < room.height; y++) {
-    const from = 4 * ((y + room.y) * width + room.x);
-    picture.rgba.set(source.subarray(from, from + room.width * 4), y * room.width * 4);
-  }
-  return picture;
 }
 
 function bitmap({ width, height, rgba, alpha }: Picture) {
@@ -136,7 +100,9 @@ function paintRoom(ctx: CanvasRenderingContext2D, into: Region, { room: found, i
   ctx.translate(view.x, view.y);
   ctx.scale(view.scale, view.scale);
   ctx.beginPath();
-  ctx.rect(outer.x, outer.y, outer.width, outer.height);
+  // A title stays whole where the margin above a small room is too thin for it.
+  const above = title ? Math.max(0, 24 * px - margin) : 0;
+  ctx.rect(outer.x, outer.y - above, outer.width, outer.height + above);
   ctx.clip();
   ctx.fillStyle = '#3a3633';
   ctx.fillRect(room.x, room.y, room.width, room.height);
@@ -358,16 +324,16 @@ function Pad({ step, picture, brush, allow, tool, part, showOriginal, busy, stro
       aria-label={'Drawing of ' + step.name + '. Use the tools in the Inspector.'}
       onPointerDown={pointer} onPointerMove={pointer} onPointerUp={pointer}
       onLostPointerCapture={() => { if (drag.current) end(); }} />
-    {shown && !busy && <div className="shape-part" tabIndex={box ? -1 : 0} role="group" onKeyDown={keys}
+    {shown && !busy && <div {...tour('part')} className="shape-part" tabIndex={box ? -1 : 0} role="group" onKeyDown={keys}
       aria-label="Part to stretch. Arrow keys move it. Shift and arrow keys resize it."
       style={{ left: shown.x * scale + x, top: shown.y * scale + y, width: shown.width * scale, height: shown.height * scale }} />}
   </div>;
 }
 
-function Range({ label, min, max, value, disabled, change }: {
-  label: string; min: number; max: number; value: number; disabled?: boolean; change: (value: number) => void;
+function Range({ label, min, max, value, disabled, change, name }: {
+  label: string; name?: Control; min: number; max: number; value: number; disabled?: boolean; change: (value: number) => void;
 }) {
-  return <label>{label}<input type="range" min={min} max={max} value={value} disabled={disabled}
+  return <label>{label}<input {...name && tour(name)} type="range" min={min} max={max} value={value} disabled={disabled}
     onChange={event => change(Number(event.target.value))} /></label>;
 }
 
@@ -416,28 +382,23 @@ export function useShapeStep({ scene, files, drawings, load, paint, ready, runni
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stale]);
   // Keyboard focus follows the step: to its tools when it opens, and to Cancel while it is painted.
+  // It moves as they appear, so a tour that opened the step knows when to take it back.
   const opened = step ? step.elementId + ':' + step.variantId : '';
   const waiting = !!running;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!opened) return;
     const controls = panel.current;
     (controls?.querySelector<HTMLElement>('[role="group"] button[aria-pressed="true"]') ?? controls?.querySelector('button'))?.focus();
   }, [opened, waiting]);
 
-  // Focus moves on once the change is drawn, unless the artist has moved it by then.
-  function focus(label: string) {
+  // Focus moves on once the change is drawn, unless the artist has moved it by then. A tour's click leaves it alone.
+  function focus(label: string, { isTrusted }: MouseEvent) {
+    if (!isTrusted) return;
     const from = document.activeElement;
     requestAnimationFrame(() => {
       if (![from, document.body].includes(document.activeElement)) return;
       [...panel.current?.querySelectorAll('button') ?? []].find(button => button.textContent === label)?.focus();
     });
-  }
-  function defaultPart(base: Picture, within: Region): Region | undefined {
-    const bounds = outlineBounds(base.alpha, within);
-    if (!bounds) return;
-    const height = Math.max(4, Math.round(bounds.height * 0.16) + 1);
-    const left = Math.max(0, bounds.x - 3), right = Math.min(within.width, bounds.x + bounds.width + 3);
-    return { x: within.x + left, y: within.y + bounds.y + bounds.height - height, width: right - left, height };
   }
   function choose(next: Tool, from = step) {
     setTool(next);
@@ -554,8 +515,8 @@ export function useShapeStep({ scene, files, drawings, load, paint, ready, runni
     const count = ops.length;
     const max = part ? Math.max(100, Math.round(widest / part.width * 100)) : 100;
     const percent = part ? Math.round(width / part.width * 100) : 100;
-    const toolButton = (id: Tool, label: string) => <Button aria-pressed={tool === id} disabled={sending}
-      onClick={() => { choose(id); focus(label); }}>{label}</Button>;
+    const toolButton = (id: Tool, label: string) => <Button {...id === 'stretch' && tour(id)} aria-pressed={tool === id} disabled={sending}
+      onClick={event => { choose(id); focus(label, event); }}>{label}</Button>;
     inspector = <div className="shape-controls" ref={panel}>
       <div className="comparison-target"><h3>Draw the change</h3><span className="conversation-chip">Structure Control</span></div>
       <blockquote>{step.prompt}</blockquote>
@@ -580,7 +541,7 @@ export function useShapeStep({ scene, files, drawings, load, paint, ready, runni
         <p className="shape-quiet">For a wider part, such as a base. Drag a box over it, or move the box with the arrow
           keys, then set its width. Each stretched part gets a lit top edge, so two parts read as two steps.</p>
         {/* One step is one source pixel, so a small part can still be widened by keyboard. */}
-        <Range label={'Width · ' + percent + '%'} min={part?.width ?? 0} max={Math.max(widest, part?.width ?? 0)} value={width}
+        <Range name="width" label={'Width · ' + percent + '%'} min={part?.width ?? 0} max={Math.max(widest, part?.width ?? 0)} value={width}
           disabled={!part || widest <= part.width || sending} change={stretchTo} />
         <p className="shape-quiet">{!part ? 'No part chosen yet.' : widest <= part.width ? 'No room to widen this part.'
           : max <= 100 ? 'Only ' + (widest - part.width) + ' source px wider fits in the room.'
@@ -593,21 +554,21 @@ export function useShapeStep({ scene, files, drawings, load, paint, ready, runni
       {/* Always present, so a notice is announced when it arrives. */}
       <p className="shape-note" role="status">{note}</p>
       <div className="scene-row">
-        <Button disabled={!count || sending} onClick={() => {
+        <Button disabled={!count || sending} onClick={event => {
           setOps(ops.slice(0, -1));
           setLive(false);
-          focus(count > 1 ? 'Undo' : 'Brush');
+          focus(count > 1 ? 'Undo' : 'Brush', event);
         }}>Undo</Button>
-        <Button disabled={!count || sending} onClick={() => {
+        <Button disabled={!count || sending} onClick={event => {
           setOps([]);
           setLive(false);
-          focus('Brush');
+          focus('Brush', event);
         }}>Reset</Button>
       </div>
       <label className="shape-check"><input type="checkbox" checked={showOriginal}
         onChange={event => setShowOriginal(event.target.checked)} />Show the original on the canvas</label>
       <p className="shape-warning">The whole prop is painted again, so small details can shift. The original is kept.</p>
-      <Button tone="primary" disabled={!count || !ready || sending} aria-busy={sending} aria-describedby="shape-why"
+      <Button {...tour('paint')} tone="primary" disabled={!count || !ready || sending} aria-busy={sending} aria-describedby="shape-why"
         onClick={() => send()}>Paint from drawing</Button>
       <p className="shape-quiet" id="shape-why">{sending ? 'Sending your drawing…' : !count ? 'Nothing is drawn yet. Change the outline first.'
         : count + (count === 1 ? ' change' : ' changes') + ' drawn. Takes about 20 seconds.'}</p>

@@ -19,7 +19,8 @@ import { Thumbnail, useThumbnails } from './Thumbnail.tsx';
 import type { Access, DocumentSession, SceneClient } from './session.ts';
 import { tour } from '../tours/controls.ts';
 import { shapeRoom } from '../../../libs/shapes/index.ts';
-import { cutoutIn, drawingRoom, savedDrawing, SideBySide, useShapeStep, type ShapeRequest } from './shape.tsx';
+import { cutoutIn } from './cutout.ts';
+import { drawingRoom, savedDrawing, SideBySide, useShapeStep, type ShapeRequest } from './shape.tsx';
 
 type Props = Pick<Access, 'project' | 'signal' | 'expire'> & {
   account: Omit<Session, 'csrfToken'>; client: SceneClient;
@@ -732,8 +733,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         {!mode.drawing && submitted(mode) && <p>These marks were submitted. Change them to refine again.</p>}
       </>}
       {item && !redesign && (pair ? <div className="scene-row" role="group" aria-label="View" ref={pairView}>
-        <Button aria-pressed={sideBySide} onClick={() => setSideBySide(true)}>Side by side</Button>
-        <Button aria-pressed={!sideBySide} onClick={() => { isolate(false); setSideBySide(false); }}>In scene</Button>
+        <Button {...tour('side-by-side')} aria-pressed={sideBySide} onClick={() => setSideBySide(true)}>Side by side</Button>
+        <Button {...tour('in-scene')} aria-pressed={!sideBySide} onClick={() => { isolate(false); setSideBySide(false); }}>In scene</Button>
       </div> : <div className="scene-row">
         <Button {...tour('isolated')} aria-pressed={isolated} onClick={() => isolate(true)}>Isolated</Button>
         <Button {...tour('in-scene')} aria-pressed={!isolated} onClick={() => isolate(false)}>In scene</Button>
@@ -951,7 +952,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
             : plannedRoute.reason === 'structural' ? ' (structural changes stay on standard variant)'
             : ''}
         </p>}
-        {draws ? <Button tone="primary" disabled={!ready || !canGenerate || pending || painting.has(selected)}
+        {draws ? <Button {...tour('draw')} tone="primary" disabled={!ready || !canGenerate || pending || painting.has(selected)}
           onClick={() => draw(selected, prompt.trim())}>Draw the change</Button>
           : <Button {...tour('generate')} disabled={!ready || !canGenerate || !prompt.trim()}
             onClick={() => refine({ kind: 'prompt', prompt })}>Generate variant</Button>}
