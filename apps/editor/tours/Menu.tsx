@@ -37,7 +37,7 @@ export function Tours({ session, scene, start, disabled = false, opened }: {
   const wide = useMedia(roomy);
   const attempt = useRef(0);
   const entry = useRef<HTMLDivElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   // Pointers pressed outside the menu. Letting go can still make an edit, a mark or a stroke.
   const held = useRef(new Map<number, PointerEvent>());
   const released = useRef(() => {});
@@ -82,8 +82,12 @@ export function Tours({ session, scene, start, disabled = false, opened }: {
     };
   }, [open]);
   useLayoutEffect(() => {
-    if (open) (menu.current?.querySelector<HTMLElement>('button:enabled') ?? menu.current)?.focus();
+    if (open) (list.current?.querySelector<HTMLElement>('button:enabled') ?? list.current)?.focus();
   }, [open]);
+  // A note takes its room from the list, which can cover the row that was just pressed.
+  useLayoutEffect(() => {
+    if (note) list.current?.querySelector(':focus')?.scrollIntoView({ block: 'nearest' });
+  }, [note]);
 
   async function begin(listing: Listing) {
     const mine = ++attempt.current;
@@ -135,17 +139,20 @@ export function Tours({ session, scene, start, disabled = false, opened }: {
         <circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" />
         <path d="M5.7 4.4v5.2L9.8 7z" fill="currentColor" />
       </svg><span>Tours</span></Button>
-    {open && <div className="tour-menu" role="dialog" aria-label="Tours" tabIndex={-1} ref={menu}>
-      <h2>Tours</h2>
-      <p>Short walkthroughs in a sample scene. Your own projects aren’t touched.</p>
-      <Button className="tour-all" disabled={!wide} onClick={() => begin({ ...tours[0]!, series: true })}>Play all</Button>
-      <ul>{tours.map(listing => {
-        const limit = watchOnly(listing, session);
-        return <li key={listing.id}><button type="button" className="tour-row" disabled={!wide} onClick={() => begin(listing)}>
-          <strong>{listing.name}</strong><span>{listing.time}</span>
-          <small>{listing.text}</small>{limit && <small>{limit}</small>}
-        </button></li>;
-      })}</ul>
+    {open && <div className="tour-menu" role="dialog" aria-label="Tours">
+      {/* Only this part scrolls, so the note is always in view. With every button off, it takes the keys that scroll it. */}
+      <div className="tour-list" tabIndex={wide ? -1 : 0} ref={list}>
+        <h2>Tours</h2>
+        <p>Short walkthroughs in a sample scene. Your own projects aren’t touched.</p>
+        <Button className="tour-all" disabled={!wide} onClick={() => begin({ ...tours[0]!, series: true })}>Play all</Button>
+        <ul>{tours.map(listing => {
+          const limit = watchOnly(listing, session);
+          return <li key={listing.id}><button type="button" className="tour-row" disabled={!wide} onClick={() => begin(listing)}>
+            <strong>{listing.name}</strong><span>{listing.time}</span>
+            <small>{listing.text}</small>{limit && <small>{limit}</small>}
+          </button></li>;
+        })}</ul>
+      </div>
       <p className="tour-note" role="status">{wide ? note : tooNarrow}</p>
     </div>}
   </div>;
