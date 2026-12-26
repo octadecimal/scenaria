@@ -178,7 +178,7 @@ test('a build shows saved layers, then a scene with these layers, flags and repa
     // The app builds a scene once. Nothing offers to plan or build it again.
     await expect(button(page, 'Edit plan')).toHaveCount(0);
     await expect(button(page, 'Build Scene')).toHaveCount(0);
-    await expect(button(page, 'Spin')).toHaveCount(0);
+    await expect(button(page, 'Spin')).toBeEnabled();
 
     const layers = page.locator('.workbench-layers');
     const rows = layers.locator('.scene-layer > button:first-child');
