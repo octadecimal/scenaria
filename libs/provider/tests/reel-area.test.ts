@@ -8,7 +8,7 @@ import { creativeWorker } from '../../../apps/worker/creative.ts';
 import { runOperation } from '../../../apps/worker/index.ts';
 import { openDatabase } from '../../persistence/src/index.ts';
 import {
-  chooseKeyColor, createComfyProvider, findReelArea, keyColors, reelAreaLimits, ReelAreaRefused,
+  chooseKeyColor, createComfyProvider, findReelArea, keyColors, ProviderError, reelAreaLimits, ReelAreaRefused,
   selectLayerWorkflow,
 } from '../index.ts';
 import { endpoint } from './endpoint.ts';
@@ -121,11 +121,46 @@ test('holes are filled, and specks and thin leaks are removed', () => {
   assert.ok(edgeDistance(mask, ornate) <= 2);
 });
 
-test('a patch that already had the key color is not part of the area unless enclosed', () => {
+test('a patch that already had the key color belongs to the area it lies in', () => {
   const shape = box(120, 80, 456, 260);
-  const over = paint(disc(470, 190, 22), [0, 255, 0], { over: opening(shape) });
-  const mask = found(shape, over);
-  assert.equal(mask[190 * width + 470], 0);
+  const over = paint(disc(434, 190, 22), [0, 255, 0], { over: opening(shape) });
+  // A leaf on the rail beside it has the hue but not the painted color.
+  const leaf = paint(disc(470, 120, 14), [60, 150, 50], { over });
+  const mask = found(shape, paint(box(456, 180, 470, 200), [40, 40, 40], { over: leaf }));
+  assert.equal(mask[190 * width + 450], 255);
+  assert.equal(mask[120 * width + 466], 0);
+  assert.ok(edgeDistance(mask, shape) <= 2);
+});
+
+test('a pointed ornament is kept to its tip', () => {
+  const spire = (rise: number, base: number): Shape => (x, y) =>
+    y < 110 && y >= 110 - rise && Math.abs(x - 288) <= base / 2 * (1 - (110 - y) / rise);
+  for (const [rise, base] of [[38, 32], [50, 14]] as const) {
+    const shape = either(box(120, 110, 456, 260), spire(rise, base));
+    assert.ok(edgeDistance(found(shape), shape) <= 2, `${rise} by ${base}`);
+  }
+});
+
+test('leaks across a rail to paint outside are cut, however short', () => {
+  const shape = box(120, 80, 456, 260);
+  for (const rail of [6, 40]) {
+    const patch = box(456 + rail, 140, 500 + rail, 200);
+    const leak = box(450, 150, 460 + rail, 153), other = box(450, 185, 460 + rail, 188);
+    const mask = findReelArea(opening(shape), paint(either(shape, patch, leak, other), [0, 255, 0],
+      { over: opening(shape) }), size, green).mask;
+    // The two leaks and the patch close a loop around a piece of the rail.
+    assert.ok(mask && edgeDistance(mask, shape) <= 2, `rail ${rail}`);
+  }
+});
+
+test('an unpainted hole is filled at every distance from the edge', () => {
+  const shape = box(120, 80, 456, 260);
+  for (let gap = 1; gap <= 8; gap++) {
+    const over = opening(shape);
+    const mask = findReelArea(over, paint(without(shape, box(275, 80 + gap, 301, 139)), [0, 255, 0], { over }),
+      size, green).mask;
+    assert.ok(mask && edgeDistance(mask, shape) <= 1, `gap ${gap}`);
+  }
 });
 
 const refused: [string, string, Shape][] = [
@@ -136,7 +171,6 @@ const refused: [string, string, Shape][] = [
   ['a thin upright strip', 'small', box(260, 20, 316, 316)],
   ['an area split by a post', 'split', without(box(100, 70, 476, 270), box(270, 0, 306, 336))],
   ['paint that reaches the picture edge', 'large', box(120, 80, 456, 336)],
-  ['nearly the whole picture', 'large', box(12, 12, 564, 324)],
   ['a ragged cross', 'broken', either(box(110, 140, 466, 200), box(250, 40, 326, 300))],
 ];
 for (const [name, refusal, shape] of refused) {
@@ -165,8 +199,6 @@ test('each size limit holds on both sides', () => {
 
 test('the shape and position limits hold on both sides', () => {
   const answer = (shape: Shape) => check(shape).refusal;
-  assert.equal(answer(box(48, 34, 528, 302)), undefined);
-  assert.equal(answer(box(40, 30, 536, 306)), 'large');
   const lowered = (dy: number) => answer(box(168, 93 + dy, 408, 243 + dy));
   assert.equal(lowered(57), undefined);
   assert.equal(lowered(63), 'offCenter');
@@ -192,39 +224,84 @@ test('the color limits hold on both sides', () => {
   assert.equal(answer([0, 235, 0], greenish), 'missing');
 });
 
-test('refuses a painted area whose edge the picture did not have', () => {
-  const shape = box(120, 80, 456, 260);
-  // A smooth sky, then the same sky with some of the opening's sides in it.
-  const sky = Buffer.alloc(width * height * 4, 255);
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-    sky.set([30, 60, 100 + Math.floor(y / 4)], (y * width + x) * 4);
+/** A picture and its painting at the size the app uses, from the color of each pixel. */
+const large = { width: 1152, height: 672 };
+type Color = (x: number, y: number) => number | readonly [number, number, number];
+function draw(color: Color) {
+  const rgba = Buffer.alloc(large.width * large.height * 4, 255);
+  for (let i = 0; i < rgba.length; i += 4) {
+    const value = color(i / 4 % large.width, Math.floor(i / 4 / large.width));
+    rgba.set(typeof value === 'number' ? [value, value, value] : value, i);
   }
-  const sides = (...rails: Shape[]) => check(shape, paint(either(...rails), [200, 180, 90], { over: sky })).refusal;
-  const left = box(112, 72, 120, 268), top = box(112, 72, 464, 80), right = box(456, 72, 464, 268);
-  assert.equal(sides(), 'unframed');
-  const bottom = box(112, 260, 464, 268);
-  assert.equal(sides(left, top, right, bottom), undefined);
-  // Without a short side, five sixths of the edge is framed. Without a long one, only two thirds.
-  assert.equal(sides(left, top, bottom), undefined);
-  assert.equal(sides(left, top, right), 'unframed');
+  return rgba;
+}
+const key = [0, 255, 0] as const;
+const answer = (picture: Color, painted: Color) => {
+  const { mask, refusal } = findReelArea(draw(picture), draw(painted), large, green);
+  return mask ? 'mask' : refusal;
+};
+const wide = box(240, 180, 912, 540);
+
+test('refuses an area that was mostly not painted', () => {
+  const picture: Color = (x, y) => wide(x, y) ? 20 : 120;
+  const inside = box(245, 185, 907, 535);
+  assert.equal(answer(picture, (x, y) => wide(x, y) && !inside(x, y) ? key : picture(x, y)), 'missing');
+  const unpainted = (right: number) => answer(picture, (x, y) =>
+    wide(x, y) && !box(245, 185, right, 535)(x, y) ? key : picture(x, y));
+  assert.equal(unpainted(570), 'mask');
+  assert.equal(unpainted(605), 'missing');
+  // Nothing painted at all, around a dark panel.
+  assert.equal(answer(picture, picture), 'missing');
 });
 
-test('refuses a painting that adds the frame it painted inside', () => {
-  const inner = box(120, 80, 456, 260);
-  const before = opening(inner);
-  // The rails appear only in the painting.
-  const answer = (rails: Shape) => {
-    const added = paint(rails, [255, 255, 255], { over: before });
-    return findReelArea(before, paint(inner, [0, 255, 0], { over: added }), size, green).refusal;
+test('refuses a rectangle painted across an arch', () => {
+  const arch = either(wide, disc(576, 180, 252, 90));
+  const picture: Color = (x, y) => arch(x, y) ? 20 : 120;
+  assert.equal(answer(picture, (x, y) => wide(x, y) ? key : picture(x, y)), 'unframed');
+  assert.equal(answer(picture, (x, y) => arch(x, y) ? key : picture(x, y)), 'mask');
+});
+
+test('accepts a frame with no bottom rail, and needs the other three', () => {
+  const sides = { left: box(216, 156, 240, 540), top: box(216, 156, 936, 180), right: box(912, 156, 936, 540) };
+  const framedBy = (...rails: Shape[]) => {
+    const picture: Color = (x, y) => either(...rails)(x, y) ? 200 : 60;
+    return answer(picture, (x, y) => wide(x, y) ? key : picture(x, y));
   };
-  const rails = without(box(106, 66, 470, 274), inner);
-  assert.equal(answer(rails), 'repainted');
-  // The band is shared out by length: all rails but the bottom are about two thirds of it.
-  assert.equal(answer(without(rails, box(0, 260, 576, 336))), undefined);
-  // All but the middle of the bottom rail is nearly nine tenths.
-  assert.equal(answer(without(rails, box(220, 260, 356, 336))), 'repainted');
-  // A rim that only just strays past the edge, as a glow does, is not a new frame.
-  assert.equal(answer(without(box(117, 77, 459, 263), inner)), undefined);
+  assert.equal(framedBy(sides.left, sides.top, sides.right), 'mask');
+  assert.equal(framedBy(sides.top, sides.right), 'unframed');
+  assert.equal(framedBy(sides.left, sides.right), 'unframed');
+  assert.equal(framedBy(sides.left, sides.top), 'unframed');
+  const partly = (right: number) => framedBy(sides.left, box(216, 156, right, 180), sides.right);
+  assert.equal(partly(680), 'mask');
+  assert.equal(partly(610), 'unframed');
+});
+
+test('accepts a dark frame that is close to its surroundings', () => {
+  const rails = box(216, 156, 936, 564);
+  const picture: Color = (x, y) => wide(x, y) ? 12 : rails(x, y) ? 31 : 5;
+  assert.equal(answer(picture, (x, y) => wide(x, y) ? key : picture(x, y)), 'mask');
+});
+
+test('refuses a frame that only the painting has, thick or thin, on a busy wall', () => {
+  const screen = box(176, 196, 976, 476);
+  for (const banded of [(x: number) => x, (_: number, y: number) => y]) {
+    const wall: Color = (x, y) => Math.floor(banded(x, y) / 8) % 2 ? 120 : 90;
+    for (const rim of [5, 8, 24]) {
+      const added = box(176 - rim, 196 - rim, 976 + rim, 476 + rim);
+      assert.equal(answer(wall, (x, y) => screen(x, y) ? key : added(x, y) ? 255 : wall(x, y)), 'repainted', `${rim}`);
+    }
+  }
+  // Rails on part of the way around, from the left, of a ring about 2200 px long.
+  const wall: Color = x => Math.floor(x / 8) % 2 ? 120 : 90;
+  const added = box(168, 188, 984, 484);
+  const picture: Color = (x, y) => screen(x, y) ? 20 : wall(x, y);
+  const around = (right: number) => answer(picture, (x, y) =>
+    screen(x, y) ? key : added(x, y) && x < right ? 255 : picture(x, y));
+  assert.equal(around(740), 'mask');
+  assert.equal(around(940), 'repainted');
+  // Thinner than the paint's own soft edge, it still stands where a plain wall had no edge.
+  const plain: Color = () => 90, thin = box(173, 193, 979, 479);
+  assert.equal(answer(plain, (x, y) => screen(x, y) ? key : thin(x, y) ? 255 : 90), 'unframed');
 });
 
 test('asks for the key color the picture uses least', () => {
@@ -284,14 +361,25 @@ test('a painting without a reel area is refused and keeps what it judged', async
   });
 });
 
-test('without its own grant the workflow is unknown and nothing is sent', async t => {
+test('without its own grant the workflow behaves as one that does not exist', async t => {
   const { origin, requests } = await loopback(t, paint(ornate, [0, 255, 0], { over: framed }));
   assert.deepEqual(selectLayerWorkflow('reelArea'), workflow);
+  let resolved = 0;
+  const counted = async () => { resolved++; return { source: framed }; };
+  const refusal = async (provider: ReturnType<typeof createComfyProvider>, id = workflow) => {
+    assert.equal(await provider.probe(id), 'unknown_workflow');
+    const input = { requestId: 'reels', workflow: id, operation };
+    const errors = await Promise.all([provider.run(input, signal), provider.runLayer(input, signal)]
+      .map(run => run.then(() => undefined, (error: ProviderError) => [error.kind, error.message])));
+    return errors;
+  };
+  const unknown = await refusal(createComfyProvider(origin, { resolve: counted, localConceptLayers: true }),
+    { ...workflow, version: 'v0' });
+  assert.equal(unknown[0]![0], 'unavailable');
   for (const options of [{}, { localRedesign: true }, { localRedesign: 'control' as const }]) {
-    const provider = createComfyProvider(origin, { resolve, ...options });
-    assert.equal(await provider.probe(workflow), 'unknown_workflow');
-    await assert.rejects(provider.run({ requestId: 'reels', workflow, operation }, signal), { kind: 'unavailable' });
+    assert.deepEqual(await refusal(createComfyProvider(origin, { resolve: counted, ...options })), unknown);
   }
+  assert.equal(resolved, 0);
   assert.deepEqual(requests, []);
 });
 

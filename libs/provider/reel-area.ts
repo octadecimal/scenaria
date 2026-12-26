@@ -19,10 +19,11 @@ export const reelAreaLimits = Object.freeze({
   minChroma: 64,
   /** Least change of one channel from the picture that was painted, out of 255. */
   minChange: 40,
-  /** Leaks and specks up to twice this wide, in pixels, are cut off. */
+  /** Parts up to twice this wide, in pixels, are thin: leaks and specks, unless they narrow to a point. */
   trim: 2,
+  /** How much of its length times its foot a thin part may cover. A leak covers all, a point half. */
+  maxTaper: 0.8,
   minArea: 0.12,
-  maxArea: 0.7,
   minWidth: 0.35,
   minHeight: 0.3,
   /** How far the area's center may sit from the picture's center. */
@@ -32,17 +33,22 @@ export const reelAreaLimits = Object.freeze({
   minBoxFill: 0.65,
   /** A second area this large, beside the largest, means the reel area is split. */
   maxSecondArea: 0.1,
-  /** The band just outside the area where its frame shows, in pixels beyond the edge. */
-  bandFrom: 3,
-  bandTo: 10,
-  /** Share of that band that may change. A painting that adds its own frame changes nearly all of it. */
-  maxBandChange: 0.8,
+  /** Share of the area that the painting changed. The rest had the color already or are filled holes. */
+  minPainted: 0.5,
   /** Least change across two pixels, in one channel, that counts as an edge of the picture. */
-  edgeStep: 20,
+  edgeStep: 12,
   /** How far from the area's edge, in pixels, the picture's own edge may lie. */
   edgeReach: 4,
-  /** Share of the area's edge that must follow an edge the picture already had. */
-  minOwnEdge: 0.7,
+  /** Share of the top, left and right of the area that must each follow an edge the picture had. */
+  minOwnEdge: 0.6,
+  /**
+   * The rings around the area, one pixel wide each, where an added frame shows.
+   * Closer in, the paint's own soft edge changes up to nine tenths of a real frame.
+   */
+  ringFrom: 5,
+  ringTo: 10,
+  /** Share of any one ring that may change. A painting that adds a frame changes nearly all of one. */
+  maxRingChange: 0.8,
 });
 
 const reasons = {
@@ -52,8 +58,8 @@ const reasons = {
   offCenter: 'The area found is too far from the middle of the picture.',
   split: 'The area found is split into separate parts.',
   broken: 'The area found is too irregular for the reels.',
-  repainted: 'Its surroundings were painted over too, so no frame of the concept holds it.',
-  unframed: 'The concept has no edge of a frame around the area found.',
+  repainted: 'The frame around it was added by the painting.',
+  unframed: 'The concept has no frame along its top and both sides.',
 };
 export type ReelAreaRefusal = keyof typeof reasons;
 
@@ -123,29 +129,154 @@ function flood(start: number, { width, height }: Dimensions, stack: Int32Array, 
   return visited;
 }
 
-/** Share of the area's edge where the picture itself changes, looking straight across it. */
-function ownEdge(picture: Uint8Array, filled: Uint8Array, { width, height }: Dimensions) {
-  const { edgeStep, edgeReach } = reelAreaLimits;
-  let sides = 0, edged = 0;
-  // The area never touches the picture's edge, so each of its pixels has four neighbors.
-  for (let p = 0; p < filled.length; p++) {
+type Test = (i: number) => boolean;
+
+/** Every pixel that is set, or that the picture's border can't reach. */
+function fillHoles(mask: Uint8Array, size: Dimensions, stack: Int32Array) {
+  const { width, height } = size;
+  const filled = new Uint8Array(mask.length).fill(1);
+  const reach = (p: number) => flood(p, size, stack, i => !mask[i] && !!filled[i] && !(filled[i] = 0));
+  for (let x = 0; x < width; x++) { reach(x); reach(mask.length - width + x); }
+  for (let y = 0; y < height; y++) { reach(y * width); reach(y * width + width - 1); }
+  return filled;
+}
+
+/** The largest part of the mask that is thicker than a leak, the other such parts, and their sizes. */
+function thickParts(mask: Uint8Array, size: Dimensions, stack: Int32Array) {
+  const { trim } = reelAreaLimits;
+  const full = (2 * trim + 1) ** 2;
+  const counts = neighbors(mask, size, trim);
+  const core = mask.map((_, i) => counts[i] === full ? 1 : 0);
+  const labels = new Int32Array(mask.length);
+  const sizes: number[] = [];
+  for (let p = 0; p < mask.length; p++) {
+    if (!core[p] || labels[p]) continue;
+    const label = sizes.length + 1;
+    sizes.push(flood(p, size, stack, i => !!core[i] && !labels[i] && !!(labels[i] = label)));
+  }
+  const largest = 1 + sizes.reduce((best, count, i) => count > sizes[best]! ? i : best, 0);
+  const grown = (wanted: Test) => neighbors(core.map((set, i) => set && wanted(i) ? 1 : 0), size, trim);
+  const main = grown(i => labels[i] === largest), rest = grown(i => labels[i] !== largest);
+  return {
+    main: mask.map((set, i) => set && main[i] ? 1 : 0),
+    rest: mask.map((set, i) => set && rest[i] && !main[i] ? 1 : 0),
+    first: labels.indexOf(largest),
+    largest: sizes[largest - 1] ?? 0,
+    second: Math.max(0, ...sizes.filter((_, i) => i !== largest - 1)),
+  };
+}
+
+/** The painted area with its holes filled and its leaks cut, before any limit but the split. */
+function areaOf(marked: Uint8Array, size: Dimensions) {
+  const { width } = size;
+  const stack = new Int32Array(marked.length);
+  const painted = thickParts(marked, size, stack);
+  if (!painted.largest) return { ...painted, filled: painted.main };
+  // Fill from the area alone, so leaks to a patch outside never close a loop around a rail.
+  const joined = new Uint8Array(marked.length);
+  flood(painted.first, size, stack, i => !!marked[i] && !painted.rest[i] && !joined[i] && !!(joined[i] = 1));
+  const whole = fillHoles(joined, size, stack);
+  const { main: filled, rest } = thickParts(whole, size, stack);
+
+  // Give back the thin parts that narrow to a point. A leak keeps its width, or ends in other paint.
+  const seen = new Uint8Array(marked.length);
+  for (let p = 0; p < whole.length; p++) {
+    if (!whole[p] || filled[p] || rest[p] || seen[p]) continue;
+    const part: number[] = [];
+    let base = 0, leaks = false, left = width, right = 0, bottom = 0;
+    flood(p, size, stack, i => {
+      if (painted.rest[i] || rest[i]) leaks = true;
+      if (!whole[i] || filled[i] || rest[i] || seen[i]) return false;
+      part.push(i);
+      return !!(seen[i] = 1);
+    });
+    for (const i of part) {
+      if (filled[i - 1] || filled[i + 1] || filled[i - width] || filled[i + width]) base++;
+      left = Math.min(left, i % width);
+      right = Math.max(right, i % width);
+      bottom = Math.max(bottom, Math.floor(i / width));
+    }
+    // The first pixel met is in the part's top row.
+    const length = Math.max(right - left, bottom - Math.floor(p / width)) + 1;
+    if (!leaks && part.length <= base * length * reelAreaLimits.maxTaper) for (const i of part) filled[i] = 1;
+  }
+  return { ...painted, filled };
+}
+
+/** What the limits are held against. */
+export function measureReelArea(picture: Uint8Array, painted: Uint8Array, size: Dimensions, key: KeyColor) {
+  const { width, height } = size;
+  const { minChange, edgeStep, edgeReach, ringFrom, ringTo } = reelAreaLimits;
+  const pixels = width * height;
+  if (picture.length !== pixels * 4 || painted.length !== pixels * 4) throw new Error('Expected two pictures of one size');
+  const differ = (a: Uint8Array, i: number, b: Uint8Array, j: number, step: number) =>
+    Math.abs(a[i]! - b[j]!) >= step || Math.abs(a[i + 1]! - b[j + 1]!) >= step || Math.abs(a[i + 2]! - b[j + 2]!) >= step;
+  const changed = new Uint8Array(pixels), marked = new Uint8Array(pixels);
+  const tones = [0, 1, 2].map(() => new Uint32Array(256));
+  let total = 0;
+  for (let p = 0, i = 0; p < pixels; p++, i += 4) {
+    if (!differ(painted, i, picture, i, minChange)) continue;
+    changed[p] = 1;
+    if (!hasHue(painted, i, key.hue)) continue;
+    marked[p] = 1;
+    total++;
+    tones.forEach((tone, c) => tone[painted[i + c]!]!++);
+  }
+  // A patch that looked like the paint already is painted too, although it didn't change.
+  const paint = Uint8Array.from(tones, tone => {
+    let count = 0;
+    return tone.findIndex(n => (count += n) * 2 >= total);
+  });
+  for (let p = 0, i = 0; p < pixels; p++, i += 4) if (!changed[p] && !differ(painted, i, paint, 0, minChange)) marked[p] = 1;
+
+  const { filled, largest, second } = areaOf(marked, size);
+  let count = 0, real = 0, sumX = 0, sumY = 0, left = width, top = height, right = -1, bottom = -1;
+  const edges = { top: [0, 0], left: [0, 0], right: [0, 0] };
+  const offset = (x: number, y: number) =>
+    4 * (Math.min(height - 1, Math.max(0, y)) * width + Math.min(width - 1, Math.max(0, x)));
+  for (let p = 0; p < pixels; p++) {
     if (!filled[p]) continue;
-    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]] as const) {
+    const x = p % width, y = (p - x) / width;
+    count++;
+    real += marked[p]! & changed[p]!;
+    sumX += x + 0.5;
+    sumY += y + 0.5;
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+    // Look straight across the edge for one that the picture had. The bottom may be open.
+    for (const [side, dx, dy] of [['top', 0, -1], ['left', -1, 0], ['right', 1, 0]] as const) {
       if (filled[p + dy * width + dx]) continue;
-      sides++;
-      const at = (k: number) => 4 * (Math.min(height - 1, Math.max(0, Math.floor(p / width) + dy * k)) * width
-        + Math.min(width - 1, Math.max(0, p % width + dx * k)));
+      edges[side][1]!++;
       for (let k = -edgeReach; k <= edgeReach; k++) {
-        const a = at(k - 1), b = at(k + 1);
-        if (Math.abs(picture[a]! - picture[b]!) >= edgeStep || Math.abs(picture[a + 1]! - picture[b + 1]!) >= edgeStep
-          || Math.abs(picture[a + 2]! - picture[b + 2]!) >= edgeStep) {
-          edged++;
-          break;
-        }
+        if (!differ(picture, offset(x + dx * (k - 1), y + dy * (k - 1)),
+          picture, offset(x + dx * (k + 1), y + dy * (k + 1)), edgeStep)) continue;
+        edges[side][0]!++;
+        break;
       }
     }
   }
-  return edged / sides;
+  const rings: number[] = [];
+  let inner = neighbors(filled, size, ringFrom - 1);
+  for (let r = ringFrom; r <= ringTo; r++) {
+    const outer = neighbors(filled, size, r);
+    let ring = 0, repainted = 0;
+    for (let p = 0; p < pixels; p++) if (outer[p] && !inner[p]) { ring++; repainted += changed[p]!; }
+    rings.push(ring ? repainted / ring : 0);
+    inner = outer;
+  }
+  const share = ([edged, sides]: number[]) => edged! / sides!;
+  const boxWidth = right - left + 1, boxHeight = bottom - top + 1;
+  return {
+    filled, area: count / pixels, second: second / largest, painted: real / count,
+    width: boxWidth / width, height: boxHeight / height, boxFill: count / (boxWidth * boxHeight),
+    offsetX: Math.abs(sumX / count / width - 0.5), offsetY: Math.abs(sumY / count / height - 0.5),
+    // A frame stands between its opening and the picture's edge.
+    held: left > 0 && top > 0 && right < width - 1 && bottom < height - 1,
+    edges: { top: share(edges.top), left: share(edges.left), right: share(edges.right) },
+    rings,
+  };
 }
 
 /**
@@ -153,83 +284,21 @@ function ownEdge(picture: Uint8Array, filled: Uint8Array, { width, height }: Dim
  * painted and `painted` is the result, both RGBA at `size`.
  */
 export function findReelArea(picture: Uint8Array, painted: Uint8Array, size: Dimensions, key: KeyColor): ReelArea {
-  const { width, height } = size;
-  const area = width * height;
-  if (picture.length !== area * 4 || painted.length !== area * 4) throw new Error('Expected two pictures of one size');
   const limits = reelAreaLimits;
-  const changed = new Uint8Array(area);
-  const marked = new Uint8Array(area);
-  for (let p = 0, i = 0; p < area; p++, i += 4) {
-    changed[p] = Math.abs(painted[i]! - picture[i]!) >= limits.minChange
-      || Math.abs(painted[i + 1]! - picture[i + 1]!) >= limits.minChange
-      || Math.abs(painted[i + 2]! - picture[i + 2]!) >= limits.minChange ? 1 : 0;
-    marked[p] = changed[p] && hasHue(painted, i, key.hue) ? 1 : 0;
-  }
-
-  // Shrink first, so a thin leak across a rail can't join a patch outside to the area.
-  const full = (2 * limits.trim + 1) ** 2;
-  const core = Uint8Array.from(neighbors(marked, size, limits.trim), count => count === full ? 1 : 0);
-  const stack = new Int32Array(area);
-  const labels = new Int32Array(area);
-  const sizes: number[] = [];
-  for (let p = 0; p < area; p++) {
-    if (!core[p] || labels[p]) continue;
-    const label = sizes.length + 1;
-    sizes.push(flood(p, size, stack, i => !!core[i] && !labels[i] && !!(labels[i] = label)));
-  }
-  if (!sizes.length) return refuse('missing');
-  const largest = sizes.reduce((best, count, i) => count > sizes[best]! ? i : best, 0);
-  if (sizes.some((count, i) => i !== largest && count >= sizes[largest]! * limits.maxSecondArea)) {
-    // Two patches too small to be a reel area are not a reel area split in two.
-    return refuse(sizes[largest]! < area * limits.minArea ? 'small' : 'split');
-  }
-  const chosen = Uint8Array.from(labels, label => label === largest + 1 ? 1 : 0);
-  const near = neighbors(chosen, size, limits.trim);
-  const region = Uint8Array.from(marked, (value, p) => value && near[p] ? 1 : 0);
-
-  // Fill holes: everything the outside can't reach belongs to the area.
-  const outside = new Uint8Array(area);
-  const reach = (p: number) => flood(p, size, stack, i => !region[i] && !outside[i] && !!(outside[i] = 1));
-  for (let x = 0; x < width; x++) { reach(x); reach(area - width + x); }
-  for (let y = 0; y < height; y++) { reach(y * width); reach(y * width + width - 1); }
-  const filled = Uint8Array.from(outside, value => value ? 0 : 1);
-
-  let count = 0, sumX = 0, sumY = 0, left = width, top = height, right = -1, bottom = -1;
-  for (let p = 0; p < area; p++) {
-    if (!filled[p]) continue;
-    const x = p % width, y = (p - x) / width;
-    count++;
-    sumX += x + 0.5;
-    sumY += y + 0.5;
-    left = Math.min(left, x);
-    right = Math.max(right, x);
-    top = Math.min(top, y);
-    bottom = Math.max(bottom, y);
-  }
-  const boxWidth = right - left + 1, boxHeight = bottom - top + 1;
-  // A frame stands between its opening and the picture's edge.
-  if (count > area * limits.maxArea || left === 0 || top === 0 || right === width - 1 || bottom === height - 1) {
-    return refuse('large');
-  }
-  if (count < area * limits.minArea || boxWidth < width * limits.minWidth || boxHeight < height * limits.minHeight) {
+  const found = measureReelArea(picture, painted, size, key);
+  if (!found.area || found.painted < limits.minPainted) return refuse('missing');
+  // Two patches too small to be a reel area are not a reel area split in two.
+  if (found.second >= limits.maxSecondArea) return refuse(found.area < limits.minArea ? 'small' : 'split');
+  if (!found.held) return refuse('large');
+  if (found.area < limits.minArea || found.width < limits.minWidth || found.height < limits.minHeight) {
     return refuse('small');
   }
-  if (Math.abs(sumX / count - width / 2) > width * limits.maxOffsetX
-    || Math.abs(sumY / count - height / 2) > height * limits.maxOffsetY) return refuse('offCenter');
-  if (count < boxWidth * boxHeight * limits.minBoxFill) return refuse('broken');
-
-  // The frame was in the picture already, so what stands around the area is mostly untouched.
-  const close = neighbors(filled, size, limits.bandFrom), far = neighbors(filled, size, limits.bandTo);
-  let band = 0, repainted = 0;
-  for (let p = 0; p < area; p++) {
-    if (close[p] || !far[p]) continue;
-    band++;
-    repainted += changed[p]!;
-  }
-  if (repainted > band * limits.maxBandChange) return refuse('repainted');
-  // A thin added frame leaves the band alone, but it stands where the picture showed no edge.
-  if (ownEdge(picture, filled, size) < limits.minOwnEdge) return refuse('unframed');
-
+  if (found.offsetX > limits.maxOffsetX || found.offsetY > limits.maxOffsetY) return refuse('offCenter');
+  if (found.boxFill < limits.minBoxFill) return refuse('broken');
+  if (found.rings.some(share => share > limits.maxRingChange)) return refuse('repainted');
+  const { top, left, right } = found.edges;
+  if (Math.min(top, left, right) < limits.minOwnEdge) return refuse('unframed');
   // One pixel of softening on each side of the edge.
-  return { mask: Uint8Array.from(neighbors(filled, size, 1), set => Math.round(set * 255 / 9)) };
+  const soft = neighbors(found.filled, size, 1);
+  return { mask: found.filled.map((_, i) => Math.round(soft[i]! * 255 / 9)) };
 }

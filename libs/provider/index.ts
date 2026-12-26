@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { OperationInput, OperationResult, Workflow, type Dimensions, type ImageOperations, type ProbeResult, type ReportOperationSteps } from '../contracts/index.ts';
 import { prepareLayer, type LayerResolver } from './layers.ts';
 import { observeSampler } from './progress.ts';
-import { lookup, outlineId, prepareConcept, ProviderError, segmenter } from './workflows.ts';
+import { lookup, lookupLayer, outlineId, prepareConcept, ProviderError, segmenter } from './workflows.ts';
 
 export { ReelAreaRefused } from './layers.ts';
 export { chooseKeyColor, findReelArea, keyColors, reelAreaLimits,
@@ -121,6 +121,12 @@ export function createComfyProvider(endpoint: string, {
     || origin.pathname !== '/' || origin.search || origin.hash) throw new Error('Expected a ComfyUI origin');
   z.int().positive().max(900_000).parse(timeoutMs);
 
+  /** A workflow without its grant is treated as one that doesn't exist. */
+  function granted<T extends ReturnType<typeof lookup>>(workflow: Workflow, entry: T) {
+    return (entry?.localRedesign && !allowsLocalRedesign(workflow))
+      || (entry?.conceptLayers && !localConceptLayers) ? undefined : entry;
+  }
+
   function allowsLocalRedesign(workflow: Workflow) {
     return localRedesign === true
       || (localRedesign === 'control' && (workflow.id === 'flux-control' || workflow.id === outlineId));
@@ -129,9 +135,8 @@ export function createComfyProvider(endpoint: string, {
   async function probe(workflow: Workflow, cancellation?: AbortSignal): Promise<ProbeResult> {
     cancellation?.throwIfAborted();
     const parsed = Workflow.safeParse(workflow);
-    const entry = parsed.success && lookup(parsed.data);
-    if (!entry || (entry.localRedesign && !allowsLocalRedesign(parsed.data))
-      || (entry.conceptLayers && !localConceptLayers)) return 'unknown_workflow';
+    const entry = parsed.success && granted(parsed.data, lookup(parsed.data));
+    if (!entry) return 'unknown_workflow';
     const deadline = AbortSignal.timeout(Math.min(timeoutMs, 5000));
     const signal = cancellation ? AbortSignal.any([deadline, cancellation]) : deadline;
     try {
@@ -252,7 +257,8 @@ export function createComfyProvider(endpoint: string, {
   async function runLayer(raw: unknown, signal: AbortSignal) {
     signal.throwIfAborted();
     const client = randomUUID();
-    const job = await prepareLayer(raw, 'scenaria_' + client, resolve, signal).catch(error => {
+    const job = await prepareLayer(raw, 'scenaria_' + client, resolve, signal,
+      id => granted(id, lookupLayer(id))).catch(error => {
       signal.throwIfAborted();
       if (error instanceof ProviderError && error.kind !== 'interrupted') throw error;
       throw new ProviderError('failed', 'Cannot prepare layer source');

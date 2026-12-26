@@ -45,12 +45,13 @@ export class ReelAreaRefused extends ProviderError {
   }
 }
 
-export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerResolver | undefined, signal: AbortSignal) {
+export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerResolver | undefined, signal: AbortSignal,
+  find: typeof lookupLayer = lookupLayer) {
   const parsed = OperationInput.safeParse(raw);
   if (!parsed.success || parsed.data.operation.kind === 'concept') reject('Invalid layer request');
   const { workflow, operation, requestId } = parsed.data;
   selectLayerWorkflow(operation.kind, workflow);
-  const entry = lookupLayer(workflow);
+  const entry = find(workflow);
   if (!entry) throw new ProviderError('unavailable', 'Recorded layer workflow unavailable');
   if (typeof resolve !== 'function') reject('Missing layer source resolver');
   const size = operation.dimensions;

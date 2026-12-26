@@ -445,15 +445,21 @@ one of bright green, magenta, blue and yellow that the picture uses least.
 ### The check
 
 [`findReelArea`](reel-area.ts) is pure: the picture, the painted result and the
-key color in, a mask or a refusal out. A pixel counts as painted when its hue
-matches the key color, the color is strong and the pixel changed. So a tint
-that keeps the scene's light still counts, and a patch that already had the
-color doesn't. The largest joined area is kept, holes are filled, and leaks
-and specks are cut off. A frame must have been in the picture already, so a
-painting that changed nearly everything just outside the area is refused, as is
-one whose area has its edge where the picture showed none. A refusal begins "This concept has no clear reel area
-inside a frame." and says why. The provider throws it as `ReelAreaRefused`,
-with the painted pixels.
+key color in, a mask or a refusal out. It works in three steps.
+
+1. **What was painted.** A pixel counts when it changed, its hue matches the key
+   color and the color is strong, so a tint that keeps the scene's light counts.
+   A pixel that didn't change counts when it already looks like the paint.
+2. **The area.** The largest joined area is kept and its holes are filled. Leaks
+   and specks are cut off, but a thin part that narrows to a point is an
+   ornament and stays. Most of the area must really have been painted.
+3. **The frame.** It must have been in the picture already. The top, left and
+   right of the area must each follow an edge the picture had. The bottom may be
+   open. And no ring of pixels just outside the area may have changed nearly all
+   the way around, because that is a frame the painting added.
+
+A refusal begins "This concept has no clear reel area inside a frame." and says
+why. The provider throws it as `ReelAreaRefused`, with the painted pixels.
 
 The limits are in `reelAreaLimits`. They are frozen before the comparison's
 first counted run. Sizes are shares of the picture.
@@ -464,32 +470,34 @@ first counted run. Sizes are shares of the picture.
 | Strongest less weakest channel | at least 64 of 255 |
 | Change from the picture, in one channel | at least 40 of 255 |
 | Leaks and specks cut off | up to 4 px wide |
-| Area | 12% to 70% |
+| Thin part kept as an ornament | covers at most 80% of its length times its foot |
+| Share of the area that was really painted | at least 50% |
+| Area | at least 12% |
 | Width and height | at least 35% and 30% |
 | Center from the picture's center | within 12% across and 18% down |
 | Share of its bounding box | at least 65% |
 | A second area beside the largest | under 10% of the largest |
 | Picture edge | never touched |
-| Band 4 to 10 px outside the area that may change | up to 80% |
-| Area's edge that was an edge in the picture | at least 70% |
-| What counts as an edge | a change of 20 of 255 across two pixels, within 4 px |
+| Top, left and right that follow an edge in the picture | at least 60% of each |
+| What counts as an edge | a change of 12 of 255 across two pixels, within 4 px |
+| Any ring 5 to 10 px outside the area that may change | up to 80% |
 
-[The tests](tests/reel-area.test.ts) set these on synthetic 576 x 336 pictures:
-an arched opening with bitten corners and a scalloped sill, painted flat and
-tinted; off-center, paired, thin, split, oversized and ragged areas; and pairs
-of shapes and colors on either side of each limit. The hue, strength and change
-thresholds were also tried against the key-color pictures of the exploration,
-which count as already seen.
+[The tests](tests/reel-area.test.ts) hold the limits on synthetic pictures. The
+limits on the frame and on the painted share were then set by replaying the
+check over 20 real paintings, 12 from the exploration and eight from trusted
+runs. All 20 count as already seen. The frame limits sit in the gap between the
+two groups:
 
-In three of the four trusted runs, Kontext answered a concept without a frame by
-painting a frame of its own and filling it. So two limits were added after seeing
-trusted results, and each was chosen with those paintings and the
-exploration's in view. The band limit catches a thick added frame. A thin one
-passed it in the third run, which the limit on the picture's own edge now
-refuses: 59% of its edge was in the picture, against 80% or more for real
-frames. A scene full of edges could still slip past both. The same limit
-refuses a wide opening that lacks a whole bottom rail over a smooth background,
-where the symbols would be cut along a line with nothing there. The fourth run
-added no frame, so the limit on the picture's edge has not yet met a new added
-frame.
+| Measured | Real frames | Added frames | Limit |
+| --- | --- | --- | --- |
+| Least of the top, left and right on an edge | 86% or more | 28% or less | 60% |
+| Most changed ring, 5 to 10 px outside | 67% or less | 91% or more | 80% |
 
+At least 99% of the area was painted in all 20. A painted outline alone covers a
+few percent, so half is asked for.
+
+At an edge step of 20 the first gap narrows to 51% against 25%, so the step is
+12. That also accepts a dark frame that is close to its surroundings. The rings
+start at 5 px because the soft edge of the paint changes up to 93% of the rings
+nearer a real frame. So the rings miss an added frame under 5 px thick, and only
+the sides can refuse it. Over a wall full of edges it can pass.
