@@ -279,21 +279,9 @@ test('Spin turns the reels, Stop brings them to rest, and nothing is edited', as
     const images = slotImages(await slotPictures('ornate'));
     const rest = await picture();
     expect(largestDifference(rest, composite(slotSize, drawScene(slotScene()).sprites, images))).toBeLessThanOrEqual(rounding);
-    // Spin keeps its word where the bar has room, and its name and width either way.
-    const width = async (name: string) => (await button(page, name).boundingBox())!.width;
-    const labeled = await width('Spin');
-    await expect(button(page, 'Spin').getByText('Spin', { exact: true })).toBeVisible();
-    await page.setViewportSize({ width: 1100, height: 900 });
-    await expect(button(page, 'Spin').getByText('Spin', { exact: true })).toBeHidden();
-    const folded = await width('Spin');
-    expect(folded).toBeLessThan(labeled);
     await button(page, 'Spin').focus();
     await page.keyboard.press('Enter');
     await expect(button(page, 'Stop')).toBeFocused();
-    expect(await width('Stop')).toBe(folded);
-    await page.setViewportSize({ width: 1500, height: 900 });
-    await expect(button(page, 'Stop').getByText('Stop', { exact: true })).toBeVisible();
-    expect(await width('Stop')).toBe(labeled);
     await expect(page.getByText('Spin preview', { exact: true })).toBeVisible();
     const first = await picture();
     await expect.poll(async () => largestDifference(await picture(), first)).toBeGreaterThan(50);
@@ -351,5 +339,19 @@ test('with reduced motion, Spin holds the reels half a cell down until Stop', as
     await expect.poll(async () => largestDifference(await picture(), half)).toBeLessThanOrEqual(2);
     await button(page, 'Stop').click();
     await expect.poll(async () => largestDifference(await picture(), rest)).toBe(0);
+
+    // Spin keeps its word where the bar has room, and its name and width either way.
+    const width = async (name: string) => (await button(page, name).boundingBox())!.width;
+    const labeled = await width('Spin');
+    await expect(button(page, 'Spin').getByText('Spin', { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await expect(button(page, 'Spin').getByText('Spin', { exact: true })).toBeHidden();
+    const folded = await width('Spin');
+    expect(folded).toBeLessThan(labeled);
+    await button(page, 'Spin').click();
+    expect(await width('Stop')).toBe(folded);
+    await page.setViewportSize({ width: 1500, height: 900 });
+    await expect(button(page, 'Stop').getByText('Stop', { exact: true })).toBeVisible();
+    expect(await width('Stop')).toBe(labeled);
   });
 });
