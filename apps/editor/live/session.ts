@@ -112,7 +112,8 @@ export function openProject({ account, signal, expire, project, client }: Access
       expire();
       throw new Error('Scene identity changed');
     }
-    await Promise.all(scene.variants.map(variant));
+    const { grid: { maskId }, layouts: { landscape: { size } } } = scene;
+    await Promise.all([...scene.variants.map(variant), ...maskId ? [image(maskId, size)] : []]);
     signal.throwIfAborted();
     return scene;
   }

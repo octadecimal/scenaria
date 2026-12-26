@@ -1,6 +1,6 @@
 import { BufferImageSource, Container, Graphics, Matrix, Sprite, Texture, WebGLRenderer } from 'pixi.js';
 import { contains, Region, type Dimensions, type Point } from '../contracts/index.ts';
-import { symbolImage } from '../scene/index.ts';
+import { clipCoverage, symbolImage } from '../scene/index.ts';
 import { layerPath, type View } from './views.ts';
 
 export { conceptView, sceneView, type View } from './views.ts';
@@ -12,23 +12,34 @@ export type RenderOptions = {
 };
 
 type Images = ReadonlyMap<string, Uint8Array>;
-type Hit = { sprite: Sprite; id: string; pixels: Uint8Array; cell: boolean };
+type Hit = { sprite: Sprite; id: string; pixels: Uint8Array; cell: boolean; coverage?: ReturnType<typeof clipCoverage> };
 
 function buildLayer(view: View, images: Images, texture: (bytes: Uint8Array, size: Dimensions) => Texture,
   symbols: Map<string, Uint8Array>) {
   const layer = new Container();
   const targets: Hit[] = [];
   let reels: Container | undefined;
+  let coverage: Hit['coverage'];
   for (const item of view.sprites) {
-    const { elementId, imageId, size, transform: m } = item;
+    const { elementId, imageId, size, transform: m, clip } = item;
     const cell = item.kind === 'reels';
     if (cell && !reels) {
+      const window = layer.addChild(new Container());
+      if (clip) {
+        coverage = clipCoverage(clip, images);
+        // A gray picture masks by its red channel, which is the coverage it stores.
+        const mask = clip.imageId === undefined ? new Graphics().rect(0, 0, clip.size.width, clip.size.height).fill(0xffffff)
+          : new Sprite(texture(images.get(clip.imageId)!, clip.size));
+        const { a, b, c, d, tx, ty } = clip.transform;
+        mask.setFromMatrix(new Matrix(a, b, c, d, tx, ty));
+        window.mask = layer.addChild(mask);
+      }
       // Hide the baked-in symbols only for the exact concept overlay.
       if (view.cover) {
         const { x, y, width, height } = view.cover;
-        layer.addChild(new Graphics().rect(x, y, width, height).fill(0x221736));
+        window.addChild(new Graphics().rect(x, y, width, height).fill(0x221736));
       }
-      reels = layer.addChild(new Container({ label: view.reelName ?? elementId }));
+      reels = window.addChild(new Container({ label: view.reelName ?? elementId }));
     }
     if (cell && !symbols.has(imageId)) symbols.set(imageId, symbolImage(imageId).rgba);
     const pixels = (cell ? symbols : images).get(imageId);
@@ -40,16 +51,17 @@ function buildLayer(view: View, images: Images, texture: (bytes: Uint8Array, siz
     sprite.setFromMatrix(new Matrix(m.a, m.b, m.c, m.d, m.tx, m.ty));
     sprite.alpha = item.opacity;
     sprite.tint = item.tint;
-    targets.push({ sprite, id: elementId, pixels, cell });
+    targets.push({ sprite, id: elementId, pixels, cell, ...(cell && coverage && { coverage }) });
   }
 
   function hitTest(point: Point) {
     for (let i = targets.length - 1; i >= 0; i--) {
-      const { sprite, id, pixels, cell } = targets[i]!;
+      const { sprite, id, pixels, cell, coverage } = targets[i]!;
       if (!sprite.alpha) continue;
       const { x, y } = sprite.toLocal(point);
       const { width, height } = sprite.texture;
       if (x < 0 || x >= width || y < 0 || y >= height) continue;
+      if (coverage && !coverage(layer.toLocal(point))) continue;
       // A reel owns its full cell. Transparent artwork lets lower layers through.
       if (cell || pixels[4 * (Math.floor(y) * width + Math.floor(x)) + 3]) return layerPath(view, id);
     }

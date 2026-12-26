@@ -29,8 +29,9 @@ function GridPreview({ plan: { source, grid } }: { plan: Plan }) {
   const { opening } = grid;
   useEffect(() => {
     const { width, height } = opening;
-    const sprites = gridSprites({ ...grid, opening: { x: 0, y: 0, width, height } }, 'reels');
-    const rgba = composite({ width, height }, sprites, new Map());
+    const size = { width, height };
+    const sprites = gridSprites({ ...grid, opening: { x: 0, y: 0, ...size } }, size, 'reels');
+    const rgba = composite(size, sprites, new Map());
     canvas.current?.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(rgba), width), 0, 0);
   }, [grid, opening]);
   return <div role="group" aria-label="Exact grid" className="cr-grid"

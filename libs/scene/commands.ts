@@ -61,11 +61,13 @@ export function initializeScene(current: SceneDocument, approval: ApprovedBreakd
   const { actor, revisionId } = context.parse(authority);
   const matches = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const elements = new Map(document.hierarchy.elements.map(e => [e.id, e]));
-  // Only the three registered sprites per prop may be added to the approved tree.
+  // Only the three registered sprites per prop may be added to the approved tree,
+  // and only the reel mask to its grid.
+  const { maskId: _, ...grid } = document.grid;
   if ([plan, document].some(s => s.projectId !== identity.projectId || s.sceneId !== identity.sceneId)
     || plan.approvalId !== approvalId || plan.planRevision !== planRevision
     || plan.grid.symbols.some(id => !provisionalSymbols.includes(id))
-    || !matches(plan.grid, document.grid) || !matches(plan.source, document.layouts.landscape.size)
+    || !matches(plan.grid, grid) || !matches(plan.source, document.layouts.landscape.size)
     || !matches(plan.roots, document.hierarchy.roots)
     || plan.elements.some(subject => {
       const element = elements.get(subject.id);

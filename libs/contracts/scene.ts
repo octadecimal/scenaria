@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { contains, CropTransform, Dimensions, Grid, Id, Point, Region, Transform } from './geometry.ts';
+import { contains, CropTransform, Dimensions, Grid, GridPlacement, Id, Point, Region, Transform } from './geometry.ts';
 
 export const SceneIdentity = z.strictObject({ projectId: Id, sceneId: Id });
 export type SceneIdentity = z.infer<typeof SceneIdentity>;
@@ -35,7 +35,7 @@ export const ApprovedBreakdown = SceneIdentity.extend({
   planRevision: z.int().positive(),
   conceptId: Id,
   source: Dimensions,
-  grid: Grid,
+  grid: GridPlacement,
   roots: children,
   elements: z.array(z.discriminatedUnion('kind', [
     group, reels,
