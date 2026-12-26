@@ -26,11 +26,14 @@ export function createHands({ stage, cursor, sample, reduced }: {
   /** The tour's own actions must not take keyboard focus from the card. */
   function keepFocus(act: () => void) {
     const held = document.activeElement;
-    act();
-    setTimeout(() => {
+    const restore = () => {
       if (held instanceof HTMLElement && held.isConnected && document.activeElement !== held &&
         stage().contains(document.activeElement)) held.focus({ preventScroll: true });
-    });
+    };
+    act();
+    // At once, because a key pressed before the next timer would reach the editor. Again for focus that moves later.
+    restore();
+    setTimeout(restore);
   }
   function pointer(type: string) {
     const { control, x, y, at } = dragging!;

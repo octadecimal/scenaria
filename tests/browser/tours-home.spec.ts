@@ -633,3 +633,19 @@ test('another tab’s account change ends the tour at once, and its sign-out sig
   await expect(page.getByRole('heading', { name: 'Sign in to Scenaria' })).toBeVisible();
   await expect(page.locator('.tour-stage, .tour-card')).toHaveCount(0);
 });
+
+test('focus is in the card as soon as the sample appears, so Escape leaves', async ({ page }) => {
+  await home(page);
+  // Press Escape the moment the sample is on screen, before any timer the player set can run.
+  await page.evaluate(() => {
+    new MutationObserver((_, observer) => {
+      if (!document.querySelector('.tour-stage .workbench')) return;
+      observer.disconnect();
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    }).observe(document.body, { subtree: true, childList: true });
+  });
+  await button(page, 'Tours').click();
+  await row(page).click();
+  await expect(button(page, 'Tours')).toBeFocused();
+  await expect(page.locator('.tour-stage')).toHaveCount(0);
+});
