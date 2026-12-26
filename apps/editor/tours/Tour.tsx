@@ -42,6 +42,13 @@ const looking = ['Tab', 'Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock
 /** A person used the editor. The tour's own events aren't trusted, and its card and bar aren't the editor. */
 function personal(event: Event) {
   const { target } = event;
+  // A finger or pen that scrolls also starts with a press. Only a control that handles the touch itself takes over
+  // at once. Anything else waits for the click that a tap ends with.
+  if (event instanceof PointerEvent && event.type === 'pointerdown' && event.pointerType !== 'mouse') {
+    let node = target instanceof Element ? target : null;
+    while (node && getComputedStyle(node).touchAction !== 'none') node = node.parentElement;
+    if (!node) return false;
+  }
   if (!event.isTrusted || (target instanceof Element && target.closest('.tour-card, .tour-bar'))) return false;
   if (event instanceof KeyboardEvent) return !looking.includes(event.key);
   // A press on a scrollbar only scrolls.
@@ -159,7 +166,7 @@ function Tour({ listing, session, pictures, tours, exit }: {
   }, [hands, player, step, busy, over, status]);
 
   const still = !!busy || !wide;
-  const state = busy === 'rebuilding' ? 'Setting up the sample scene…' : !wide ? tooNarrow
+  const state = !wide ? tooNarrow : busy === 'rebuilding' ? 'Setting up the sample scene…'
     : status === 'failed' ? 'This step didn’t finish. Replay the tour, or go back to your work.'
     : status === 'yours' ? done ? '✓ Done. Choose Next when you’re ready.' : 'Your turn. ' + (step.ask ?? 'Look around, then choose Next.')
     : status === 'paused' ? 'Paused' : 'Playing. Click in the editor to take over.';

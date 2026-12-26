@@ -34,6 +34,8 @@ function Home({ status, session, signal, expire }: {
 }) {
   const [projects, setProjects] = useState<Project[]>();
   const [error, setError] = useState('');
+  // The list loads again after a tour, so its message stays apart from the one about creating a project.
+  const [listError, setListError] = useState('');
   const [busy, setBusy] = useState(false);
   const [prompt, setPrompt] = useState('');
   const id = useRef('');
@@ -45,9 +47,10 @@ function Home({ status, session, signal, expire }: {
         const current = await read('/session', Session, signal);
         if (current.account?.id !== session.account?.id || current.csrfToken !== session.csrfToken) return expire();
         setProjects(list);
+        setListError('');
       } catch (error) {
         if (denied(error)) expire();
-        else setError('Could not load recent projects. Reload to try again.');
+        else setListError('Could not load recent projects. Reload to try again.');
       }
     })();
   }, [session, signal, expire]);
@@ -56,7 +59,6 @@ function Home({ status, session, signal, expire }: {
     {session.generationDisabled ? <section>
       <h1>Open a saved project</h1>
       <p className="home-description">You can edit and save existing scenes.</p>
-      {error && <FieldError id="home-error">{error}</FieldError>}
     </section> : <section>
       <h1>What scene should we build?</h1>
       <p className="home-description">Describe the setting, mood and elements of your scene.</p>
@@ -89,7 +91,8 @@ function Home({ status, session, signal, expire }: {
     </section>}
     <section>
       <h2>Recent projects</h2>
-      {!projects ? loading : projects.length === 0 ? <p>{session.generationDisabled
+      {listError && <FieldError id="list-error">{listError}</FieldError>}
+      {!projects ? !listError && loading : projects.length === 0 ? <p>{session.generationDisabled
         ? 'No saved projects for this account.' : 'Your first project will appear here.'}</p> :
         projects.map(project => <Button key={project.projectId} className="project-row"
           onClick={() => location.assign('/project/' + project.projectId)}>

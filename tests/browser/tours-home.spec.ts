@@ -340,6 +340,20 @@ const own: [string, number, (page: Page) => Promise<unknown>, boolean][] = [
     await expect(button(page, 'Compare candidate 1')).toBeVisible();
     await page.getByLabel('Refinement prompt').fill('Make it red paper');
   }, false],
+  ['a request they canceled and made again', 5, async page => {
+    await button(page, 'Generate variant').click();
+    await button(page, 'Cancel job').click();
+    await page.getByLabel('Refinement prompt').fill('Make it bronze');
+    await button(page, 'Generate variant').click();
+    await expect(button(page, 'Compare candidate 1')).toBeVisible();
+  }, true],
+  ['a second variant', 5, async page => {
+    for (const number of [1, 2]) {
+      await page.getByLabel('Refinement prompt').fill('Make it bronze');
+      await button(page, 'Generate variant').click();
+      await expect(button(page, 'Compare candidate ' + number)).toBeVisible();
+    }
+  }, true],
   ['a candidate they isolated', 5, async page => {
     await button(page, 'Generate variant').click();
     await button(page, 'Compare candidate 1').click();
@@ -400,7 +414,7 @@ for (const [name, step, act, ready] of own) {
     for (let number = step; number <= 8; number++) await next(number);
     await expect(button(page, 'Try it in this sample')).toBeVisible();
     // Nothing follows the last step, so what a person left there stays.
-    await expect(variant(page)).toHaveValue(step === 8 ? 'urn-1' : 'sample-job-1-result');
+    await expect(variant(page)).toHaveValue(step === 8 ? 'urn-1' : /^sample-job-\d-result$/);
     await finish(!ready && step < 8);
   });
 }
@@ -446,6 +460,111 @@ test('Tours needs a wide window and waits while Home creates a project', async (
   // Slice 2a adds Tours to an open project.
   await expect(button(page, 'Sign out')).toBeVisible();
   await expect(button(page, 'Tours')).toHaveCount(0);
+});
+
+for (const [width, height] of [[1440, 900], [1100, 720]] as const) {
+  test('a click on the canvas selects the urn at ' + width + ' × ' + height, async ({ page }) => {
+    await home(page, { width, height, reduced: true });
+    await start(page);
+    await button(page, 'Next').click();
+    await expect(card(page)).toContainText('or click it on the canvas');
+    const board = (await page.locator('.scene-board').boundingBox())!;
+    // The middle of the urn in the 1600 × 900 scene.
+    const [x, y] = [board.x + board.width * 1405 / 1600, board.y + board.height * 750 / 900];
+    expect(await page.evaluate(([left, top]) => !!document.elementFromPoint(left!, top!)!.closest('.scene-board'), [x, y])).toBe(true);
+    await page.mouse.click(x, y);
+    await expect(button(page, 'Stone urn')).toHaveAttribute('aria-pressed', 'true');
+    await expect(card(page).getByRole('status')).toHaveText(/^✓ Done/);
+  });
+}
+
+test('by touch, a scroll leaves the tour alone, and a tap or a drag takes over', async ({ browser }) => {
+  const context = await browser.newContext({ hasTouch: true });
+  const page = await context.newPage();
+  await home(page, { width: 1100, height: 720, reduced: true });
+  await start(page);
+  const status = card(page).getByRole('status');
+  const touch = await context.newCDPSession(page);
+  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...touchPoints: { x: number; y: number }[]) =>
+    touch.send('Input.dispatchTouchEvent', { type, touchPoints });
+  await button(page, 'Next').click();
+  await expect(card(page)).toContainText('2 of 8');
+  const lantern = (await button(page, 'Left lantern').boundingBox())!;
+  const top = await button(page, 'Left lantern').evaluate(layer => layer.getBoundingClientRect().top);
+  const finger = { x: lantern.x + 20, y: lantern.y + 150 };
+  await send('touchStart', finger);
+  for (let y = finger.y; y > finger.y - 140; y -= 20) await send('touchMove', { x: finger.x, y });
+  await send('touchEnd');
+  await expect.poll(() => button(page, 'Left lantern').evaluate(layer => layer.getBoundingClientRect().top)).toBeLessThan(top - 50);
+  await expect(status).toHaveText('Paused');
+  await button(page, 'Stone urn').tap();
+  await expect(status).toHaveText(/^✓ Done/);
+  for (let step = 3; step <= 7; step++) {
+    await button(page, 'Next').click();
+    await expect(card(page)).toContainText(step + ' of 8');
+    await expect(status).toHaveText('Paused');
+  }
+  const { x, y, width, height } = (await divider(page).boundingBox())!;
+  const from = { x: x + width / 2, y: y + height / 2 };
+  const split = Number(await divider(page).getAttribute('aria-valuenow'));
+  await send('touchStart', from);
+  await expect(status).not.toHaveText('Paused');
+  await send('touchMove', { x: from.x - 60, y: from.y });
+  await send('touchMove', { x: from.x - 120, y: from.y });
+  await send('touchEnd');
+  expect(Number(await divider(page).getAttribute('aria-valuenow'))).toBeLessThan(split - 5);
+  await context.close();
+});
+
+test('Replay in a window that got too narrow waits, and widening doesn’t start it', async ({ page }) => {
+  await home(page);
+  await start(page);
+  const status = card(page).getByRole('status');
+  for (let step = 1; step <= 8; step++) {
+    await expect(card(page)).toContainText(step + ' of 8');
+    await expect(status).toHaveText(/^Playing/);
+    await button(page, step === 8 ? 'Finish' : 'Next').click();
+  }
+  await expect(button(page, 'Replay')).toBeVisible();
+  await page.setViewportSize({ width: 1099, height: 900 });
+  await button(page, 'Replay').click();
+  await expect(status).toHaveText(/^Tours need a window/);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(status).toHaveText('Paused');
+  await expect(card(page)).toContainText('1 of 8');
+  await button(page, 'Play').click();
+  await expect(status).toHaveText(/^Playing/);
+});
+
+test('Home keeps its own messages apart, and closes the menu, when a tour or a failed project ends', async ({ page }) => {
+  const lost = 'Could not load recent projects. Reload to try again.';
+  const unsure = 'Could not confirm creation. Try the same prompt again to retrieve your project.';
+  await page.route('**/projects', route => route.abort());
+  await home(page);
+  await expect(page.getByText(lost)).toBeVisible();
+  async function tour() {
+    await start(page);
+    await expect(card(page).getByRole('status')).toHaveText(/^Playing/);
+    await button(page, 'Exit').click();
+  }
+  // Coming back loads the list again. This time it arrives.
+  await page.unroute('**/projects');
+  const list = page.waitForResponse('**/projects');
+  await tour();
+  await list;
+  await expect(page.getByText(lost)).toHaveCount(0);
+
+  await page.route('**/concepts', route => route.abort());
+  await page.getByLabel('Scene prompt').fill('A quiet harbor');
+  await button(page, 'Tours').press('Enter');
+  await expect(row(page)).toBeFocused();
+  await button(page, 'Generate concept').press('Enter');
+  await expect(page.getByText(unsure)).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Tours', exact: true })).toHaveCount(0);
+  await page.route('**/projects', route => route.abort());
+  await tour();
+  await expect(page.getByText(lost)).toBeVisible();
+  await expect(page.getByText(unsure)).toBeVisible();
 });
 
 test('a tour that can’t load says so and can be tried again', async ({ page }) => {

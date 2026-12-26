@@ -159,7 +159,7 @@ export function createPlayer({ steps, hands, restage, held, reduced }: {
   /** The one way to move to a step. A target past the last step ends the tour. */
   async function go(target: number, how: 'straight' | 'performing' | 'rebuilding') {
     const mine = stop();
-    set({ status: reduced() ? 'paused' : 'playing', busy: how === 'straight' ? undefined : how, done: false,
+    set({ status: reduced() || held() ? 'paused' : 'playing', busy: how === 'straight' ? undefined : how, done: false,
       ...(how === 'rebuilding' && { step: target }) });
     try {
       if (how === 'rebuilding') {

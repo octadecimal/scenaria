@@ -220,6 +220,20 @@ test('a step that can’t finish in 10 seconds stops the tour, and time spent pa
   assert.deepEqual(at(), [4, 'failed']);
 });
 
+test('starting over where the tour can’t show waits, and stays paused once it can', async t => {
+  const { page, player, run, reach } = open(t);
+  await reach(5, 'end');
+  page.held = true;
+  void player.replay();
+  await run(5000);
+  assert.equal(player.state().status, 'paused');
+  page.held = false;
+  await run(5000);
+  assert.deepEqual([player.state().step, player.state().status, player.state().busy], [0, 'paused', undefined]);
+  player.toggle();
+  await reach(5, 'end');
+});
+
 test('leaving midway ends a drag and leaves nothing running', async t => {
   const { page, player, run, into } = open(t);
   await into(3, () => (page.drag ?? 0) > 0.1);

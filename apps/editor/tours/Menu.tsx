@@ -26,8 +26,8 @@ export function Tours({ session, start, disabled = false, opened }: {
   session: Session; disabled?: boolean;
   start: (listing: Listing, loaded: Loaded) => void; opened?: (() => void) | undefined;
 }) {
-  const [shown, show] = useState(false);
-  const open = shown && !disabled;
+  const [open, show] = useState(false);
+  if (disabled && open) show(false);
   const [note, tell] = useState('');
   const wide = useMedia(roomy);
   const attempt = useRef(0);
