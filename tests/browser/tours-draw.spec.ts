@@ -179,19 +179,28 @@ test('at normal motion the tour plays to the end by itself, and the sample can b
   await page.clock.install();
   await home(page);
   const finish = await start(page);
-  const steps = new Set<string>(), widths = new Set<string>();
+  // Every place the slider goes, because a slow machine misses most of them between two looks.
+  await page.evaluate(() => {
+    const widths = new Set<string>();
+    Object.assign(window, { widths });
+    new MutationObserver(changes => {
+      for (const { target } of changes) if ((target as Element).matches('input[type="range"]')) widths.add((target as Element).getAttribute('value')!);
+    }).observe(document, { subtree: true, attributeFilter: ['value'] });
+  });
+  const steps = new Set<string>();
   for (let time = 0; time < 200 && !await button(page, 'Try it in this sample').isVisible(); time++) {
     await page.clock.runFor(500);
-    if (await width(page).isVisible()) widths.add(await width(page).inputValue());
     const heading = (await card(page).getByRole('heading').textContent())!;
     if (!steps.has(heading) && heading !== 'That’s a drawn change') await clear(page);
     steps.add(heading);
     // Pause, until the end card's own first button.
     expect(await page.evaluate(() => !!document.activeElement?.closest('.tour-card'))).toBe(true);
   }
+  // The tour can reach its end after the last look.
+  steps.add((await card(page).getByRole('heading').textContent())!);
   expect([...steps]).toEqual([...drawSteps.map(step => step.title), 'That’s a drawn change']);
   // The slider moved along its range.
-  expect(widths.size).toBeGreaterThan(2);
+  expect(await page.evaluate(() => (window as unknown as { widths: Set<string> }).widths.size)).toBeGreaterThan(20);
   await expect(variant(page)).toHaveValue('sample-job-1-result');
   named(await finish());
 

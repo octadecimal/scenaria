@@ -183,17 +183,26 @@ test('at normal motion the tour plays to the end by itself', async ({ page }) =>
   await home(page);
   const finish = await start(page);
   await expect(button(page, 'Pause')).toBeFocused();
-  const splits = new Set<string | null>(), steps = new Set<string>();
+  // Every place the divider goes, because a slow machine misses most of them between two looks.
+  await page.evaluate(() => {
+    const splits = new Set<string>();
+    Object.assign(window, { splits });
+    new MutationObserver(changes => {
+      for (const { target } of changes) if ((target as Element).matches('[role="separator"][aria-label="Compare scenes"]')) splits.add((target as Element).getAttribute('aria-valuenow')!);
+    }).observe(document, { subtree: true, attributeFilter: ['aria-valuenow'] });
+  });
+  const steps = new Set<string>();
   for (let time = 0; time < 100 && !await button(page, 'Try it in this sample').isVisible(); time++) {
     await page.clock.runFor(1000);
-    if (await divider(page).isVisible()) splits.add(await divider(page).getAttribute('aria-valuenow'));
     const heading = await card(page).getByRole('heading').textContent();
     if (!steps.has(heading!)) await clear(page);
     steps.add(heading!);
   }
+  // The tour can reach its end after the last look.
+  steps.add((await card(page).getByRole('heading').textContent())!);
   await expect(button(page, 'Try it in this sample')).toBeFocused();
   expect([...steps]).toEqual([...redesignSteps.map(({ title }) => title), 'That’s a redesign']);
-  expect(splits.size).toBeGreaterThan(2);
+  expect(await page.evaluate(() => (window as unknown as { splits: Set<string> }).splits.size)).toBeGreaterThan(20);
   await expect(variant(page)).toHaveValue('sample-job-1-result');
   await announced(page);
   named(await finish());
