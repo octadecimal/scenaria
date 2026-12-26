@@ -170,7 +170,7 @@ test('wording comes from the concept\'s text, or is fixed', () => {
 
 test('staged removal recovers known layers', async () => {
   const { run, asked } = perfect();
-  const { screen, layers, refused } = await runCandidate('staged', run, text, 7, concept, size);
+  const { screen, layers, refused } = await runCandidate('staged', run, text, 7, concept, { size });
   assert.equal(refused, undefined);
   assert.deepEqual(asked.map(job => job.name), ['staged-object-0', 'staged-object-1', 'staged-reels', 'staged-frame']);
   // Every edit starts from the picture the one before it left.
@@ -182,14 +182,14 @@ test('staged removal recovers known layers', async () => {
 
 test('the model alone and the mix differ only where the model left the frame in the background', async () => {
   const split = perfect({ splitsFrame: true });
-  const model = await runCandidate('model', split.run, text, 7, concept, size), mix = await runCandidate('mix', split.run, text, 7, concept, size);
+  const model = await runCandidate('model', split.run, text, 7, concept, { size }), mix = await runCandidate('mix', split.run, text, 7, concept, { size });
   assert.equal(model.rule, 'hole');
   assert.deepEqual(split.asked.map(job => job.name), ['model-split', 'model-reels', 'model-split', 'model-reels']);
   equal(model.screen!.draw(), mix.screen!.draw());
   checkScreen(model.screen!, model.layers!, true);
 
   const kept = perfect();
-  const alone = await runCandidate('model', kept.run, text, 7, concept, size), mixed = await runCandidate('mix', kept.run, text, 7, concept, size);
+  const alone = await runCandidate('model', kept.run, text, 7, concept, { size }), mixed = await runCandidate('mix', kept.run, text, 7, concept, { size });
   assert.equal(alone.rule, 'none');
   assert.deepEqual(kept.asked.map(job => job.name), ['model-split', 'model-reels', 'model-split', 'model-reels', 'mix-frame']);
   checkScreen(alone.screen!, alone.layers!, false);
@@ -211,7 +211,7 @@ function checkScreen(screen: NonNullable<Awaited<ReturnType<typeof runCandidate>
 
 test('a refusal ends a candidate, with no more edits', async () => {
   const { run, asked } = perfect({ frameless: true });
-  const { refused, screen } = await runCandidate('staged', run, text, 7, concept, size);
+  const { refused, screen } = await runCandidate('staged', run, text, 7, concept, { size });
   assert.match(refused!, /no clear reel area/);
   assert.equal(screen, undefined);
   assert.equal(asked.at(-1)!.name, 'staged-reels');

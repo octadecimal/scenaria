@@ -240,6 +240,40 @@ export function soften(mask: Mask, size: Dimensions): Uint8Array {
     Math.round(255 * Math.min(1, Math.max(0, (value - .25) / .5))));
 }
 
+/**
+ * A model repaints the whole picture a shade off. Take the difference it shows
+ * where `truth` is visible, spread it smoothly and take it out everywhere, so a
+ * filled area leaves no outline.
+ */
+export function matchColors(fill: Rgba, truth: Rgba, hidden: Mask, { width, height }: Dimensions): Rgba {
+  const block = 8, small = { width: Math.ceil(width / block), height: Math.ceil(height / block) };
+  const sums = [0, 1, 2, 3].map(() => new Float32Array(small.width * small.height));
+  for (let i = 0; i < hidden.length; i++) {
+    if (hidden[i]) continue;
+    const difference = [0, 1, 2].map(c => truth[i * 4 + c]! - fill[i * 4 + c]!);
+    // Something else stands there in one of the two pictures.
+    if (difference.some(value => Math.abs(value) > 40)) continue;
+    const x = i % width, at = Math.floor((i - x) / width / block) * small.width + Math.floor(x / block);
+    difference.forEach((value, c) => { sums[c]![at]! += value; });
+    sums[3]![at]!++;
+  }
+  // Near the edge the closest pixels decide. Deep inside, the farther ones do.
+  const near = sums.map(plane => blur(plane, small, 2)), far = sums.map(plane => blur(plane, small, 9));
+  const weight = near[3]!.map((value, i) => value + .02 * far[3]![i]! + .001);
+  const shift = [0, 1, 2].map(c => near[c]!.map((value, i) => (value + .02 * far[c]![i]!) / weight[i]!));
+  const out = fill.slice();
+  for (let i = 0; i < hidden.length; i++) {
+    const px = i % width, x = Math.min(small.width - 1, Math.max(0, (px + .5) / block - .5)), y = Math.min(small.height - 1, Math.max(0, ((i - px) / width + .5) / block - .5));
+    const u = Math.min(small.width - 2, Math.floor(x)), v = Math.min(small.height - 2, Math.floor(y)), a = v * small.width + u, dx = x - u, dy = y - v;
+    for (let c = 0; c < 3; c++) {
+      const plane = shift[c]!, below = a + small.width;
+      out[i * 4 + c] = Math.min(255, Math.max(0, Math.round(fill[i * 4 + c]!
+        + (plane[a]! * (1 - dx) + plane[a + 1]! * dx) * (1 - dy) + (plane[below]! * (1 - dx) + plane[below + 1]! * dx) * dy)));
+    }
+  }
+  return out;
+}
+
 /** What an edit changed: strong changes with the weaker ones around them, without specks. */
 export function changed(difference: Float32Array, size: Dimensions, holes: 'fill' | 'keep'): Mask {
   // A picture repainted a little all over needs a higher floor.
@@ -261,6 +295,8 @@ export function changed(difference: Float32Array, size: Dimensions, holes: 'fill
 
 // ---------------------------------------------------------------- layers
 
+/** The model's background can be a shade short of opaque. */
+const solid = (rgba: Rgba) => rgba.map((value, i) => i % 4 === 3 ? 255 : value);
 const channel = (rgba: Rgba, c: number) => rgba.filter((_, i) => i % 4 === c);
 const picture = (size: Dimensions, pixels: Uint8Array): Picture => ({ ...size, pixels });
 const empty = (size: Dimensions) => picture(size, new Uint8Array(size.width * size.height));
@@ -382,24 +418,29 @@ export function assembleSplit(concept: Rgba, size: Dimensions, split: Split, bar
 }
 
 /** What removing the frame from `bare` gave. The frame stays in the background when the change doesn't run round the reel area. */
-export function frameFromEdit(bare: Rgba, edited: Rgba, size: Dimensions, reel: Uint8Array): Pick<Split, 'frame' | 'carriesPanel'> {
+export function frameFromEdit(bare: Rgba, edited: Rgba, size: Dimensions, reel: Uint8Array): Partial<Split> {
   const difference = change(bare, edited, size);
-  const frame = changed(difference, size, 'keep');
+  // A rail can cross scenery of its own color. A wide closing bridges the slit that leaves.
+  const frame = closed(changed(difference, size, 'keep'), size, 8);
   if (!surrounds(frame, reel, size)) return {};
   const inside = reel.map(value => value >= 128 ? 1 : 0);
   let count = 0, gone = 0;
   inside.forEach((value, i) => { if (value) { count++; if (difference[i]! > 13) gone++; } });
   const whole = fillHoles(frame.map((value, i) => value || inside[i] ? 1 : 0), size);
-  return { frame: { coverage: picture(size, soften(whole, size)), fill: picture(size, bare) }, carriesPanel: gone > count / 2 };
+  return { frame: { coverage: picture(size, soften(whole, size)), fill: picture(size, bare) }, carriesPanel: gone > count / 2,
+    background: picture(size, matchColors(edited, bare, grow(whole, size, rim), size)) };
 }
+
+const rim = 3;
 
 /** Add what one removal changed to the foreground, and take the edit's pixels only there. */
 export function applyRemoval(concept: Rgba, size: Dimensions, before: { bare: Rgba; foreground: Mask }, edited: Rgba) {
-  const gone = changed(change(before.bare, edited, size), size, 'fill');
+  // The rim takes the object's own soft edge along, which would stay behind as an outline.
+  const gone = grow(changed(change(before.bare, edited, size), size, 'fill'), size, rim);
   const foreground = before.foreground.map((value, i) => value || gone[i] ? 1 : 0);
   const fill = before.bare.slice();
-  const cover = soften(gone, size);
-  cover.forEach((value, i) => { if (value) fill.set(edited.subarray(i * 4, i * 4 + 4), i * 4); });
+  const matched = matchColors(edited, before.bare, grow(gone, size, rim), size);
+  soften(gone, size).forEach((value, i) => { if (value) fill.set(matched.subarray(i * 4, i * 4 + 4), i * 4); });
   const coverage = picture(size, soften(foreground, size));
   return { foreground, coverage, bare: withoutForeground({ concept: picture(size, concept), foreground: coverage, background: picture(size, fill) }) };
 }
@@ -483,7 +524,7 @@ function panelIn(rgba: Rgba, size: Dimensions) {
  * bottom rail. Every other layer is Foreground. Where a layer in front covers
  * another, the concept shows only the one in front.
  */
-export function assignLayers(pictures: readonly Rgba[], size: Dimensions) {
+export function assignLayers(pictures: readonly Rgba[], size: Dimensions, source: Rgba = pictures[0]!) {
   const front = pictures.slice(2);
   // The model leaves a faint haze where a layer is clear, and stops just short of solid where it isn't.
   const alphas = front.map(rgba => channel(rgba, 3).map(value => Math.round(255 * Math.min(1, Math.max(0, (value - 20) / 215)))));
@@ -507,7 +548,8 @@ export function assignLayers(pictures: readonly Rgba[], size: Dimensions) {
     });
     foreground[i] = Math.round(255 * (1 - clear));
   }
-  const split: Split = { foreground: picture(size, foreground), background: picture(size, pictures[1]!),
+  const covered = foreground.map((value, i) => value || alphas[frame]?.[i] ? 1 : 0);
+  const split: Split = { foreground: picture(size, foreground), background: picture(size, matchColors(solid(pictures[1]!), source, grow(covered, size, 2), size)),
     ...(frame >= 0 && { frame: { coverage: picture(size, alphas[frame]!), fill: picture(size, front[frame]!) } }) };
   return { split, frame: frame < 0 ? undefined : frame + 2, found };
 }
@@ -641,15 +683,15 @@ export type Candidate = {
 
 export async function splitByModel(run: RunJob, text: string, seed: number, concept: Rgba, from: Dimensions = conceptSize) {
   const { size } = splitter;
+  const source = await sharp(concept, { raw: { ...from, channels: 4 } }).removeAlpha().resize({ ...size, fit: 'fill', kernel: 'lanczos3' }).ensureAlpha().raw().toBuffer();
   const made = await run('model-split', async prefix => ({ graph: splitterGraph(text, seed, prefix), output: '8',
-    upload: { image: prefix + '.png', bytes: await sharp(concept, { raw: { ...from, channels: 4 } }).removeAlpha()
-      .resize({ ...size, fit: 'fill', kernel: 'lanczos3' }).png().toBuffer() } }));
-  return assignLayers(made.pictures, size);
+    upload: { image: prefix + '.png', bytes: await sharp(source, { raw: { ...size, channels: 4 } }).removeAlpha().png().toBuffer() } }));
+  return assignLayers(made.pictures, size, new Uint8Array(source));
 }
 
 /** Runs one candidate on one concept. Every step gets one try. */
 export async function runCandidate(arm: Exclude<Arm, 'today'>, run: RunJob, text: string, seed: number, concept: Rgba,
-  size: Dimensions = conceptSize): Promise<Candidate> {
+  { size = conceptSize, draw = true }: { size?: Dimensions; draw?: boolean } = {}): Promise<Candidate> {
   const words = removalWords(text);
   let split: Split, bare: Rgba, rule: string | undefined;
   if (arm === 'staged') {
@@ -668,7 +710,7 @@ export async function runCandidate(arm: Exclude<Arm, 'today'>, run: RunJob, text
   }
   // The model and the mix ask the same question of the same picture, so they share the answer.
   const found = await findReels(run, `${arm === 'staged' ? arm : 'model'}-reels`, bare, size, seed);
-  if (!found.mask) return { ...found, bare, ...(rule && { rule }) };
+  if (!found.mask || (!draw && (split.frame || arm === 'model'))) return { ...(found.mask ? {} : found), bare, ...(rule && { rule }) };
   const reel = found.mask;
   if (split.frame) {
     const alpha = splitLayers({ concept: picture(size, concept), ...split, reelMask: empty(size) }).frame!;
@@ -677,8 +719,9 @@ export async function runCandidate(arm: Exclude<Arm, 'today'>, run: RunJob, text
     split.carriesPanel = solid > count / 2;
   } else if (arm !== 'model') {
     const { pictures } = await run(`${arm}-frame`, prefix => prepareEdit(bare, size, words.frame, seed, prefix));
+    if (!draw) return { bare };
     const taken = frameFromEdit(bare, pictures[0]!, size, reel);
-    if (taken.frame) split = { ...split, ...taken, background: picture(size, pictures[0]!) };
+    split = { ...split, ...taken };
   }
   return { ...assembleSplit(concept, size, split, bare, reel), bare, ...(rule && { rule }) };
 }
@@ -817,7 +860,7 @@ async function main() {
         };
         let outcome: Candidate & Partial<Awaited<ReturnType<typeof buildToday>>> & { failed?: string };
         try {
-          outcome = arm === 'today' ? await buildToday(noting, concept.text, seed, rgba) : await runCandidate(arm, noting, concept.text, seed, rgba);
+          outcome = arm === 'today' ? await buildToday(noting, concept.text, seed, rgba) : await runCandidate(arm, noting, concept.text, seed, rgba, { draw: phase.data === 'screens' });
         } catch (error) {
           outcome = { failed: failure(error) };
         }
