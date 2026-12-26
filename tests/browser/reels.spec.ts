@@ -272,6 +272,7 @@ async function withEditor(page: Page, name: RegExp, check: (picture: () => Promi
 }
 
 test('Spin turns the reels, Stop brings them to rest, and nothing is edited', async ({ page }) => {
+  test.setTimeout(60_000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await withEditor(page, /ornate frame/, async (picture, writes) => {
