@@ -1,4 +1,12 @@
-.user-menu { display: inline-flex; align-items: center; gap: 12px; }
+.user-menu { display: inline-flex; align-items: center; gap: 12px; min-width: 0; max-width: 100%; }
+.user-menu > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-menu > button { flex: none; }
+@media (width < 760px) {
+  /* A second row, only when the first is full, keeps Sign out in reach. */
+  .app-bar { flex-wrap: wrap; }
+  .app-status { min-width: 0; }
+  .tour-button span { display: none; }
+}
 .workspace-home .project-row { margin-bottom: 8px; padding: 12px 16px; overflow-wrap: anywhere; }
 .workspace-home button:disabled { opacity: .6; }
 .concept-review img { width: 100%; display: block; }
