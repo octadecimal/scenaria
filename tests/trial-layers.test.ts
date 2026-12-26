@@ -4,14 +4,24 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import sharp from 'sharp';
 import { layerSeed, subjects } from '../apps/worker/build-art.ts';
+import { buildHandler, buildResolver, renderBuild } from '../apps/worker/build.ts';
 import { conceptHandler } from '../apps/worker/concepts.ts';
 import { runTurn } from '../apps/worker/runner.ts';
+import { artworkStore } from '../libs/artwork/index.ts';
 import { splitLayers, type Picture } from '../libs/concept-layers/index.ts';
-import { ConceptState, StartedConcept, type ImageOperations } from '../libs/contracts/index.ts';
+import { ConceptState, FrozenApproval, OperationResult, StartedConcept, type ImageOperations } from '../libs/contracts/index.ts';
+import { submitJob } from '../libs/jobs/index.ts';
+import { appMigrations } from '../libs/migrations/index.ts';
+import { openDatabase } from '../libs/persistence/src/index.ts';
+import { createProject, insertAccount } from '../libs/projects/index.ts';
+import { renderSize } from '../libs/provider/design.ts';
 import { prepareLayer } from '../libs/provider/layers.ts';
 import { chooseKeyColor, findReelArea } from '../libs/provider/reel-area.ts';
+import { getJob, runningClaim } from '../libs/queue/index.ts';
+import { openScene } from '../libs/revisions/index.ts';
 import { composite, gridSprites, type Sprite } from '../libs/scene/index.ts';
 import { appPlan, applyRemoval, assembleSplit, assignLayers, buildToday, cardTurn, conceptInstructions, conceptSize, findReels, fitGrid, frameFromEdit,
   framelessInstructions, framePhrase, JobFailed, matchColors, removalWords, runCandidate, savedJobs, splitter, surrounds, Unfinished, views, type RunJob } from '../tools/trial-layers.ts';
@@ -308,6 +318,100 @@ test('the baseline keeps the app\'s order, seeds and retry limit', async () => {
   assert.deepEqual(attempts.map(({ layer, rejected }) => [layer, !!rejected]), [['plate', false], ['frame', true], ['frame', true], ['frame', true]]);
   // A lost connection is nobody's result.
   await assert.rejects(buildToday(async () => { throw new Unfinished('gone'); }, text, 7101, plain), Unfinished);
+});
+
+test('a finished baseline asks for and draws what the app\'s build does', async t => {
+  // Words that name no objects, so the app has to tell the first prop from the second.
+  const words = 'Moonlit harbor at night, hand-painted gouache style. A weathered driftwood frame bound with rope.';
+  const plain = paint((x, y) => [90 + x % 7, 120 + y % 5, 160], conceptSize);
+  const playing = (kind: string, size: Size, half: { x: number; y: number }) => {
+    // A frame or prop that covers the middle of its painting, with a hole where the reels go.
+    const picture = new Uint8Array(size.width * size.height * 4);
+    for (let y = 0; y < size.height; y++) for (let x = 0; x < size.width; x++) {
+      const across = Math.abs((x + .5) / size.width - .5), down = Math.abs((y + .5) / size.height - .5);
+      const covered = kind === 'frame' ? Math.max(across, down) < .48 && (across > half.x || down > half.y) : across < .25 && down < .4;
+      picture.set([kind === 'frame' ? 190 : 60, 100 + x % 9, 70 + y % 11, covered ? 255 : 0], (y * size.width + x) * 4);
+    }
+    return picture;
+  };
+  const plan = appPlan(conceptSize), { opening } = plan.grid;
+  const answers = () => {
+    const tries = new Map<string, number>();
+    return (id: string) => {
+      const step = tries.get(id) ?? 0;
+      tries.set(id, step + 1);
+      if (id === 'plate') return paint((x, y) => [30 + x % 40, 60 + y % 30, 90], conceptSize);
+      const { kind, region } = subjects(plan).find(subject => subject.id === id)!, size = renderSize(region, 768);
+      // The frame and the left prop come out empty once, so both sides retry.
+      return step === 0 && id !== 'right' ? new Uint8Array(size.width * size.height * 4)
+        : playing(kind, size, { x: opening.width / region.width / 2, y: opening.height / region.height / 2 });
+    };
+  };
+
+  // The app: its build handler and artwork store, with only the pictures played.
+  const dir = mkdtempSync(join(tmpdir(), 'scenaria-trial-')), root = join(dir, 'art'), db = openDatabase(join(dir, 'db.sqlite'));
+  t.after(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  db.migrate(appMigrations);
+  const store = artworkStore(db, root);
+  const ownerId = db.write(tx => insertAccount(tx, 'ada', 'fixture'));
+  const { project: { projectId, sceneId } } = db.write(tx => createProject(tx, ownerId, { requestId: 'new', name: 'Harbor' }));
+  const payload = FrozenApproval.parse({ kind: 'build', approval: { ...plan, projectId, sceneId }, references: [] });
+  const stage = await store.stagePublication(projectId, {
+    variant: { id: plan.conceptId, sourceId: plan.conceptId, assetId: 'concept', pivot: { x: 0, y: 0 },
+      crop: { source: conceptSize, region: { x: 0, y: 0, ...conceptSize }, output: conceptSize } },
+    workflow: { id: 'flux-concept', version: 'v1' }, prompt: words, model: 'fixture', provider: 'fixture', settings: {}, derivatives: [], references: [],
+  }, [{ id: plan.conceptId, bytes: await sharp(plain, { raw: { ...conceptSize, channels: 4 } }).png().toBuffer() }]);
+  const { id: jobId } = db.write(tx => {
+    stage(tx);
+    return submitJob(tx, projectId, 'build', payload, { artDirection: words, previews: [], issues: [],
+      workflows: { inpaint: { id: 'flux-scenery', version: 'v1' }, regenerate: { id: 'flux-artwork', version: 'v2' } } });
+  });
+  const guard = () => payload, resolver = buildResolver(db, root, guard);
+  type Asked = { id: string; graph: unknown; uploads: boolean };
+  const theirs: Asked[] = [], answer = answers();
+  const provider: ImageOperations = {
+    async available() { return true; },
+    async run(input, signal) {
+      const layer = await prepareLayer(input, 'same-prefix', (operation, abort) => resolver(db.read(tx => runningClaim(tx, input.requestId))!, operation, abort), signal);
+      const { operation } = input;
+      const id = operation.kind === 'inpaint' ? 'plate' : subjects(plan).find(({ region }) => 'region' in operation && isDeepStrictEqual(region, operation.region))!.id;
+      theirs.push({ id, graph: layer.graph, uploads: !!layer.upload });
+      const decoded = answer(id);
+      const original = await sharp(decoded, { raw: { ...layer.size, channels: 4 } }).png().toBuffer();
+      const { result, provenance: { operation: asked, processing, seed, settings, ...rest }, variant } = await layer.finish(decoded);
+      return OperationResult.parse({ ...result, layer: { operation: asked, processing, original, variant, seed, settings,
+        ...('crop' in rest && { opening: rest.opening, lighting: rest.lighting, lightingClearance: rest.lightingClearance }) } });
+    },
+  };
+  const handler = buildHandler(db, root, guard), state = () => db.read(tx => getJob(tx, projectId, jobId))!.state;
+  for (let turn = 0; turn < 12 && state() !== 'completed'; turn++) await runTurn(db, provider, handler);
+  assert.equal(state(), 'completed');
+  const { scene } = db.read(tx => openScene(tx, { ownerId, projectId }));
+  assert.ok(scene.state === 'built');
+
+  // The trial: the job's own id stands in for the seed, because the app derives each layer's seed from it.
+  const ours: Asked[] = [], reply = answers();
+  const { attempts, screen, stopped } = await buildToday(async (name, prepare) => {
+    const { graph, upload } = await prepare('same-prefix'), id = name.replace(/-\d$/, '');
+    ours.push({ id, graph, uploads: !!upload });
+    return { pictures: [reply(id)], seconds: 1 };
+  }, words, jobId as unknown as number, plain);
+  assert.equal(stopped, undefined);
+  assert.deepEqual(attempts.map(({ layer, rejected }) => [layer, !!rejected]),
+    [['plate', false], ['frame', true], ['frame', false], ['left', true], ['left', false], ['right', false]]);
+  assert.deepEqual(ours, theirs);
+  for (const offset of [0, .5]) equal(screen!.draw({ offset }), (await renderBuild(store, scene, offset)).rgba);
+
+  // The views the marks use: hiding the foreground leaves the props out, and drift moves them by themselves.
+  const { x, y, width, height } = subjects(plan)[2]!.region, edge = Math.floor(x + width * .25), row = Math.floor(y + height / 2);
+  const color = (rgba: Uint8Array, column: number) => [...rgba.subarray((row * conceptSize.width + column) * 4, (row * conceptSize.width + column) * 4 + 3)];
+  const rest = screen!.draw(), hidden = screen!.draw({ hide: ['foreground'] }), drifted = screen!.draw({ foreground: -12 });
+  assert.ok(!near(color(rest, edge + 6), color(rest, edge - 6), 20));
+  assert.deepEqual(color(drifted, edge - 6), color(rest, edge + 6));
+  assert.deepEqual(color(hidden, edge + 6), color(screen!.layers.background, edge + 6));
 });
 
 // ---------------------------------------------------------------- runs

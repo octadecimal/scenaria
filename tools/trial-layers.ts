@@ -420,6 +420,8 @@ export function assembleSplit(concept: Rgba, size: Dimensions, split: Split, bar
     const coverage = inside.map((_, i) => Math.max(own[i * 4 + 3]!, edge[i] && beside[i] && reel[i]! < 255 ? 255 : 0));
     // A color picture any size becomes one of the concept's size where the foreground hides everything.
     const scaled = (fill: Picture) => splitLayers({ ...input, frame: undefined, foreground: picture(size, new Uint8Array(reel.length).fill(255)), background: fill, reelMask: empty(size) }).background;
+    // Known fault, kept as it ran: a clear fill turns the added strip black under the foreground.
+    // See the limits of "Layer split comparison" in docs/journey-verification.md.
     input.frame = { coverage: picture(size, coverage), fill: split.frame.fill };
     if (!panel) {
       const behind = scaled(split.background), deep = soften(shrink(reel.map(value => value === 255 ? 1 : 0), size, 6), size);
@@ -440,6 +442,8 @@ export function frameFromEdit(bare: Rgba, edited: Rgba, size: Dimensions, reel: 
   let count = 0, gone = 0;
   inside.forEach((value, i) => { if (value) { count++; if (difference[i]! > 13) gone++; } });
   const whole = grow(fillHoles(frame.map((value, i) => value || inside[i] ? 1 : 0), size), size, 1);
+  // Known fault, kept as it ran: the edit's pixels belong only where the frame was, and `bare` everywhere else.
+  // See the limits of "Layer split comparison" in docs/journey-verification.md.
   return { frame: { coverage: picture(size, soften(whole, size)), fill: picture(size, bare) }, carriesPanel: gone > count / 2,
     background: picture(size, matchColors(edited, bare, grow(whole, size, rim), size)) };
 }

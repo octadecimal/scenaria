@@ -1267,6 +1267,7 @@ for each group of at most nine screens, and not artists. They agreed on 422 of
 | Screens with no fault in any row | 0 | 0 | 0 | 0 |
 | Frame kept in the background, no fault | 0 | 3 | 13 | 3 |
 | Pixels off the concept at rest that no soft edge explains | not applicable | 0 | 0 | 0 |
+| Pixels more than 10 levels off the concept at rest, middle (range) | 97.5% (82.9 to 99.1%) | 0.03% (0.01 to 0.87%) | 0.16% (0.03 to 0.76%) | 0.16% (0.03 to 1.00%) |
 
 Rows with a fault on each seed, of the six that were marked:
 
@@ -1295,7 +1296,11 @@ beside the others.
 - **At rest.** All 62 candidate screens show the concept's own scenery, frame
   and objects, with at most 1.0% of the pixels more than 10 levels off it.
   Their faults show when a layer is hidden or moved, or at the reels. Today's
-  screens are new paintings: other scenery, another frame, other objects.
+  screens are new paintings: other scenery, another frame, other objects. On
+  the 26 of them, 82.9 to 99.1% of the pixels are more than 10 levels off the
+  concept. That number is only recorded, and no row counts it. It comes from
+  the saved pictures, outside the reel area. The same count on the saved
+  candidate screens gives the runner's own numbers.
 - **Today.** The scenery row counts an item that isn't where the concept has
   it, so a repainted background can hardly pass, and it says little about the
   painting itself. The reels row failed on ragged or cut inner rails and on
@@ -1355,6 +1360,44 @@ and some are hard to see on a pale panel in every method. The markers may share
 habits that a person wouldn't. The branch merged newer drawing code after the
 hashes were taken; on four concepts it gave the same 330 pictures and results
 byte for byte.
+
+**Two faults in the runner.** A review found them after the scoring. The counts
+above include them, and the code stays as it ran, with a comment at each place.
+They matter where the foreground is hidden or moved, or the frame is hidden.
+
+- **Staged and Mix:** the edit that takes the frame off replaced the whole
+  background, not only the part behind the frame. Where an object had stood
+  outside the frame, its own fill was lost and the last edit's repainting
+  showed.
+- **Model and Mix:** the runner gives the frame the thin strip between the
+  frame and the reel area. Under a foreground object the frame's layer has no
+  color there, so the strip came out black.
+
+To measure them, a corrected copy drew all 62 candidate screens again from the
+saved jobs. These are the pixels that change by more than 16 levels:
+
+| | Staged | Model | Mix |
+| --- | --- | --- | --- |
+| Screens that change with the foreground hidden or in the drift view | 17 of 20 | 2 of 21 | 12 of 21 |
+| Most on one screen, foreground hidden | 6.4% | 0.02% | 0.9% |
+| Most on one screen, drift view | 0.7% | 0.01% | 0.3% |
+
+Only Dragon cave and Lighthouse on Staged change by more than 1%, on both
+seeds. The second fault shows only in Balloons, on at most 136 pixels.
+
+The markers gave the candidates 108 faults for the frame behind the foreground,
+the hidden foreground and drift. The correction plainly removes four of them,
+all Staged's on Lighthouse: the frame behind the foreground and the hidden
+foreground, on both seeds. Torn patches of sea lay over the frame's corner and
+the table there. No drift fault goes away, and none of Model's or Mix's. So the
+first fault makes Staged look somewhat worse in those two rows.
+
+It also hides leftovers of the frame, which makes the reels-hidden row look
+better. On Dragon cave with seed 7102, Staged and Mix have no fault in that row.
+The corrected screens show a short stub of the frame's posts there, on both
+sides for Staged and on the right for Mix. A person would have to judge it. On
+Lighthouse more of the frame stays in Staged's background, where that row
+already has a fault. Nobody marked the corrected screens.
 
 **Sheet.** All fifteen concepts, each beside the four methods' screens under
 letters shuffled for each concept, with both seeds, spinning and with layers
