@@ -1,7 +1,7 @@
 import { Brand } from '../BrandMark.tsx';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Button, FieldError } from '../../../libs/ui/index.tsx';
-import { Workbench, WorkbenchSection, type PaneDestination } from '../Workbench.tsx';
+import { Workbench, WorkbenchIcon, WorkbenchSection, type PaneDestination } from '../Workbench.tsx';
 import '../workspace.css';
 import { Canvas, type Artwork, type Inspection } from './Canvas.tsx';
 import { SceneController, type Session } from './controller.ts';
@@ -167,8 +167,11 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           <Button {...tour('redo')} disabled={!controller.canRedo || !editable} onClick={() => controller.step('redo')}>Redo</Button>
           <Button disabled={!element || !!current || !!conflict || !!inspection} aria-pressed={solo && !!element}
             onClick={() => isolate(!solo)}>Solo</Button>
-          <Button disabled={!canSpin} title={spin ? 'Stop the reels' : 'Preview the reels spinning. Nothing is saved.'}
-            onClick={() => turn(!spin)}>{spin ? 'Stop' : 'Spin'}</Button>
+          <Button className={'spin-button' + (spin ? ' spinning' : '')} aria-label={spin ? 'Stop' : 'Spin'} disabled={!canSpin}
+            title={spin ? 'Stop the reels' : 'Spin the reels to preview them. Nothing is saved.'} onClick={() => turn(!spin)}>
+            <WorkbenchIcon name={spin ? 'stop' : 'spin'} small />
+            {/* Both words hold their place, so the button keeps its width. */}
+            <span className="spin-label"><span>Spin</span><span>Stop</span></span></Button>
           <Button {...tour('history')} disabled={!!conflict || !!inspection || production?.pending} aria-pressed={history}
             onClick={() => { show(!history); compare(undefined); }}>History</Button>
           {!conflict && !history && production?.toolbar}
