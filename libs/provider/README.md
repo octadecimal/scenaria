@@ -501,3 +501,12 @@ At an edge step of 20 the first gap narrows to 51% against 25%, so the step is
 start at 5 px because the soft edge of the paint changes up to 93% of the rings
 nearer a real frame. So the rings miss an added frame under 5 px thick, and only
 the sides can refuse it. Over a wall full of edges it can pass.
+
+One last trusted run then used four new concepts, and no limit changed after it.
+All four answers were right. Two wide frames gave masks along their inner edges,
+one of them with no bottom rail. On the second, a small ball that touched the
+frame wasn't painted, so the mask has a 9 px notch around it. Two concepts had
+no frame. In a quiet one, Kontext added a frame about 6 px thick, and the rings
+refused it. In a busy one it painted the sky, which was refused as off-center.
+The left and right of that sky followed edges for over 90% of their length, so in
+a busy scene the sides alone are weak evidence. Only its top, at 41%, fell short.
