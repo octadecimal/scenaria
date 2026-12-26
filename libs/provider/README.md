@@ -481,13 +481,15 @@ of shapes and colors on either side of each limit. The hue, strength and change
 thresholds were also tried against the key-color pictures of the exploration,
 which count as already seen.
 
-Kontext answered every concept without a frame in the trusted runs by painting
-a frame of its own and filling it. So two limits were added after seeing
+In three of the four trusted runs, Kontext answered a concept without a frame by
+painting a frame of its own and filling it. So two limits were added after seeing
 trusted results, and each was chosen with those paintings and the
 exploration's in view. The band limit catches a thick added frame. A thin one
 passed it in the third run, which the limit on the picture's own edge now
 refuses: 59% of its edge was in the picture, against 80% or more for real
 frames. A scene full of edges could still slip past both. The same limit
 refuses a wide opening that lacks a whole bottom rail over a smooth background,
-where the symbols would be cut along a line with nothing there.
+where the symbols would be cut along a line with nothing there. The fourth run
+added no frame, so the limit on the picture's edge has not yet met a new added
+frame.
 
