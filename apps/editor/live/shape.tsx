@@ -424,9 +424,13 @@ export function useShapeStep({ scene, files, drawings, load, paint, ready, runni
     (controls?.querySelector<HTMLElement>('[role="group"] button[aria-pressed="true"]') ?? controls?.querySelector('button'))?.focus();
   }, [opened, waiting]);
 
+  // Focus moves on once the change is drawn, unless the artist has moved it by then.
   function focus(label: string) {
-    requestAnimationFrame(() => [...panel.current?.querySelectorAll('button') ?? []]
-      .find(button => button.textContent === label)?.focus());
+    const from = document.activeElement;
+    requestAnimationFrame(() => {
+      if (![from, document.body].includes(document.activeElement)) return;
+      [...panel.current?.querySelectorAll('button') ?? []].find(button => button.textContent === label)?.focus();
+    });
   }
   function defaultPart(base: Picture, within: Region): Region | undefined {
     const bounds = outlineBounds(base.alpha, within);
@@ -503,9 +507,7 @@ export function useShapeStep({ scene, files, drawings, load, paint, ready, runni
     if (!move || !part || !room) return;
     event.preventDefault();
     const [dx, dy] = [move[0]! * 4, move[1]! * 4];
-    const target = event.currentTarget;
     movePart(nudgePart(part, room, dx, dy, event.shiftKey));
-    requestAnimationFrame(() => target.focus());
   }
   const saved = (): SavedDrawing | undefined => step && ops.length
     ? { variantId: step.variantId, prompt: step.prompt, drawing: { room: step.found.room, ops } } : undefined;

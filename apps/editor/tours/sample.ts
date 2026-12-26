@@ -51,8 +51,9 @@ const refused = (error: unknown) => error instanceof SceneConflict || error inst
  * A project that exists only in memory, for the real editor to run on. It can't
  * reach a project: it holds no address, file path, session token or event stream.
  */
-export function createSample(input: SampleInput, { confirm, stepMs = 480 }: {
-  confirm: (question: string) => boolean; stepMs?: number;
+export function createSample(input: SampleInput, { confirm, stepMs = () => 480 }: {
+  // Read before each step of a job, so a tour can hurry through one.
+  confirm: (question: string) => boolean; stepMs?: () => number;
 }) {
   const ownerId = 'sample';
   const stop = new AbortController();
@@ -126,10 +127,10 @@ export function createSample(input: SampleInput, { confirm, stepMs = 480 }: {
     update(next.id, { state: 'running' });
     const tick = () => {
       if (++step >= steps) return void finish(run);
-      run.timer = setTimeout(tick, stepMs);
+      run.timer = setTimeout(tick, stepMs());
       update(run.id, { progress: step / steps });
     };
-    run.timer = setTimeout(tick, stepMs);
+    run.timer = setTimeout(tick, stepMs());
   }
   function halt() {
     clearTimeout(running?.timer);

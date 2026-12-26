@@ -14,7 +14,7 @@ const shape = { kind: 'shape', prompt: 'Give the urn a wider base', drawing: { r
   ops: [{ tool: 'stretch', box: { x: 4, y: 4, width: 8, height: 8 }, width: 12 }] } } as const;
 
 function open(t: TestContext, { confirm = () => true, ...overrides }: Partial<typeof input> & { confirm?: (question: string) => boolean } = {}) {
-  const sample = createSample({ ...input, ...overrides }, { confirm, stepMs: 1 });
+  const sample = createSample({ ...input, ...overrides }, { confirm, stepMs: () => 1 });
   const disconnect = sample.controller.connect();
   t.after(() => { disconnect(); sample.close(); });
   return sample;

@@ -1,0 +1,95 @@
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Button } from '../../../libs/ui/index.tsx';
+import type { Session } from '../home/http.ts';
+import { roomy, tooNarrow, tours, watchOnly, type Listing } from './list.ts';
+import './menu.css';
+
+export function useMedia(query: string) {
+  const [media] = useState(() => matchMedia(query));
+  return useSyncExternalStore(listener => {
+    media.addEventListener('change', listener);
+    return () => media.removeEventListener('change', listener);
+  }, () => media.matches);
+}
+
+const load = async () => {
+  // The hosted app's security policy needs this first, as it does for a project.
+  await import('pixi.js/unsafe-eval');
+  const { openTour } = await import('./Tour.tsx');
+  return openTour();
+};
+/** What a loaded tour shows. Nothing is loaded until someone starts one. */
+export type Loaded = Awaited<ReturnType<typeof load>>;
+
+/** The Tours button and its menu. */
+export function Tours({ session, start, disabled = false, opened }: {
+  session: Session; disabled?: boolean;
+  start: (listing: Listing, loaded: Loaded) => void; opened?: (() => void) | undefined;
+}) {
+  const [open, show] = useState(false);
+  if (disabled && open) show(false);
+  const [note, tell] = useState('');
+  const wide = useMedia(roomy);
+  const attempt = useRef(0);
+  const entry = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  // Closing the menu calls off a tour that is still loading.
+  useEffect(() => {
+    if (!open) return;
+    function outside(event: PointerEvent) {
+      if (event.target instanceof Node && !entry.current?.contains(event.target)) show(false);
+    }
+    addEventListener('pointerdown', outside, true);
+    return () => {
+      attempt.current++;
+      tell('');
+      removeEventListener('pointerdown', outside, true);
+    };
+  }, [open]);
+  useLayoutEffect(() => {
+    if (open) (menu.current?.querySelector<HTMLElement>('button:enabled') ?? menu.current)?.focus();
+  }, [open]);
+
+  async function begin(listing: Listing) {
+    const mine = ++attempt.current;
+    const wanted = () => mine === attempt.current;
+    tell('Loading the tour…');
+    try {
+      const loaded = await load();
+      if (!wanted()) return;
+      if (!matchMedia(roomy).matches) return tell('');
+      show(false);
+      start(listing, loaded);
+    } catch (error) {
+      console.error('Tour did not load', error);
+      if (wanted()) tell('The tour couldn’t load. Check your connection, then try again.');
+    }
+  }
+  return <div className="tour-entry" ref={entry} onKeyDown={event => {
+    if (event.key !== 'Escape' || !open) return;
+    event.stopPropagation();
+    show(false);
+    entry.current?.querySelector('button')?.focus();
+  }}>
+    <Button className="tour-button" aria-haspopup="dialog" aria-expanded={open} disabled={disabled} onClick={() => {
+      if (!open) opened?.();
+      show(!open);
+    }}>
+      <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+        <circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M5.7 4.4v5.2L9.8 7z" fill="currentColor" />
+      </svg>Tours</Button>
+    {open && <div className="tour-menu" role="dialog" aria-label="Tours" tabIndex={-1} ref={menu}>
+      <h2>Tours</h2>
+      <p>Short walkthroughs in a sample scene. Your own projects aren’t touched.</p>
+      <ul>{tours.map(listing => {
+        const limit = watchOnly(listing, session);
+        return <li key={listing.id}><button type="button" className="tour-row" disabled={!wide} onClick={() => begin(listing)}>
+          <strong>{listing.name}</strong><span>{listing.time}</span>
+          <small>{listing.text}</small>{limit && <small>{limit}</small>}
+        </button></li>;
+      })}</ul>
+      <p className="tour-note" role="status">{wide ? note : tooNarrow}</p>
+    </div>}
+  </div>;
+}

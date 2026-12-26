@@ -193,6 +193,45 @@ test('a shape request opens the drawing step, paints from the drawing and keeps 
   }
 });
 
+test('moving the box or undoing leaves focus wherever the artist puts it next', async ({ page }) => {
+  const stack = await redesignPreview(0, undefined, 'default-routing');
+  try {
+    await openLantern(page, stack);
+    const width = (await drawOneChange(page)).getByLabel(/^Width/);
+    const part = page.locator('.shape-part');
+    await part.focus();
+    const { x } = (await part.boundingBox())!;
+    // Leave the box within the frame that moves it.
+    await part.evaluate((box, slider) => {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+      slider!.focus();
+    }, await width.elementHandle() as unknown as HTMLElement);
+    await expect.poll(async () => (await part.boundingBox())!.x).toBeLessThan(x);
+    await page.evaluate(() => new Promise(resolve => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+    await expect(width).toBeFocused();
+    // Moving the box itself keeps focus on it.
+    await part.press('ArrowRight');
+    await expect.poll(async () => (await part.boundingBox())!.x).toBe(x);
+    await expect(part).toBeFocused();
+    // Undo moves focus on by itself, but not from where the artist has already gone.
+    const undo = inspector(page).getByRole('button', { name: 'Undo', exact: true });
+    await undo.focus();
+    await undo.evaluate((control: HTMLButtonElement, slider) => {
+      control.click();
+      slider!.focus();
+    }, await width.elementHandle() as unknown as HTMLElement);
+    await expect(undo).toBeDisabled();
+    await page.evaluate(() => new Promise(resolve => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+    await expect(width).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await undo.press('Enter');
+    await expect(button(page, 'Brush')).toBeFocused();
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
 test('a run that waits, is interrupted or finishes while the artist is elsewhere leaves every drawing in place', async ({ page }) => {
   const stack = await redesignPreview(0, undefined, 'default-routing');
   try {

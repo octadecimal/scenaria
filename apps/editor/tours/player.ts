@@ -1,0 +1,236 @@
+import type { BuiltScene, JobView } from '../../../libs/contracts/index.ts';
+import type { Control } from './controls.ts';
+
+/** What a step can ask of the sample: its saved data, and the state of marked controls. Never the wording on the page. */
+export type View = {
+  scene: () => BuiltScene;
+  // How many edits Undo would take back.
+  edits: () => number;
+  jobs: () => readonly JobView[];
+  // In view and enabled.
+  usable: (control: Control) => boolean;
+  pressed: (control: Control) => boolean;
+  value: (control: Control) => string;
+};
+type Test = (see: View) => boolean;
+
+export type Action =
+  | { click: Control }
+  | { type: string; into: Control }
+  // Each number is how far from its start the control goes next, as a part of the scene's width.
+  | { drag: Control; by: readonly number[] }
+  | { until: Test }
+  | { rest: number };
+
+export type Step = {
+  title: string; body: string; note?: string;
+  // What to try after taking over.
+  ask?: string;
+  // The control to highlight, and where the card goes.
+  ring?: Control | ((see: View) => Control);
+  side: 'center' | 'left' | 'right' | 'below' | 'canvas';
+  // Reading time before and after the actions.
+  before: number; after: number;
+  act?: readonly Action[];
+  // The next step can go on from here: true only when the sample is just as the tour itself would leave it, apart
+  // from choices no later step depends on. Next rebuilds otherwise. Without it, nothing a person does counts.
+  done?: Test;
+};
+
+/** Everything the player does to the page. */
+export type Hands = View & {
+  ready: () => boolean;
+  reveal: (control: Control) => void;
+  // Bring the control into view, with the cursor on it.
+  point: (control: Control) => void;
+  press: () => void;
+  click: (control: Control) => void;
+  write: (control: Control, text: string) => void;
+  grab: (control: Control) => void;
+  drag: (part: number) => void;
+  drop: () => void;
+  // Let go of everything. A drag in progress is canceled.
+  release: () => void;
+};
+
+export type State = {
+  step: number;
+  // yours: a person took over. exploring: the tour is over and the sample stays open.
+  status: 'playing' | 'paused' | 'yours' | 'failed' | 'end' | 'exploring';
+  busy?: 'performing' | 'rebuilding' | undefined;
+  done: boolean;
+};
+
+const frame = 20;
+const limit = 10_000;
+const lead = 500, travel = 780, push = 260, settle = 300, letter = 40, leg = 880;
+
+/** How long a tour takes to watch, without the time its sample's jobs run. */
+export function playingTime(steps: readonly Step[]) {
+  return steps.reduce((sum, { before, after, act = [] }) => sum + lead + before + after + act.reduce((time, action) => time
+    + ('rest' in action ? action.rest : 'until' in action ? 0 : travel + settle
+      + ('type' in action ? action.type.length * letter : 'drag' in action ? action.by.length * leg : push)), 0), 0);
+}
+
+/**
+ * Plays the steps, and stops when a person takes over. Nothing here repairs a sample that a person changed:
+ * every jump goes through `go`, which moves straight on, performs the current step, or rebuilds the sample.
+ */
+export function createPlayer({ steps, hands, restage, held, reduced }: {
+  steps: readonly Step[]; hands: Hands;
+  // Replace the sample with a new one.
+  restage: () => Promise<void>;
+  // The window can't show the tour now, so its time stands still.
+  held: () => boolean;
+  reduced: () => boolean;
+}) {
+  const stopped = new Error('Stopped');
+  const listeners = new Set<() => void>();
+  let state: State = { step: 0, status: 'paused', done: false };
+  let run = 0;
+  // Nothing has touched the sample since this step began.
+  let fresh = false;
+  // The tour finished this step itself, and nothing has touched the sample since.
+  let acted = false;
+
+  function set(changes: Partial<State>) {
+    state = { ...state, ...changes };
+    listeners.forEach(listener => listener());
+  }
+  function stop() {
+    hands.release();
+    fresh = acted = false;
+    return ++run;
+  }
+  const finished = () => acted || (state.status === 'yours' && !!steps[state.step]!.done?.(hands));
+
+  // Quick steps ignore Pause, because they only prepare the sample.
+  async function wait(mine: number, quick: boolean, over: (waited: number) => boolean) {
+    const going = () => !held() && (quick || state.status === 'playing');
+    for (let waited = 0; !(going() && over(waited));) {
+      const last = Date.now();
+      await new Promise(resolve => { setTimeout(resolve, frame); });
+      if (mine !== run) throw stopped;
+      // A sleeping computer or a changed clock must not skip or fail a step.
+      if (going()) waited += Math.max(0, Math.min(Date.now() - last, 4 * frame));
+    }
+  }
+  const until = (mine: number, quick: boolean, test: () => boolean) => wait(mine, quick, waited => {
+    if (test()) return true;
+    if (waited > limit) throw new Error('Waited too long');
+    return false;
+  });
+
+  async function perform(action: Action, mine: number, quick: boolean) {
+    const rest = (ms: number) => wait(mine, quick, waited => waited >= (quick ? 1 : ms));
+    if ('rest' in action) return quick ? undefined : rest(action.rest);
+    if ('until' in action) return until(mine, quick, () => action.until(hands));
+    const control = 'click' in action ? action.click : 'type' in action ? action.into : action.drag;
+    await until(mine, quick, () => hands.usable(control));
+    if ('type' in action && hands.value(control) === action.type) return;
+    hands.point(control);
+    if (!quick) await rest(travel);
+    const whole = quick || reduced();
+    if ('click' in action) {
+      hands.press();
+      if (!quick) await rest(push);
+      hands.click(control);
+    } else if ('type' in action) {
+      for (let length = whole ? action.type.length : 1; length <= action.type.length; length++) {
+        hands.write(control, action.type.slice(0, length));
+        await rest(letter);
+      }
+    } else {
+      hands.grab(control);
+      let from = 0;
+      for (const to of action.by) {
+        const moves = whole ? 1 : leg / frame;
+        for (let move = 1; move <= moves; move++) {
+          hands.drag(from + (to - from) * move / moves);
+          await rest(whole ? leg : frame);
+        }
+        from = to;
+      }
+      hands.drop();
+    }
+    await rest(settle);
+  }
+
+  /** The one way to move to a step. A target past the last step ends the tour. */
+  async function go(target: number, how: 'straight' | 'performing' | 'rebuilding') {
+    const mine = stop();
+    set({ status: reduced() || held() ? 'paused' : 'playing', busy: how === 'straight' ? undefined : how, done: false,
+      ...(how === 'rebuilding' && { step: target }) });
+    try {
+      if (how === 'rebuilding') {
+        await restage();
+        await until(mine, true, hands.ready);
+      }
+      if (how !== 'straight') {
+        for (const step of steps.slice(how === 'rebuilding' ? 0 : state.step, target)) {
+          for (const action of step.act ?? []) await perform(action, mine, true);
+        }
+      }
+      for (const [index, step] of [...steps.entries()].slice(target)) {
+        acted = false;
+        fresh = true;
+        set({ step: index, busy: undefined, done: false });
+        const ring = typeof step.ring === 'function' ? step.ring(hands) : step.ring;
+        if (ring) hands.reveal(ring);
+        await wait(mine, false, waited => waited >= lead + step.before);
+        fresh = false;
+        for (const action of step.act ?? []) await perform(action, mine, false);
+        acted = true;
+        set({ done: true });
+        await wait(mine, false, waited => waited >= step.after);
+      }
+      stop();
+      set({ status: 'end', busy: undefined });
+    } catch (error) {
+      if (mine !== run) return;
+      console.error('Tour step failed', error);
+      stop();
+      set({ status: 'failed', busy: undefined });
+    }
+  }
+  const moving = () => !state.busy && ['playing', 'paused', 'yours'].includes(state.status);
+
+  return {
+    state: () => state,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    // While the tour acts, it answers the editor's questions itself.
+    acting: () => !!state.busy || state.status === 'playing',
+    replay: () => go(0, 'rebuilding'),
+    next() {
+      if (!moving()) return;
+      const target = state.step + 1;
+      // Nothing follows the last step, so there is nothing to prepare after it.
+      return go(target, finished() ? 'straight' : fresh ? 'performing' : target === steps.length ? 'straight' : 'rebuilding');
+    },
+    back() {
+      if (moving() && state.step) return go(state.step - 1, 'rebuilding');
+    },
+    toggle() {
+      if (!moving()) return;
+      if (state.status === 'yours') return go(state.step, 'rebuilding');
+      set({ status: state.status === 'playing' ? 'paused' : 'playing' });
+    },
+    pause() {
+      if (state.status === 'playing') set({ status: 'paused' });
+    },
+    takeOver() {
+      if (!state.busy && !['playing', 'paused'].includes(state.status)) return;
+      stop();
+      set({ status: 'yours', busy: undefined, done: false });
+    },
+    // A person can finish a step, or undo it, at any time.
+    look() {
+      if (state.status === 'yours' && finished() !== state.done) set({ done: finished() });
+    },
+    explore: () => set({ status: 'exploring' }),
+    stop: () => { stop(); },
+  };
+}

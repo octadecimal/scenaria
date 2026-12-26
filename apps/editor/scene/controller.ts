@@ -94,6 +94,8 @@ export class SceneController {
   get ready() { return this.editable && !this.dirty && !this.offline && !this.refresh && !this.reading; }
   get pending() { return this.queue.map(item => item.change); }
   get canUndo() { return !!this.stacks.undo.length && this.editable; }
+  /** How many edits Undo would take back. */
+  get edits() { return this.stacks.undo.length; }
   get canRedo() { return !!this.stacks.redo.length && this.editable; }
   snapshot = () => this.version;
   subscribe = (listen: () => void) => {
