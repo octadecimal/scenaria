@@ -32,6 +32,11 @@ export const reelAreaLimits = Object.freeze({
   minBoxFill: 0.65,
   /** A second area this large, beside the largest, means the reel area is split. */
   maxSecondArea: 0.1,
+  /** The band just outside the area where its frame shows, in pixels beyond the edge. */
+  bandFrom: 3,
+  bandTo: 10,
+  /** Share of that band that may change. A painting that adds its own frame changes nearly all of it. */
+  maxBandChange: 0.8,
 });
 
 const reasons = {
@@ -41,6 +46,7 @@ const reasons = {
   offCenter: 'The area found is too far from the middle of the picture.',
   split: 'The area found is split into separate parts.',
   broken: 'The area found is too irregular for the reels.',
+  repainted: 'Its surroundings were painted over too, so no frame of the concept holds it.',
 };
 export type ReelAreaRefusal = keyof typeof reasons;
 
@@ -119,12 +125,13 @@ export function findReelArea(picture: Uint8Array, painted: Uint8Array, size: Dim
   const area = width * height;
   if (picture.length !== area * 4 || painted.length !== area * 4) throw new Error('Expected two pictures of one size');
   const limits = reelAreaLimits;
+  const changed = new Uint8Array(area);
   const marked = new Uint8Array(area);
   for (let p = 0, i = 0; p < area; p++, i += 4) {
-    const changed = Math.abs(painted[i]! - picture[i]!) >= limits.minChange
+    changed[p] = Math.abs(painted[i]! - picture[i]!) >= limits.minChange
       || Math.abs(painted[i + 1]! - picture[i + 1]!) >= limits.minChange
-      || Math.abs(painted[i + 2]! - picture[i + 2]!) >= limits.minChange;
-    marked[p] = changed && hasHue(painted, i, key.hue) ? 1 : 0;
+      || Math.abs(painted[i + 2]! - picture[i + 2]!) >= limits.minChange ? 1 : 0;
+    marked[p] = changed[p] && hasHue(painted, i, key.hue) ? 1 : 0;
   }
 
   // Shrink first, so a thin leak across a rail can't join a patch outside to the area.
@@ -178,6 +185,16 @@ export function findReelArea(picture: Uint8Array, painted: Uint8Array, size: Dim
   if (Math.abs(sumX / count - width / 2) > width * limits.maxOffsetX
     || Math.abs(sumY / count - height / 2) > height * limits.maxOffsetY) return refuse('offCenter');
   if (count < boxWidth * boxHeight * limits.minBoxFill) return refuse('broken');
+
+  // The frame was in the picture already, so what stands around the area is mostly untouched.
+  const close = neighbors(filled, size, limits.bandFrom), far = neighbors(filled, size, limits.bandTo);
+  let band = 0, repainted = 0;
+  for (let p = 0; p < area; p++) {
+    if (close[p] || !far[p]) continue;
+    band++;
+    repainted += changed[p]!;
+  }
+  if (repainted > band * limits.maxBandChange) return refuse('repainted');
 
   // One pixel of softening on each side of the edge.
   return { mask: Uint8Array.from(neighbors(filled, size, 1), set => Math.round(set * 255 / 9)) };

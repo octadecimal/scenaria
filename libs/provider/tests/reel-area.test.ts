@@ -188,6 +188,22 @@ test('the color limits hold on both sides', () => {
   assert.equal(answer([0, 235, 0], greenish), 'missing');
 });
 
+test('refuses a painting that adds the frame it painted inside', () => {
+  const opening = box(120, 80, 456, 260);
+  const answer = (rails: Shape) => {
+    const added = paint(rails, [255, 255, 255]);
+    return findReelArea(scene, paint(opening, [0, 255, 0], { over: added }), size, green).refusal;
+  };
+  const rails = without(box(106, 66, 470, 274), opening);
+  assert.equal(answer(rails), 'repainted');
+  // The band is shared out by length: all rails but the bottom are about two thirds of it.
+  assert.equal(answer(without(rails, box(0, 260, 576, 336))), undefined);
+  // All but the middle of the bottom rail is nearly nine tenths.
+  assert.equal(answer(without(rails, box(220, 260, 356, 336))), 'repainted');
+  // A rim that only just strays past the edge, as a glow does, is not a new frame.
+  assert.equal(answer(without(box(117, 77, 459, 263), opening)), undefined);
+});
+
 test('asks for the key color the picture uses least', () => {
   assert.equal(chooseKeyColor(scene).name, 'bright green');
   assert.equal(chooseKeyColor(paint(box(0, 0, 576, 200), [20, 230, 30])).name, 'bright magenta');
