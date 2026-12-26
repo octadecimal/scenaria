@@ -1,0 +1,382 @@
+import assert from 'node:assert/strict';
+import { existsSync, globSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import sharp from 'sharp';
+import { layerSeed, subjects } from '../apps/worker/build-art.ts';
+import { conceptHandler } from '../apps/worker/concepts.ts';
+import { runTurn } from '../apps/worker/runner.ts';
+import { splitLayers, type Picture } from '../libs/concept-layers/index.ts';
+import { ConceptState, StartedConcept, type ImageOperations } from '../libs/contracts/index.ts';
+import { prepareLayer } from '../libs/provider/layers.ts';
+import { chooseKeyColor, findReelArea } from '../libs/provider/reel-area.ts';
+import { composite, gridSprites, type Sprite } from '../libs/scene/index.ts';
+import { appPlan, applyRemoval, assembleSplit, assignLayers, buildToday, cardTurn, conceptInstructions, conceptSize, findReels, fitGrid, frameFromEdit,
+  framelessInstructions, framePhrase, JobFailed, removalWords, runCandidate, savedJobs, splitter, Unfinished, views, type RunJob } from '../tools/trial-layers.ts';
+import { conceptFixture } from './concept-fixture.ts';
+import { score, tally, type Marks, type Outcome } from './layer-scoring.ts';
+
+type Size = { width: number; height: number };
+type Rgb = readonly [number, number, number];
+// Half the concept's size, so the tests stay quick.
+const size: Size = { width: 576, height: 336 };
+const { width, height } = size;
+const text = 'Moonlit harbor at night, hand-painted gouache style. A weathered driftwood frame bound with rope. '
+  + 'On the left, a brass diving bell. On the right, a coil of rope.';
+
+// ---------------------------------------------------------------- a scene made from known layers
+
+const within = (x: number, y: number, [left, top, right, bottom]: readonly number[]) => x >= left! && x < right! && y >= top! && y < bottom!;
+const outer = [115, 50, 460, 280], inner = [140, 75, 435, 255];
+const objects = [[45, 165, 135, 320], [440, 170, 530, 320]];
+const inObject = (x: number, y: number) => objects.findIndex(box => within(x, y, box));
+const inRails = (x: number, y: number) => within(x, y, outer) && !within(x, y, inner);
+
+const scenery = (x: number, y: number): Rgb => [40 + Math.floor(x / 6), 70 + Math.floor(y / 4), 150];
+const rail: Rgb = [196, 150, 60], panel: Rgb = [66, 44, 40], colors: Rgb[] = [[40, 170, 90], [190, 60, 60]];
+
+function paint(at: (x: number, y: number) => readonly number[], to: Size = size) {
+  const pixels = new Uint8Array(to.width * to.height * 4).fill(255);
+  for (let y = 0; y < to.height; y++) for (let x = 0; x < to.width; x++) pixels.set(at(x, y), (y * to.width + x) * 4);
+  return pixels;
+}
+const framed = (x: number, y: number) => inRails(x, y) ? rail : within(x, y, inner) ? panel : scenery(x, y);
+const concept = paint((x, y) => colors[inObject(x, y)] ?? framed(x, y));
+const bare = paint(framed), open = paint(scenery);
+const keyed = (picture: Uint8Array) => {
+  const hues = { 'bright green': [0, 255, 0], 'bright magenta': [255, 0, 255], 'bright blue': [0, 80, 255], 'bright yellow': [255, 240, 0] };
+  const color = hues[chooseKeyColor(picture).name];
+  return paint((x, y) => within(x, y, inner) ? color : [...picture.subarray((y * width + x) * 4, (y * width + x) * 4 + 3)]);
+};
+const equal = (a: Uint8Array, b: Uint8Array) => assert.ok(Buffer.from(a.buffer, a.byteOffset, a.length).equals(Buffer.from(b.buffer, b.byteOffset, b.length)));
+const at = (rgba: Uint8Array, x: number, y: number) => [...rgba.subarray((y * width + x) * 4, (y * width + x) * 4 + 3)];
+const near = (a: readonly number[], b: readonly number[], by = 2) => a.every((value, i) => Math.abs(value - b[i]!) <= by);
+
+/** Plays a model that makes no mistake. The layer-splitting one returns the frame as a layer only when asked to. */
+function perfect(options: { splitsFrame?: boolean; frameless?: boolean } = {}) {
+  const asked: { name: string; graph: Record<string, { inputs: Record<string, unknown> }>; upload?: Uint8Array | undefined }[] = [];
+  const run: RunJob = async (name, prepare) => {
+    const job = await prepare('same-prefix');
+    asked.push({ name, graph: job.graph, upload: job.upload && new Uint8Array(await sharp(job.upload.bytes).ensureAlpha().raw().toBuffer()) });
+    const one = (rgba: Uint8Array) => ({ pictures: [rgba], seconds: 1 });
+    if (name === 'staged-object-0') return one(paint((x, y) => inObject(x, y) === 1 ? colors[1]! : framed(x, y)));
+    if (name === 'staged-object-1') return one(bare);
+    if (name.endsWith('-reels')) return one(options.frameless ? asked.at(-1)!.upload! : keyed(asked.at(-1)!.upload!));
+    if (name.endsWith('-frame')) return one(open);
+    const from = (x: number) => (x + .5) * .75;
+    const layer = (inside: (x: number, y: number) => readonly number[] | undefined) => paint((x, y) => {
+      const color = inside(from(x), from(y));
+      return color ? [...color, 255] : [0, 0, 0, 12];
+    }, splitter.size);
+    return { seconds: 1, pictures: [paint((x, y) => at(concept, Math.floor(from(x)), Math.floor(from(y))), splitter.size),
+      paint((x, y) => (options.splitsFrame ? scenery : framed)(from(x), from(y)), splitter.size),
+      layer((x, y) => options.splitsFrame && inRails(x, y) ? rail : undefined), layer((x, y) => colors[inObject(x, y)])] };
+  };
+  return { run, asked };
+}
+
+function folder(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'scenaria-trial-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+// ---------------------------------------------------------------- held to the app
+
+test('the plan and the concept wording are the app\'s own', async t => {
+  const f = await conceptFixture();
+  t.after(f.close);
+  const started = StartedConcept.parse((await f.request('/concepts', { requestId: 'new', payload: { kind: 'concept', prompt: 'A harbor', dimensions: conceptSize, references: [] } })).json());
+  let sent: string | undefined;
+  const provider: ImageOperations = {
+    async available() { return true; },
+    async run({ requestId, workflow, operation }) {
+      assert.equal(operation.kind, 'concept');
+      const { dimensions, prompt, references, instructions } = operation;
+      sent = instructions;
+      const rgba = new Uint8Array(conceptSize.width * conceptSize.height * 4).fill(255);
+      const ids = { requestId, workflow, dimensions, provider: 'fixture', model: 'test' };
+      return { ...ids, rgba, png: await sharp(rgba, { raw: { ...dimensions, channels: 4 } }).png().toBuffer(),
+        provenance: { ...ids, prompt, references, instructions, seed: 42, settings: {} } };
+    },
+  };
+  await runTurn(f.worker, provider, conceptHandler(f.worker, f.artworkRoot));
+  assert.equal(sent, conceptInstructions);
+  assert.equal(framelessInstructions, 'Landscape game painting, straight-on view. Put one distinct foreground object at each lower side. No text.');
+  const { directions } = ConceptState.parse((await f.request('/projects/' + started.project.projectId + '/concepts')).json());
+  const { grid, elements, roots, source } = directions[0]!.plan;
+  const ours = appPlan(conceptSize);
+  assert.deepEqual({ grid, elements, roots, source }, { grid: ours.grid, elements: ours.elements, roots: ours.roots, source: ours.source });
+});
+
+test('the reel area is the app\'s edit, mask and refusal', async () => {
+  const { run, asked } = perfect();
+  const { mask } = await findReels(run, 'model-reels', bare, size, 9601);
+  const theirs = await prepareLayer({ requestId: 'app', seed: 9601, workflow: { id: 'flux-reel-area', version: 'v1' },
+    operation: { kind: 'reelArea', sourceId: 'concept', dimensions: size } }, 'same-prefix', async () => ({ source: bare }), new AbortController().signal);
+  assert.deepEqual(asked[0]!.graph, theirs.graph);
+  equal(asked[0]!.upload!, bare);
+  const { mask: expected } = findReelArea(bare, keyed(bare), size, chooseKeyColor(bare));
+  equal(mask!, expected!);
+  const refused = await findReels(perfect({ frameless: true }).run, 'model-reels', open, size, 9601);
+  assert.equal(refused.mask, undefined);
+  assert.match(refused.refused!, /no clear reel area/);
+});
+
+test('a candidate\'s screen is the shared split drawn by the app', () => {
+  const gray = (test: (x: number, y: number) => boolean): Picture => ({ ...size,
+    pixels: Uint8Array.from({ length: width * height }, (_, i) => test(i % width, Math.floor(i / width)) ? 255 : 0) });
+  const picture = (pixels: Uint8Array): Picture => ({ ...size, pixels });
+  const reel = gray((x, y) => within(x, y, inner));
+  const split = { foreground: gray((x, y) => inObject(x, y) >= 0), background: picture(open),
+    frame: { coverage: gray((x, y) => within(x, y, outer)), fill: picture(bare) }, carriesPanel: true };
+  const { layers, screen } = assembleSplit(concept, size, split, bare, reel.pixels);
+  const theirs = splitLayers({ concept: picture(concept), foreground: split.foreground, background: split.background, frame: split.frame,
+    panel: reel, panelFill: picture(bare), reelMask: reel });
+  assert.deepEqual(layers.measures, theirs.measures);
+  assert.equal(layers.measures.atRest.faults, 0);
+  for (const name of ['background', 'panel', 'frame', 'foreground'] as const) equal(layers[name]!, theirs[name]!);
+
+  assert.deepEqual(screen.grid.opening, { x: 140, y: 75, width: 295, height: 180 });
+  const mask = new Uint8Array(width * height * 4).fill(255);
+  reel.pixels.forEach((value, i) => mask.fill(value, i * 4, i * 4 + 3));
+  const still = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+  const flat = (imageId: 'background' | 'panel' | 'frame' | 'foreground', tx = 0): Sprite =>
+    ({ elementId: imageId, kind: 'artwork', imageId, size: size, opacity: 1, tint: '#ffffff', transform: { ...still, tx } });
+  const images = new Map([['reel-mask', mask], ...(['background', 'panel', 'frame', 'foreground'] as const).map(name => [name, theirs[name]!] as const)]);
+  const reels = (offset: number, tx = 0) => gridSprites({ ...appPlan(size).grid, opening: screen.grid.opening, maskId: 'reel-mask' }, size, 'reels', offset, { ...still, tx });
+  equal(screen.draw({ offset: .5 }), composite(size, [flat('background'), flat('panel'), ...reels(.5), flat('frame'), flat('foreground')], images));
+  equal(screen.draw({ hide: ['foreground'] }), composite(size, [flat('background'), flat('panel'), ...reels(0), flat('frame')], images));
+  equal(screen.draw({ hide: ['foreground', 'reels'] }), theirs.background);
+  equal(screen.draw({ foreground: 12, reels: 6 }), composite(size, [flat('background'), flat('panel', 6), ...reels(0, 6), flat('frame', 6), flat('foreground', 12)], images));
+  assert.equal(Object.keys(views(screen)).length, 7);
+});
+
+// ---------------------------------------------------------------- the candidates
+
+test('wording comes from the concept\'s text, or is fixed', () => {
+  const { objects: edits, frame } = removalWords(text);
+  assert.equal(edits.length, 2);
+  assert.match(edits[0]!, /^Remove the brass diving bell on the left, with anything loose lying beside it\. Show what is behind it\. Keep everything else/);
+  assert.match(edits[1]!, /^Remove the coil of rope on the right,/);
+  assert.match(frame, /^Remove the weathered driftwood frame bound with rope in the middle of the picture/);
+  assert.equal(framePhrase('A quiet harbor at night.'), 'the large frame');
+  const plain = removalWords('A quiet harbor at night.');
+  assert.equal(plain.objects.length, 1);
+  assert.match(plain.objects[0]!, /^Remove everything that stands in front of the frame/);
+});
+
+test('staged removal recovers known layers', async () => {
+  const { run, asked } = perfect();
+  const { screen, layers, refused } = await runCandidate('staged', run, text, 7, concept, size);
+  assert.equal(refused, undefined);
+  assert.deepEqual(asked.map(job => job.name), ['staged-object-0', 'staged-object-1', 'staged-reels', 'staged-frame']);
+  // Every edit starts from the picture the one before it left.
+  equal(asked[0]!.upload!, concept);
+  assert.ok(near(at(asked[1]!.upload!, 75, 250), scenery(75, 250)) && near(at(asked[1]!.upload!, 500, 250), colors[1]!));
+  assert.ok(asked.every(job => Object.values(job.graph).some(({ inputs }) => inputs.seed === 7 || inputs.noise_seed === 7)));
+  checkScreen(screen!, layers!, true);
+});
+
+test('the model alone and the mix differ only where the model left the frame in the background', async () => {
+  const split = perfect({ splitsFrame: true });
+  const model = await runCandidate('model', split.run, text, 7, concept, size), mix = await runCandidate('mix', split.run, text, 7, concept, size);
+  assert.equal(model.rule, 'hole');
+  assert.deepEqual(split.asked.map(job => job.name), ['model-split', 'model-reels', 'model-split', 'model-reels']);
+  equal(model.screen!.draw(), mix.screen!.draw());
+  checkScreen(model.screen!, model.layers!, true);
+
+  const kept = perfect();
+  const alone = await runCandidate('model', kept.run, text, 7, concept, size), mixed = await runCandidate('mix', kept.run, text, 7, concept, size);
+  assert.equal(alone.rule, 'none');
+  assert.deepEqual(kept.asked.map(job => job.name), ['model-split', 'model-reels', 'model-split', 'model-reels', 'mix-frame']);
+  checkScreen(alone.screen!, alone.layers!, false);
+  checkScreen(mixed.screen!, mixed.layers!, true);
+});
+
+function checkScreen(screen: NonNullable<Awaited<ReturnType<typeof runCandidate>>['screen']>, layers: ReturnType<typeof splitLayers>, separated: boolean) {
+  assert.equal(screen.frameSeparated, separated);
+  assert.equal(layers.measures.atRest.faults, 0);
+  assert.ok(layers.measures.atRest.over10 < .02, String(layers.measures.atRest.over10));
+  const rest = screen.draw(), hidden = screen.draw({ hide: ['foreground'] });
+  for (const [x, y] of [[10, 10], [75, 250], [130, 60], [500, 250], [125, 200]] as const) {
+    assert.ok(near(at(rest, x, y), at(concept, x, y)), `at rest ${x},${y}`);
+    assert.ok(near(at(hidden, x, y), framed(x, y), 6), `behind ${x},${y}: ${at(hidden, x, y)}`);
+  }
+  const open = screen.draw({ hide: ['foreground', 'reels'] });
+  assert.ok(near(at(open, 130, 60), separated ? scenery(130, 60) : rail, 6));
+}
+
+test('a refusal ends a candidate, with no more edits', async () => {
+  const { run, asked } = perfect({ frameless: true });
+  const { refused, screen } = await runCandidate('staged', run, text, 7, concept, size);
+  assert.match(refused!, /no clear reel area/);
+  assert.equal(screen, undefined);
+  assert.equal(asked.at(-1)!.name, 'staged-reels');
+});
+
+test('one edit takes only what it changed, and a change away from the reels is no frame', () => {
+  const none = { bare: concept, foreground: new Uint8Array(width * height) };
+  // The edit also shifts the whole picture's color a little.
+  const drifted = paint((x, y) => (inObject(x, y) === 1 ? colors[1]! : framed(x, y)).map(value => value + 4));
+  const state = applyRemoval(concept, size, none, drifted);
+  assert.equal(state.foreground[250 * width + 75], 1);
+  assert.equal(state.foreground[250 * width + 500], 0);
+  assert.deepEqual(at(state.bare, 500, 250), [...colors[1]!]);
+  assert.deepEqual(at(state.bare, 300, 20), [...scenery(300, 20)]);
+  const reel = Uint8Array.from({ length: width * height }, (_, i) => within(i % width, Math.floor(i / width), inner) ? 255 : 0);
+  assert.deepEqual(frameFromEdit(bare, bare, size, reel), {});
+  assert.deepEqual(frameFromEdit(concept, bare, size, reel), {});
+  assert.equal(frameFromEdit(bare, open, size, reel).carriesPanel, true);
+});
+
+test('the layer rule takes a hole, then a plain panel, then a frame open below', () => {
+  const size = { width: 384, height: 224 };
+  const plate = paint(() => [90, 120, 150], size);
+  const layer = (inside: (x: number, y: number) => readonly number[] | false) => paint((x, y) => {
+    const color = inside(x, y);
+    return color ? [...color, 255] : [0, 0, 0, 0];
+  }, size);
+  const big = [80, 40, 300, 190], hole = [100, 60, 280, 170];
+  const ring = layer((x, y) => within(x, y, big) && !within(x, y, hole) && rail);
+  const arch = layer((x, y) => within(x, y, big) && !within(x, y, [100, 60, 280, 190]) && rail);
+  const board = layer((x, y) => within(x, y, big) && (within(x, y, hole) ? panel : (x + y) % 8 < 4 ? rail : [90, 60, 20]));
+  const object = layer((x, y) => within(x, y, [20, 120, 90, 210]) && colors[0]!);
+  const found = (...front: Uint8Array[]) => {
+    const { frame, found: rule } = assignLayers([plate, plate, ...front], size);
+    return [frame, rule];
+  };
+  assert.deepEqual(found(object, ring), [3, 'hole']);
+  assert.deepEqual(found(board, object), [2, 'panel']);
+  assert.deepEqual(found(board, ring), [3, 'hole']);
+  assert.deepEqual(found(arch, object), [2, 'open bottom']);
+  assert.deepEqual(found(object, layer(() => false)), [undefined, undefined]);
+  // Where the frame lies over an object's layer, the frame is what shows.
+  const { split } = assignLayers([plate, plate, object, ring], size);
+  assert.deepEqual([split.foreground.pixels[150 * 384 + 40], split.foreground.pixels[150 * 384 + 85]], [255, 0]);
+});
+
+test('the grid fills the mask, whatever its corners do', () => {
+  const size = { width: 200, height: 120 }, { grid } = appPlan(conceptSize);
+  const round = Uint8Array.from({ length: 200 * 120 }, (_, i) => {
+    const x = i % 200, y = Math.floor(i / 200);
+    const dx = Math.max(40 - x, x - 159, 0), dy = Math.max(30 - y, y - 89, 0);
+    return Math.hypot(dx, dy) < 10 ? 255 : 0;
+  });
+  const { opening } = fitGrid(round, size, grid);
+  assert.ok(opening.x >= 31 && opening.x <= 40 && opening.width >= 120 && opening.width <= 138, JSON.stringify(opening));
+  assert.ok(opening.y >= 21 && opening.y <= 30 && opening.height >= 60 && opening.height <= 78, JSON.stringify(opening));
+});
+
+// ---------------------------------------------------------------- the baseline
+
+test('the baseline keeps the app\'s order, seeds and retry limit', async () => {
+  const plain = new Uint8Array(conceptSize.width * conceptSize.height * 4).fill(255);
+  const jobs: { name: string; seed: unknown }[] = [];
+  const run: RunJob = async (name, prepare) => {
+    const { graph } = await prepare('same-prefix');
+    jobs.push({ name, seed: Object.values(graph).map(({ inputs }) => inputs.seed ?? inputs.noise_seed).find(seed => seed !== undefined) });
+    if (name.startsWith('plate')) return { pictures: [plain], seconds: 40 };
+    // No silhouette, so no cutout.
+    return { pictures: [new Uint8Array(768 * 768 * 4)], seconds: 30 };
+  };
+  const { attempts, stopped, screen } = await buildToday(run, text, 7101, plain);
+  assert.equal(screen, undefined);
+  assert.match(stopped!, /^The build stopped at the frame: /);
+  assert.deepEqual(jobs.map(job => job.name), ['plate-0', 'frame-0', 'frame-1', 'frame-2']);
+  assert.deepEqual(subjects(appPlan(conceptSize)).map(({ id }) => id), ['plate', 'frame', 'left', 'right']);
+  const seed = (id: string, stepRetries: number) => layerSeed({ id: '7101', stepRetries } as Parameters<typeof layerSeed>[0], id);
+  assert.deepEqual(jobs.map(job => job.seed), [seed('plate', 0), seed('frame', 0), seed('frame', 1), seed('frame', 2)]);
+  assert.deepEqual(attempts.map(({ layer, rejected }) => [layer, !!rejected]), [['plate', false], ['frame', true], ['frame', true], ['frame', true]]);
+  // A lost connection is nobody's result.
+  await assert.rejects(buildToday(async () => { throw new Unfinished('gone'); }, text, 7101, plain), Unfinished);
+});
+
+// ---------------------------------------------------------------- runs
+
+test('a finished or failed job is never run again', async t => {
+  const dir = folder(t);
+  const rgba = new Uint8Array(4 * 4 * 4).fill(200);
+  const png = await sharp(rgba, { raw: { width: 4, height: 4, channels: 4 } }).png().toBuffer();
+  let asked = 0, reply: () => Promise<{ pngs: Buffer[]; seconds: number }> = async () => ({ pngs: [png, png], seconds: 12 });
+  const lines: string[] = [];
+  const run = savedJobs(dir, async () => { asked++; return reply(); }, async line => { lines.push(line); });
+  const job = () => ({ graph: {}, output: '8' });
+  const first = await run('good', job), second = await run('good', job);
+  assert.deepEqual([first.pictures.length, first.seconds, asked], [2, 12, 1]);
+  assert.deepEqual(second, first);
+  equal(first.pictures[0]!, rgba);
+  reply = async () => { throw new Error('ComfyUI could not finish x'); };
+  await assert.rejects(run('bad', job), JobFailed);
+  await assert.rejects(run('bad', job), JobFailed);
+  assert.equal(asked, 2);
+  reply = async () => { throw new TypeError('fetch failed'); };
+  await assert.rejects(run('lost', job), Unfinished);
+  assert.ok(!existsSync(join(dir, 'lost.json')));
+  reply = async () => ({ pngs: [png], seconds: 3 });
+  assert.equal((await run('lost', job)).seconds, 3);
+  assert.deepEqual(lines.map(line => line.split(' ')[0]), ['good', 'bad', 'lost']);
+  await assert.rejects(savedJobs(dir)('never', job), /Missing never/);
+});
+
+test('the card\'s turn waits for its owner and is never taken from them', async t => {
+  const turn = join(folder(t), 'turn');
+  const ours = cardTurn(turn, 'layers');
+  await ours.hold();
+  assert.match(await readFile(join(turn, 'owner.txt'), 'utf8'), /^layers\nstarted /);
+  await ours.hold();
+  await ours.release();
+  assert.ok(!existsSync(turn));
+  await mkdir(turn);
+  await writeFile(join(turn, 'owner.txt'), 'someone else\n');
+  await ours.release();
+  assert.ok(existsSync(turn));
+});
+
+test('the app never imports the trial runner', () => {
+  const root = resolve(import.meta.dirname, '..');
+  const files = globSync(['apps/**/*.{ts,tsx}', 'libs/**/*.{ts,tsx}'], { cwd: root });
+  assert.ok(files.length > 20 && files.some(file => file.endsWith('directions.ts')));
+  assert.deepEqual(files.filter(file => /trial-layers/.test(readFileSync(join(root, file), 'utf8'))), []);
+});
+
+// ---------------------------------------------------------------- scoring
+
+const clean: Marks = { reels: false, frameBehind: false, foregroundHidden: false, reelsHidden: false, layers: false, drift: false, note: '' };
+const fine = { passes: true, fits: true };
+const outcome = (over: Partial<Outcome>): Outcome => ({ arm: 'staged', frameless: false, marks: [clean, clean],
+  screen: { frameSeparated: true, reels: { rest: fine, spin: fine }, unexplained: 0 }, ...over });
+const faults = (over: Partial<Outcome>) => score(outcome(over)).filter(({ faulty }) => faulty).map(({ row, split }) => split ? row + '?' : row);
+
+test('one marker\'s fault counts, and so does a measured one', () => {
+  assert.deepEqual(faults({}), []);
+  assert.deepEqual(faults({ marks: [clean, { ...clean, drift: true }] }), ['drift?']);
+  assert.deepEqual(faults({ marks: [{ ...clean, layers: true }, { ...clean, layers: true }] }), ['layers']);
+  assert.deepEqual(faults({ screen: { frameSeparated: true, reels: { rest: fine, spin: { passes: false, fits: true } }, unexplained: 0 } }), ['reels']);
+  assert.deepEqual(faults({ screen: { frameSeparated: true, reels: { rest: fine, spin: fine }, unexplained: 2 } }), ['atRest']);
+  assert.throws(() => faults({ marks: [clean] }), /two markers/);
+  assert.throws(() => faults({ marks: [clean, { ...clean, layers: null }] }), /left out layers/);
+});
+
+test('a frame kept in the background is counted but is no fault', () => {
+  const kept = outcome({ screen: { frameSeparated: false, reels: { rest: fine, spin: fine }, unexplained: 0 },
+    marks: [{ ...clean, reelsHidden: null }, { ...clean, reelsHidden: null }] });
+  assert.equal(score(kept).find(({ row }) => row === 'reelsHidden')!.faulty, undefined);
+  const counts = tally([kept, outcome({})]).get('staged')!;
+  assert.deepEqual([counts.frameKept, counts.clean, counts.rows.reelsHidden.of], [1, 2, 1]);
+});
+
+test('a refusal is right only for the concept without a frame, and nothing is dropped', () => {
+  const none = { screen: undefined, marks: [] };
+  const runs = [outcome({ ...none, refused: 'no frame', frameless: true }), outcome({ ...none, refused: 'no frame' }), outcome({ frameless: true }),
+    outcome({ ...none, failed: 'stopped' }), outcome({ ...none, arm: 'today', failed: 'stopped' })];
+  assert.deepEqual(runs.map(run => score(run).filter(({ faulty }) => faulty).map(({ row }) => row)), [[], ['conceptCheck'], ['conceptCheck'], ['built'], ['built']]);
+  const counts = tally(runs);
+  assert.deepEqual([counts.get('staged')!.runs, counts.get('staged')!.screens, counts.get('today')!.runs], [4, 1, 1]);
+  assert.deepEqual(counts.get('staged')!.rows.conceptCheck, { faults: 2, of: 3, split: 0 });
+  assert.deepEqual(counts.get('today')!.rows.conceptCheck, { faults: 0, of: 0, split: 0 });
+  assert.throws(() => score(outcome({ ...none, arm: 'today', refused: 'no frame' })), /no concept check/);
+  assert.throws(() => score(outcome({ ...none })), /Expected a screen/);
+});
