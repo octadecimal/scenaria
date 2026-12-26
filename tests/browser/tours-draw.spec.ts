@@ -388,7 +388,7 @@ test('while the tour acts, only a person moves focus into the editor', async ({ 
   await expect(status(page)).toHaveText(/^Playing/);
 });
 
-/** Start the second step, stop time, then play up to the words it types, just after it clicked. */
+/** Start the second step, stop time, then play into the words it types, just after it clicked. */
 async function typing(page: Page, first: () => Promise<unknown> = async () => {}) {
   await page.clock.install();
   await home(page);
@@ -397,10 +397,15 @@ async function typing(page: Page, first: () => Promise<unknown> = async () => {}
   await next(page, 1);
   await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 500);
   await first();
+  let typed: string | undefined;
   await expect(async () => {
     await page.clock.runFor(100);
-    expect(await page.getByLabel('Refinement prompt').inputValue({ timeout: 1 })).toMatch(/^Give/);
+    // This never waits. A read that times out on a slow machine lets the step end unseen.
+    [typed] = await page.getByLabel('Refinement prompt').evaluateAll(fields => fields.map(field => (field as HTMLTextAreaElement).value));
+    expect(typed).toMatch(/^Give/);
   }).toPass({ intervals: [10] });
+  // Words are still to come, so the step is still acting.
+  expect(typed!.length).toBeLessThan(wider.length);
 }
 
 test('Tab out of the card takes a person into the editor while the tour acts', async ({ page }) => {
