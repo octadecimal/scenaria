@@ -54,7 +54,9 @@ function validGeometry(plan: ApprovedBreakdown) {
     if (node.kind === 'group') stack.push(...node.children);
     else order.push(node.kind);
   }
-  return layers.length >= 4 && layers.length <= 65 && order[0] === 'background'
+  // This method paints a frame and props from words. It can't make a Foreground.
+  return layers.some(e => e.kind === 'frame') && !layers.some(e => e.kind === 'foreground')
+    && layers.length >= 4 && layers.length <= 65 && order[0] === 'background'
     && equal(layers[0]!.region, { ...source, x: 0, y: 0 })
     && source.width <= 2048 && source.height <= 2048 && source.width * source.height <= 1_572_864
     && source.width % 16 === 0 && source.height % 16 === 0

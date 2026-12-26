@@ -18,6 +18,7 @@ supplies provisional symbols.
   `ReelMaskError` in the renderer and the worker alike. Only the mask cuts the symbols, and each reel draws
   extra symbols above and below its cells to reach the mask's edge. Without a
   mask, the opening is the mask. The worker's `composite` draws the same picture.
+  Don't change a picture's bytes after passing them in. Each mask is checked once.
 - Pass a reel offset in cells as the third argument of `sceneView` to draw a spin.
   A reel repeats after `reelLength(grid)` cells.
 - A mask's edge is the same in the renderer, the worker and picking wherever the

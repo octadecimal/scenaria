@@ -19,8 +19,11 @@ test('approval accepts different prop counts and rejects missing roles, malforme
   draft.elements.push({ id: 'third', kind: 'prop', name: 'Lamp', region: { x: 1, y: 1, width: 12, height: 15 } });
   draft.roots.push('third');
   assert.deepEqual(validated(draft), draft);
-  assert.equal(validated({ ...draft, elements: draft.elements.filter(item => item.kind !== 'frame'),
-    roots: draft.roots.filter(id => id !== 'frame') }), null);
+  const without = (kind: string) => ({ ...draft, elements: draft.elements.filter(item => item.kind !== kind),
+    roots: draft.roots.filter(id => draft.elements.find(item => item.id === id)!.kind !== kind) });
+  for (const kind of ['background', 'reels']) assert.equal(validated(without(kind)), null);
+  // A split concept's plan has no frame.
+  assert.deepEqual(validated(without('frame'), true), without('frame'));
   const grid = structuredClone(draft.grid);
   grid.opening.x = -1;
   assert.equal(validated({ ...draft, grid }), null);

@@ -26,7 +26,7 @@ function NumberField({ label, value, onChange, onCommit }: {
     onChange={event => onChange(event.target.valueAsNumber)} /></label>;
 }
 
-const examples = { background: 'Harbor at dusk', frame: 'Carved oak frame', prop: 'Red enamel kettle' };
+const examples: { [kind: string]: string | undefined } = { background: 'Harbor at dusk', frame: 'Carved oak frame', prop: 'Red enamel kettle' };
 
 export function PlanInspector({ plan, newBuild, editing, invalid, selected, select, edit,
   stageGrid, commitGrid, toggleEdit }: Props) {

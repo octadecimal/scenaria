@@ -143,6 +143,8 @@ body:has(.scenaria) { margin: 0; }
 .layer-mark.reels { border-radius: 0; background: linear-gradient(90deg, transparent 40%, var(--muted) 45% 55%, transparent 60%); }
 .layer-mark.prop { transform: rotate(45deg) scale(.8); }
 .layer-mark.background { background: var(--line-strong); }
+.layer-mark.panel { border-style: dashed; }
+.layer-mark.foreground { background: linear-gradient(0deg, var(--muted) 45%, transparent 50%); }
 .workspace-canvas {
   min-width: 300px;
   flex: 1;

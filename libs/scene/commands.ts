@@ -61,9 +61,15 @@ export function initializeScene(current: SceneDocument, approval: ApprovedBreakd
   const { actor, revisionId } = context.parse(authority);
   const matches = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const elements = new Map(document.hierarchy.elements.map(e => [e.id, e]));
-  // Only the three registered sprites per prop may be added to the approved tree,
-  // and only the reel mask to its grid.
+  // The build may add three registered sprites to each prop, and the reel mask to the
+  // grid. Beside the reels in an approved group it may add the frame and the panel that
+  // it separated, right in front of the symbols and right behind them.
   const { maskId: _, ...grid } = document.grid;
+  const added = (kind: Element['kind']) => document.hierarchy.elements
+    .filter(e => e.kind === kind && !plan.elements.some(subject => subject.id === e.id)).map(e => e.id);
+  const reels = plan.elements.find(e => e.kind === 'reels')!.id;
+  const built = (children: string[]) =>
+    children.flatMap(id => id === reels ? [...added('frame'), id, ...added('panel')] : [id]);
   if ([plan, document].some(s => s.projectId !== identity.projectId || s.sceneId !== identity.sceneId)
     || plan.approvalId !== approvalId || plan.planRevision !== planRevision
     || plan.grid.symbols.some(id => !provisionalSymbols.includes(id))
@@ -72,7 +78,7 @@ export function initializeScene(current: SceneDocument, approval: ApprovedBreakd
     || plan.elements.some(subject => {
       const element = elements.get(subject.id);
       return element?.kind !== subject.kind || element.name !== subject.name
-        || (subject.kind === 'group' && (element.kind !== 'group' || !matches(subject.children, element.children)));
+        || (subject.kind === 'group' && (element.kind !== 'group' || !matches(built(subject.children), element.children)));
     })) {
     throw new SceneConflict('Scene does not match the current approval');
   }

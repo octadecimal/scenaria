@@ -11,9 +11,10 @@ export type StartedConcept = z.infer<typeof StartedConcept>;
 
 export const frameRailClearanceMessage = 'Leave room for frame rails on all four sides of the reel opening.';
 
+/** Whether rails fit around the opening. A plan without a frame has none, so its grid placement alone counts. */
 export function frameOpeningFits(plan: ApprovedBreakdown, clearance = 0) {
   const frame = plan.elements.find(item => item.kind === 'frame');
-  if (frame?.kind !== 'frame') return false;
+  if (frame?.kind !== 'frame') return true;
   const { opening } = plan.grid;
   const box = frame.region;
   return opening.x >= box.x + clearance && opening.y >= box.y + clearance
