@@ -38,6 +38,35 @@ export function Tours({ session, scene, start, disabled = false, opened }: {
   const attempt = useRef(0);
   const entry = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  // Pointers pressed outside the menu. Letting go can still make an edit, a mark or a stroke.
+  const held = useRef(new Map<number, PointerEvent>());
+  const released = useRef(() => {});
+  useEffect(() => {
+    const pointers = held.current;
+    function press(event: PointerEvent) {
+      const { isTrusted, target, pointerId } = event;
+      if (isTrusted && target instanceof Node && !entry.current?.contains(target)) pointers.set(pointerId, event);
+    }
+    function release({ buttons, pointerId }: PointerEvent) {
+      const pressed = pointers.get(pointerId);
+      if (buttons || !pressed) return;
+      // The project handles this event, and the click after it, before a tour can start.
+      setTimeout(() => {
+        // A new press can come first, with the same ID.
+        if (pointers.get(pointerId) === pressed) pointers.delete(pointerId);
+        released.current();
+      });
+    }
+    // A release outside the window can go unseen. The next move shows it.
+    const ends = ['pointerup', 'pointercancel', 'pointermove'] as const;
+    addEventListener('pointerdown', press, true);
+    for (const type of ends) addEventListener(type, release, true);
+    return () => {
+      pointers.clear();
+      removeEventListener('pointerdown', press, true);
+      for (const type of ends) removeEventListener(type, release, true);
+    };
+  }, []);
   // Closing the menu calls off a tour that is still waiting to start.
   useEffect(() => {
     if (!open) return;
@@ -75,7 +104,10 @@ export function Tours({ session, scene, start, disabled = false, opened }: {
           tell('Loading the tour…');
           loaded = await load();
         } else if (!matchMedia(roomy).matches) return tell('');
-        else {
+        else if (held.current.size) {
+          tell('Finish your drag to start the tour.');
+          await new Promise<void>(resolve => { released.current = resolve; });
+        } else {
           // Leaving a field can make its value an edit, so leave it while that edit can still be saved.
           (document.activeElement as HTMLElement | null)?.blur();
           if (scene.current?.dirty) continue;
@@ -94,14 +126,14 @@ export function Tours({ session, scene, start, disabled = false, opened }: {
     show(false);
     entry.current?.querySelector('button')?.focus();
   }}>
-    <Button className="tour-button" aria-haspopup="dialog" aria-expanded={open} disabled={disabled} onClick={() => {
+    <Button className="tour-button" aria-label="Tours" aria-haspopup="dialog" aria-expanded={open} disabled={disabled} onClick={() => {
       if (!open) opened?.();
       show(!open);
     }}>
       <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
         <circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" />
         <path d="M5.7 4.4v5.2L9.8 7z" fill="currentColor" />
-      </svg>Tours</Button>
+      </svg><span>Tours</span></Button>
     {open && <div className="tour-menu" role="dialog" aria-label="Tours" tabIndex={-1} ref={menu}>
       <h2>Tours</h2>
       <p>Short walkthroughs in a sample scene. Your own projects aren’t touched.</p>

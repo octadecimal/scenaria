@@ -150,6 +150,9 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
       disposed = true;
       instance?.destroy();
       canvas.remove();
+      // A hidden scene keeps its state, and must not draw with this renderer when it returns.
+      setRenderer(undefined);
+      hit.current = undefined;
     };
   }, []);
   useLayoutEffect(() => {

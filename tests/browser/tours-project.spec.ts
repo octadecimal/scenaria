@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import type { BuiltScene } from '../../libs/contracts/index.ts';
 import { editScene, openScene } from '../../libs/revisions/index.ts';
 import type { Change } from '../../apps/editor/scene/revisions.ts';
@@ -75,10 +75,37 @@ async function waits(page: Page, text: string) {
   await expect(note(page)).toHaveText(text);
   await expect(card(page)).toHaveCount(0);
 }
+/** Leave the tour. The project comes back painted, and says nothing on the way. */
 async function exit(page: Page) {
+  await page.evaluate(() => {
+    const alerts: string[] = [];
+    Object.assign(window, { alerts });
+    new MutationObserver(() => {
+      for (const alert of document.querySelectorAll('[role="alert"]')) {
+        if (alert.checkVisibility()) alerts.push(alert.textContent!);
+      }
+    }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+  });
   await button(page, 'Exit').click();
   await expect(card(page)).toHaveCount(0);
   await expect(button(page, 'Tours')).toBeFocused();
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => (window as unknown as { alerts: string[] }).alerts)).toEqual([]);
+}
+const canvas = (page: Page) => page.locator('.scene-board canvas').filter({ visible: true }).screenshot();
+/** Press on a control and hold, `from` a place in it, given as shares of its size. */
+async function grab(page: Page, control: Locator, from = 0.5) {
+  const { x, y, width, height } = (await control.boundingBox())!;
+  const at = { x: x + width * from, y: y + height * from };
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 30, at.y + 20, { steps: 4 });
+}
+/** Start a tour from the keyboard, with the mouse still held. */
+async function startHeld(page: Page) {
+  await button(page, 'Tours').press('Enter');
+  await row(page).press('Enter');
+  await waits(page, 'Finish your drag to start the tour.');
 }
 
 for (const [width, height] of [[1440, 900], [1100, 720]] as const) {
@@ -87,8 +114,11 @@ for (const [width, height] of [[1440, 900], [1100, 720]] as const) {
     page.on('request', request => requests.push(request.url()));
     await withLantern(page, async stack => {
       const prompt = page.getByLabel('Refinement prompt');
+      const bare = await canvas(page);
       await button(page, 'Hide').click();
       await expect.poll(() => pose(stack).visible).toBe(false);
+      await expect.poll(async () => (await canvas(page)).equals(bare)).toBe(false);
+      const painted = await canvas(page);
       await prompt.fill('Unsent words');
       expect(requests.filter(url => lazy.test(url))).toEqual([]);
 
@@ -100,10 +130,6 @@ for (const [width, height] of [[1440, 900], [1100, 720]] as const) {
       await expect(row(page)).toBeDisabled();
       await page.keyboard.press('Escape');
       await expect(button(page, 'Tours')).toBeFocused();
-      // On a phone the button gives its room to Sign out.
-      await page.setViewportSize({ width: 390, height });
-      await expect(button(page, 'Tours')).toBeHidden();
-      await button(page, 'Sign out').click({ trial: true });
       await page.setViewportSize({ width, height });
       await button(page, 'Tours').focus();
       // The whole bar still fits.
@@ -124,9 +150,8 @@ for (const [width, height] of [[1440, 900], [1100, 720]] as const) {
       await expect(page.getByText('Step 2 of 8', { exact: true })).toBeVisible();
       expect(requests.slice(quiet).filter(url => url.includes('/projects/'))).toEqual([]);
 
-      await button(page, 'Exit').focus();
-      await page.keyboard.press('Enter');
-      await expect(button(page, 'Tours')).toBeFocused();
+      await exit(page);
+      await expect.poll(async () => (await canvas(page)).equals(painted)).toBe(true);
       await expect(prompt).toHaveValue('Unsent words');
       await expect(button(page, 'Left lantern')).toHaveAttribute('aria-pressed', 'true');
       await expect(button(page, 'Lock Right lantern')).toHaveText('all');
@@ -227,6 +252,137 @@ test('a value still being typed becomes an edit, and saves, before a tour hides 
     expect(pose(stack).position.x).toBe(123);
     await exit(page);
     await expect(field).toHaveValue('123');
+  });
+});
+
+test('a tour waits for a drag, and a reload loses nothing', async ({ page }) => {
+  await withLantern(page, async stack => {
+    const dialogs: string[] = [];
+    page.on('dialog', async dialog => { dialogs.push(dialog.type()); await dialog.accept(); });
+    await grab(page, page.locator('.scene-box'));
+    // A busy page gets this release and the next press together. The new press still counts.
+    await page.evaluate(() => { setTimeout(() => { for (const end = performance.now() + 400; performance.now() < end;); }); });
+    await Promise.all([page.mouse.up(), page.mouse.down()]);
+    await page.mouse.move(400, 400, { steps: 4 });
+    await saved(page);
+    const { x } = pose(stack).position;
+    await startHeld(page);
+    expect(pose(stack).position.x).toBe(x);
+    // The move it becomes is saved first, like any other edit.
+    const saves = await hold(page, '**/scene/commands');
+    await page.mouse.up();
+    await waits(page, saving);
+    saves.all();
+    await covered(page);
+    const moved = pose(stack).position.x;
+    expect(moved).not.toBe(x);
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    await expect(page.getByRole('spinbutton', { name: 'X', exact: true })).toHaveValue(String(moved));
+    expect(dialogs).toEqual([]);
+  });
+});
+
+test('every gesture held in a project ends before a tour hides it', async ({ page }) => {
+  await withLantern(page, async stack => {
+    const { scaleX } = pose(stack);
+    await grab(page, button(page, 'Resize selection'));
+    await startHeld(page);
+    await page.mouse.up();
+    await covered(page);
+    const resized = pose(stack).scaleX;
+    expect(resized).not.toBe(scaleX);
+    await exit(page);
+    await button(page, 'Undo').click();
+    await expect.poll(() => pose(stack).scaleX).toBe(scaleX);
+    await saved(page);
+
+    // A press on a button counts too: letting go is what clicks it.
+    const lockButton = button(page, 'Lock Right lantern');
+    await lockButton.hover();
+    await page.mouse.down();
+    await startHeld(page);
+    await page.mouse.up();
+    await covered(page);
+    expect(lock(stack, 'right')).toBe('all');
+    await exit(page);
+
+    await button(page, 'Refine cutout').click();
+    const overlay = page.getByRole('img', { name: 'Mark source' });
+    await grab(page, overlay, 0.4);
+    await startHeld(page);
+    await page.mouse.up();
+    await covered(page);
+    await exit(page);
+    await expect(overlay.locator('polyline').first()).toBeVisible();
+    await expect(button(page, 'Undo mark')).toBeEnabled();
+    await button(page, 'Done reviewing').click();
+
+    await page.getByLabel('Refinement prompt').fill('Make the base much wider with two steps');
+    await button(page, 'Draw the change').click();
+    await button(page, 'Brush').click();
+    await grab(page, page.locator('.shape-pad'), 0.4);
+    await startHeld(page);
+    await page.mouse.up();
+    await covered(page);
+    await exit(page);
+    await expect(page.getByText('1 change drawn. Takes about 20 seconds.')).toBeVisible();
+
+    // Letting go ends the wait only for a menu that is still open.
+    await grab(page, page.locator('.shape-pad'), 0.4);
+    await startHeld(page);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    await expect(card(page)).toHaveCount(0);
+    await choose(page);
+    await covered(page);
+  });
+});
+
+test('Tours stays in reach at every width, and never at the cost of Sign out', async ({ page }) => {
+  // The longest bar there is: generation is off, the name is long, and an edit waits for a connection.
+  let long = false;
+  await page.route('**/session', async route => {
+    if (!long || route.request().method() !== 'GET') return route.continue();
+    const response = await route.fetch();
+    const session = await response.json();
+    await route.fulfill({ response, json: { ...session, generationDisabled: true,
+      account: { ...session.account, username: 'a.much.longer.username' } } });
+  });
+  await withLantern(page, async () => {
+    const fits = async () => {
+      for (const width of [1440, 1100, 1099, 800, 760, 759, 720, 520, 519, 390, 320]) {
+        await test.step(width + ' px', async () => {
+          await page.setViewportSize({ width, height: 720 });
+          for (const name of ['Tours', 'Sign out', /(Hide|Show) Chat/, /(Hide|Show) Inspector/]) {
+            const control = page.locator('.workbench-bar').getByRole('button', { name, exact: true });
+            await expect(control).toBeInViewport({ ratio: 1 });
+            // Nothing covers either end of it.
+            expect(await control.evaluate(node => {
+              const { left, right, top, height } = node.getBoundingClientRect();
+              return [left + 3, right - 3].map(x => node.contains(document.elementFromPoint(x, top + height / 2)));
+            }), String(name)).toEqual([true, true]);
+          }
+          if (width >= 1100) return;
+          await button(page, 'Tours').press('Enter');
+          await expect(note(page)).toHaveText('Tours need a window at least 1100 px wide. Widen this window to start one.');
+          await expect(note(page)).toBeInViewport({ ratio: 1 });
+          await expect(row(page)).toBeDisabled();
+          await page.keyboard.press('Escape');
+        });
+      }
+    };
+    await fits();
+    long = true;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.reload();
+    await button(page, 'Left lantern').click();
+    await page.route('**/scene/commands', route => route.abort());
+    await button(page, 'Hide').click();
+    await expect(page.getByText('Offline · unsaved')).toBeVisible();
+    await fits();
+    page.once('dialog', dialog => dialog.accept());
   });
 });
 

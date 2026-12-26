@@ -257,7 +257,7 @@ export function Editor() {
   const status = (creating = false) => <span className="user-menu">
     {tours(creating)}
     {session.generationDisabled && <span>Generation is disabled</span>}
-    {username}
+    <span>{username}</span>
     <Button tone="quiet" onClick={signOut}>Sign out</Button></span>;
   return <>
     {privacy && <Frame>{privacy.resume ? <div className="workspace-home">
