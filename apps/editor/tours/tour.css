@@ -32,7 +32,7 @@
   box-shadow: 0 18px 50px #000b;
   transition: left .35s, top .35s;
 }
-.tour-card header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; color: var(--muted); font-size: 12px; }
+.tour-count { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; color: var(--muted); font-size: 12px; }
 .tour-card h2 { font-size: 17px; line-height: 23px; letter-spacing: -.2px; }
 .tour-card p { margin: 6px 0 0; color: var(--secondary); font-size: 14px; line-height: 21px; }
 .tour-card p.tour-aside { color: var(--muted); font-size: 12.5px; line-height: 18px; }

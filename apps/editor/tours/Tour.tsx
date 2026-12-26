@@ -186,7 +186,7 @@ function Tour({ listing, session, pictures, tours, exit }: {
         onKeyDown={event => { if (event.key === 'Escape') exit(); }}>
         <div id="tour-text" aria-live="polite" aria-atomic="true">
           {over ? <><h2>{end.title}</h2><p>{end.body}</p></> : <>
-            <header><span>{listing.name}</span><span><span className="tour-hint">Step </span>{index + 1} of {steps.length}</span></header>
+            <div className="tour-count"><span>{listing.name}</span><span><span className="tour-hint">Step </span>{index + 1} of {steps.length}</span></div>
             <h2>{step.title}</h2>
             <p>{step.body}</p>
             {step.note && <p className="tour-aside">{step.note}</p>}

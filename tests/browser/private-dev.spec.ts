@@ -170,6 +170,46 @@ test('packaged private dev plays the sign-in carousel under its content security
   }
 });
 
+test('packaged private dev plays a tour under its content security policy, even with generation off', async ({ page }) => {
+  const fixture = await privateDevFixture();
+  try {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => {
+      const blocked: string[] = [];
+      Object.assign(window, { blocked });
+      document.addEventListener('securitypolicyviolation', event =>
+        blocked.push([event.violatedDirective, event.blockedURI, event.sourceFile].join(' ')));
+    });
+    await page.goto(fixture.origin);
+    await page.getByLabel('Username').fill('artist');
+    await page.getByLabel('Password').fill('test');
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    await button('Sign in').click();
+    const errors: string[] = [];
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    page.on('pageerror', error => errors.push(error.message));
+    await button('Tours').click();
+    // Zod has already probed for eval, so from here even that is a violation.
+    await page.evaluate(() => { (window as unknown as { blocked: string[] }).blocked.length = 0; });
+    const limit = 'Generation is off for your account, so you can only watch this for now.';
+    await expect(page.getByRole('button', { name: /^Redesign a prop/ })).toContainText(limit);
+    await page.getByRole('button', { name: /^Redesign a prop/ }).click();
+    const card = page.getByRole('dialog', { name: 'Redesign a prop tour' });
+    await expect(card).toContainText(limit);
+    for (let step = 1; step <= 8; step++) {
+      await expect(card).toContainText(step + ' of 8');
+      await button(step === 8 ? 'Finish' : 'Next').click();
+    }
+    await expect(button('Try it in this sample')).toBeVisible();
+    await expect(page.getByLabel('Artwork variant')).toHaveValue('sample-job-1-result');
+    expect(await page.evaluate(() => (window as unknown as { blocked: string[] }).blocked)).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    await release(page);
+    await fixture.close();
+  }
+});
+
 test('packaged private dev renders saved scenes for the configured artist and keeps a submitted concept across reloads', async ({ page }) => {
   const fixture = await privateDevFixture('artist');
   try {

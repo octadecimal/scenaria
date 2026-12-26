@@ -1,12 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
-import { flushSync } from 'react-dom';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '../../../libs/ui/index.tsx';
 import type { Session } from '../home/http.ts';
-import type { SceneController } from '../scene/controller.ts';
 import { roomy, tooNarrow, tours, watchOnly, type Listing } from './list.ts';
 import './menu.css';
-
-export type OpenScene = Pick<SceneController, 'dirty' | 'conflict' | 'offline' | 'subscribe'>;
 
 export function useMedia(query: string) {
   const [media] = useState(() => matchMedia(query));
@@ -25,9 +21,9 @@ const load = async () => {
 /** What a loaded tour shows. Nothing is loaded until someone starts one. */
 export type Loaded = Awaited<ReturnType<typeof load>>;
 
-/** The Tours button and its menu. A tour hides the open project, so it starts only once every edit is saved. */
-export function Tours({ session, scene, start, disabled = false, opened }: {
-  session: Session; scene: RefObject<OpenScene | null>; disabled?: boolean;
+/** The Tours button and its menu. */
+export function Tours({ session, start, disabled = false, opened }: {
+  session: Session; disabled?: boolean;
   start: (listing: Listing, loaded: Loaded) => void; opened?: (() => void) | undefined;
 }) {
   const [shown, show] = useState(false);
@@ -37,7 +33,7 @@ export function Tours({ session, scene, start, disabled = false, opened }: {
   const attempt = useRef(0);
   const entry = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  // Closing the menu calls off a tour that is still waiting to start.
+  // Closing the menu calls off a tour that is still loading.
   useEffect(() => {
     if (!open) return;
     function outside(event: PointerEvent) {
@@ -54,34 +50,15 @@ export function Tours({ session, scene, start, disabled = false, opened }: {
     if (open) (menu.current?.querySelector<HTMLElement>('button:enabled') ?? menu.current)?.focus();
   }, [open]);
 
-  async function saved(wanted: () => boolean) {
-    while (wanted()) {
-      const controller = scene.current;
-      if (controller?.dirty && (controller.conflict || controller.offline)) {
-        tell('Your last change isn’t saved yet. Save it, then start a tour.');
-        return false;
-      }
-      if (!navigator.onLine || controller?.offline) {
-        tell('You’re offline. Reconnect, then start a tour.');
-        return false;
-      }
-      if (!controller?.dirty) return true;
-      tell('Saving your changes…');
-      await new Promise<void>(resolve => {
-        const stop = controller.subscribe(() => { stop(); resolve(); });
-      });
-    }
-    return false;
-  }
   async function begin(listing: Listing) {
     const mine = ++attempt.current;
     const wanted = () => mine === attempt.current;
-    if (!await saved(wanted)) return;
     tell('Loading the tour…');
     try {
       const loaded = await load();
-      // An edit can arrive while the tour loads. Nothing can come between this answer and hiding the project.
-      if (await saved(wanted) && matchMedia(roomy).matches) flushSync(() => { show(false); start(listing, loaded); });
+      if (!wanted() || !matchMedia(roomy).matches) return;
+      show(false);
+      start(listing, loaded);
     } catch (error) {
       console.error('Tour did not load', error);
       if (wanted()) tell('The tour couldn’t load. Check your connection, then try again.');

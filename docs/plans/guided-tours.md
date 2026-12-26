@@ -349,6 +349,43 @@ first, and add starting from an open project as Slice 2a.
 After it merges, invite the owner to play it, take over, and start it from a
 project with recent edits.
 
+### Slice 2a: Start a tour from an open project
+
+- **Status:** authorized on Dec 25, 2026
+- **Merge:** on green
+- **Depends on:** Slice 2
+- **Risk:** data
+- **Touches:** `apps/editor/home/**`, `apps/editor/tours/**`, `apps/editor/live/**`, `apps/editor/scene/**`, `tests/tours*.test.ts`, `tests/browser/**`
+
+Slice 2 passed about 1,200 changed lines, so it was split as its text directs.
+This part was in Slice 2 and keeps its authority and merge policy.
+
+**Outcome** Tours also opens from an open project and from concept review, and
+the project is intact when the tour ends.
+
+**Changes for members** The **Tours** button also appears in the editor's bar
+and in concept review. Starting a tour hides the open project until the tour
+ends. Nothing in the project changes.
+
+The slice covers saving first, hiding the project and restoring it, as
+[Where a tour lives](#where-a-tour-lives) proposes, and a sign-out in another
+tab while a tour covers a project.
+
+`Risk` is data because a mistake in hiding or restoring an open project could
+lose someone's edits.
+
+**Verify**
+
+- Starting from a project with a slow save waits for it. A conflict or lost
+  connection blocks the start.
+- After the tour, selection, an unsent prompt, a mark, a drawing and undo are
+  still there, a change made elsewhere has arrived, and one more edit saves.
+- Opening a project loads no tour code or sample artwork.
+- The entry works by keyboard, and at 1440 × 900, 1100 × 720 and 1099 px.
+
+After it merges, invite the owner to start a tour from a project with recent
+edits.
+
 ### Slice 3: Arrange the scene and Play all
 
 - **Status:** authorized on Dec 25, 2026

@@ -1,0 +1,354 @@
+import { expect, test, type Page } from '@playwright/test';
+import { redesignSteps } from '../../apps/editor/tours/redesign-steps.ts';
+import { homePreview } from '../home-preview.ts';
+
+let demo: Awaited<ReturnType<typeof homePreview>>;
+let url: string;
+test.beforeAll(async () => {
+  demo = await homePreview(0);
+  url = demo.server.resolvedUrls!.local[0]!;
+});
+test.afterAll(async () => { await demo?.server.close(); });
+
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const card = (page: Page) => page.getByRole('dialog', { name: 'Redesign a prop tour' });
+const variant = (page: Page) => page.getByLabel('Artwork variant');
+const divider = (page: Page) => page.getByRole('separator', { name: 'Compare scenes' });
+const row = (page: Page) => page.getByRole('button', { name: /^Redesign a prop/ });
+const lazy = /\/assets\/(Tour-|saffron)/;
+
+async function home(page: Page, { width = 1440, height = 900, reduced = false } = {}) {
+  await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
+  await page.setViewportSize({ width, height });
+  await page.goto(url);
+  await page.getByLabel('Username').fill('artist');
+  await page.getByLabel('Password').fill('test');
+  await button(page, 'Sign in').click();
+  await expect(page.getByLabel('Scene prompt')).toBeVisible();
+}
+
+const kept = (page: Page) => page.evaluate(async () => JSON.stringify([{ ...localStorage }, { ...sessionStorage },
+  (await indexedDB.databases()).map(({ name }) => name), await caches.keys()]));
+
+/** Start the tour, then record what it asks of the network and storage, and each button it clicks. */
+async function start(page: Page) {
+  const errors: string[] = [], requests: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.evaluate(() => {
+    const clicks: string[][] = [];
+    Object.assign(window, { clicks });
+    addEventListener('click', ({ isTrusted, target }) => {
+      const control = !isTrusted && target instanceof Element && target.closest('.tour-stage button');
+      if (!control) return;
+      const step = document.querySelector('.tour-count')!.textContent!.match(/(\d+) of/)![1]!;
+      clicks.push([step, control.getAttribute('aria-label') ?? control.textContent!]);
+    }, true);
+  });
+  const before = await kept(page);
+  await button(page, 'Tours').click();
+  page.on('request', request => requests.push(request.method() + ' ' + new URL(request.url()).pathname));
+  await row(page).click();
+  await expect(card(page).getByRole('status')).not.toHaveText('Setting up the sample scene…');
+  // A new sample brings a new editor, so this mark stays for as long as the sample does.
+  await page.locator('.tour-stage > *').evaluate(editor => { editor.setAttribute('data-first-sample', ''); });
+  return async (rebuilt = false) => {
+    expect(errors).toEqual([]);
+    expect(requests.some(request => lazy.test(request))).toBe(true);
+    expect(requests.filter(request => !/^GET \/(assets\/|session$)/.test(request))).toEqual([]);
+    expect(await kept(page)).toBe(before);
+    await expect(page.locator('[data-first-sample]')).toHaveCount(rebuilt ? 0 : 1);
+    return page.evaluate(() => (window as unknown as { clicks: string[][] }).clicks);
+  };
+}
+
+/** The tour clicked these buttons, and its words name each one as the editor labels it now. */
+function named(clicks: string[][]) {
+  expect(clicks).toEqual([['2', 'Stone urn'], ['5', 'Generate variant'], ['6', 'Compare candidate 1'], ['6', 'Isolated'],
+    ['6', 'In scene'], ['7', 'Apply candidate'], ['8', 'Undo'], ['8', 'Redo']]);
+  for (const [step, label] of clicks) {
+    const { title, body, note, ask } = redesignSteps[Number(step) - 1]!;
+    // In scene only ends the look at Isolated, which the card does name.
+    if (label !== 'In scene') expect([title, body, note, ask].join(' ')).toContain(label);
+  }
+}
+
+/** The card is whole, on screen, and leaves the highlighted control clear. */
+const clear = (page: Page) => expect(async () => {
+  const { x, y, width, height } = (await card(page).boundingBox())!;
+  const size = page.viewportSize()!;
+  expect(x >= 0 && y >= 0 && x + width <= size.width && y + height <= size.height).toBe(true);
+  const ring = await page.locator('.tour-ring').boundingBox();
+  // The scene is large enough to hold the card.
+  if (!ring || await divider(page).isVisible()) return;
+  expect(x + width <= ring.x || ring.x + ring.width <= x || y + height <= ring.y || ring.y + ring.height <= y).toBe(true);
+}).toPass({ timeout: 5000 });
+
+test('with reduced motion and only a keyboard, Next performs every step on one sample', async ({ page }) => {
+  const loaded: string[] = [];
+  page.on('request', request => loaded.push(request.url()));
+  await home(page, { width: 1100, height: 720, reduced: true });
+  await expect(page.getByText('Your first project will appear here.')).toBeVisible();
+  expect(loaded.filter(file => lazy.test(file))).toEqual([]);
+  await page.getByLabel('Scene prompt').fill('Unsent words');
+
+  // The menu opens and closes from the keyboard, and starts the tour.
+  await button(page, 'Tours').focus();
+  await page.keyboard.press('Enter');
+  await expect(row(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Tours', exact: true })).toHaveCount(0);
+  await expect(button(page, 'Tours')).toBeFocused();
+  const finish = await start(page);
+  await expect(button(page, 'Play')).toBeFocused();
+  await expect(card(page)).toMatchAriaSnapshot(`
+    - dialog "Redesign a prop tour":
+      - text: Redesign a prop Step 1 of 8
+      - heading "Give one prop a new look" [level=2]
+      - paragraph: You’ll turn this stone urn into bronze. The rest of the scene stays exactly as it is.
+      - paragraph: Press F6 to move between this card and the highlighted control. Press Escape here to leave the tour.
+      - text: Before After
+      - button "Back" [disabled]
+      - button "Play"
+      - button "Next"
+      - status: Paused
+  `);
+  await expect(card(page)).toHaveAccessibleDescription(/^Redesign a prop.*Press F6 to move between/);
+  await expect(page.locator('#tour-text')).toHaveAttribute('aria-live', 'polite');
+
+  await page.keyboard.press('Tab');
+  await expect(button(page, 'Next')).toBeFocused();
+  const prompt = page.getByLabel('Refinement prompt');
+  const after: (() => Promise<unknown>)[] = [
+    async () => {},
+    () => expect(button(page, 'Stone urn')).toHaveAttribute('aria-pressed', 'true'),
+    () => expect(prompt).toHaveValue('Give the urn a weathered bronze finish'),
+    () => expect(prompt).toHaveValue('Give the urn a weathered bronze finish'),
+    async () => {
+      await expect(button(page, 'Compare candidate 1')).toBeVisible();
+      await expect(variant(page)).toHaveValue('urn-1');
+    },
+    async () => {
+      await expect(divider(page)).toBeVisible();
+      await expect(button(page, 'In scene')).toHaveAttribute('aria-pressed', 'true');
+    },
+    () => expect(variant(page)).toHaveValue('sample-job-1-result'),
+  ];
+  for (const [index, check] of after.entries()) {
+    await clear(page);
+    await page.keyboard.press('Enter');
+    await expect(card(page)).toContainText(index + 2 + ' of 8');
+    await expect(card(page).getByRole('status')).toHaveText('Paused');
+    await expect(card(page).getByRole('heading')).toHaveText(redesignSteps[index + 1]!.title);
+    await expect(page.locator('.tour-cursor')).toBeHidden();
+    await check();
+  }
+  await expect(button(page, 'Finish')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(button(page, 'Try it in this sample')).toBeFocused();
+  await expect(variant(page)).toHaveValue('sample-job-1-result');
+  await expect(button(page, 'Redo')).toBeDisabled();
+  named(await finish());
+
+  // Leaving shows Home as it was.
+  await page.keyboard.press('Escape');
+  await expect(button(page, 'Tours')).toBeFocused();
+  await expect(page.getByLabel('Scene prompt')).toHaveValue('Unsent words');
+  await expect(page.locator('.tour-stage')).toHaveCount(0);
+});
+
+test('at normal motion the tour plays to the end by itself', async ({ page }) => {
+  await page.clock.install();
+  await home(page);
+  const finish = await start(page);
+  await expect(button(page, 'Pause')).toBeFocused();
+  const splits = new Set<string | null>(), steps = new Set<string>();
+  for (let time = 0; time < 100 && !await button(page, 'Try it in this sample').isVisible(); time++) {
+    await page.clock.runFor(1000);
+    if (await divider(page).isVisible()) splits.add(await divider(page).getAttribute('aria-valuenow'));
+    const heading = await card(page).getByRole('heading').textContent();
+    if (!steps.has(heading!)) await clear(page);
+    steps.add(heading!);
+  }
+  await expect(button(page, 'Try it in this sample')).toBeFocused();
+  expect([...steps]).toEqual([...redesignSteps.map(({ title }) => title), 'That’s a redesign']);
+  expect(splits.size).toBeGreaterThan(2);
+  await expect(variant(page)).toHaveValue('sample-job-1-result');
+  named(await finish());
+  // The sample stays open to try, and a new tour can start from it.
+  await button(page, 'Try it in this sample').click();
+  await expect(card(page)).toHaveCount(0);
+  await button(page, 'Undo').click();
+  await expect(variant(page)).toHaveValue('urn-1');
+  // The name in the bar goes nowhere.
+  await expect(page.locator('.tour-stage a[href]')).toHaveCount(0);
+  await page.locator('.tour-stage .brand').click();
+  await expect(variant(page)).toBeVisible();
+  await button(page, 'Tours').click();
+  await row(page).click();
+  await expect(card(page)).toContainText('1 of 8');
+  await finish(true);
+});
+
+test('a click, a key and a click without a press each take over, and the tour can resume', async ({ page }) => {
+  // Screen readers and voice control can send a click alone. This removes the presses before a real click.
+  await page.addInitScript(() => {
+    for (const kind of ['pointerdown', 'mousedown']) addEventListener(kind, event => {
+      if (document.documentElement.dataset.clickOnly) event.stopImmediatePropagation();
+    }, true);
+  });
+  await page.clock.install();
+  await home(page);
+  await start(page);
+  const status = card(page).getByRole('status');
+  async function resume() {
+    await button(page, 'Resume tour').click();
+    await expect(status).toHaveText('Playing. Click in the editor to take over.');
+  }
+  const stopped = async () => {
+    const text = await card(page).textContent();
+    await page.clock.runFor(8000);
+    expect(await card(page).textContent()).toBe(text);
+  };
+  await button(page, 'Stone urn').click();
+  await expect(status).toHaveText(/^Your turn/);
+  await expect(button(page, 'Stone urn')).toHaveAttribute('aria-pressed', 'true');
+  await stopped();
+  // What a person did is gone when the tour resumes.
+  await resume();
+  await expect(button(page, 'Stone urn')).toHaveAttribute('aria-pressed', 'false');
+
+  await button(page, 'Next').click();
+  await button(page, 'Next').click();
+  await expect(card(page)).toContainText('3 of 8');
+  await expect(page.getByLabel('Refinement prompt')).toBeVisible();
+  await expect(status).toHaveText(/^Playing/);
+  // F6 reaches the highlighted control, and moving there isn't taking over.
+  await page.keyboard.press('F6');
+  await expect(page.getByLabel('Refinement prompt')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(status).toHaveText(/^Playing/);
+  await page.keyboard.type('A rusty urn');
+  await expect(page.getByLabel('Refinement prompt')).toHaveValue('A rusty urn');
+  await expect(status).toHaveText('✓ Done. Choose Next when you’re ready.');
+  await stopped();
+  await page.keyboard.press('F6');
+  await expect(button(page, 'Resume tour')).toBeFocused();
+  await resume();
+
+  await page.evaluate(() => { document.documentElement.dataset.clickOnly = 'yes'; });
+  await button(page, 'Stone urn').click();
+  await expect(status).toHaveText(/^Your turn/);
+  await stopped();
+});
+
+test('a real drag takes over from the tour’s own, and dividers let go on release', async ({ page }) => {
+  await page.clock.install();
+  await home(page);
+  await start(page);
+  for (let step = 0; step < 5; step++) {
+    await button(page, 'Next').click();
+    await expect(card(page)).toContainText(step + 2 + ' of 8');
+    await expect(button(page, 'Next')).toBeEnabled();
+  }
+  const split = async () => Number(await divider(page).getAttribute('aria-valuenow'));
+  // Stop the clock while the tour holds the divider.
+  await expect(async () => {
+    await page.clock.runFor(100);
+    await expect(page.locator('.tour-cursor.dragging')).toBeVisible({ timeout: 1 });
+    expect(await split()).toBeGreaterThan(90);
+  }).toPass({ intervals: [10] });
+  const held = await split();
+  async function drag(control: ReturnType<typeof divider>, by: number) {
+    const { x, y, width, height } = (await control.boundingBox())!;
+    const [left, top] = [x + width / 2, y + height / 2];
+    await page.mouse.move(left, top);
+    await page.mouse.down();
+    await page.mouse.move(left + by, top, { steps: 3 });
+    await page.mouse.up();
+    const value = Number(await control.getAttribute('aria-valuenow'));
+    // Released, so more movement changes nothing.
+    await page.mouse.move(left - 100, top + 10, { steps: 3 });
+    await page.clock.runFor(2000);
+    expect(Number(await control.getAttribute('aria-valuenow'))).toBe(value);
+    return value;
+  }
+  expect(await drag(divider(page), -120)).toBeLessThan(held - 5);
+  await expect(card(page).getByRole('status')).toHaveText('✓ Done. Choose Next when you’re ready.');
+  const again = await split();
+  expect(await drag(divider(page), 160)).toBeGreaterThan(again + 5);
+  for (const [name, by] of [['Resize Chat', 60], ['Resize Inspector', -60]] as const) {
+    const pane = page.getByRole('separator', { name });
+    const width = Number(await pane.getAttribute('aria-valuenow'));
+    expect(await drag(pane, by)).toBe(width + 60);
+  }
+});
+
+test('Tours needs a wide window and waits while Home creates a project', async ({ page }) => {
+  await home(page, { width: 1099 });
+  await button(page, 'Tours').click();
+  const menu = page.getByRole('dialog', { name: 'Tours', exact: true });
+  await expect(menu.getByRole('status')).toHaveText('Tours need a window at least 1100 px wide. Widen this window to start one.');
+  await expect(row(page)).toBeDisabled();
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await expect(menu.getByRole('status')).toBeEmpty();
+  // Closing the menu calls off a tour that is still loading.
+  const files = Promise.withResolvers<void>();
+  await page.route(lazy, async route => { await files.promise; await route.continue(); });
+  await row(page).click();
+  await expect(menu.getByRole('status')).toHaveText('Loading the tour…');
+  await page.keyboard.press('Escape');
+  files.resolve();
+  await page.waitForLoadState('networkidle');
+  await expect(card(page)).toHaveCount(0);
+
+  await button(page, 'Tours').click();
+  await row(page).click();
+  await expect(card(page).getByRole('status')).toHaveText(/^Playing/);
+  await page.setViewportSize({ width: 1099, height: 900 });
+  await expect(card(page).getByRole('status')).toHaveText(/^Tours need a window/);
+  await expect(button(page, 'Next')).toBeDisabled();
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await expect(card(page).getByRole('status')).toHaveText('Paused');
+  await button(page, 'Exit').click();
+
+  const created = Promise.withResolvers<void>();
+  await page.route('**/concepts', async route => { await created.promise; await route.continue(); });
+  await page.getByLabel('Scene prompt').fill('A quiet harbor');
+  await button(page, 'Generate concept').click();
+  await expect(button(page, 'Creating project…')).toBeVisible();
+  await expect(button(page, 'Tours')).toBeDisabled();
+  created.resolve();
+  await expect(page).toHaveURL(/\/project\//);
+  // Slice 2a adds Tours to an open project.
+  await expect(button(page, 'Sign out')).toBeVisible();
+  await expect(button(page, 'Tours')).toHaveCount(0);
+});
+
+test('a tour that can’t load says so and can be tried again', async ({ page }) => {
+  await home(page);
+  await page.route(lazy, route => route.abort());
+  await button(page, 'Tours').click();
+  await row(page).click();
+  await expect(page.getByText('The tour couldn’t load. Check your connection, then try again.')).toBeVisible();
+  await page.unroute(lazy);
+  await row(page).click();
+  await expect(card(page)).toBeVisible();
+});
+
+test('another tab’s account change ends the tour at once, and its sign-out signs this tab out', async ({ page, context }) => {
+  await home(page);
+  await page.getByLabel('Scene prompt').fill('Unsent words');
+  await start(page);
+  const tab = await context.newPage();
+  await tab.goto(url);
+  await tab.evaluate(() => { new BroadcastChannel('scenaria-session').postMessage('changed'); });
+  // The same account is still signed in, so Home returns with its words.
+  await expect(page.getByLabel('Scene prompt')).toHaveValue('Unsent words');
+  await expect(page.locator('.tour-stage')).toHaveCount(0);
+  await start(page);
+  await button(tab, 'Sign out').click();
+  await expect(page.getByRole('heading', { name: 'Sign in to Scenaria' })).toBeVisible();
+  await expect(page.locator('.tour-stage, .tour-card')).toHaveCount(0);
+});
