@@ -1070,6 +1070,130 @@ text was right, the enlarged view opened, and no arm name, seed or verdict was
 on the page. The key is a separate file. The paintings, sheet and key stay
 private.
 
+### Prop request comparison · 25 December 2026
+
+[Slice 8 of the generation fidelity plan](plans/generation-fidelity.md#slice-8-compare-props-painted-from-the-concept)
+painted props two ways and finished both the same way. The app didn't change.
+Today's method paints from the app's written request with the current
+`flux-artwork` version (the v2 graph). Kontext (`flux-kontext/v1`) gets the
+concept crop and the plan's wording. Both go through `tools/trial-requests.ts`
+at a long side of 768 px, then the app's cutout, silhouette check, support and
+lighting, and the build's layer check. `tools/trial-props.ts` builds the two
+requests and `tests/prop-scoring.ts` holds the limits. These are engineering
+results, not artist acceptance, and they recommend nothing. The owner's
+verdict on the sheet is the decision.
+
+**Calibration.** On the layer-quality trial's 24 saved cutouts, scaled to their
+scene crops, the three chests painted from the concept failed (marked leftover
+squares of 15, 16 and 15 px, bottom-edge runs of 92, 55 and 77 px) and the
+other 21 passed with 0 and 0. No limit was corrected. One marker judged these.
+
+**Tuning.** Sixteen Kontext runs on the trial's Temple and dark cove. With the
+plan's wording 4 of 8 props were faulty: two chests sat 7.4% and 7.1% of the
+crop's height off the ground line, one sphinx gained a pedestal and the other
+lost its stone color. The one revision added "in the same place and at the
+same size, with the same shape". It left the same four faulty, so by the rule
+fixed before it ran it was not adopted. The plan's wording was scored.
+
+**Inputs.** Four concepts written for this test, each generated with
+`flux-concept/v1` at 1152 × 672 px. The first of six fixed seeds fitted every
+time, so none was passed over. Each has one background from the app's scenery
+request, shared by both methods. The concept texts stay with the private
+evidence.
+
+| Concept | Seed | Style | Left prop | Right prop |
+| --- | --- | --- | --- | --- |
+| Village | 8001 | Watercolor, no props named | Thatched cottage, planting in front | Thatched cottage, planting in front |
+| Crypt | 8101 | Dark oil paint | Stone sarcophagus, cut off by the picture | Iron candelabra |
+| Candy kingdom | 8201 | Paper cut | Lollipop in a cupcake | Glass jar of jellybeans |
+| Garden | 8301 | Japanese print | Stone lantern, foot hidden | Bonsai in a blue pot, cut off by the border |
+
+The two methods were not asked for the same thing. Kontext's request names
+the object by the phrase the app reads from the prompt for that side. The
+village prompt names no props, so there Kontext was asked for "the main
+foreground object", and only Kontext's two cut-off props got the completion
+sentence. Today's request is the app's own and never sees the concept. With
+no prop named it asks for the app's default objects: a freestanding
+ornamental object on the left and a lidded vessel on the right.
+Crops are 116 × 220 to 363 × 460 px. Two seeds per prop and method: 32
+paintings, each painted once, none retried or dropped. With 4 concepts, 4
+backgrounds and 16 tuning runs that is the plan's 56. The requests, seeds,
+crops, openings, ground lines, lists of parts, marking rules and scoring code
+were hashed before the first background, and the paintings before marking.
+
+**Manual steps.**
+
+- Each crop, opening and ground line was set by hand from the concept picture.
+  The village frame has no bottom rail and the garden's frame is a border
+  round the whole picture, so both openings were placed by hand.
+- The visible parts of each object were listed by hand.
+- Two markers drew leftover boxes and judged the design by eye on shuffled,
+  unnamed files: the slice's owner and a second marker who saw only the rules
+  and the files. A fault either saw counts.
+
+**Results.** Both checks accepted all 32 props. Scored once; no mark or file
+changed after the first score.
+
+| Row | Today (16) | Kontext (16) |
+| --- | --- | --- |
+| Rejected by the app's checks | 0 | 0 |
+| Leftover holding an 8 by 8 square | 0 | 4 |
+| Edge run over 8 px | 0 | 2 |
+| Another object, or a part lacking or gained | 16, reported only | 3 |
+| Contact over 5% off the ground line | 4, reported only | 0 |
+| Passes | 16 | 9 |
+
+| Concept | Kontext passes of 4 | Faults |
+| --- | --- | --- |
+| Village | 0 | Both cottages kept the tree or bushes in front (squares of 43 to 48 px and 11 to 12 px); the right one also shows one chimney of two |
+| Crypt | 3 | Candelabra, second seed: the candles lost their flames |
+| Candy kingdom | 4 | None |
+| Garden | 2 | Bonsai, both seeds: runs of 10 and 25 px on the edge where the border cuts it off |
+
+Kontext does not qualify under the plan's rule. It has 9 passes where 12 are
+needed, none in the village where two are needed, and 6 failures on the first
+three rows against Today's 0, where at most two more are allowed.
+
+- **Today's design row.** Every one of its props was a different design from
+  the concept's object. That is expected, not a fault of the painting: Today
+  never sees the concept, so it can only match the words of the request. Four
+  were another object altogether, all in the village, where its request named
+  the app's default ornament and vessel and not a cottage. They came back as a
+  glass ornament, two painted jars and a miniature village. The row is
+  reported and does not fail Today, and it says nothing about how a named
+  cottage would have come out.
+- **Markers.** On Kontext's 16 props they agreed on every row. They disagreed
+  on 2 of 32 props, both Today's lantern, on a row that is only reported. The
+  second marker counted a changed shape as a lacking part and the first did
+  not.
+- **Contact.** Kontext's props that were not cut off sat 0.6% to 3.6% off the
+  ground line. Its cut-off props, which the row excuses, sat 5.7% to 9.8% off.
+- **Pale halo.** The share of the outline at least 40 levels lighter than both
+  sides was 0.2% to 18.5% for Today and 0% to 58.7% for Kontext. Three Kontext
+  props reached 40% or more, all in the crypt.
+- **Clipped glow.** The warning fired on all 32 props, so it separates
+  nothing here.
+- **Second seed.** No fault on a Kontext prop's first seed was cleared by its
+  second. Three props failed on both and the candelabra failed only on the
+  second.
+
+**Hide and move.** Each background and its two props were assembled as a scene
+with the app's own code, 16 scenes in all, with the reels hidden and a
+placeholder frame. Hiding a prop changed no pixel outside its box and gave the
+same picture as a scene built without it, with finished background on every
+pixel where it stood, for 32 of 32. Moving one gave the same picture as a
+scene with the prop placed there, for 32 of 32. One count first came out
+wrong: for the crypt's left prop painted Today's way, first seed, 39 pixels
+that differed between the hidden and the moved scene were counted as outside
+the moved box. The cause is the check, not the app. The move amount came out
+as 48.000000000000014 px, the check built the moved box from that unrounded
+number, and so it left out the box's first column. All 39 pixels are in that
+column. With the box at whole pixels the count is 0.
+
+**Sheet.** Sixteen sets, one per object and seed, each showing the concept
+crop and both props enlarged and in the scene under shuffled letters. No prop
+was rejected, so none appears uncut.
+
 ### Engineering delivery and remaining acceptance
 
 The engineering delivery covers the packaged worker, deterministic browser
