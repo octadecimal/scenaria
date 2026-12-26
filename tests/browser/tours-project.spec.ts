@@ -32,6 +32,8 @@ async function signIn(page: Page, url: string) {
 }
 
 async function withLantern(page: Page, run: (stack: Stack) => Promise<void>, size = { width: 1440, height: 900 }) {
+  // Building the project takes most of this, and a busy machine takes over 30 s for the whole test.
+  test.setTimeout(60_000);
   const stack = await redesignPreview(0, undefined, 'default-routing');
   try {
     await page.emulateMedia({ reducedMotion: 'reduce' });
