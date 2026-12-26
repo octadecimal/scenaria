@@ -629,7 +629,7 @@ export async function buildToday(run: RunJob, text: string, seed: number, concep
         } else {
           const prompt = kind === 'frame' ? frameDirection(name, region, opening, text) : propDirection(subject, text, subject === layers[2]);
           let job: Awaited<ReturnType<typeof prepareRequest>>;
-          const made = await run(`${id}-${step}`, async prefix => job = await prepareRequest({ name: id, kind, workflow: 'flux-artwork', prompt, seed: own, longSide: 768, region,
+          const made = await run(`${id}-${step}`, async prefix => job = await prepareRequest({ name: id, kind: kind === 'frame' ? kind : 'prop', workflow: 'flux-artwork', prompt, seed: own, longSide: 768, region,
             ...(kind === 'frame' && { opening }) }, prefix));
           seconds = made.seconds;
           const done = await job!.finish(made.pictures[0]!);
