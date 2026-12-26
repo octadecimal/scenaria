@@ -117,6 +117,30 @@ for (const { name, progress, previews } of [
   });
 }
 
+// Concept review can approve these scenes, but this method paints a frame and props from words.
+for (const { name, change } of [
+  { name: 'a plan without a frame', change(plan: typeof approval) {
+    // As many layers as before, so only the missing frame counts.
+    plan.elements = plan.elements.filter(e => e.id !== 'frame');
+    plan.elements.push({ id: 'urn', name: 'Urn', kind: 'prop', region: { x: 100, y: 150, width: 30, height: 30 } });
+    plan.roots = plan.roots.map(id => id === 'frame' ? 'urn' : id);
+  } },
+  { name: 'a plan with a Foreground', change(plan: typeof approval) {
+    plan.elements.push({ id: 'front', name: 'Foreground', kind: 'foreground', region: full });
+    plan.roots.unshift('front');
+  } },
+]) {
+  test('blocks without dispatch for ' + name, async t => {
+    const f = await confirmed(t, change);
+    const w = worker(f, currentApproval);
+    await w.turn();
+    assert.equal(w.read().state, 'blocked');
+    assert.equal(w.calls.length, 0);
+    assert.equal(w.scene().state, 'unbuilt');
+    assert.equal(f.db.read(tx => concepts(tx, f.scope.projectId).current?.canEdit), true);
+  });
+}
+
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 async function recovered(f: Fixture) {
   const objects = new Map<string, Buffer>();

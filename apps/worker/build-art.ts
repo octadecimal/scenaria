@@ -19,7 +19,7 @@ export function layerSeed(job: Job, elementId: string) {
 }
 
 export function subjects(plan: ApprovedBreakdown) {
-  const order = { background: 0, frame: 1, prop: 2 };
+  const order = { background: 0, frame: 1, prop: 2, foreground: 3 };
   return plan.elements.filter((e): e is Subject => 'region' in e)
     .sort((a, b) => order[a.kind] - order[b.kind]);
 }

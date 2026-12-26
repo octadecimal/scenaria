@@ -25,9 +25,19 @@ function validTree({ roots, elements }: { roots: string[]; elements: TreeNode[] 
     visited.add(id);
     for (const child of node.children ?? []) pending.push(child);
   }
-  return visited.size === elements.length
-    && ['background', 'frame', 'reels'].every(kind => elements.filter(e => e.kind === kind).length === 1)
-    && elements.some(e => e.kind === 'prop');
+  return visited.size === elements.length;
+}
+
+// Every scene has one background and one set of runtime reels. A frame, props and
+// the three layers of a split concept are there when the scene has them. The
+// Foreground stands in front of everything, so it is a root. A Panel only makes
+// sense behind the symbols it moves with, so it shares a group with them.
+function validRoles({ roots, elements }: { roots: string[]; elements: TreeNode[] }): boolean {
+  const ids = (kind: string) => elements.filter(e => e.kind === kind).map(e => e.id);
+  const [reels, foregrounds, panels] = [ids('reels'), ids('foreground'), ids('panel')];
+  return ids('background').length === 1 && reels.length === 1 && ids('frame').length <= 1
+    && foregrounds.length <= 1 && foregrounds.every(id => roots.includes(id))
+    && panels.length <= 1 && panels.every(id => elements.some(e => e.children?.includes(id) && e.children.includes(reels[0]!)));
 }
 
 export const ApprovedBreakdown = SceneIdentity.extend({
@@ -39,9 +49,11 @@ export const ApprovedBreakdown = SceneIdentity.extend({
   roots: children,
   elements: z.array(z.discriminatedUnion('kind', [
     group, reels,
-    z.strictObject({ ...named, kind: z.enum(['background', 'frame', 'prop']), region: Region }),
+    // The build finds a Panel. Nobody approves one.
+    z.strictObject({ ...named, kind: z.enum(['background', 'frame', 'prop', 'foreground']), region: Region }),
   ])),
-}).refine(validTree, 'Expected one ordered tree with background, frame, reels and props')
+}).refine(validTree, 'Expected one ordered tree')
+  .refine(validRoles, 'Expected one background and reels, and at most one frame and foreground')
   .refine(plan => contains(plan.source, plan.grid.opening)
     && plan.elements.every(e => !('region' in e) || contains(plan.source, e.region)),
   'Opening and subjects must fit the approved concept');
@@ -64,7 +76,7 @@ const instance = { ...named, lock: Lock.optional() };
 const binding = { assetId: Id, variantId: Id, pivots: z.record(Id, Point).optional() };
 export const Element = z.discriminatedUnion('kind', [
   group.extend(instance), reels.extend(instance),
-  z.strictObject({ ...instance, kind: z.enum(['background', 'frame']), ...binding }),
+  z.strictObject({ ...instance, kind: z.enum(['background', 'frame', 'foreground', 'panel']), ...binding }),
   z.strictObject({ ...instance, kind: z.literal('prop'), ...binding, children }),
   z.strictObject({ ...instance, kind: z.literal('artwork') }),
   z.strictObject({ ...instance, kind: z.enum(['shadow', 'glow']), tint: z.string().regex(/^#[\da-fA-F]{6}$/) }),
@@ -72,7 +84,8 @@ export const Element = z.discriminatedUnion('kind', [
 export type Element = z.infer<typeof Element>;
 
 export const Hierarchy = z.strictObject({ roots: children, elements: z.array(Element) })
-  .refine(validTree, 'Invalid hierarchy, references or required roles')
+  .refine(validTree, 'Invalid hierarchy or references')
+  .refine(validRoles, 'Expected one background and reels, at most one frame and foreground, and a panel only beside the reels')
   .refine(({ elements }) => {
     const kinds = new Map(elements.map(e => [e.id, e.kind]));
     const spriteKinds = ['artwork', 'glow', 'shadow'];
@@ -127,16 +140,20 @@ export const BuiltScene = SceneIdentity.extend({
     const byId = new Map(variants.map(v => [v.id, v]));
     const assets = new Set<string>();
     const props = new Set<string>();
+    // Full pictures with their own coverage. Their light and shadow stay in their pixels.
+    const cutouts = new Set<string>();
     for (const e of hierarchy.elements) {
       if (!('variantId' in e)) continue;
       if (byId.get(e.variantId)?.assetId !== e.assetId) return false;
       if (Object.keys(e.pivots ?? {}).some(id => byId.get(id)?.assetId !== e.assetId)) return false;
       assets.add(e.assetId);
       if (e.kind === 'prop') props.add(e.assetId);
+      if (e.kind === 'foreground' || e.kind === 'panel') cutouts.add(e.assetId);
     }
     return byId.size === variants.length && variants.every(v => assets.has(v.assetId)
-      && (!props.has(v.assetId) || v.effects !== undefined));
-  }, 'Invalid variant binding or missing effect masks');
+      && (!props.has(v.assetId) || v.effects !== undefined)
+      && (!cutouts.has(v.assetId) || (v.maskId !== undefined && v.effects === undefined)));
+  }, 'Invalid variant binding or masks');
 export type BuiltScene = z.infer<typeof BuiltScene>;
 
 export const SceneDocument = z.discriminatedUnion('state', [UnbuiltScene, BuiltScene]);

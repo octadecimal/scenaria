@@ -1,64 +1,15 @@
-import { fork } from 'node:child_process';
-import { once } from 'node:events';
 import { expect, test, type Page } from '@playwright/test';
-import sharp from 'sharp';
-import { build } from 'vite';
 import type { BuiltScene } from '../../libs/contracts/index.ts';
 import { clipCoverage, composite, drawScene, gridSprites } from '../../libs/scene/index.ts';
 import { approval, scene, syntheticImages } from '../../libs/testing/index.ts';
 import { badMasks, slotImages, slotPictures, slotScene, slotSize, type SlotEdge } from '../slot-fixture.ts';
+import { button, largestDifference, mount, rgba, withEditor } from './reels-page.ts';
 
 declare const SceneRenderer: typeof import('../../libs/renderer/index.ts');
-declare global { interface Window { reels: {
-  draw: (doc: BuiltScene, offset: number, isolate?: string) => string; hit: (x: number, y: number) => string[] } } }
 
 // The renderer rounds to 8 bits once for each layer under a soft edge and once for the mask. The worker rounds once.
 const rounding = 3;
 
-let bundle: string;
-test.beforeAll(async () => {
-  const result = await build({
-    configFile: false, logLevel: 'error',
-    build: { write: false, lib: { entry: 'libs/renderer/index.ts', name: 'SceneRenderer', formats: ['iife'] } },
-  });
-  const built = Array.isArray(result) ? result[0] : result;
-  if (!built || !('output' in built)) throw new Error('Expected a renderer bundle');
-  bundle = built.output[0].code;
-});
-
-/** Mount one renderer on an empty page with these pictures. */
-async function mount(page: Page, images: ReadonlyMap<string, Uint8Array>) {
-  await page.route('**/reels-fixture', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
-  await page.route('**/reels-picture/*', route => route.fulfill({ contentType: 'application/octet-stream',
-    body: Buffer.from(images.get(route.request().url().split('/').at(-1)!)!) }));
-  await page.goto('/reels-fixture');
-  await page.addScriptTag({ content: bundle });
-  await page.evaluate(async ids => {
-    const pictures = new Map(await Promise.all(ids.map(async id =>
-      [id, new Uint8Array(await (await fetch('/reels-picture/' + id)).arrayBuffer())] as const)));
-    const canvas = document.createElement('canvas');
-    const renderer = await SceneRenderer.createSceneRenderer(canvas);
-    let result: ReturnType<typeof renderer.render>;
-    window.reels = {
-      draw(doc, offset, isolate) {
-        result = renderer.render(SceneRenderer.sceneView(doc, isolate, offset), pictures);
-        const copy = Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height });
-        copy.getContext('2d')!.drawImage(canvas, 0, 0);
-        return copy.toDataURL();
-      },
-      hit: (x, y) => result.hitTest({ x, y }),
-    };
-  }, [...images.keys()]);
-}
-async function rgba(png: Buffer) {
-  return sharp(png).ensureAlpha().raw().toBuffer();
-}
-function largestDifference(a: Uint8Array, b: Uint8Array) {
-  expect(a.length).toBe(b.length);
-  let most = 0;
-  for (let i = 0; i < a.length; i++) most = Math.max(most, Math.abs(a[i]! - b[i]!));
-  return most;
-}
 async function expectSameDrawing(page: Page, doc: BuiltScene, offset: number, images: ReadonlyMap<string, Uint8Array>) {
   const url = await page.evaluate(([doc, offset]) => window.reels.draw(doc, offset), [doc, offset] as const);
   const worker = composite(doc.layouts.landscape.size, drawScene(doc, offset).sprites, images);
@@ -232,44 +183,6 @@ test('concept review covers the painting and clips the reels to a mask alike', a
   for (let i = 0; i < mask.length; i += 4) if (symbols[i + 3]) expected.set(symbols.subarray(i, i + 4), i);
   expect(largestDifference(await rgba(Buffer.from(url.split(',')[1]!, 'base64')), expected)).toBeLessThanOrEqual(2);
 });
-
-const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
-
-/** Open a preview project in the real editor. */
-async function withEditor(page: Page, name: RegExp, check: (picture: () => Promise<Buffer>, writes: string[]) => Promise<void>,
-  prepare?: () => Promise<void>) {
-  const server = fork('tests/reels-preview.ts', [], { execArgv: ['--import', 'tsx'] });
-  const writes: string[] = [];
-  try {
-    const [url] = await Promise.race([once(server, 'message'), once(server, 'exit').then(() => { throw new Error('Preview failed'); })]);
-    await page.setViewportSize({ width: 1500, height: 900 });
-    await prepare?.();
-    await page.goto(String(url));
-    await page.getByLabel('Username', { exact: true }).fill('artist');
-    await page.getByLabel('Password', { exact: true }).fill('test');
-    await page.getByLabel('Password', { exact: true }).press('Enter');
-    await page.getByRole('button', { name }).click();
-    await expect(button(page, 'Spin')).toBeEnabled();
-    page.on('request', request => { if (request.method() !== 'GET') writes.push(request.url()); });
-    // A picture at the scene's own size, without the board around it.
-    const picture = async () => {
-      const canvas = page.locator('.scene-board canvas');
-      const style = await page.addStyleTag({ content: `.scene-board canvas { position:fixed !important; inset:0 auto auto 0 !important;
-        width:auto !important; height:auto !important; max-width:none !important; z-index:9999 }` });
-      const image = await rgba(await canvas.screenshot());
-      await style.evaluate(node => (node as unknown as Element).remove());
-      return image;
-    };
-    await check(picture, writes);
-  } finally {
-    await page.close();
-    if (server.connected) {
-      const exit = once(server, 'exit');
-      server.disconnect();
-      await exit;
-    }
-  }
-}
 
 test('Spin turns the reels, Stop brings them to rest, and nothing is edited', async ({ page }) => {
   test.setTimeout(60_000);

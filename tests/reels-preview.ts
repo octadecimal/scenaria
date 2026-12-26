@@ -1,9 +1,10 @@
-// A disposable preview of the reels in the real editor: two synthetic slot screens and a
-// project with no reel mask. Run it after `npm run build`:
+// A disposable preview of the reels in the real editor: synthetic slot screens, with and without
+// the three layers, and a project with no reel mask. Run it after `npm run build`:
 //   node --import tsx tests/reels-preview.ts <port> [folder]...
-// Each folder adds a project from its own pictures, all the same size: background, foreground,
-// mask and optionally panel and frame, as PNG or JPEG. Its scene.json holds { "name", "opening" },
-// where opening is the grid's { x, y, width, height }. A mask is gray, or clear where symbols are hidden.
+// Each folder adds a three-layer project from its own pictures, all the same size: background,
+// foreground, mask and, if they were separated, frame and panel, as PNG or JPEG. Its scene.json holds
+// { "name", "opening" }, where opening is the grid's { x, y, width, height }. A mask is gray, or
+// clear where symbols are hidden.
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,7 +23,8 @@ import { claimNext, settle } from '../libs/queue/index.ts';
 import { initialize } from '../libs/revisions/index.ts';
 import { approval, syntheticImages } from '../libs/testing/index.ts';
 import { seedArtwork } from './revision-fixture.ts';
-import { slotImages, slotMaskId, slotPictures, slotScene, slotSize, type SlotPictures } from './slot-fixture.ts';
+import { layeredSlot, layeredSlotImages, layeredSlotPictures, slotImages, slotMaskId, slotPictures, slotScene, slotSize,
+  type LayerPictures, type SlotPictures } from './slot-fixture.ts';
 
 const [port = '0', ...folders] = process.argv.slice(2);
 const dir = mkdtempSync(join(tmpdir(), 'reels-preview-'));
@@ -54,20 +56,19 @@ function build({ plan, command }: Seeded) {
   });
 }
 
-async function addSlot(name: string, pictures: SlotPictures, size: Dimensions, opening?: Region) {
+async function addScene(name: string, scene: BuiltScene, approved: ApprovedBreakdown, images: ReadonlyMap<string, Uint8Array>) {
   const { projectId, sceneId } = project(name);
-  const document: BuiltScene = { ...slotScene(opening, size), projectId, sceneId };
-  const { opening: placement, columns, rows, symbols } = document.grid;
-  const grid = { opening: placement, columns, rows, symbols };
-  const images = slotImages(pictures);
+  const document: BuiltScene = { ...scene, projectId, sceneId };
+  const { size } = document.layouts.landscape;
   const png = (bytes: Uint8Array, channels: 1 | 4 = 4) => {
     const image = sharp(bytes, { raw: { ...size, channels } });
     return (channels === 1 ? image.toColourspace('b-w') : image).png().toBuffer();
   };
   // The background's record brings the concept and the reel mask, saved as one gray channel like other masks.
-  const order = [...document.variants].sort((a, b) => Number(b.assetId === 'plate') - Number(a.assetId === 'plate'));
+  const background = document.hierarchy.elements.find(element => element.kind === 'background')!.id;
+  const order = [...document.variants].sort((a, b) => Number(b.assetId === background) - Number(a.assetId === background));
   for (const variant of order) {
-    const plate = variant.assetId === 'plate';
+    const plate = variant.assetId === background;
     const files = [{ id: variant.id, bytes: await png(images.get(variant.id)!) }];
     for (const id of Object.values(variant.effects ?? {})) files.push({ id, bytes: await png(images.get(id)!) });
     if (variant.maskId) {
@@ -75,20 +76,32 @@ async function addSlot(name: string, pictures: SlotPictures, size: Dimensions, o
       files.push({ id: variant.maskId, bytes: await png(alpha, 1) });
     }
     if (plate) {
-      files.push({ id: variant.sourceId, bytes: await png(pictures.background) },
-        { id: slotMaskId, bytes: await png(pictures.mask, 1) });
+      files.push({ id: variant.sourceId, bytes: await png(images.get(variant.id)!) },
+        { id: slotMaskId, bytes: await png(images.get(slotMaskId)!.filter((_, i) => i % 4 === 0), 1) });
     }
     const record: Artwork = { variant, prompt: name, provider: 'fixture', model: 'test', workflow: { id: 'test', version: '1' },
       settings: {}, references: [], derivatives: plate ? [slotMaskId] : [] };
     await store.publish(projectId, record, files);
   }
-  const elements = document.hierarchy.elements.flatMap(({ id, name, kind }): ApprovedBreakdown['elements'] => kind === 'reels' ? [{ id, name, kind }]
-    : kind === 'background' || kind === 'frame' || kind === 'prop' ? [{ id, name, kind, region: { x: 0, y: 0, ...size } }] : []);
   build({
-    plan: { ...approval, projectId, sceneId, source: size, grid, roots: document.hierarchy.roots, elements },
-    command: { type: 'InitializeScene', commandId: 'build', approvalId: approval.approvalId,
-      planRevision: approval.planRevision, document },
+    plan: { ...approved, projectId, sceneId },
+    command: { type: 'InitializeScene', commandId: 'build', approvalId: approved.approvalId,
+      planRevision: approved.planRevision, document },
   });
+}
+
+async function addSlot(name: string, pictures: SlotPictures) {
+  const scene = slotScene();
+  const { opening, columns, rows, symbols } = scene.grid;
+  const elements = scene.hierarchy.elements.flatMap(({ id, name, kind }): ApprovedBreakdown['elements'] => kind === 'reels' ? [{ id, name, kind }]
+    : kind === 'background' || kind === 'frame' || kind === 'prop' ? [{ id, name, kind, region: { x: 0, y: 0, ...slotSize } }] : []);
+  await addScene(name, scene, { ...approval, source: slotSize, grid: { opening, columns, rows, symbols },
+    roots: scene.hierarchy.roots, elements }, slotImages(pictures));
+}
+
+async function addLayers(name: string, pictures: LayerPictures, size?: Dimensions, opening?: Region) {
+  const { document, plan } = layeredSlot(pictures, opening, size);
+  await addScene(name, document, plan, layeredSlotImages(pictures));
 }
 
 async function readFolder(folder: string) {
@@ -108,26 +121,24 @@ async function readFolder(folder: string) {
     if (picture.size.width !== size.width || picture.size.height !== size.height) throw new Error(part + ' has another size');
     return picture.rgba;
   }
-  const clear = () => new Uint8Array(background.length);
   const picture = await layer('mask');
   const seeThrough = picture.some((value, i) => i % 4 === 3 && value < 255);
   return { name, opening, size, pictures: {
-    // The panel sits behind the symbols, so it joins the background here.
-    background: find('panel') ? new Uint8Array(await sharp(background, { raw: { ...size, channels: 4 } })
-      .composite([{ input: Buffer.from(await layer('panel')), raw: { ...size, channels: 4 } }]).raw().toBuffer()) : background,
-    frame: find('frame') ? await layer('frame') : clear(),
-    foreground: find('foreground') ? await layer('foreground') : clear(),
+    background, foreground: await layer('foreground'),
+    ...find('frame') && { frame: await layer('frame') }, ...find('panel') && { panel: await layer('panel') },
     mask: picture.filter((_, i) => i % 4 === (seeThrough ? 3 : 0)),
   } };
 }
 
 const plain = project('Lantern garden · no reel mask');
 build(await seedArtwork(db, dir, plain.projectId, plain.sceneId, 'left-2', syntheticImages()));
-await addSlot('Moonlit quay · ornate frame', await slotPictures('ornate'), slotSize);
-await addSlot('Moonlit quay · curved frame', await slotPictures('curved'), slotSize);
+await addSlot('Moonlit quay · ornate frame', await slotPictures('ornate'));
+await addSlot('Moonlit quay · curved frame', await slotPictures('curved'));
+await addLayers('Lantern bay · frame left in the background', await layeredSlotPictures('curved', false));
+await addLayers('Lantern bay · three layers', await layeredSlotPictures('ornate'));
 for (const folder of folders) {
   const { name, opening, size, pictures } = await readFolder(folder);
-  await addSlot(name, pictures, size, opening);
+  await addLayers(name, pictures, size, opening);
 }
 
 await app.listen(0, '127.0.0.1');

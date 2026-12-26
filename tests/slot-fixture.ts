@@ -1,6 +1,7 @@
 import { crc32 } from 'node:zlib';
 import sharp from 'sharp';
-import type { BuiltScene } from '../libs/contracts/index.ts';
+import type { ApprovedBreakdown, BuiltScene } from '../libs/contracts/index.ts';
+import { layerApproval, layerMaskId, layerScene } from '../libs/testing/layers.ts';
 import { scene } from '../libs/testing/scenes.ts';
 
 // A whole synthetic slot screen, drawn as SVG. The frame, its panel and the reel
@@ -21,7 +22,7 @@ export type SlotEdge = keyof typeof edges;
 const svg = (body: string) => Buffer.from(
   `<svg xmlns="http://www.w3.org/2000/svg" width="${slotSize.width}" height="${slotSize.height}">${body}</svg>`);
 
-function scenery(edge: string) {
+const scenery = (() => {
   const stars = Array.from({ length: 90 }, (_, i) =>
     `<circle cx="${(i * 397) % 1152}" cy="${(i * 211) % 300}" r="${0.6 + (i % 4) * 0.35}" fill="#fff" opacity="${0.35 + (i % 5) * 0.12}"/>`).join('');
   const glints = Array.from({ length: 46 }, (_, i) => {
@@ -35,7 +36,6 @@ function scenery(edge: string) {
     <linearGradient id="sea" x2="0" y2="1"><stop offset="0" stop-color="#8a5f92"/><stop offset=".5" stop-color="#2c3a72"/>
       <stop offset="1" stop-color="#121b40"/></linearGradient>
     <radialGradient id="halo"><stop offset="0" stop-color="#ffe9bd" stop-opacity=".85"/><stop offset="1" stop-color="#ffb58a" stop-opacity="0"/></radialGradient>
-    <radialGradient id="panel" cy=".35" r=".8"><stop offset="0" stop-color="#46286f"/><stop offset="1" stop-color="#170c33"/></radialGradient>
     <linearGradient id="far" x2="0" y2="1"><stop offset="0" stop-color="#6b4c8d"/><stop offset="1" stop-color="#b0708f"/></linearGradient>
     <linearGradient id="near" x2="0" y2="1"><stop offset="0" stop-color="#372a63"/><stop offset="1" stop-color="#5b3e77"/></linearGradient>
     </defs>
@@ -44,9 +44,11 @@ function scenery(edge: string) {
     <path d="M0 330L110 220L190 290L300 170L420 310L560 230L700 320L820 250L960 340L1060 270L1152 330V430H0Z" fill="url(#far)"/>
     <path d="M0 380L70 300L170 390L260 330L380 410L620 380L860 412L980 350L1080 392L1152 340V432H0Z" fill="url(#near)"/>
     <rect y="428" width="1152" height="244" fill="url(#sea)"/>${glints}
-    <path d="M0 610Q180 560 380 612T780 618T1152 588V672H0Z" fill="#171233"/>
-    <path d="${edge}" fill="url(#panel)"/>`;
-}
+    <path d="M0 610Q180 560 380 612T780 618T1152 588V672H0Z" fill="#171233"/>`;
+})();
+
+const panel = (edge: string) => `<defs><radialGradient id="panel" cy=".35" r=".8"><stop offset="0" stop-color="#46286f"/>
+  <stop offset="1" stop-color="#170c33"/></radialGradient></defs><path d="${edge}" fill="url(#panel)"/>`;
 
 function frame(edge: string) {
   const rosette = (x: number, y: number) => `<g transform="translate(${x} ${y})"><circle r="30" fill="#6d3216"/><circle r="26" fill="url(#gold)"/>
@@ -124,11 +126,11 @@ export async function badMasks(size: { width: number; height: number }) {
 /** Full-size pictures for each layer of a slot screen, with nothing outside its own shape. */
 export type SlotPictures = { background: Uint8Array; frame: Uint8Array; foreground: Uint8Array; mask: Uint8Array };
 
+const front = lantern(104, 640, 1.35) + lantern(1052, 646, 1.35) + blossoms(236, 652, 0) + blossoms(930, 656, 1) + blossoms(30, 660, 2);
+
 export async function slotPictures(kind: SlotEdge): Promise<SlotPictures> {
   const edge = edges[kind];
-  const [background, rails, foreground, mask] = await Promise.all([raw(scenery(edge)), raw(frame(edge)),
-    raw(lantern(104, 640, 1.35) + lantern(1052, 646, 1.35) + blossoms(236, 652, 0) + blossoms(930, 656, 1) + blossoms(30, 660, 2)),
-    slotMask(kind)]);
+  const [background, rails, foreground, mask] = await Promise.all([raw(scenery + panel(edge)), raw(frame(edge)), raw(front), slotMask(kind)]);
   return { background, frame: rails, foreground, mask };
 }
 
@@ -160,4 +162,44 @@ export function slotImages({ background, frame: rails, foreground, mask }: SlotP
   const clear = new Uint8Array(background.length);
   return new Map([['plate-1', background], ['frame-1', rails], ['left-1', foreground], ['left-glow-1', clear],
     ['left-shadow-1', clear], [slotMaskId, readBack(mask)]]);
+}
+
+/** The same screen with its panel apart. Leave out the frame and panel of a concept that could not be separated. */
+export type LayerPictures = Omit<SlotPictures, 'frame'> & { frame?: Uint8Array; panel?: Uint8Array };
+
+export async function layeredSlotPictures(kind: SlotEdge, separate = true): Promise<LayerPictures> {
+  const edge = edges[kind];
+  const [foreground, mask] = await Promise.all([raw(front), slotMask(kind)]);
+  if (!separate) return { background: await raw(scenery + panel(edge) + frame(edge)), foreground, mask };
+  // The panel reaches under the rails, as a split paints it.
+  const under = panel(edge).replace('<path ', '<path stroke="url(#panel)" stroke-width="28" ');
+  const [background, back, rails] = await Promise.all([raw(scenery), raw(under), raw(frame(edge))]);
+  return { background, panel: back, frame: rails, foreground, mask };
+}
+
+/** The three-layer scene for those pictures, and the plan that concept review approves for it. */
+export function layeredSlot({ frame: rails, panel: back }: LayerPictures, grid: BuiltScene['grid']['opening'] = opening, size = slotSize) {
+  const document = layerScene({ frame: !!rails, panel: !!back });
+  const region = { x: 0, y: 0, ...size };
+  const { landscape: layout } = document.layouts;
+  layout.size = size;
+  layout.safeArea = region;
+  for (const variant of document.variants) {
+    variant.crop = { source: size, region, output: size };
+    variant.pivot = { x: size.width / 2, y: size.height / 2 };
+    layout.placements[variant.assetId]!.position = { ...variant.pivot };
+  }
+  document.grid.opening = grid;
+  const plan: ApprovedBreakdown = { ...structuredClone(layerApproval), source: size, grid: { ...layerApproval.grid, opening: grid } };
+  for (const element of plan.elements) if ('region' in element) element.region = region;
+  return { document, plan };
+}
+
+export function layeredSlotImages({ background, mask, ...cutouts }: LayerPictures) {
+  const images = new Map([['scenery-1', background], [layerMaskId, readBack(mask)]]);
+  for (const [id, picture] of Object.entries(cutouts)) {
+    images.set(id + '-1', picture);
+    images.set(id + '-coverage', readBack(picture.filter((_, i) => i % 4 === 3)));
+  }
+  return images;
 }

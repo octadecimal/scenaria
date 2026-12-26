@@ -66,8 +66,8 @@ for (const [name, mutate] of Object.entries(invalid)) {
 
 test('checks required roles, tree and source bounds before approval', () => {
   const missing = structuredClone(approval);
-  missing.elements = missing.elements.filter(e => e.kind !== 'frame');
-  missing.roots = missing.roots.filter(id => id !== 'frame');
+  missing.elements = missing.elements.filter(e => e.kind !== 'reels');
+  missing.roots = missing.roots.filter(id => id !== 'reels');
   assert.equal(ApprovedBreakdown.safeParse(missing).success, false);
   assert.equal(ApprovedBreakdown.safeParse({ ...approval, roots: ['left'] }).success, false);
   assert.equal(ApprovedBreakdown.safeParse({ ...approval, source: { width: 300, height: 180 } }).success, false);

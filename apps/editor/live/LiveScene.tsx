@@ -86,6 +86,9 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
   const { scene } = controller;
   const element = scene.hierarchy.elements.find(e => e.id === selected);
   const variant = element && 'variantId' in element ? scene.variants.find(v => v.id === element.variantId) : undefined;
+  // A split concept's Foreground and Panel have to agree with the other layers, so none is painted again alone.
+  const repaintable = element && 'variantId' in element && element.kind !== 'foreground' && element.kind !== 'panel'
+    ? element : undefined;
   const draft = prompts.get(selected);
   const prompt = draft?.text ?? '';
   const concept = conceptId ?? scene.variants.find(v => v.assetId === variant?.assetId)?.sourceId
@@ -802,20 +805,20 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
     {(!inspection || mode?.kind !== 'mask') && variant && <>
       {flags.map(flag => <div key={flag.issueId} className="live-issue">
         <p>{flag.text}</p>
-        {!account.generationDisabled && element && 'variantId' in element &&
+        {!account.generationDisabled && repaintable &&
           <label>Retry method<select value={strategies.get(flag.issueId) ?? ''}
             onChange={e => setStrategies(new Map(strategies).set(flag.issueId, e.target.value))}>
             <option value="">Saved method</option>
-            {element.kind !== 'background' ? <>
+            {repaintable.kind !== 'background' ? <>
               <option value="extract">Extract again</option>
-              <option value="regenerate">{element.kind === 'frame' ? 'Regenerate frame' : 'Regenerate'}</option>
+              <option value="regenerate">{repaintable.kind === 'frame' ? 'Regenerate frame' : 'Regenerate'}</option>
             </> : <>
               <option value="reconstruct">Local fill</option><option value="inpaint">Regenerate entire background</option>
             </>}
           </select></label>}
-        <Button disabled={!ready || account.generationDisabled} onClick={() => send('/jobs/' + flag.jobId + '/control', {
+        {repaintable && <Button disabled={!ready || account.generationDisabled} onClick={() => send('/jobs/' + flag.jobId + '/control', {
           kind: 'retryElement', issueId: flag.issueId, elementId: selected, strategy: strategies.get(flag.issueId) || undefined,
-        })}>Retry element</Button>
+        })}>Retry element</Button>}
       </div>)}
       {!account.generationDisabled && element?.kind === 'prop' && variant.maskId && <Button disabled={pending} onClick={() =>
         show(selected, async () => {
@@ -974,7 +977,8 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         </div>}
       </>;
       })()}
-        {!account.generationDisabled && element?.kind !== 'prop' && <p>Select a prop to refine it.</p>}
+        {!account.generationDisabled && element?.kind !== 'prop' && <p>{scene.hierarchy.elements.some(e => e.kind === 'prop')
+          ? 'Select a prop to refine it.' : 'This scene has no props to refine.'}</p>}
       </div>}</> : undefined,
       destination: navigation && { side: navigation.side, reveal: pane => {
         navigate(undefined);
