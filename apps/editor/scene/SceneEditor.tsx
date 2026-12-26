@@ -125,7 +125,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           {!scene.layouts.landscape.placements[id]!.visible && <small>Hidden</small>}
         </Button>
         {production?.flag(id)}
-        <Button tone="quiet" disabled={!editable} aria-label={'Lock ' + node.name} aria-pressed={!!node.lock}
+        <Button {...tour(`lock-${id}`)} tone="quiet" disabled={!editable} aria-label={'Lock ' + node.name} aria-pressed={!!node.lock}
           onClick={() => controller.edit({ target: id, edit: { type: 'SetLock', lock: node.lock ? null : 'all' } })}>
           {node.lock ?? 'Lock'}
         </Button>

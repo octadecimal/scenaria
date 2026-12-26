@@ -41,3 +41,4 @@
 .tour-row strong { font-weight: 600; }
 .tour-row span { color: var(--muted); font-size: 12px; }
 .tour-row small { grid-column: 1 / -1; color: var(--muted); font-size: 12.5px; }
+.tour-menu .tour-all { width: 100%; margin-bottom: 8px; }

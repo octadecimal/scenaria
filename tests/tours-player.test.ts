@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { tours } from '../apps/editor/tours/list.ts';
 import { createPlayer, playingTime, type Hands, type Step } from '../apps/editor/tours/player.ts';
+import { arrangeSteps } from '../apps/editor/tours/arrange-steps.ts';
 import { redesignSteps } from '../apps/editor/tours/redesign-steps.ts';
 
 const card = { body: '', side: 'left', before: 1000, after: 1000 } as const;
@@ -15,10 +16,10 @@ const steps: readonly Step[] = [
   { ...card, title: 'Last', act: [{ click: 'undo' }], done: () => true },
 ];
 
-function open(t: TestContext, { reduced = false, list = steps }: { reduced?: boolean; list?: readonly Step[] } = {}) {
+function open(t: TestContext, { reduced = false, list = steps, series = false }: { reduced?: boolean; list?: readonly Step[]; series?: boolean } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   t.mock.method(console, 'error', () => {});
-  const page = { builds: 0, held: false, missing: '', log: [] as string[], text: '', clicked: new Set<string>(), drag: undefined as number | undefined, dragged: false, result: true, cursor: '' };
+  const page = { builds: 0, held: false, missing: '', log: [] as string[], text: '', clicked: new Set<string>(), drag: undefined as number | undefined, dragged: false, result: true, cursor: '', onward: 0 };
   const reset = () => Object.assign(page, { text: '', clicked: new Set(), drag: undefined, dragged: false, log: [], cursor: '' });
   const see: Pick<Hands, 'usable' | 'pressed' | 'value'> = {
     usable: control => control !== page.missing && (control === 'candidate' ? page.result && page.clicked.has('generate')
@@ -27,9 +28,12 @@ function open(t: TestContext, { reduced = false, list = steps }: { reduced?: boo
     value: () => page.text,
   };
   const player = createPlayer({ steps: list, reduced: () => reduced, held: () => page.held,
+    onward: series ? () => { page.onward++; } : undefined,
     async restage() { reset(); page.builds++; },
     hands: { ...see, scene: () => { throw new Error('No scene here'); }, edits: () => 0, jobs: () => [], ready: () => true, reveal() {},
       point(control) { page.cursor = 'on ' + control; },
+      aim(element) { page.cursor = 'on ' + element; },
+      pick(element) { page.cursor = 'picked'; page.log.push('pick ' + element); },
       press() { page.cursor = 'pressing'; },
       click(control) { page.cursor = 'clicked'; page.clicked.add(control); page.log.push('click ' + control); },
       write(_, text) { page.text = text; },
@@ -257,8 +261,100 @@ test('with reduced motion the tour waits, and Next performs each step without a 
   assert.equal(page.builds, 1);
 });
 
+test('a pick aims at a scene element, presses and then picks it there', async t => {
+  const { page, run, reach } = open(t, { list: [{ ...card, title: 'Pick', act: [{ pick: 'urn' }] }] });
+  await run(1700);
+  assert.deepEqual([page.cursor, page.log], ['on urn', []]);
+  await reach(0, 'end');
+  assert.deepEqual(page.log, ['pick urn']);
+});
+
+const short: readonly Step[] = [{ ...card, title: 'Only' }];
+
+test('an end card that another tour follows stays about four seconds', async t => {
+  const { page, player, run, reach } = open(t, { list: short, series: true });
+  await reach(0, 'end');
+  assert.equal(player.state().onward, 'counting');
+  await run(3000);
+  assert.equal(page.onward, 0);
+  await run(1500);
+  assert.equal(page.onward, 1);
+  await run(10000);
+  assert.equal(page.onward, 1);
+});
+
+for (const [name, hold] of [
+  ['pausing', (player: ReturnType<typeof createPlayer>) => player.pause()],
+  ['the Pause button', (player: ReturnType<typeof createPlayer>) => player.toggle()],
+  ['taking over', (player: ReturnType<typeof createPlayer>) => player.takeOver()],
+] as const) {
+  test(name + ' holds the next tour back until Play, which waits out the rest', async t => {
+    const { page, player, run, reach } = open(t, { list: short, series: true });
+    await reach(0, 'end');
+    await run(3000);
+    hold(player);
+    assert.deepEqual([player.state().status, player.state().onward], ['end', 'paused']);
+    await run(20000);
+    assert.equal(page.onward, 0);
+    player.toggle();
+    assert.equal(player.state().onward, 'counting');
+    await run(2000);
+    assert.equal(page.onward, 1);
+  });
+}
+
+test('a hidden or narrow window holds the next tour back', async t => {
+  const { page, run, reach } = open(t, { list: short, series: true });
+  await reach(0, 'end');
+  page.held = true;
+  await run(20000);
+  assert.equal(page.onward, 0);
+  page.held = false;
+  await run(4500);
+  assert.equal(page.onward, 1);
+});
+
+for (const [name, leave] of [
+  ['trying the sample', (player: ReturnType<typeof createPlayer>) => player.explore()],
+  ['Replay', (player: ReturnType<typeof createPlayer>) => { void player.replay(); }],
+  ['leaving', (player: ReturnType<typeof createPlayer>) => player.stop()],
+] as const) {
+  test(name + ' calls off the next tour', async t => {
+    const { page, player, run, reach } = open(t, { list: [{ ...card, title: 'Only', before: 20_000 }], series: true });
+    await reach(0, 'playing');
+    player.next();
+    await reach(0, 'end');
+    leave(player);
+    await run(10000);
+    assert.equal(page.onward, 0);
+  });
+}
+
+test('with reduced motion the next tour waits to be asked for', async t => {
+  const { page, player, run, reach } = open(t, { list: short, series: true, reduced: true });
+  await reach(0, 'paused');
+  player.next();
+  await reach(0, 'end');
+  assert.equal(player.state().onward, 'paused');
+  await run(20000);
+  assert.equal(page.onward, 0);
+});
+
+test('a tour on its own has no time running at its end', async t => {
+  const { player, reach } = open(t, { list: short });
+  await reach(0, 'end');
+  assert.equal(player.state().onward, undefined);
+});
+
+test('the arrange tour starts from where the sample’s urn is', async () => {
+  const { harborScene } = await import('../apps/editor/tours/saffron-quay.ts');
+  const scene = harborScene();
+  const see = { scene: () => scene, edits: () => 0, jobs: () => [], usable: () => true, pressed: (control: string) => control === 'layer-urn', value: () => '' };
+  assert.equal(arrangeSteps[1]!.done!(see), true);
+});
+
 test('each tour takes 30 to 75 seconds, as the menu says', () => {
-  const lists = { redesign: redesignSteps };
+  const lists = { redesign: redesignSteps, arrange: arrangeSteps };
   for (const { id, time } of tours) {
     const seconds = playingTime(lists[id]) / 1000;
     assert.ok(seconds >= 30 && seconds <= 75, id + ' takes ' + seconds + ' seconds');

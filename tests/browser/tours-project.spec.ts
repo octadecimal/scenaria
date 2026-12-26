@@ -139,6 +139,8 @@ for (const [width, height] of [[1440, 900], [1100, 720]] as const) {
       await expect(button(page, 'Undo')).toBeInViewport({ ratio: 1 });
 
       await page.keyboard.press('Enter');
+      await expect(button(page, 'Play all')).toBeFocused();
+      await page.keyboard.press('Tab');
       await expect(row(page)).toBeFocused();
       await page.keyboard.press('Enter');
       await covered(page);
@@ -298,13 +300,14 @@ test('every gesture held in a project ends before a tour hides it', async ({ pag
     await saved(page);
 
     // A press on a button counts too: letting go is what clicks it.
-    const lockButton = button(page, 'Lock Right lantern');
+    // A layer far enough down the list that the open menu doesn't cover it.
+    const lockButton = button(page, 'Lock Garden');
     await lockButton.hover();
     await page.mouse.down();
     await startHeld(page);
     await page.mouse.up();
     await covered(page);
-    expect(lock(stack, 'right')).toBe('all');
+    expect(lock(stack, 'plate')).toBe('all');
     await exit(page);
 
     await button(page, 'Refine cutout').click();
@@ -582,7 +585,7 @@ test('a tour from concept review keeps the plan being corrected', async ({ page 
     await page.getByLabel('Variation request').fill('Unsent words');
     await expect(button(page, 'Sign out')).toBeInViewport({ ratio: 1 });
     await button(page, 'Tours').press('Enter');
-    await expect(row(page)).toBeFocused();
+    await expect(button(page, 'Play all')).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(card(page)).toBeVisible();
     await expect(name).toBeHidden();
