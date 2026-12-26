@@ -4,6 +4,7 @@ import { EarlierMessages, HistoryControls, messageText, type IssueEntry, type us
 import { WorkbenchIcon } from '../Workbench.tsx';
 import type { ConversationComparison, ConversationEntry, projectConversation } from './conversation.ts';
 import './conversation.css';
+import { tour } from '../tours/controls.ts';
 
 type Conversation = ReturnType<typeof projectConversation>;
 type Filter = typeof filters[number];
@@ -228,7 +229,7 @@ export function useConversationChat({ conversation, reader, selected, select, re
     const found = highlight === row.key ? ' found' : '';
     if (message.kind === 'prompt') {
       const open = isOpen(row.key) || highlight === row.key;
-      return <div key={row.key} data-chat-anchor={row.key} className={'conversation-entry prompt' + found}>
+      return <div key={row.key} data-chat-anchor={row.key} {...found && tour('found')} className={'conversation-entry prompt' + found}>
         <button aria-expanded={open} onClick={event => { setHighlight(undefined); toggleAt(event, row.key, !open); }}>
           <span className="conversation-prompt-author"><strong>You</strong>
             <WorkbenchIcon name={open ? 'down' : 'right'} small />
@@ -333,7 +334,7 @@ export function useConversationChat({ conversation, reader, selected, select, re
         search.current?.focus();
       }}>
         <label><WorkbenchIcon name="search" small />
-          <input type="search" ref={search} aria-label="Find in Chat" placeholder="Find a prompt or message"
+          <input {...tour('find')} type="search" ref={search} aria-label="Find in Chat" placeholder="Find a prompt or message"
             value={query} onFocus={() => setFinding(true)}
             onChange={event => { setQuery(event.target.value); setFinding(true); }} /><kbd>/</kbd>
         </label>
@@ -341,7 +342,7 @@ export function useConversationChat({ conversation, reader, selected, select, re
           <button key={name} aria-pressed={filter === name} onClick={() => setFilter(name)}>{name}</button>)}</div>
         {finding && needle && <section className="conversation-results" aria-label="Find results">
           <h3>{hits.length ? hits.length + (hits.length === 1 ? ' match in Chat' : ' matches in Chat') : 'No loaded matches'}</h3>
-          {hits.slice(0, 8).map(hit => <button key={hit.key} onClick={() => reveal(hit.key, hit.pair)}>
+          {hits.slice(0, 8).map(hit => <button key={hit.key} {...tour('hit')} onClick={() => reveal(hit.key, hit.pair)}>
             {hit.pair ? thumbnail(hit.pair) : <WorkbenchIcon name="Chat" small />}
             <span>{hit.pair && <small>{targetName(hit.pair)} · Local comparison #{pairs.indexOf(hit.pair) + 1}</small>}{highlighted(hit.text, needle)}</span>
           </button>)}

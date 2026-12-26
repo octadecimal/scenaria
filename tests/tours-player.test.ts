@@ -4,6 +4,7 @@ import { tours, watchOnly } from '../apps/editor/tours/list.ts';
 import { createPlayer, playingTime, type Hands, type Step } from '../apps/editor/tours/player.ts';
 import { arrangeSteps } from '../apps/editor/tours/arrange-steps.ts';
 import { cutoutSteps } from '../apps/editor/tours/cutout-steps.ts';
+import { historySteps } from '../apps/editor/tours/history-steps.ts';
 import { drawSteps } from '../apps/editor/tours/draw-steps.ts';
 import { redesignSteps } from '../apps/editor/tours/redesign-steps.ts';
 
@@ -419,7 +420,7 @@ test('the arrange tour starts from where the sample’s urn is', async () => {
 });
 
 test('each tour takes 30 to 75 seconds, as the menu says', () => {
-  const lists = { redesign: redesignSteps, arrange: arrangeSteps, draw: drawSteps, cutout: cutoutSteps };
+  const lists = { redesign: redesignSteps, arrange: arrangeSteps, draw: drawSteps, cutout: cutoutSteps, history: historySteps };
   for (const { id, time } of tours) {
     const seconds = playingTime(lists[id]) / 1000;
     assert.ok(seconds >= 30 && seconds <= 75, id + ' takes ' + seconds + ' seconds');

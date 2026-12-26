@@ -8,6 +8,8 @@ import { cutoutSteps } from './cutout-steps.ts';
 import { cutoutSample, roughLantern } from './cutout.ts';
 import { drawSteps } from './draw-steps.ts';
 import { drawSample, widerUrn } from './draw.ts';
+import { arrangedUrn, historySteps, loweredLantern } from './history-steps.ts';
+import { historySample } from './history.ts';
 import type { Session } from '../home/http.ts';
 import { createHands, focusEvents } from './hands.ts';
 import { roomy, tooNarrow, tours as listed, watchOnly, type Listing } from './list.ts';
@@ -45,6 +47,13 @@ const tassel = [
   { id: 'urn-1', x: -34, y: 90, width: 218, height: 220 },
 ];
 const lantern = { x: -42, y: -330, width: 234, height: 430 };
+// The lower right of the scene, from 700 × 570, which the fifth tour puts back.
+const quayside = [
+  { id: 'plate-1', x: -898, y: -328, width: 1596, height: 896 },
+  { id: 'frame-1', x: -550, y: -180, width: 900, height: 560 },
+];
+const hanging = { id: 'right-1', x: 388, y: -200, width: 234, height: 430 };
+const { position: moved, scaleX: larger } = arrangedUrn;
 const scripts: Record<Listing['id'], Script> = {
   redesign: { sample: redesignSample, steps: redesignSteps,
     pair: { width: 218, height: 220, before: [urn], after: [{ ...urn, id: 'comparison-2-flux-control-result' }] },
@@ -59,6 +68,12 @@ const scripts: Record<Listing['id'], Script> = {
   cutout: { sample: cutoutSample, steps: cutoutSteps,
     pair: { width: 150, height: 130, before: [...tassel, { ...lantern, make: roughLantern }], after: [...tassel, { ...lantern, id: 'right-1' }] },
     end: { title: 'That’s a clean edge', body: 'Inspect, mark, refine, compare, apply. Your original stays saved if you change your mind.' } },
+  history: { sample: historySample, steps: historySteps,
+    pair: { width: 700, height: 570,
+      before: [...quayside, { ...hanging, y: hanging.y + loweredLantern },
+        { ...urn, x: moved.x - 109 * larger - 900, y: moved.y - 110 * larger - 330, width: 218 * larger, height: 220 * larger }],
+      after: [...quayside, hanging, { ...urn, x: 396, y: 310 }] },
+    end: { title: 'That’s earlier work, found', body: 'Search Chat, compare a saved result, and restore from History. Name a snapshot before a big change.' } },
 };
 
 export async function openTour() {

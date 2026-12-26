@@ -1,13 +1,15 @@
-import { ChatPage, JobControl, JobSnapshot, SubmitRefinement, type BuiltScene, type ChatMessage, type JobPayload, type JobView,
+import { BuiltScene, ChatPage, JobControl, JobSnapshot, SubmitRefinement, type ChatMessage, type JobPayload, type JobView,
   type Point, type VariantRef, type Workflow } from '../../../libs/contracts/index.ts';
 import { JobHttpError } from '../../../libs/job-client/index.ts';
 import { outlineWorkflow, planRefinementRoute } from '../../../libs/refinements/routing.ts';
+import { historyEntries, restorable, restoreScene } from '../../../libs/revisions/changes.ts';
+import { SnapshotName } from '../../../libs/revisions/snapshot.ts';
 import { applyEdit, LockError, SceneConflict, type EditCommand } from '../../../libs/scene/index.ts';
 import type { SavedDrawing } from '../live/drawings.ts';
 import type { Candidate } from '../live/inspection.tsx';
 import type { DocumentSession, SceneClient } from '../live/session.ts';
 import { SceneController } from '../scene/controller.ts';
-import { Rejected } from '../scene/revisions.ts';
+import { changedScene, lockedRestore, Rejected, type Entry } from '../scene/revisions.ts';
 
 type ChatEntry = JobSnapshot['chat']['entries'][number];
 type Change = Extract<JobPayload, { kind: 'refine' }>['change'];
@@ -28,6 +30,9 @@ type Finished = Omit<JobView, 'state' | 'result'> & { state: 'completed' | 'fail
 export type SampleJob = Finished & { result: Exclude<JobView['result'], { kind: 'candidate' }>; made?: never }
   | Finished & { state: 'completed'; result?: never; made: { request: SampleRequest; result: SampleResult } };
 
+/** A commit made before the tour starts, with the scene it left. */
+export type SamplePoint = Omit<Entry, 'revisionId'> & { scene: BuiltScene };
+
 /** What one tour brings to the sample. The sample copies it and never changes it. */
 export type SampleInput = {
   name: string; scene: BuiltScene; conceptId: string;
@@ -36,6 +41,8 @@ export type SampleInput = {
   jobs: readonly SampleJob[];
   // Prompts, updates and issues, oldest first.
   chat: readonly { jobId: string; message: ChatMessage }[];
+  // Oldest first. Without it, History holds only the build of the scene.
+  history?: readonly SamplePoint[];
   // It also gets every picture the sample holds by then, with those of earlier results.
   // Nothing means this tour has no result for that request. The job then ends without one.
   result: (request: SampleRequest, pictures: ReadonlyMap<string, Uint8Array>) => SampleResult | undefined | Promise<SampleResult | undefined>;
@@ -50,6 +57,10 @@ export function chatPage(rows: readonly ChatEntry[], before = Number.MAX_SAFE_IN
 
 const steps = 5;
 const refused = (error: unknown) => error instanceof SceneConflict || error instanceof LockError;
+// Saved scenes are JSON, so this compares them as the server does, whatever order their keys are in.
+const ordered = (_: string, value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
+  ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value;
+const equal = (a: unknown, b: unknown) => JSON.stringify(a, ordered) === JSON.stringify(b, ordered);
 
 /**
  * A project that exists only in memory, for the real editor to run on. It can't
@@ -70,6 +81,21 @@ export function createSample(input: SampleInput, { confirm, stepMs = () => 480 }
   const candidates = new Map<string, Omit<Candidate, 'current' | 'currentRevision' | 'superseded' | 'pivot'>>();
   let scene = structuredClone(input.scene);
   let revisions = 0;
+  const nextRevision = () => 'sample-' + ++revisions;
+  // Every commit, oldest first, and the scene each revision holds.
+  const points: Entry[] = [];
+  const scenes = new Map<string, BuiltScene>();
+  const past = input.history ?? [{ commandId: 'build', kind: 'prompt' as const, promptId: 'build', changes: [],
+    at: Date.now() - 86_400_000, scene: input.scene }];
+  for (const { scene: then, ...point } of past) {
+    scenes.set(then.revisionId, BuiltScene.parse(then));
+    points.push({ ...point, revisionId: then.revisionId });
+  }
+  scenes.set(scene.revisionId, scene);
+  function record(point: Pick<Entry, 'commandId' | 'kind' | 'changes' | 'name'>) {
+    scenes.set(scene.revisionId, scene);
+    points.push({ ...point, revisionId: scene.revisionId, at: Date.now() });
+  }
   // The one job being worked on. A new object for each run, so a late result can't finish another run.
   let running: { id: string; timer?: ReturnType<typeof setTimeout> } | undefined;
 
@@ -199,9 +225,27 @@ export function createSample(input: SampleInput, { confirm, stepMs = () => 480 }
   }
 
   function edit(command: EditCommand, confirmation?: string) {
-    const receipt = applyEdit(scene, command, { actor: 'artist', revisionId: 'sample-' + ++revisions, confirmation });
+    const receipt = applyEdit(scene, command, { actor: 'artist', revisionId: nextRevision(), confirmation });
     scene = receipt.scene;
+    record({ commandId: command.commandId, kind: 'manual', changes: [{ target: command.target, edit: command.edit }] });
     return receipt;
+  }
+  function revision(id: string) {
+    const found = scenes.get(id);
+    if (!found) throw new Rejected('The sample has no such revision.');
+    return found;
+  }
+  function restore({ commandId, expectedRevision, revisionId }: { commandId: string; expectedRevision: string; revisionId: string }) {
+    if (expectedRevision !== scene.revisionId) throw changedScene(scene);
+    try {
+      const restored = restoreScene(scene, revision(revisionId), equal, commandId, nextRevision);
+      scene = restored.scene;
+      record({ commandId, kind: 'restore', changes: restored.changes });
+      return scene;
+    } catch (error) {
+      if (!refused(error)) throw error;
+      throw error instanceof LockError ? new Rejected(lockedRestore) : changedScene(scene);
+    }
   }
   const session: DocumentSession['session'] = {
     ownerId, current: () => ownerId,
@@ -209,14 +253,23 @@ export function createSample(input: SampleInput, { confirm, stepMs = () => 480 }
     subscribe: () => () => {},
     api: {
       open: async () => scene,
-      list: async () => [],
-      compare: async () => { throw new Rejected('This sample has no saved history.'); },
+      list: async () => historyEntries(points, Date.now()),
+      async compare(id) {
+        const target = revision(id);
+        return { current: scene, target, changes: restorable(scene, target, equal) };
+      },
       async save(write) {
-        if (write.path !== '/commands') throw new Rejected('This sample doesn’t keep a history.');
+        if (write.path === '/restore') return restore(write.body);
+        if (write.path === '/history') {
+          const { commandId, expectedRevision, name } = write.body;
+          if (expectedRevision !== scene.revisionId) throw changedScene(scene);
+          record({ commandId, kind: 'named', name: SnapshotName.parse(name), changes: [] });
+          return;
+        }
         const { command, confirmation } = write.body;
         try { return edit(command, confirmation).scene; } catch (error) {
           if (!refused(error)) throw error;
-          throw Object.assign(new Rejected('The saved scene changed. Review it before continuing.'), { saved: scene });
+          throw changedScene(scene);
         }
       },
     },

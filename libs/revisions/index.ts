@@ -6,10 +6,9 @@ import { ApprovedBreakdown, BuiltScene, EventEnvelope, Id, type SceneDocument } 
 import { appendEvent, latestSequence, type Snapshot, type Transaction } from '../persistence/src/index.ts';
 import { ownedProject, type Project } from '../projects/index.ts';
 import { applyEdit, Edit, EditCommand, initializeScene, InitializeScene, LockError, SceneConflict } from '../scene/index.ts';
-import { changesBetween, independent, previousValue } from './changes.ts';
+import { historyEntries, independent, previousValue, restorable, restoreScene } from './changes.ts';
 import { SnapshotName } from './snapshot.ts';
 
-export const manualIdleMs = 30_000;
 export const SnapshotCommand = z.strictObject({
   commandId: Id, expectedRevision: Id, name: SnapshotName,
 });
@@ -319,25 +318,10 @@ export function snapshot(tx: Transaction, scope: Scope, input: z.infer<typeof Sn
 }
 
 // Derive idle boundaries from durable timestamps, including across restarts.
-// Prompt, named and restore points close the previous manual group immediately.
 export function history(tx: Snapshot, scope: Scope) {
   const { sceneId } = owned(tx, scope);
-  const entries: Point[] = [];
-  for (const row of tx.all('SELECT point FROM scene_receipts WHERE scene=? ORDER BY seq', sceneId)) {
-    const entry = parsePoint(row.point);
-    const last = entries.at(-1);
-    if (entry.kind === 'manual' && last?.kind === 'manual' && entry.at - last.at < manualIdleMs) {
-      last.at = entry.at;
-      last.commandId = entry.commandId;
-      last.revisionId = entry.revisionId;
-      last.changes.push(...entry.changes);
-      continue;
-    }
-    entries.push(entry);
-  }
-  const last = entries.at(-1);
-  if (last?.kind === 'manual' && Date.now() - last.at < manualIdleMs) entries.pop();
-  return entries.reverse();
+  const rows = tx.all('SELECT point FROM scene_receipts WHERE scene=? ORDER BY seq', sceneId);
+  return historyEntries(rows.map(row => parsePoint(row.point)), Date.now());
 }
 
 // Recovery also checks archived catalogs that cannot be applied to today's head.
@@ -349,14 +333,8 @@ export function compareRevision(tx: Snapshot, scope: Scope, revisionId: string) 
   const project = owned(tx, scope);
   const current = load(tx, project);
   const target = load(tx, project, Id.parse(revisionId));
-  try {
-    return { current, target, changes: changesBetween(current, target, isDeepStrictEqual) };
-  } catch (error) {
-    if (!(error instanceof SceneConflict)) throw error;
-    // Both documents are valid for viewing. Unlike an empty diff, null means
-    // the current edit commands cannot represent this restore.
-    return { current, target, changes: null };
-  }
+  // Both documents are valid for viewing, even when they can't be restored.
+  return { current, target, changes: restorable(current, target, isDeepStrictEqual) };
 }
 
 export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof RestoreCommand>) {
@@ -368,13 +346,8 @@ export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof Res
   const current = load(tx, project);
   if (current.revisionId !== expectedRevision) throw new RevisionConflict(current);
   const target = load(tx, project, revisionId);
-  const changes = checked(current, () => changesBetween(current, target, isDeepStrictEqual));
-  let scene = current;
-  for (const change of changes) {
-    scene = checked(current, () => applyEdit(scene, { ...change, commandId, expectedRevision: scene.revisionId },
-      { actor: 'artist', revisionId: randomUUID() }).scene);
-  }
-  if (!changes.length) scene = { ...current, revisionId: randomUUID() };
+  const { scene, changes } = checked(current,
+    () => restoreScene(current, target, isDeepStrictEqual, commandId, randomUUID));
   return commit(tx, project, scope, request, { scene },
     { actor: 'artist', commandId, kind: 'restore', restoredFrom: revisionId, changes });
 }

@@ -1,7 +1,7 @@
 import type { Session } from '../home/http.ts';
 
 export type Listing = {
-  id: 'redesign' | 'arrange' | 'draw' | 'cutout'; name: string; text: string; time: string; needsGeneration: boolean;
+  id: 'redesign' | 'arrange' | 'draw' | 'cutout' | 'history'; name: string; text: string; time: string; needsGeneration: boolean;
   // The hosted app can't do it.
   localOnly?: boolean;
   // Started by Play all, so the tours after this one follow by themselves.
@@ -14,6 +14,7 @@ export const tours: readonly Listing[] = [
   { id: 'arrange', name: 'Arrange the scene', text: 'Move, resize, lock and undo', time: 'About 1 min', needsGeneration: false },
   { id: 'draw', name: 'Draw a shape change', text: 'Widen a base or add a part by drawing it', time: 'About 1 min', needsGeneration: true, localOnly: true },
   { id: 'cutout', name: 'Fix a cutout', text: 'Repair an edge that was cut badly', time: 'About 1 min', needsGeneration: true },
+  { id: 'history', name: 'Find earlier work', text: 'Search Chat and restore from History', time: 'About 1 min', needsGeneration: false },
 ];
 
 /** Every account can watch every tour. This says when it can't do the same on its own projects. */

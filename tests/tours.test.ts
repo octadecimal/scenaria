@@ -5,6 +5,8 @@ import type { Candidate } from '../apps/editor/live/inspection.tsx';
 import { corner, strip } from '../apps/editor/tours/cutout-steps.ts';
 import { cutoutSample, roughLantern } from '../apps/editor/tours/cutout.ts';
 import { drawSample, widerUrn } from '../apps/editor/tours/draw.ts';
+import { historySample } from '../apps/editor/tours/history.ts';
+import { manualIdleMs } from '../libs/revisions/changes.ts';
 import { redesignSample } from '../apps/editor/tours/redesign.ts';
 import { createSample, type Sample, type SampleJob } from '../apps/editor/tours/sample.ts';
 import { Rejected } from '../apps/editor/scene/revisions.ts';
@@ -69,10 +71,79 @@ test('a sample saves edits like a project and leaves its input and other samples
   assert.equal(first.document.drawings.saved('urn'), undefined);
   assert.deepEqual(second.controller.scene, before);
   assert.deepEqual(input.scene, before);
-  // Naming a snapshot is refused without taking the scene offline.
-  first.controller.name('Before bronze');
-  await ready(t, first);
-  assert.match(first.controller.snapshotError, /doesn’t keep a history/);
+});
+
+const pixels = () => {
+  const held = new Map([['comparison-2-flux-control-result', bronze], ['sign-1', new Uint8Array(432 * 112 * 4).fill(100)]]);
+  return historySample(held);
+};
+const at = (sample: Sample, id: string) => sample.controller.scene.layouts.landscape.placements[id]!.position;
+const lockOf = (sample: Sample, id: string) => sample.controller.scene.hierarchy.elements.find(item => item.id === id)!.lock;
+const listed = async (sample: Sample) => (await sample.document.session.api.list());
+const reviewOf = (sample: Sample, id = 'opening') => sample.document.session.api.compare(id);
+
+test('the history sample lists its snapshot, restores it and keeps every lock', async t => {
+  const questions: string[] = [];
+  const sample = open(t, { ...pixels(), confirm: question => { questions.push(question); return true; } });
+  await ready(t, sample);
+  assert.deepEqual((await listed(sample)).map(({ kind, commandId }) => kind + ' ' + commandId),
+    ['manual arrange', 'named opening', 'prompt build']);
+  // A lock set before restoring, on something the restore leaves alone.
+  sample.controller.edit({ target: 'left', edit: { type: 'SetLock', lock: 'all' } });
+  await ready(t, sample);
+  const review = await reviewOf(sample);
+  assert.deepEqual(review.changes!.map(({ target, edit }) => target + ' ' + edit.type).sort(),
+    ['right MoveElement', 'urn MoveElement', 'urn ResizeElement']);
+  sample.controller.restore(review);
+  await ready(t, sample);
+  assert.deepEqual(questions, ['Restore the whole scene and clear session undo and redo? Current locks stay in place.']);
+  assert.deepEqual([at(sample, 'urn'), at(sample, 'right').y], [{ x: 1405, y: 750 }, 345]);
+  assert.deepEqual([lockOf(sample, 'sign'), lockOf(sample, 'left')], ['all', 'all']);
+  assert.equal(sample.controller.canUndo, false);
+  assert.equal((await listed(sample))[0]!.kind, 'restore');
+  assert.deepEqual((await reviewOf(sample)).changes, []);
+});
+
+test('the history sample refuses a restore that would move something locked, or that isn’t confirmed', async t => {
+  let answer = false;
+  const sample = open(t, { ...pixels(), confirm: () => answer });
+  await ready(t, sample);
+  sample.controller.restore(await reviewOf(sample));
+  await ready(t, sample);
+  assert.equal(sample.controller.scene.revisionId, 'arranged');
+  sample.controller.edit({ target: 'urn', edit: { type: 'SetLock', lock: 'layout' } });
+  await ready(t, sample);
+  answer = true;
+  sample.controller.restore(await reviewOf(sample));
+  await ready(t, sample);
+  assert.equal(sample.controller.error, 'Change the affected locks before restoring.');
+  assert.deepEqual(at(sample, 'urn'), { x: 1120, y: 750 });
+});
+
+test('the history sample saves a snapshot and groups manual edits as the server does', async t => {
+  const sample = open(t, pixels());
+  await ready(t, sample);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  for (const x of [300, 320]) {
+    sample.controller.edit({ target: 'left', edit: { type: 'MoveElement', position: { x, y: 300 } } });
+    await ready(t, sample);
+  }
+  // Still open, so not listed yet.
+  assert.equal((await listed(sample))[0]!.commandId, 'arrange');
+  t.mock.timers.tick(manualIdleMs);
+  const [group] = await listed(sample);
+  assert.deepEqual([group!.kind, group!.changes.length], ['manual', 2]);
+  sample.controller.name(' Lantern moved ');
+  await ready(t, sample);
+  const [named] = await listed(sample);
+  assert.deepEqual([named!.kind, named!.name, named!.revisionId], ['named', 'Lantern moved', sample.controller.scene.revisionId]);
+  assert.equal(sample.controller.snapshotError, '');
+  // Applying a saved result is a manual edit, and restoring the snapshot would take it back out.
+  const candidateOf = () => sample.document.read('/candidates/bronze-result', candidate);
+  sample.controller.applyCandidate(sample.controller.scene.revisionId, sample.document.apply(await candidateOf()));
+  await ready(t, sample);
+  assert.equal(live(sample), 'bronze-result');
+  assert.ok((await reviewOf(sample)).changes!.some(({ edit }) => edit.type === 'SelectVariant'));
 });
 
 test('one job runs at a time, reports its progress and leaves a result of its own', async t => {
