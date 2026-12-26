@@ -14,7 +14,7 @@ import { prepareLayer } from '../libs/provider/layers.ts';
 import { chooseKeyColor, findReelArea } from '../libs/provider/reel-area.ts';
 import { composite, gridSprites, type Sprite } from '../libs/scene/index.ts';
 import { appPlan, applyRemoval, assembleSplit, assignLayers, buildToday, cardTurn, conceptInstructions, conceptSize, findReels, fitGrid, frameFromEdit,
-  framelessInstructions, framePhrase, JobFailed, removalWords, runCandidate, savedJobs, splitter, Unfinished, views, type RunJob } from '../tools/trial-layers.ts';
+  framelessInstructions, framePhrase, JobFailed, matchColors, removalWords, runCandidate, savedJobs, splitter, surrounds, Unfinished, views, type RunJob } from '../tools/trial-layers.ts';
 import { conceptFixture } from './concept-fixture.ts';
 import { score, tally, type Marks, type Outcome } from './layer-scoring.ts';
 
@@ -230,6 +230,22 @@ test('one edit takes only what it changed, and a change away from the reels is n
   assert.deepEqual(frameFromEdit(bare, bare, size, reel), {});
   assert.deepEqual(frameFromEdit(concept, bare, size, reel), {});
   assert.equal(frameFromEdit(bare, open, size, reel).carriesPanel, true);
+});
+
+test('a fill loses its shade at the edge of a hidden area, and a glow beside it isn\'t spread', () => {
+  const hidden = Uint8Array.from({ length: width * height }, (_, i) => within(i % width, Math.floor(i / width), [200, 100, 300, 200]) ? 1 : 0);
+  const shaded = paint((x, y) => scenery(x, y).map(value => value - 7));
+  const matched = matchColors(shaded, open, hidden, size);
+  for (const [x, y] of [[195, 150], [203, 150], [250, 103]] as const) assert.ok(near(at(matched, x, y), scenery(x, y)), `${x},${y}: ${at(matched, x, y)}`);
+  const lit = paint((x, y) => within(x, y, [300, 100, 330, 200]) ? [255, 255, 40] : scenery(x, y));
+  assert.ok(near(at(matchColors(open, lit, hidden, size), 296, 150), scenery(296, 150)));
+});
+
+test('a frame shorter than its opening still surrounds it, and one side alone doesn\'t', () => {
+  const mask = (test: (x: number, y: number) => boolean, value: number) => Uint8Array.from({ length: width * height }, (_, i) => test(i % width, Math.floor(i / width)) ? value : 0);
+  const reel = mask((x, y) => within(x, y, inner), 255);
+  assert.ok(surrounds(mask((x, y) => within(x, y, [60, 20, 500, 180]) && !within(x, y, [100, 50, 470, 180]), 1), reel, size));
+  assert.ok(!surrounds(mask((x, y) => within(x, y, [60, 20, 100, 280]), 1), reel, size));
 });
 
 test('the layer rule takes a hole, then a plain panel, then a frame open below', () => {
