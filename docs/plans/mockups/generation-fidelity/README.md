@@ -1,8 +1,9 @@
 # Generation fidelity studies
 
 Each study belongs to a slice of [Generation fidelity](../../generation-fidelity.md).
-Open the HTML in a browser offline. Artwork, generation and results are
-simulated, and nothing is saved.
+Slice 4 has shipped, so its mockup stays in Git history under the file name
+shown here. Its artwork, generation and results were simulated, and nothing was
+saved.
 
 ## Draw a shape change
 

@@ -5,7 +5,7 @@ Read the relevant plan and its dependencies. Each plan records its own progress.
 | Document | Read when |
 | --- | --- |
 | [The first editable scene](plans/workspace.md) | Working on the desktop journey from prompt to a saved, editable scene, including generation, storage and recovery |
-| [Generation fidelity](plans/generation-fidelity.md) | Fixing frame cutouts that lose rails or keep backdrop, making prompted shape changes to a prop work, or making built props look like the concept |
+| [Generation fidelity](plans/generation-fidelity.md) | Changing the drawing step for a prop's new shape, or finding what was tried for frame cutouts, frame requests and props that look like the concept |
 | [Prompted redesign](plans/prompted-redesign.md) | Comparing and improving prompted changes to a selected prop while preserving its shape and placement |
 | [UI Revision v2](plans/ui-revision-v2.md) | Arranging the scene editor, finding earlier prompts and reviewing candidates in the Workbench |
 | [Guided tours](plans/guided-tours.md) | Adding or changing a tour, the Tours menu or the sample scene, or changing a workflow that a tour shows |
