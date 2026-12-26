@@ -19,6 +19,13 @@ export type Write =
 export class Rejected extends Error {
   saved?: BuiltScene;
 }
+export const lockedRestore = 'Change the affected locks before restoring.';
+/** The saved scene moved on from the one a write was made on. */
+export function changedScene(saved: BuiltScene) {
+  const error = new Rejected('The saved scene changed. Review it before continuing.');
+  error.saved = saved;
+  return error;
+}
 
 export class AccessUnavailable extends Error {
   static readonly hint = 'Access unavailable. Check the original account and retry.';
@@ -32,10 +39,8 @@ export function revisions(request: (path: string, body?: object) => Promise<Resp
     if (response.ok) return response.json();
     if (response.status === 409) {
       const data = await response.json();
-      if (data.code === 'locked') throw new Rejected('Change the affected locks before restoring.');
-      const error = new Rejected('The saved scene changed. Review it before continuing.');
-      error.saved = BuiltScene.parse(data.saved);
-      throw error;
+      if (data.code === 'locked') throw new Rejected(lockedRestore);
+      throw changedScene(BuiltScene.parse(data.saved));
     }
     if (response.status === 400) throw new Rejected('Invalid request. Check the values and try again.');
     if ([401, 403, 404].includes(response.status)) {

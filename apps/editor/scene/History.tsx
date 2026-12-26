@@ -3,6 +3,7 @@ import type { BuiltScene } from '../../../libs/contracts/index.ts';
 import { Button, FieldError } from '../../../libs/ui/index.tsx';
 import type { SceneController } from './controller.ts';
 import type { Change, Entry, Review, Revisions } from './revisions.ts';
+import { tour } from '../tours/controls.ts';
 
 function describe(scene: BuiltScene, { target, edit }: Change) {
   const name = (id: string) => scene.hierarchy.elements.find(e => e.id === id)?.name ?? id;
@@ -92,12 +93,12 @@ export function History({ controller, api, review, compare }: {
         <strong>View only</strong>
         <p>The snapshot on the left cannot be restored because its artwork or structure differs from the current scene.</p>
       </> : <>
-        <strong>Whole scene restore</strong>
+        <strong {...tour(`review-${review.target.revisionId}`)}>Whole scene restore</strong>
         <p>The left side shows the snapshot. Restoring changes the following values and keeps your locks and available variants.</p>
         {review.changes.map((change, i) => <div key={i}>{describe(review.current, change)}</div>)}
         {!review.changes.length && <p>No restorable differences.</p>}
       </>}
-      <Button tone="primary" disabled={!ready || !review.changes?.length}
+      <Button {...tour('restore')} tone="primary" disabled={!ready || !review.changes?.length}
         onClick={() => controller.restore(review)}>Restore scene</Button>
       <Button onClick={() => { select(undefined); compare(); }}>Back to history</Button>
     </> : <>
@@ -105,6 +106,7 @@ export function History({ controller, api, review, compare }: {
       <Button disabled={!ready || !name.trim()} onClick={() => controller.name(name)}>Save snapshot</Button>
       <p>Manual edits appear after 30 seconds idle.</p>
       {entries.map(point => <Button key={point.commandId} disabled={!ready}
+        {...point.kind === 'named' && tour(`snapshot-${point.commandId}`)}
         onClick={() => select({ base: revision, id: point.revisionId })}>
         {title(point)}<small>{new Date(point.at).toLocaleString()}</small>
       </Button>)}

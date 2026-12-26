@@ -9,9 +9,10 @@ import { appMigrations } from '../libs/migrations/index.ts';
 import { eventsAfter, openDatabase } from '../libs/persistence/src/index.ts';
 import { createProject, insertAccount, projectMigrations } from '../libs/projects/index.ts';
 import {
-  compareRevision, editScene, history, initialize, manualIdleMs, openScene, restore, RevisionConflict,
+  compareRevision, editScene, history, initialize, openScene, restore, RevisionConflict,
   RevisionMissing, snapshot,
 } from '../libs/revisions/index.ts';
+import { manualIdleMs } from '../libs/revisions/changes.ts';
 import { LockError, type Edit } from '../libs/scene/index.ts';
 import { seedArtwork } from './revision-fixture.ts';
 

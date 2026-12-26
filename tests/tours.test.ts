@@ -5,6 +5,10 @@ import type { Candidate } from '../apps/editor/live/inspection.tsx';
 import { corner, strip } from '../apps/editor/tours/cutout-steps.ts';
 import { cutoutSample, roughLantern } from '../apps/editor/tours/cutout.ts';
 import { drawSample, widerUrn } from '../apps/editor/tours/draw.ts';
+import { historySample } from '../apps/editor/tours/history.ts';
+import { historySteps } from '../apps/editor/tours/history-steps.ts';
+import type { View } from '../apps/editor/tours/player.ts';
+import { manualIdleMs } from '../libs/revisions/changes.ts';
 import { redesignSample } from '../apps/editor/tours/redesign.ts';
 import { createSample, type Sample, type SampleJob } from '../apps/editor/tours/sample.ts';
 import { Rejected } from '../apps/editor/scene/revisions.ts';
@@ -69,10 +73,79 @@ test('a sample saves edits like a project and leaves its input and other samples
   assert.equal(first.document.drawings.saved('urn'), undefined);
   assert.deepEqual(second.controller.scene, before);
   assert.deepEqual(input.scene, before);
-  // Naming a snapshot is refused without taking the scene offline.
-  first.controller.name('Before bronze');
-  await ready(t, first);
-  assert.match(first.controller.snapshotError, /doesn’t keep a history/);
+});
+
+const pixels = () => {
+  const held = new Map([['comparison-2-flux-control-result', bronze], ['sign-1', new Uint8Array(432 * 112 * 4).fill(100)]]);
+  return historySample(held);
+};
+const at = (sample: Sample, id: string) => sample.controller.scene.layouts.landscape.placements[id]!.position;
+const lockOf = (sample: Sample, id: string) => sample.controller.scene.hierarchy.elements.find(item => item.id === id)!.lock;
+const listed = async (sample: Sample) => (await sample.document.session.api.list());
+const reviewOf = (sample: Sample, id = 'opening') => sample.document.session.api.compare(id);
+
+test('the history sample lists its snapshot, restores it and keeps every lock', async t => {
+  const questions: string[] = [];
+  const sample = open(t, { ...pixels(), confirm: question => { questions.push(question); return true; } });
+  await ready(t, sample);
+  assert.deepEqual((await listed(sample)).map(({ kind, commandId }) => kind + ' ' + commandId),
+    ['manual arrange', 'named opening', 'prompt build']);
+  // A lock set before restoring, on something the restore leaves alone.
+  sample.controller.edit({ target: 'left', edit: { type: 'SetLock', lock: 'all' } });
+  await ready(t, sample);
+  const review = await reviewOf(sample);
+  assert.deepEqual(review.changes!.map(({ target, edit }) => target + ' ' + edit.type).sort(),
+    ['right MoveElement', 'urn MoveElement', 'urn ResizeElement']);
+  sample.controller.restore(review);
+  await ready(t, sample);
+  assert.deepEqual(questions, ['Restore the whole scene and clear session undo and redo? Current locks stay in place.']);
+  assert.deepEqual([at(sample, 'urn'), at(sample, 'right').y], [{ x: 1405, y: 750 }, 345]);
+  assert.deepEqual([lockOf(sample, 'sign'), lockOf(sample, 'left')], ['all', 'all']);
+  assert.equal(sample.controller.canUndo, false);
+  assert.equal((await listed(sample))[0]!.kind, 'restore');
+  assert.deepEqual((await reviewOf(sample)).changes, []);
+});
+
+test('the history sample refuses a restore that would move something locked, or that isn’t confirmed', async t => {
+  let answer = false;
+  const sample = open(t, { ...pixels(), confirm: () => answer });
+  await ready(t, sample);
+  sample.controller.restore(await reviewOf(sample));
+  await ready(t, sample);
+  assert.equal(sample.controller.scene.revisionId, 'arranged');
+  sample.controller.edit({ target: 'urn', edit: { type: 'SetLock', lock: 'layout' } });
+  await ready(t, sample);
+  answer = true;
+  sample.controller.restore(await reviewOf(sample));
+  await ready(t, sample);
+  assert.equal(sample.controller.error, 'Change the affected locks before restoring.');
+  assert.deepEqual(at(sample, 'urn'), { x: 1120, y: 750 });
+});
+
+test('the history sample saves a snapshot and groups manual edits as the server does', async t => {
+  const sample = open(t, pixels());
+  await ready(t, sample);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  for (const x of [300, 320]) {
+    sample.controller.edit({ target: 'left', edit: { type: 'MoveElement', position: { x, y: 300 } } });
+    await ready(t, sample);
+  }
+  // Still open, so not listed yet.
+  assert.equal((await listed(sample))[0]!.commandId, 'arrange');
+  t.mock.timers.tick(manualIdleMs);
+  const [group] = await listed(sample);
+  assert.deepEqual([group!.kind, group!.changes.length], ['manual', 2]);
+  sample.controller.name(' Lantern moved ');
+  await ready(t, sample);
+  const [named] = await listed(sample);
+  assert.deepEqual([named!.kind, named!.name, named!.revisionId], ['named', 'Lantern moved', sample.controller.scene.revisionId]);
+  assert.equal(sample.controller.snapshotError, '');
+  // Applying a saved result is a manual edit, and restoring the snapshot would take it back out.
+  const candidateOf = () => sample.document.read('/candidates/bronze-result', candidate);
+  sample.controller.applyCandidate(sample.controller.scene.revisionId, sample.document.apply(await candidateOf()));
+  await ready(t, sample);
+  assert.equal(live(sample), 'bronze-result');
+  assert.ok((await reviewOf(sample)).changes!.some(({ edit }) => edit.type === 'SelectVariant'));
 });
 
 test('one job runs at a time, reports its progress and leaves a result of its own', async t => {
@@ -338,4 +411,83 @@ test('in the cutout tour any marks on the flagged lantern bring the clean one', 
   assert.equal(sample.document.artwork().get(id + '-result'), pictures.get('right-1'));
   const other = await mark('left');
   await t.waitFor(() => assert.equal(job(sample, other.id).state, 'failed'));
+});
+
+// What the steps of Find earlier work see, with every control they name in reach and nothing over the urn.
+const viewOf = (sample: Sample): View => ({
+  scene: () => sample.controller.scene, edits: () => sample.controller.edits, jobs: () => sample.snapshot().jobs,
+  usable: control => control !== 'marks' && control !== 'close-review', pressed: control => control === 'layer-urn',
+  value: () => '', marks: () => 0,
+});
+// Steps 2, 3 and 6 are those whose controls this view can stand for.
+const done = (sample: Sample) => [1, 2, 5].map(index => historySteps[index]!.done!(viewOf(sample)));
+const childOf = (sample: Sample, id: string) => {
+  const element = sample.controller.scene.hierarchy.elements.find(item => item.id === id)!;
+  return 'children' in element ? element.children[0]! : assert.fail();
+};
+const move = (target: string, x: number, y: number) => ({ target, edit: { type: 'MoveElement' as const, position: { x, y } } });
+const lock = (target: string) => ({ target, edit: { type: 'SetLock' as const, lock: 'all' as const } });
+const unlock = (target: string) => ({ target, edit: { type: 'SetLock' as const, lock: null } });
+
+test('the history steps go on only while the snapshot can still be restored', async t => {
+  const cases: [string, (sample: Sample) => Parameters<Sample['controller']['edit']>[0][], boolean][] = [
+    ['as the sample starts', () => [], true],
+    ['a lock on something the restore leaves alone', () => [lock('left')], true],
+    ['a lock on the urn', () => [lock('urn')], false],
+    ['a lock on a child of the urn', sample => [lock(childOf(sample, 'urn'))], false],
+    ['another lantern moved and locked', () => [move('left', 200, 345), lock('left')], false],
+    ['a child of another prop moved and locked', sample => {
+      const child = childOf(sample, 'left');
+      return [move(child, 200, 345), lock(child)];
+    }, false],
+    ['Title sign unlocked', () => [unlock('sign')], false],
+  ];
+  for (const [name, edits, expected] of cases) {
+    const sample = open(t, pixels());
+    await ready(t, sample);
+    for (const edit of edits(sample)) {
+      sample.controller.edit(edit);
+      await ready(t, sample);
+    }
+    assert.deepEqual(done(sample), [expected, expected, expected], name);
+    assert.equal(historySteps[6]!.done!(viewOf(sample)), false, name);
+  }
+});
+
+test('the history steps don’t go on after a restore, or with a job running or paused', async t => {
+  const sample = open(t, pixels());
+  await ready(t, sample);
+  const { id } = await ask(sample);
+  assert.equal(job(sample, id).state, 'running');
+  assert.deepEqual(done(sample), [false, false, false]);
+  await sample.client.control(id, { kind: 'pause' });
+  assert.deepEqual(done(sample), [false, false, false]);
+  await sample.client.control(id, { kind: 'cancel' });
+  assert.deepEqual(done(sample), [true, true, true]);
+  sample.controller.restore(await reviewOf(sample));
+  await ready(t, sample);
+  assert.deepEqual(done(sample), [false, false, false]);
+  assert.equal(historySteps[6]!.done!(viewOf(sample)), true);
+});
+
+test('moving things back by hand doesn’t count as a restore', async t => {
+  const resize = (scale: { scaleX?: number; scaleY?: number }) => ({ target: 'urn', edit: { type: 'ResizeElement' as const, ...scale } });
+  for (const edits of [
+    [move('urn', 1405, 750), resize({ scaleX: 1 }), move('right', 1405, 345)],
+    [move('urn', 1405, 750), resize({ scaleX: 1, scaleY: 1 }), move('right', 1405, 345)],
+  ]) {
+    const sample = open(t, pixels());
+    await ready(t, sample);
+    for (const edit of edits) {
+      sample.controller.edit(edit);
+      await ready(t, sample);
+    }
+    assert.equal(historySteps[6]!.done!(viewOf(sample)), false);
+  }
+});
+
+test('the history sample’s brighter sign stops at white', t => {
+  const bright = new Uint8Array(432 * 112 * 4).fill(250);
+  const sample = open(t, historySample(new Map([['comparison-2-flux-control-result', bronze], ['sign-1', bright]])));
+  assert.deepEqual([...sample.document.artwork().get('glow-result')!.subarray(0, 4)], [255, 255, 250, 250]);
 });

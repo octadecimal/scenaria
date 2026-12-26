@@ -1,5 +1,5 @@
 import type { BuiltScene } from '../contracts/index.ts';
-import { SceneConflict, type Edit, type EditCommand } from '../scene/index.ts';
+import { applyEdit, SceneConflict, type Edit, type EditCommand } from '../scene/index.ts';
 
 export type Change = Pick<EditCommand, 'target' | 'edit' | 'expected'>;
 
@@ -121,4 +121,62 @@ export function changesBetween(current: BuiltScene, target: BuiltScene, equal: (
     }
   }
   return changes;
+}
+
+// Comparing and restoring follow these wherever a history is kept: on the server
+// and in a tour's sample.
+
+// Saved scenes are JSON, so this compares them as the server does, whatever order their keys are in.
+const ordered = (_: string, value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
+  ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value;
+export const sameJson = (a: unknown, b: unknown) => JSON.stringify(a, ordered) === JSON.stringify(b, ordered);
+
+/** What a restore would change, or null when the current edit commands can't represent it. */
+export function restorable(current: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean) {
+  try {
+    return changesBetween(current, target, equal);
+  } catch (error) {
+    if (!(error instanceof SceneConflict)) throw error;
+    return null;
+  }
+}
+
+/** Apply each change to reach the target. A lock on anything that would change throws a LockError. */
+export function restoreScene(current: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean,
+  commandId: string, nextRevision: () => string) {
+  const changes = changesBetween(current, target, equal);
+  let scene = current;
+  for (const change of changes) {
+    scene = applyEdit(scene, { ...change, commandId, expectedRevision: scene.revisionId },
+      { actor: 'artist', revisionId: nextRevision() }).scene;
+  }
+  if (!changes.length) scene = { ...current, revisionId: nextRevision() };
+  return { scene, changes };
+}
+
+export const manualIdleMs = 30_000;
+
+type Point = { kind: 'manual' | 'prompt' | 'named' | 'restore'; at: number; commandId: string; revisionId: string;
+  changes: Change[] };
+
+/**
+ * The entries History lists, newest first, from every commit, oldest first. Manual edits close into one entry
+ * after 30 seconds idle, and until then aren't listed. Prompt, named and restore points close a group at once.
+ */
+export function historyEntries<T extends Point>(points: Iterable<T>, now: number) {
+  const entries: T[] = [];
+  for (const entry of points) {
+    const last = entries.at(-1);
+    if (entry.kind === 'manual' && last?.kind === 'manual' && entry.at - last.at < manualIdleMs) {
+      last.at = entry.at;
+      last.commandId = entry.commandId;
+      last.revisionId = entry.revisionId;
+      last.changes.push(...entry.changes);
+      continue;
+    }
+    entries.push({ ...entry, changes: [...entry.changes] });
+  }
+  const last = entries.at(-1);
+  if (last?.kind === 'manual' && now - last.at < manualIdleMs) entries.pop();
+  return entries.reverse();
 }

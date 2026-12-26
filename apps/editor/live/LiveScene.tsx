@@ -760,7 +760,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
             onClick={() => draw(selected, pair.prompt, pair.drawing)}>Edit the drawing</Button>
         </>}
       </>}
-      {!redesign && <Button onClick={closeReview}>{pair ? 'Discard' : 'Done reviewing'}</Button>}
+      {!redesign && <Button {...tour('close-review')} onClick={closeReview}>{pair ? 'Discard' : 'Done reviewing'}</Button>}
     </>}
     {targetDetails && (!showArtwork || targetDetails !== displayedPair) &&
       <section className="comparison-artwork" aria-label="Saved comparison details">
