@@ -215,8 +215,8 @@ The sheet is a 285 KB PNG of drawn, synthetic art. Keep it a PNG. The
 
 ## Slices
 
-Slice 1 comes first, then Slice 2. Slices 3, 4 and 5 don't need each other, but
-build and merge them one at a time, in any order. Each keeps its steps and
+Build Slice 1, Slice 2, Slice 2a, then 3, 4 and 5 one at a time in any order,
+then 6. Slices 3, 4 and 5 don't need each other. Each keeps its steps and
 sample in its own file, yet all three add to the list of tours and the names of
 controls, and some edit the same editor files. Slice 6 is the last tour without
 a gate.
@@ -287,12 +287,12 @@ drawing in the sample leaves `localStorage` untouched.
 Mockup: [Redesign a prop](mockups/guided-tours/2.html), with its
 [study notes](mockups/guided-tours/README.md)
 
-**Outcome** Tours opens from Home and from an open project, and Redesign a prop
-plays from start to finish in the shipped app.
+**Outcome** Tours opens from Home, and Redesign a prop plays from start to
+finish in the shipped app. [Slice 2a](#slice-2a-start-a-tour-from-an-open-project)
+adds starting from an open project.
 
-**Changes for members** A **Tours** button appears at the top right of Home and
-in the editor's bar. It opens a menu with one tour. Starting it hides the open
-project until the tour ends. Nothing in the project changes.
+**Changes for members** A **Tours** button appears at the top right of Home. It
+opens a menu with one tour. Leaving the tour returns to Home as it was.
 
 The slice covers:
 
@@ -306,10 +306,10 @@ The slice covers:
   didn't exist. It also skipped some actions when replaying quickly.
 - **Not shown yet.** **Play all** waits for Slice 3. The end card offers a next
   tour only when there is one.
-- **Entry and return.** One button beside the account name serves Home, concept
-  review and the editor. Save first, hide the project and restore it, as
-  proposed above, with the limits on leaving the page. Also handle a sign-out in
-  another tab during a tour.
+- **Entry and return.** One button beside the account name on Home. Hide Home
+  and restore it, as proposed above, with the limits on leaving the page. Also
+  handle a sign-out in another tab during a tour. Slice 2a adds concept review
+  and the editor, with saving first.
 - **Drags.** Add the capture helper and make the divider end a drag on release
   and cancel. The pane dividers use the same control, so check them too.
 - **Player.** Build the parts of [How a tour runs](#how-a-tour-runs) that this
@@ -334,20 +334,17 @@ first, and add starting from an open project as Slice 2a.
   divider, then drags the same divider for real.
 - With reduced motion, **Next** through an untouched tour never rebuilds the
   sample.
-- Starting from a project with a slow save waits for it. A conflict or lost
-  connection blocks the start. After the tour, selection, an unsent prompt, a
-  mark, a drawing and undo are still there, a change made elsewhere has
-  arrived, and one more edit saves. The Scenaria name in the sample goes
-  nowhere, and **Tours** can't start while Home is creating a project.
+- After the tour, an unsent prompt on Home is still there. The Scenaria name in
+  the sample goes nowhere, and **Tours** can't start while Home is creating a
+  project. Slice 2a checks starting from a project.
 - The tour also runs on the hosted server's test with its security policy, and
   the browser reports no violation.
-- Opening Home or a project loads no tour code or sample artwork.
+- Opening Home loads no tour code or sample artwork.
 - Check by keyboard alone, with a screen reader, with reduced motion, at
   1440 × 900 and 1100 × 720, and at 1099 px for the message. Check an account
   with generation off.
 
-After it merges, invite the owner to play it, take over, and start it from a
-project with recent edits.
+After it merges, invite the owner to play it and take over.
 
 ### Slice 2a: Start a tour from an open project
 
