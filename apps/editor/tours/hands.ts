@@ -6,14 +6,17 @@ import type { Sample } from './sample.ts';
 // No real pointer has this ID, so a person's own moves never join the tour's drag.
 const pointerId = 90210;
 
+/** What `watchFocus` needs to hear, before the editor does. */
+export const focusEvents = ['focusin', 'click', 'keydown', 'keyup', 'mousedown', 'mouseup'];
+
 /** Works the sample's real controls. Its events are the page's own, so the browser marks them as untrusted. */
-export function createHands({ stage, cursor, sample, reduced, acting }: {
-  stage: () => HTMLElement; cursor: () => HTMLElement | null; sample: () => Sample; reduced: () => boolean;
-  // The tour is still doing something by itself.
-  acting: () => boolean;
-}): Hands & { find: (control: Control) => HTMLElement | undefined; keepFocus: (act: () => void) => void } {
+export function createHands({ stage, cursor, sample, reduced }: {
+  stage: () => HTMLElement | null; cursor: () => HTMLElement | null; sample: () => Sample; reduced: () => boolean;
+}): Hands & { find: (control: Control) => HTMLElement | undefined; keepFocus: (act: () => void) => void;
+  // Hears every event named in `focusEvents`.
+  watchFocus: (event: Event) => void } {
   let dragging: { control: HTMLElement; x: number; y: number; width: number; at: number } | undefined;
-  const find = (control: Control) => [...stage().querySelectorAll<HTMLElement>(`[data-tour="${control}"]`)]
+  const find = (control: Control) => [...stage()!.querySelectorAll<HTMLElement>(`[data-tour="${control}"]`)]
     .find(node => node.getClientRects().length > 0);
   function get(control: Control) {
     const node = find(control);
@@ -26,26 +29,40 @@ export function createHands({ stage, cursor, sample, reduced, acting }: {
     node.hidden = false;
     node.style.transform = `translate(${x}px, ${y}px)`;
   }
+  const inside = (node: EventTarget | null) => node instanceof Node && !!stage()?.contains(node);
+  // Where focus belongs while a step's actions run.
+  let held: Element | null = null;
+  // A person's own key or press is about to move focus.
+  let moving = false;
+  function restore() {
+    if (held instanceof HTMLElement && held.isConnected && document.activeElement !== held && inside(document.activeElement)) {
+      held.focus({ preventScroll: true });
+    }
+  }
   /** The tour's own actions must not take keyboard focus from the card. */
   function keepFocus(act: () => void) {
-    const held = document.activeElement;
-    const restore = () => {
-      if (held instanceof HTMLElement && held.isConnected && document.activeElement !== held &&
-        // A tour that has gone has no stage.
-        stage()?.contains(document.activeElement)) held.focus({ preventScroll: true });
-    };
+    held = document.activeElement;
     act();
-    // At once, because a key pressed before the next timer would reach the editor.
+    // At once, because the next key pressed would reach the editor. `watchFocus` returns focus that moves later.
     restore();
-    // Again for focus that moves later, unless a person has pressed something since, or the tour stopped acting.
-    let stepped = false;
-    const step = (event: Event) => { stepped ||= event.isTrusted; };
-    const kinds = ['pointerdown', 'click', 'keydown'];
-    for (const kind of kinds) addEventListener(kind, step, true);
-    setTimeout(() => {
-      for (const kind of kinds) removeEventListener(kind, step, true);
-      if (!stepped && acting()) restore();
-    });
+  }
+  function watchFocus(event: Event) {
+    const { type, target } = event;
+    if (type === 'click') {
+      // The tour's bar moves focus itself, such as into the Tours menu.
+      if (event.isTrusted && target instanceof Element && target.closest('.tour-bar')) held = null;
+      return;
+    }
+    if (type !== 'focusin') {
+      // The browser moves focus before anything else can run, so the next focus to arrive is the person's.
+      moving = event.isTrusted && (event instanceof KeyboardEvent ? type === 'keydown' && ['Tab', 'F6'].includes(event.key)
+        : type === 'mousedown' && inside(target));
+      return;
+    }
+    if (held && !inside(target)) held = target as Element;
+    else if (moving) held = null;
+    else restore();
+    moving = false;
   }
   function send(control: HTMLElement, type: string, clientX: number, clientY: number) {
     control.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, pointerType: 'mouse', isPrimary: true,
@@ -54,6 +71,17 @@ export function createHands({ stage, cursor, sample, reduced, acting }: {
   const pointer = (type: string) => send(dragging!.control, type, dragging!.x + dragging!.at, dragging!.y);
   // The editor must have taken a press in before anything ends it, or it would stay held.
   const down = (act: () => void) => keepFocus(() => flushSync(act));
+  function fill(field: HTMLElement, value: string) {
+    // React ignores a value set through its own property, as it does for a repeated input.
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  const level = ({ min, max, value }: HTMLInputElement) => (Number(value) - Number(min)) / (Number(max) - Number(min) || 1);
+  function thumb(slider: HTMLElement) {
+    const { left, width } = slider.getBoundingClientRect();
+    // The middle of the thumb stops short of each end.
+    return left + 8 + level(slider as HTMLInputElement) * (width - 16);
+  }
   /** Where an element of the scene sits on the canvas. */
   function spot(element: string) {
     const board = get('board').getBoundingClientRect();
@@ -62,11 +90,15 @@ export function createHands({ stage, cursor, sample, reduced, acting }: {
     return { x: board.left + position.x / size.width * board.width, y: board.top + position.y / size.height * board.height };
   }
   return {
-    find, keepFocus,
+    find, keepFocus, watchFocus,
+    settle() {
+      restore();
+      held = null;
+    },
     scene: () => sample().controller.scene,
     edits: () => sample().controller.edits,
     jobs: () => sample().snapshot().jobs,
-    ready: () => sample().controller.ready && !!stage().querySelector('canvas'),
+    ready: () => sample().controller.ready && !!stage()?.querySelector('canvas'),
     usable: control => !!find(control) && !find(control)!.matches(':disabled'),
     pressed: control => find(control)?.getAttribute('aria-pressed') === 'true',
     value: control => (find(control) as HTMLTextAreaElement | undefined)?.value ?? '',
@@ -75,7 +107,8 @@ export function createHands({ stage, cursor, sample, reduced, acting }: {
       const node = get(control);
       node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       const { left, top, width, height } = node.getBoundingClientRect();
-      show(left + Math.min(width / 2, 110), top + height / 2);
+      cursor()?.classList.remove('dragging');
+      show(node.matches('[type=range]') ? thumb(node) : left + Math.min(width / 2, 110), top + height / 2);
     },
     press: () => { cursor()?.classList.add('press'); },
     click(control) {
@@ -95,10 +128,16 @@ export function createHands({ stage, cursor, sample, reduced, acting }: {
       setTimeout(() => cursor()?.classList.remove('press'), 300);
     },
     write(control, text) {
-      const field = get(control);
-      // React ignores a value set through its own property, as it does for a repeated input.
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text);
-      field.dispatchEvent(new Event('input', { bubbles: true }));
+      fill(get(control), text);
+    },
+    level: control => level(get(control) as HTMLInputElement),
+    slide(control, part) {
+      const node = get(control) as HTMLInputElement;
+      const [min, max] = [Number(node.min), Number(node.max)];
+      fill(node, String(Math.round(min + part * (max - min))));
+      cursor()?.classList.add('dragging');
+      const { top, height } = node.getBoundingClientRect();
+      show(thumb(node), top + height / 2);
     },
     grab(control) {
       const node = get(control);
@@ -121,6 +160,7 @@ export function createHands({ stage, cursor, sample, reduced, acting }: {
     release() {
       if (dragging) pointer('pointercancel');
       dragging = undefined;
+      held = null;
       const node = cursor();
       if (!node) return;
       node.hidden = true;

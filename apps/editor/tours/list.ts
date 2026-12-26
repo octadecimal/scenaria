@@ -1,7 +1,9 @@
 import type { Session } from '../home/http.ts';
 
 export type Listing = {
-  id: 'redesign' | 'arrange'; name: string; text: string; time: string; needsGeneration: boolean;
+  id: 'redesign' | 'arrange' | 'draw'; name: string; text: string; time: string; needsGeneration: boolean;
+  // The hosted app can't do it.
+  localOnly?: boolean;
   // Started by Play all, so the tours after this one follow by themselves.
   series?: boolean;
 };
@@ -10,10 +12,12 @@ export type Listing = {
 export const tours: readonly Listing[] = [
   { id: 'redesign', name: 'Redesign a prop', text: 'Describe a new look, compare it and apply it', time: 'About 1 min', needsGeneration: true },
   { id: 'arrange', name: 'Arrange the scene', text: 'Move, resize, lock and undo', time: 'About 1 min', needsGeneration: false },
+  { id: 'draw', name: 'Draw a shape change', text: 'Widen a base or add a part by drawing it', time: 'About 1 min', needsGeneration: true, localOnly: true },
 ];
 
 /** Every account can watch every tour. This says when it can't do the same on its own projects. */
-export function watchOnly({ needsGeneration }: Listing, session: Pick<Session, 'generationDisabled'>) {
+export function watchOnly({ needsGeneration, localOnly }: Listing, session: Pick<Session, 'generationDisabled' | 'localMaterialRouting'>) {
+  if (localOnly && !session.localMaterialRouting) return 'This runs only in the local app.';
   return needsGeneration && session.generationDisabled
     ? 'Generation is off for your account, so you can only watch this for now.' : undefined;
 }

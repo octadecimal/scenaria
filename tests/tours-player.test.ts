@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
-import { tours } from '../apps/editor/tours/list.ts';
+import { tours, watchOnly } from '../apps/editor/tours/list.ts';
 import { createPlayer, playingTime, type Hands, type Step } from '../apps/editor/tours/player.ts';
 import { arrangeSteps } from '../apps/editor/tours/arrange-steps.ts';
+import { drawSteps } from '../apps/editor/tours/draw-steps.ts';
 import { redesignSteps } from '../apps/editor/tours/redesign-steps.ts';
 
 const card = { body: '', side: 'left', before: 1000, after: 1000 } as const;
@@ -19,7 +20,7 @@ const steps: readonly Step[] = [
 function open(t: TestContext, { reduced = false, list = steps, series = false }: { reduced?: boolean; list?: readonly Step[]; series?: boolean } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   t.mock.method(console, 'error', () => {});
-  const page = { builds: 0, held: false, missing: '', log: [] as string[], text: '', clicked: new Set<string>(), drag: undefined as number | undefined, dragged: false, result: true, cursor: '', onward: 0 };
+  const page = { builds: 0, held: false, missing: '', log: [] as string[], text: '', clicked: new Set<string>(), drag: undefined as number | undefined, dragged: false, result: true, cursor: '', onward: 0, slid: [] as number[], settled: 0 };
   const reset = () => Object.assign(page, { text: '', clicked: new Set(), drag: undefined, dragged: false, log: [], cursor: '' });
   const see: Pick<Hands, 'usable' | 'pressed' | 'value'> = {
     usable: control => control !== page.missing && (control === 'candidate' ? page.result && page.clicked.has('generate')
@@ -37,6 +38,9 @@ function open(t: TestContext, { reduced = false, list = steps, series = false }:
       press() { page.cursor = 'pressing'; },
       click(control) { page.cursor = 'clicked'; page.clicked.add(control); page.log.push('click ' + control); },
       write(_, text) { page.text = text; },
+      level: () => page.slid.at(-1) ?? 0.2,
+      slide(_, part) { page.slid.push(part); },
+      settle() { page.settled++; },
       grab() { page.drag = 0; },
       drag(part) { page.drag = part; },
       drop() { page.drag = undefined; page.dragged = true; page.log.push('drop'); },
@@ -269,6 +273,33 @@ test('a pick aims at a scene element, presses and then picks it there', async t 
   assert.deepEqual(page.log, ['pick urn']);
 });
 
+test('a slider moves on from where it is, stops for a person, and moves at once when the tour hurries', async t => {
+  const { page, player, run, into, reach } = open(t, { list: [{ ...card, title: 'Slide', act: [{ slide: 'width', to: 0.6 }] }, { ...card, title: 'Last' }] });
+  await into(0, () => (page.slid.at(-1) ?? 0) > 0.4);
+  assert.ok(page.slid[0]! > 0.2 && page.slid[0]! < 0.25);
+  assert.deepEqual(page.slid, [...page.slid].sort());
+  player.takeOver();
+  const { length } = page.slid;
+  await run(5000);
+  assert.equal(page.slid.length, length);
+  page.slid = [];
+  player.next();
+  await reach(1);
+  assert.deepEqual(page.slid, [0.6]);
+  // Its actions are over, so focus is free again before anyone can move on.
+  assert.ok(page.settled > 0);
+});
+
+test('the drawing tour says when an account can’t do the same', () => {
+  const draw = tours.find(({ id }) => id === 'draw')!;
+  const local = { localMaterialRouting: true } as const;
+  assert.equal(watchOnly(draw, {}), 'This runs only in the local app.');
+  assert.equal(watchOnly(draw, { generationDisabled: true }), 'This runs only in the local app.');
+  assert.equal(watchOnly(draw, local), undefined);
+  assert.match(watchOnly(draw, { ...local, generationDisabled: true })!, /^Generation is off/);
+  for (const { id, ...listing } of tours) if (id !== 'draw') assert.equal(watchOnly({ id, ...listing }, {}), undefined);
+});
+
 const short: readonly Step[] = [{ ...card, title: 'Only' }];
 
 test('an end card that another tour follows stays about four seconds', async t => {
@@ -354,7 +385,7 @@ test('the arrange tour starts from where the sample’s urn is', async () => {
 });
 
 test('each tour takes 30 to 75 seconds, as the menu says', () => {
-  const lists = { redesign: redesignSteps, arrange: arrangeSteps };
+  const lists = { redesign: redesignSteps, arrange: arrangeSteps, draw: drawSteps };
   for (const { id, time } of tours) {
     const seconds = playingTime(lists[id]) / 1000;
     assert.ok(seconds >= 30 && seconds <= 75, id + ' takes ' + seconds + ' seconds');
