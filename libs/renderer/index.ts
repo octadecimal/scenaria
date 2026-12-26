@@ -1,6 +1,6 @@
 import { BufferImageSource, Container, Graphics, Matrix, Sprite, Texture, WebGLRenderer } from 'pixi.js';
 import { contains, Region, type Dimensions, type Point } from '../contracts/index.ts';
-import { clipCoverage, pixelAt, symbolImage, type Clip } from '../scene/index.ts';
+import { coveragePicture, pixelAt, symbolImage, type Clip } from '../scene/index.ts';
 import { layerPath, type View } from './views.ts';
 
 export { conceptView, sceneView, type View } from './views.ts';
@@ -137,16 +137,7 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
       const mask = clip.imageId === undefined ? undefined : images.get(clip.imageId);
       let raster = kept.get(key) ?? rasters.get(key);
       if (!raster || raster.mask !== mask) {
-        const at = clipCoverage(clip, images);
-        const coverage = new Uint8Array(size.width * size.height * 4);
-        for (let y = 0; y < size.height; y++) {
-          for (let x = 0; x < size.width; x++) {
-            const value = Math.round(at({ x: x + 0.5, y: y + 0.5 }) * 255);
-            coverage.fill(value, (y * size.width + x) * 4, (y * size.width + x) * 4 + 3);
-            coverage[(y * size.width + x) * 4 + 3] = 255;
-          }
-        }
-        raster = { mask, coverage };
+        raster = { mask, coverage: coveragePicture(clip, size, images) };
       }
       kept.set(key, raster);
       return raster.coverage;

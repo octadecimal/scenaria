@@ -44,23 +44,91 @@ export function pixelAt(m: Matrix) {
 /** A reel mask that is anything but a solid gray picture. Other kinds would read differently in a browser and in the worker. */
 export class ReelMaskError extends RangeError {}
 
-/** Clip coverage from 0 to 1 at a point in the same coordinates as the sprites. */
-export function clipCoverage({ transform, size: { width, height }, imageId }: Clip, images: ReadonlyMap<string, Uint8Array>) {
-  const locate = pixelAt(transform);
-  const mask = imageId === undefined ? undefined : images.get(imageId);
-  if (imageId !== undefined && mask?.length !== width * height * 4) {
-    throw new RangeError('Missing or incorrectly sized mask ' + imageId);
-  }
-  if (mask) for (let i = 0; i < mask.length; i += 4) {
-    if (mask[i] !== mask[i + 1] || mask[i] !== mask[i + 2] || mask[i + 3] !== 255) {
-      throw new ReelMaskError('Reel mask ' + imageId + ' must be a solid gray picture');
+type Mask = { pixels: Uint8Array; shown: Region };
+// Pictures never change once loaded, so each mask is read through only once.
+const masks = new WeakMap<Uint8Array, Mask>();
+
+function clipMask({ size: { width, height }, imageId }: Clip, images: ReadonlyMap<string, Uint8Array>): Mask | undefined {
+  if (imageId === undefined) return;
+  const pixels = images.get(imageId);
+  if (pixels?.length !== width * height * 4) throw new RangeError('Missing or incorrectly sized mask ' + imageId);
+  let mask = masks.get(pixels);
+  if (mask) return mask;
+  let left = width, top = height, right = 0, bottom = 0;
+  for (let y = 0, i = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, i += 4) {
+      if (pixels[i] !== pixels[i + 1] || pixels[i] !== pixels[i + 2] || pixels[i + 3] !== 255) {
+        throw new ReelMaskError('Reel mask ' + imageId + ' must be a solid gray picture');
+      }
+      if (!pixels[i]) continue;
+      if (x < left) left = x;
+      if (x >= right) right = x + 1;
+      if (y < top) top = y;
+      bottom = y + 1;
     }
   }
+  mask = { pixels, shown: { x: left, y: top, width: right - left, height: bottom - top } };
+  masks.set(pixels, mask);
+  return mask;
+}
+
+/** Clip coverage from 0 to 1 at a point in the same coordinates as the sprites. */
+export function clipCoverage(clip: Clip, images: ReadonlyMap<string, Uint8Array>) {
+  const { transform, size: { width, height } } = clip;
+  const locate = pixelAt(transform);
+  const mask = clipMask(clip, images)?.pixels;
   return (point: Point) => {
     const { u, v } = locate(point);
     if (u < 0 || v < 0 || u >= width || v >= height) return 0;
     return mask ? mask[(v * width + u) * 4]! / 255 : 1;
   };
+}
+
+const black = new Uint32Array(Uint8Array.of(0, 0, 0, 255).buffer)[0]!;
+const white = 0xffffffff;
+
+/**
+ * `clipCoverage` at every pixel center of a picture, as solid gray. The editor draws one at each
+ * step of a drag, so this repeats the arithmetic of `pixelAt` without a call or an object per pixel.
+ */
+export function coveragePicture(clip: Clip, { width, height }: Dimensions, images: ReadonlyMap<string, Uint8Array>) {
+  const { transform } = clip;
+  const { a, b, c, d, tx, ty } = transform;
+  // `clipCoverage` compares whole pixels, so it shows all of a pixel that an opening's edge cuts.
+  const size = { width: Math.ceil(clip.size.width), height: Math.ceil(clip.size.height) };
+  const mask = clipMask(clip, images);
+  const determinant = a * d - b * c;
+  if (!determinant || !Number.isFinite(determinant)) throw new RangeError('Invalid transform');
+  const picture = new Uint32Array(width * height).fill(black);
+  const bytes = new Uint8Array(picture.buffer);
+  const shown = mask?.shown ?? { x: 0, y: 0, ...size };
+  if (shown.width <= 0) return bytes;
+  // The mask is solid gray already, so whole pixels can be copied from it.
+  const pixels = mask && (mask.pixels.byteOffset % 4 ? mask.pixels.slice() : mask.pixels);
+  const source = pixels && new Uint32Array(pixels.buffer, pixels.byteOffset, pixels.length / 4);
+  // Nothing shows outside this box. The extra pixel on each side allows for rounding.
+  const corners = [shown.x, shown.x + shown.width].flatMap(x =>
+    [shown.y, shown.y + shown.height].map(y => transformPoint(transform, { x, y })));
+  const xs = corners.map(p => p.x);
+  const ys = corners.map(p => p.y);
+  const x0 = Math.max(0, Math.floor(Math.min(...xs)) - 1);
+  const y0 = Math.max(0, Math.floor(Math.min(...ys)) - 1);
+  const x1 = Math.min(width, Math.ceil(Math.max(...xs)) + 1);
+  const y1 = Math.min(height, Math.ceil(Math.max(...ys)) + 1);
+  for (let y = y0; y < y1; y++) {
+    const dy = y + 0.5 - ty;
+    const across = c * dy;
+    const down = a * dy;
+    for (let x = x0; x < x1; x++) {
+      const dx = x + 0.5 - tx;
+      const u = (d * dx - across) / determinant;
+      const v = (down - b * dx) / determinant;
+      if (u >= 0 && v >= 0 && u < size.width && v < size.height) {
+        picture[y * width + x] = source ? source[Math.floor(v) * size.width + Math.floor(u)]! : white;
+      }
+    }
+  }
+  return bytes;
 }
 
 /** Each reel repeats after this many cells: its own symbols, then the provisional set twice. */
