@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Divider, FieldError } from '../../libs/ui/index.tsx';
+import { tour } from './tours/controls.ts';
 
 type Side = 'Chat' | 'Inspector';
 
@@ -247,7 +248,7 @@ export function Workbench({
       onChange={value => setPreferred(previous => ({ ...previous, [side]: value }))} />;
     return <div className={`workbench-side ${left ? 'left' : 'right'}`}>
       {!left && divider}
-      <section id={id} aria-label={side} className={'workbench-pane' + (left ? '' : ' workspace-inspector')}
+      <section {...!left && tour('inspector')} id={id} aria-label={side} className={'workbench-pane' + (left ? '' : ' workspace-inspector')}
         hidden={!open[side]} style={{ width: overlay ? 420 : fitted[side] }}
         onFocusCapture={event => {
           if (!event.target.closest('.workbench-collapse')) {
@@ -305,7 +306,7 @@ export function Workbench({
     </header>
     <div className={overlay ? 'workbench-body overlay' : 'workbench-body'}>
       {pane('Chat', chat, chatHeader, chatFooter)}
-      <section className="workbench-scene" aria-label="Scene canvas" tabIndex={-1} ref={activeScene}>
+      <section {...tour('scene')} className="workbench-scene" aria-label="Scene canvas" tabIndex={-1} ref={activeScene}>
         {canvas}
         {errorPane === 'Scene' && errorNotice}
         {!overlay && sceneFooter}

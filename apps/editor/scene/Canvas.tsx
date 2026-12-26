@@ -4,6 +4,7 @@ import type { BuiltScene, Placement, Point } from '../../../libs/contracts/index
 import { createSceneRenderer, sceneView, type View } from '../../../libs/renderer/index.ts';
 import { drawScene, transformPoint } from '../../../libs/scene/index.ts';
 import { Button, Divider, FieldError } from '../../../libs/ui/index.tsx';
+import { tour } from '../tours/controls.ts';
 import type { Change } from './revisions.ts';
 
 type Renderer = Awaited<ReturnType<typeof createSceneRenderer>>;
@@ -263,7 +264,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
           {!error && inspection?.sides && <div className="scene-comparison-labels">
             <span>{inspection.sides[0]}</span><span>{inspection.sides[1]}</span>
           </div>}
-          {(before || inspection?.before) && <Divider label="Compare scenes" controls={id} axis="x" className="ember-comparison-divider"
+          {(before || inspection?.before) && <Divider {...tour('divider')} label="Compare scenes" controls={id} axis="x" className="ember-comparison-divider"
             value={split} min={0} max={100} step={5} unitsPerPixel={() => 100 / (host.current?.clientWidth || 1)}
             onChange={setSplit} />}
         </div>

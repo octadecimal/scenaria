@@ -1,0 +1,91 @@
+import type { Control } from './controls.ts';
+import type { Hands } from './player.ts';
+import type { Sample } from './sample.ts';
+
+// No real pointer has this ID, so a person's own moves never join the tour's drag.
+const pointerId = 90210;
+
+/** Works the sample's real controls. Its events are the page's own, so the browser marks them as untrusted. */
+export function createHands({ stage, cursor, sample, reduced }: {
+  stage: () => HTMLElement; cursor: () => HTMLElement | null; sample: () => Sample; reduced: () => boolean;
+}): Hands & { find: (control: Control) => HTMLElement | undefined; keepFocus: (act: () => void) => void } {
+  let dragging: { control: HTMLElement; x: number; y: number; width: number; at: number } | undefined;
+  const find = (control: Control) => [...stage().querySelectorAll<HTMLElement>(`[data-tour="${control}"]`)]
+    .find(node => node.getClientRects().length > 0);
+  function get(control: Control) {
+    const node = find(control);
+    if (!node) throw new Error('The tour can’t find ' + control);
+    return node;
+  }
+  function show(x: number, y: number) {
+    const node = cursor();
+    if (!node || reduced()) return;
+    node.hidden = false;
+    node.style.transform = `translate(${x}px, ${y}px)`;
+  }
+  /** The tour's own actions must not take keyboard focus from the card. */
+  function keepFocus(act: () => void) {
+    const held = document.activeElement;
+    act();
+    setTimeout(() => {
+      if (held instanceof HTMLElement && held.isConnected && document.activeElement !== held &&
+        stage().contains(document.activeElement)) held.focus({ preventScroll: true });
+    });
+  }
+  function pointer(type: string) {
+    const { control, x, y, at } = dragging!;
+    control.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, pointerType: 'mouse', isPrimary: true,
+      button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' || type === 'pointercancel' ? 0 : 1, clientX: x + at, clientY: y }));
+  }
+  return {
+    find, keepFocus,
+    scene: () => sample().controller.scene,
+    ready: () => sample().controller.ready && !!stage().querySelector('canvas'),
+    usable: control => !!find(control) && !find(control)!.matches(':disabled'),
+    pressed: control => find(control)?.getAttribute('aria-pressed') === 'true',
+    value: control => (find(control) as HTMLTextAreaElement | undefined)?.value ?? '',
+    reveal: control => { find(control)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); },
+    point(control) {
+      const node = get(control);
+      node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      const { left, top, width, height } = node.getBoundingClientRect();
+      show(left + Math.min(width / 2, 110), top + height / 2);
+    },
+    press: () => { cursor()?.classList.add('press'); },
+    click(control) {
+      keepFocus(() => get(control).click());
+      setTimeout(() => cursor()?.classList.remove('press'), 300);
+    },
+    write(control, text) {
+      const field = get(control);
+      // React ignores a value set through its own property, as it does for a repeated input.
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    },
+    grab(control) {
+      const node = get(control);
+      const { left, top, width, height } = node.getBoundingClientRect();
+      cursor()?.classList.add('dragging');
+      dragging = { control: node, x: left + width / 2, y: top + height / 2, width: node.parentElement!.clientWidth, at: 0 };
+      keepFocus(() => pointer('pointerdown'));
+    },
+    drag(part) {
+      dragging!.at = part * dragging!.width;
+      pointer('pointermove');
+      show(dragging!.x + dragging!.at, dragging!.y);
+    },
+    drop() {
+      pointer('pointerup');
+      dragging = undefined;
+      cursor()?.classList.remove('dragging');
+    },
+    release() {
+      if (dragging) pointer('pointercancel');
+      dragging = undefined;
+      const node = cursor();
+      if (!node) return;
+      node.hidden = true;
+      node.classList.remove('press', 'dragging');
+    },
+  };
+}

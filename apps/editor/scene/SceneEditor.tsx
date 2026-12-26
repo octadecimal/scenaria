@@ -1,4 +1,4 @@
-import { BrandMark } from '../BrandMark.tsx';
+import { Brand } from '../BrandMark.tsx';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Button, FieldError } from '../../../libs/ui/index.tsx';
 import { Workbench, WorkbenchSection, type PaneDestination } from '../Workbench.tsx';
@@ -8,6 +8,7 @@ import { SceneController, type Session } from './controller.ts';
 import { Conflict, History } from './History.tsx';
 import { Inspector } from './Inspector.tsx';
 import type { Review } from './revisions.ts';
+import { tour } from '../tours/controls.ts';
 import './scene.css';
 
 export function SceneEditor({ controller, session, artwork, title, chat, controls, production }: {
@@ -118,7 +119,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     return <ul className="layer-list">{ids.map(id => {
       const node = elements.find(e => e.id === id)!;
       return <li key={id}><div className="scene-layer">
-        <Button tone="quiet" aria-label={node.name} aria-pressed={id === selected}
+        <Button {...tour(`layer-${id}`)} tone="quiet" aria-label={node.name} aria-pressed={id === selected}
           onClick={() => { select(id); show(false); compare(undefined); }}>
           <span className={'layer-mark ' + node.kind} /><span className="workbench-layer-name">{node.name}</span>
           {!scene.layouts.landscape.placements[id]!.visible && <small>Hidden</small>}
@@ -132,13 +133,12 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     })}</ul>;
   }
 
-  const brand = <a className="brand" href="/" aria-label="Scenaria Home"><BrandMark />Scenaria</a>;
   return <main className="ember scenaria scene-editor">
     {!owner ? <>
-      <header className="app-bar">{brand}<span className="app-status" role="status">Account changed · paused</span>{controls}</header>
+      <header className="app-bar"><Brand /><span className="app-status" role="status">Account changed · paused</span>{controls}</header>
       <p className="panel-copy">Return to the original account to resume this scene.</p>
     </> : <Workbench
-        identity={<>{brand}<span className="app-location">{title}</span></>}
+        identity={<><Brand /><span className="app-location">{title}</span></>}
         status={<>
           {(error || controller.snapshotError) && <div className="scene-notices">
             {error && <FieldError id="save-error">{error}</FieldError>}
@@ -159,8 +159,8 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         }}
         {...(element && { selection: element.name })}
         toolbar={<>
-          <Button disabled={!controller.canUndo || !editable} onClick={() => controller.step('undo')}>Undo</Button>
-          <Button disabled={!controller.canRedo || !editable} onClick={() => controller.step('redo')}>Redo</Button>
+          <Button {...tour('undo')} disabled={!controller.canUndo || !editable} onClick={() => controller.step('undo')}>Undo</Button>
+          <Button {...tour('redo')} disabled={!controller.canRedo || !editable} onClick={() => controller.step('redo')}>Redo</Button>
           <Button disabled={!element || !!current || !!conflict || !!inspection} aria-pressed={solo && !!element}
             onClick={() => isolate(!solo)}>Solo</Button>
           <Button disabled={!!conflict || !!inspection || production?.pending} aria-pressed={history}

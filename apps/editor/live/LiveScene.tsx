@@ -17,6 +17,7 @@ import { useConversationChat } from './ConversationChat.tsx';
 import { projectConversation, type ComparisonMethod, type ConversationComparison } from './conversation.ts';
 import { Thumbnail, useThumbnails } from './Thumbnail.tsx';
 import type { Access, DocumentSession, SceneClient } from './session.ts';
+import { tour } from '../tours/controls.ts';
 import { shapeRoom } from '../../../libs/shapes/index.ts';
 import { cutoutIn, drawingRoom, savedDrawing, SideBySide, useShapeStep, type ShapeRequest } from './shape.tsx';
 
@@ -731,14 +732,14 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         <Button aria-pressed={sideBySide} onClick={() => setSideBySide(true)}>Side by side</Button>
         <Button aria-pressed={!sideBySide} onClick={() => { isolate(false); setSideBySide(false); }}>In scene</Button>
       </div> : <div className="scene-row">
-        <Button aria-pressed={isolated} onClick={() => isolate(true)}>Isolated</Button>
-        <Button aria-pressed={!isolated} onClick={() => isolate(false)}>In scene</Button>
+        <Button {...tour('isolated')} aria-pressed={isolated} onClick={() => isolate(true)}>Isolated</Button>
+        <Button {...tour('in-scene')} aria-pressed={!isolated} onClick={() => isolate(false)}>In scene</Button>
       </div>)}
       {item && !redesign && <>
         {outdated ? <Button disabled={pending} onClick={() => compareCandidate(item.artwork.variant.id, item.jobId, selected)}>
           Compare latest placement</Button>
           : item.superseded ? <p>Another version is selected. This candidate is preserved.</p>
-          : <Button tone="primary" disabled={!ready || pending || item.current === item.artwork.variant.id}
+          : <Button {...tour('apply')} tone="primary" disabled={!ready || pending || item.current === item.artwork.variant.id}
             onClick={() => {
             controller.applyCandidate(item.currentRevision, document.apply(item, true));
             select(selected);
@@ -821,7 +822,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
           await document.image(variant.sourceId, variant.crop.source);
           return { kind: 'mask', id: variant.id, marks: [] };
         })}>Refine cutout</Button>}
-      {candidates.map(({ variantId, jobId }, i) => <Button key={jobId} disabled={pending}
+      {candidates.map(({ variantId, jobId }, i) => <Button key={jobId} {...!i && tour('candidate')} disabled={pending}
         onClick={() => compareCandidate(variantId, jobId)}>Compare candidate {i + 1}</Button>)}
     </>}
   </div>;
@@ -918,7 +919,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
       </div> : shape.step ? <div className="conversation-composer">
         <p>{painting.has(shape.step.elementId) ? 'Working on ' + shape.step.name + '.'
           : 'Drawing a change. Finish or close it in the Inspector to write a new prompt.'}</p>
-      </div> : !inspection && !account.generationDisabled && <div className="conversation-composer">
+      </div> : !inspection && !account.generationDisabled && <div {...tour('composer')} className="conversation-composer">
       {!account.generationDisabled && element?.kind === 'prop' && variant && !inspection && (() => {
         // Without the local worker only a shape request is named, to say why it falls back.
         const planned = prompt.trim() ? planRefinementRoute(prompt, element.name, variant, !!account.localMaterialRouting, !!room) : undefined;
@@ -926,7 +927,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         const plannedRoute = account.localMaterialRouting || fallback ? planned : undefined;
         const draws = plannedRoute?.kind === 'shape';
         return <>
-        <label>Refine {element.name}<textarea className="live-prompt" aria-label="Refinement prompt" rows={2}
+        <label>Refine {element.name}<textarea {...tour('prompt')} className="live-prompt" aria-label="Refinement prompt" rows={2}
           placeholder="Describe how the finished prop should look…"
           value={prompt} maxLength={8192} onChange={e => {
             const text = e.target.value;
@@ -949,7 +950,7 @@ export function LiveScene({ controller, document, project, snapshot, status, inf
         </p>}
         {draws ? <Button tone="primary" disabled={!ready || !canGenerate || pending || painting.has(selected)}
           onClick={() => draw(selected, prompt.trim())}>Draw the change</Button>
-          : <Button disabled={!ready || !canGenerate || !prompt.trim()}
+          : <Button {...tour('generate')} disabled={!ready || !canGenerate || !prompt.trim()}
             onClick={() => refine({ kind: 'prompt', prompt })}>Generate variant</Button>}
         {saved && account.localMaterialRouting && <Button tone="quiet" disabled={!ready || !canGenerate || pending}
           onClick={() => draw(selected, saved.prompt, saved.drawing)}>

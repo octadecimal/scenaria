@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ButtonHTMLAttributes } from 'react';
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type PointerEvent } from 'react';
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   tone?: 'primary' | 'quiet';
@@ -40,7 +40,12 @@ export function PanelToggle({ label, expanded, controls, onToggle }: {
   </span>;
 }
 
-export function Divider({ label, controls, axis, value, min, max, step, unitsPerPixel = 1, onChange, className }: {
+/** A page can't capture a pointer it made up, so a tour's simulated drag goes on without. */
+export function capturePointer({ isTrusted, currentTarget, pointerId }: PointerEvent) {
+  if (isTrusted) currentTarget.setPointerCapture(pointerId);
+}
+
+export function Divider({ label, controls, axis, value, min, max, step, unitsPerPixel = 1, onChange, className, ...marks }: {
   label: string;
   controls: string;
   axis: 'x' | 'y';
@@ -55,7 +60,10 @@ export function Divider({ label, controls, axis, value, min, max, step, unitsPer
   const drag = useRef<{ id: number; origin: number; start: number; scale: number } | null>(null);
   const change = (next: number) => onChange(Math.round(Math.max(min, Math.min(max, next))));
   const coordinate = ({ clientX, clientY }: { clientX: number; clientY: number }) => axis === 'x' ? clientX : clientY;
-  return <div
+  const end = (event: PointerEvent) => {
+    if (drag.current?.id === event.pointerId) drag.current = null;
+  };
+  return <div {...marks}
     className={['ember-divider', className].filter(Boolean).join(' ')}
     role="separator"
     tabIndex={0}
@@ -68,7 +76,7 @@ export function Divider({ label, controls, axis, value, min, max, step, unitsPer
     onPointerDown={event => {
       if (event.button !== 0 || drag.current) return;
       event.currentTarget.focus();
-      event.currentTarget.setPointerCapture(event.pointerId);
+      capturePointer(event);
       const scale = typeof unitsPerPixel === 'function' ? unitsPerPixel() : unitsPerPixel;
       drag.current = { id: event.pointerId, origin: coordinate(event), start: value, scale };
     }}
@@ -76,9 +84,9 @@ export function Divider({ label, controls, axis, value, min, max, step, unitsPer
       const active = drag.current;
       if (active?.id === event.pointerId) change(active.start + (coordinate(event) - active.origin) * active.scale);
     }}
-    onLostPointerCapture={event => {
-      if (drag.current?.id === event.pointerId) drag.current = null;
-    }}
+    onPointerUp={end}
+    onPointerCancel={end}
+    onLostPointerCapture={end}
     onKeyDown={event => {
       const direction = typeof unitsPerPixel === 'number' ? Math.sign(unitsPerPixel) : 1;
       const keys: Record<string, number> = axis === 'x'

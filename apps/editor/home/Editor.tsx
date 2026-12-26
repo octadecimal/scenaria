@@ -5,6 +5,8 @@ import { Id } from '../../../libs/contracts/index.ts';
 import { Button, FieldError } from '../../../libs/ui/index.tsx';
 import { conceptRequest, Created, denied, Project, read, readSession, request, Session } from './http.ts';
 import { SignIn, type SignInPhase } from './SignIn.tsx';
+import type { Listing } from '../tours/list.ts';
+import { Tours, type Loaded, type OpenScene as Opened } from '../tours/Menu.tsx';
 import '../workspace.css';
 import './home.css';
 
@@ -13,7 +15,7 @@ const ProjectReview = lazy(async () => {
   await import('pixi.js/unsafe-eval');
   return import('./Review.tsx');
 });
-export const OpenScene = createContext<RefObject<{ readonly dirty: boolean } | null> | null>(null);
+export const OpenScene = createContext<RefObject<Opened | null> | null>(null);
 const route = Id.safeParse(/^\/project\/([^/]+)\/?$/.exec(location.pathname)?.[1]);
 const loading = <p className="panel-copy" role="status">Connecting to Scenaria…</p>;
 
@@ -28,7 +30,7 @@ export function Frame({ status, children }: { status?: ReactNode; children: Reac
 }
 
 function Home({ status, session, signal, expire }: {
-  status: ReactNode; session: Session; signal: AbortSignal; expire: () => void;
+  status: (creating: boolean) => ReactNode; session: Session; signal: AbortSignal; expire: () => void;
 }) {
   const [projects, setProjects] = useState<Project[]>();
   const [error, setError] = useState('');
@@ -50,7 +52,7 @@ function Home({ status, session, signal, expire }: {
     })();
   }, [session, signal, expire]);
 
-  return <Frame status={status}><div className="workspace-home">
+  return <Frame status={status(busy)}><div className="workspace-home">
     {session.generationDisabled ? <section>
       <h1>Open a saved project</h1>
       <p className="home-description">You can edit and save existing scenes.</p>
@@ -99,7 +101,9 @@ function Home({ status, session, signal, expire }: {
 }
 
 export function Editor() {
-  const scene = useRef<{ readonly dirty: boolean } | null>(null);
+  const scene = useRef<Opened | null>(null);
+  // A tour plays over whatever is open. Its count makes every start a new one.
+  const [tour, setTour] = useState<{ listing: Listing; loaded: Loaded; count: number }>();
   const [session, setSession] = useState<Session>();
   const [signInPhase, setSignInPhase] = useState<SignInPhase>();
   const [privacy, setPrivacy] = useState<{ resume?: () => void }>();
@@ -188,7 +192,11 @@ export function Editor() {
     // A delayed broadcast can belong to a previous login. Keep drafts hidden
     // until we verify this exact session, including in a background tab.
     channel.onmessage = event => {
-      if (session.account) flushSync(() => setPrivacy({}));
+      if (session.account) flushSync(() => {
+        setPrivacy({});
+        // Whatever the other tab did, come back to the page itself.
+        setTour(undefined);
+      });
       if (session.account && event.data === 'signing-out') {
         // The sender may close before the server revokes the session.
         signOut = 'pending';
@@ -222,6 +230,7 @@ export function Editor() {
       setSession(next);
     }} />;
 
+  const { username } = session.account;
   async function signOut() {
     if (!session || signal.aborted) return;
     if (scene.current?.dirty && !window.confirm('Sign out and discard unsaved scene changes?')) return;
@@ -236,20 +245,30 @@ export function Editor() {
       setError('Could not verify sign-out. Reconnect and check your account.');
     }
   }
-  const status = <span className="user-menu">
+  const tours = (creating = false, opened?: () => void) => <Tours {...{ session, scene, opened }} disabled={creating}
+    start={(listing, loaded) => setTour(previous => ({ listing, loaded, count: (previous?.count ?? 0) + 1 }))} />;
+  function exitTour() {
+    flushSync(() => setTour(undefined));
+    [...document.querySelectorAll<HTMLElement>('.tour-button')].find(button => button.getClientRects().length)?.focus();
+  }
+  // The page moves to a new project by itself, so no tour can start meanwhile.
+  const status = (creating = false) => <span className="user-menu">
+    {tours(creating)}
     {session.generationDisabled && <span>Generation is disabled</span>}
-    {session.account.username}
+    {username}
     <Button tone="quiet" onClick={signOut}>Sign out</Button></span>;
   return <>
     {privacy && <Frame>{privacy.resume ? <div className="workspace-home">
       <p role="status">Sign-out is unconfirmed. Your session is still active.</p>
       <Button onClick={privacy.resume}>Continue session</Button>
     </div> : loading}</Frame>}
-    <OpenScene.Provider value={scene}><Activity mode={privacy ? 'hidden' : 'visible'}>
+    <OpenScene.Provider value={scene}><Activity mode={privacy || tour ? 'hidden' : 'visible'}>
       {route.success
         ? <Suspense fallback={<Frame>{loading}</Frame>}><ProjectReview id={route.data} session={session}
-            signal={signal} expire={expire} status={status} /></Suspense>
+            signal={signal} expire={expire} status={status()} /></Suspense>
         : <Home session={session} signal={signal} expire={expire} status={status} />}
     </Activity></OpenScene.Provider>
+    {tour && <tour.loaded.Tour key={tour.count} listing={tour.listing} pictures={tour.loaded.pictures} session={session}
+      tours={opened => tours(false, opened)} exit={exitTour} />}
   </>;
 }
