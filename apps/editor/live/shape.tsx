@@ -503,9 +503,7 @@ export function useShapeStep({ scene, files, drawings, load, paint, ready, runni
     if (!move || !part || !room) return;
     event.preventDefault();
     const [dx, dy] = [move[0]! * 4, move[1]! * 4];
-    const target = event.currentTarget;
     movePart(nudgePart(part, room, dx, dy, event.shiftKey));
-    requestAnimationFrame(() => target.focus());
   }
   const saved = (): SavedDrawing | undefined => step && ops.length
     ? { variantId: step.variantId, prompt: step.prompt, drawing: { room: step.found.room, ops } } : undefined;
