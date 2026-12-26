@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto';
 import sharp from 'sharp';
 import { OperationInput, OperationResult, Region, contains } from '../contracts/index.ts';
 import { expandCrop, guidance, lighting, lightingClearance, punch, type PriorMask } from './masks.ts';
-import { lookupLayer, ProviderError, segmenter, selectLayerWorkflow } from './workflows.ts';
+import { lookupLayer, ProviderError, reelAreaPrompt, segmenter, selectLayerWorkflow } from './workflows.ts';
 import { recoverRails } from './rails.ts';
 import { recoverMolding } from './molding.ts';
 import { boundaryPlate } from './boundary-plate.ts';
@@ -15,6 +15,7 @@ import { repairFlatRegions, sceneryGuide } from './scenery.ts';
 import { recoverSupport } from './support.ts';
 import { registerFrame } from './frame-registration.ts';
 import { validatePropSilhouette } from './prop-silhouette.ts';
+import { chooseKeyColor, findReelArea, type ReelAreaRefusal } from './reel-area.ts';
 import { restorePropSupport } from './prop-support.ts';
 
 type Layer = Exclude<OperationInput['operation'], { kind: 'concept' }>;
@@ -32,12 +33,25 @@ export class InvalidLayerArtwork extends ProviderError {
   constructor() { super('failed', 'Missing or damaged layer artwork'); }
 }
 
-export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerResolver | undefined, signal: AbortSignal) {
+/** The check found no reel area. `painted` is the RGBA picture it judged. */
+export class ReelAreaRefused extends ProviderError {
+  readonly refusal: ReelAreaRefusal;
+  readonly painted: Uint8Array;
+
+  constructor(refusal: ReelAreaRefusal, message: string, painted: Uint8Array) {
+    super('failed', message);
+    this.refusal = refusal;
+    this.painted = painted;
+  }
+}
+
+export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerResolver | undefined, signal: AbortSignal,
+  find: typeof lookupLayer = lookupLayer) {
   const parsed = OperationInput.safeParse(raw);
   if (!parsed.success || parsed.data.operation.kind === 'concept') reject('Invalid layer request');
   const { workflow, operation, requestId } = parsed.data;
   selectLayerWorkflow(operation.kind, workflow);
-  const entry = lookupLayer(workflow);
+  const entry = find(workflow);
   if (!entry) throw new ProviderError('unavailable', 'Recorded layer workflow unavailable');
   if (typeof resolve !== 'function') reject('Missing layer source resolver');
   const size = operation.dimensions;
@@ -45,6 +59,7 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
   if (width > 2048 || height > 2048 || width * height > 1_572_864
     || ('prompt' in operation && operation.prompt.length > 8192)
     || (operation.kind === 'inpaint' && (width % 16 || height % 16 || operation.regions.length > 64))
+    || (operation.kind === 'reelArea' && (width % 16 || height % 16))
     || (operation.kind === 'refine' && operation.marks.reduce((n, m) => n + m.points.length, 0) > 16384)) {
     reject('Unsupported layer inputs');
   }
@@ -71,6 +86,26 @@ export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerR
   const settings = drawing ? { ...entry.settings, denoise: drawingDenoise(drawing) } : entry.settings;
   const base = { requestId, workflow, provider: 'comfyui', model };
   const image = prefix + '.png';
+  if (operation.kind === 'reelArea') {
+    const key = chooseKeyColor(source);
+    const prompt = reelAreaPrompt(key.name);
+    const graph = entry.graph({ seed, dimensions: size, model, settings, prompt }, prefix);
+    const bytes = await sharp(source, { raw: { ...size, channels: 4 } }).png().toBuffer();
+    return {
+      workflow, graph, output: '8', size, upload: { image, bytes },
+      async finish(painted: Uint8Array) {
+        const area = findReelArea(source, painted, size, key);
+        if (!area.mask) throw new ReelAreaRefused(area.refusal, area.message, painted);
+        const rgba = new Uint8Array(source.length).fill(255);
+        for (let i = 0; i < area.mask.length; i++) rgba.fill(area.mask[i]!, i * 4, i * 4 + 3);
+        return {
+          result: OperationResult.parse({ ...base, dimensions: size, rgba }),
+          provenance: { ...base, operation, seed, settings: { ...settings, keyColor: key.name, prompt }, processing },
+          variant: undefined,
+        };
+      },
+    };
+  }
   if (operation.kind === 'inpaint' && processing === 'scenery-v1') {
     const graph = entry.graph({ seed, dimensions: size, model, settings, prompt: operation.prompt }, prefix);
     return {

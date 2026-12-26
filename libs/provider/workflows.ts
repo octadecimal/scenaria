@@ -57,7 +57,7 @@ export type Graph = Record<string, { class_type: string; inputs: Record<string, 
 const fluxNodes = ['CheckpointLoaderSimple', 'CLIPTextEncode', 'FluxGuidance', 'KSampler', 'VAEDecode', 'SaveImage'];
 export const segmenter = 'BiRefNet-general';
 const layerIds = { extract: 'biref-cut', refine: 'guided-mask', regenerate: 'flux-variant',
-  inpaint: 'flux-empty', reconstruct: 'flux-plate' } as const;
+  inpaint: 'flux-empty', reconstruct: 'flux-plate', reelArea: 'flux-reel-area' } as const;
 const sceneryId = 'flux-scenery';
 const artworkId = 'flux-artwork';
 const controlId = 'flux-control';
@@ -86,7 +86,7 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
     throw new ProviderError('failed', 'Mismatched layer workflow');
   }
   if (parsed.data && choice !== 'latest') return parsed.data;
-  if (id === sceneryId || id === controlId || id === kontextId || id === outlineId) return { id, version: 'v1' };
+  if ([sceneryId, controlId, kontextId, outlineId, layerIds.reelArea].includes(id)) return { id, version: 'v1' };
   if (id === 'biref-cut' || id === 'flux-variant') return { id, version: 'v4' };
   const version = id === 'flux-plate' ? 'v6' : 'v2';
   return { id, version };
@@ -102,13 +102,15 @@ type Entry = {
   model: string;
   settings: typeof settings;
   localRedesign?: { checkpoints: string; controlnet?: string; diffusion_models?: string };
+  /** Model files of the concept-layer workflows, which have their own grant. */
+  conceptLayers?: { checkpoints: string; diffusion_models: string };
   nodes: string[];
   graph: (input: FluxInputs, prefix: string) => Graph;
 };
 export type CutoutProcessing = 'cutout-v1' | 'cutout-v2' | 'cutout-v4' | 'cutout-v6' | 'design-v2' | 'artwork-v2'
   | 'design-control-v1' | 'design-kontext-v1' | 'design-outline-v1';
 type LocalProcessing =
-  | { processing: 'plate-v4' | 'plate-v8' | 'scenery-v1' }
+  | { processing: 'plate-v4' | 'plate-v8' | 'scenery-v1' | 'reel-area-v1' }
   | { processing: CutoutProcessing; lighting: 'silhouette-v1' };
 
 const reconstruct: Entry = {
@@ -162,6 +164,11 @@ const localFill: Entry = {
 // Workflow versions pin both the remote graph and the local pixel algorithms.
 const layers = new Map<string, Entry & LocalProcessing>([
   [sceneryId + '/v1', { ...concept, processing: 'scenery-v1' }],
+  [layerIds.reelArea + '/v1', {
+    model: kontext.unet, settings: kontext, processing: 'reel-area-v1', graph: kontextEdit,
+    conceptLayers: { checkpoints: model, diffusion_models: kontext.unet },
+    nodes: [...concept.nodes, 'LoadImage', 'UNETLoader', 'VAEEncode', 'ReferenceLatent'],
+  }],
   [artworkId + '/v2', { ...isolatedArtwork, processing: 'artwork-v2', lighting: 'silhouette-v1' }],
   ['flux-plate/v6', { ...localFill, processing: 'plate-v8' }],
   ['flux-empty/v2', { ...empty, processing: 'plate-v4' }],
@@ -240,6 +247,11 @@ function outlineGraph(record: FluxInputs, prefix: string) {
 }
 
 function kontextGraph(record: FluxInputs, prefix: string) {
+  return segmentOutput(kontextEdit(record, prefix));
+}
+
+// Kontext edits the whole uploaded picture as the prompt asks.
+function kontextEdit(record: FluxInputs, prefix: string) {
   // The trial checkpoint supplies CLIP and VAE only. Sample with the separate Kontext UNET.
   const graph = fluxV1({ ...record, model: kontext.checkpoint }, prefix);
   graph['9'] = { class_type: 'LoadImage', inputs: { image: prefix + '.png' } };
@@ -248,7 +260,15 @@ function kontextGraph(record: FluxInputs, prefix: string) {
   graph['15'] = { class_type: 'ReferenceLatent', inputs: { conditioning: ['3', 0], latent: ['14', 0] } };
   graph['6']!.inputs.model = ['13', 0];
   graph['6']!.inputs.positive = ['15', 0];
-  return segmentOutput(graph);
+  return graph;
+}
+
+/** Fixed wording. Only the key color varies, and nothing is named from the concept. */
+export function reelAreaPrompt(color: string) {
+  return 'Fill the whole area inside the frame in the middle of the picture, where the reels of a slot machine '
+    + `would show, with one flat solid ${color} color, right up to the inner edge of the frame on every side. `
+    + 'Keep the frame itself and everything outside it exactly as it is, in the same place and at the same size, '
+    + 'with the same colors, lighting and painted style.';
 }
 
 function segmentOutput(graph: Graph) {

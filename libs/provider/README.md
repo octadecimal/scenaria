@@ -420,3 +420,117 @@ preserving unwanted colors. Compare candidates before applying them.
 
 Run `node --test libs/provider/tests/*.test.ts` offline. See the
 [engineering runs](layer-proof.md) for safe prompts and limitations.
+
+## Reel area of a concept
+
+`flux-reel-area/v1` asks FLUX.1 Kontext to paint the inside of a frame one flat
+key color, then finds that area. Its input is the `reelArea` operation: a
+picture with the foreground removed, whose sides are multiples of 16. The
+resolver returns it as `source`. The result's `rgba` is the reel mask as gray:
+255 where symbols may show, 0 where they may not, and one pixel of softening on
+each side of the edge. The layer evidence keeps the painted picture, the seed,
+the key color and the wording.
+
+The workflow has its own grant, `localConceptLayers`. Without it the workflow
+probes as `unknown_workflow` and nothing is sent. The test harnesses' grants
+don't turn it on. In the worker it follows `localMaterialRouting`, which needs
+a loopback provider and which the packaged worker never sets. It uses core
+ComfyUI 0.25.0 nodes, `flux1-dev-fp8.safetensors` in checkpoints and
+`flux1-dev-kontext_fp8_scaled.safetensors` in diffusion models. Kontext shares
+the FLUX.1 dev non-commercial license.
+
+The wording is fixed and names nothing from the concept. The key color is the
+one of bright green, magenta, blue and yellow that the picture uses least.
+
+### The check
+
+[`findReelArea`](reel-area.ts) is pure: the picture, the painted result and the
+key color in, a mask or a refusal out. It works in three steps.
+
+1. **What was painted.** A pixel counts when it changed, its hue matches the key
+   color and the color is strong, so a tint that keeps the scene's light counts.
+   A pixel that didn't change counts when it has that hue and already looks like
+   the paint.
+2. **The area.** The largest joined area is kept and its holes are filled. Joins
+   up to 2 px wide are bleeds and close no hole. Leaks and specks are cut off,
+   but a thin part that narrows to a point is an ornament and stays. Most of the
+   area must really have been painted, and only painted pixels make a second area.
+3. **The frame.** It must have been in the picture already. The top, left and
+   right of the area must each follow an edge the picture had. The bottom may be
+   open. And the top, left and right may not all have changed nearly everywhere
+   at one distance outside the area, because that is a frame the painting added.
+
+A refusal begins "This concept has no clear reel area inside a frame." and says
+why. The provider throws it as `ReelAreaRefused`, with the painted pixels.
+
+The limits are in `reelAreaLimits`. They are frozen before the comparison's
+first counted run. Sizes are shares of the picture.
+
+| Limit | Value |
+| --- | --- |
+| Hue either side of the key color | 30 degrees |
+| Strongest less weakest channel | at least 64 of 255 |
+| Change from the picture, in one channel | at least 40 of 255 |
+| Leaks and specks cut off | up to 4 px wide |
+| Joins that close no hole | up to 2 px wide |
+| Thin part kept as an ornament | its far half is at most 70% of its near half |
+| Share of the area that was really painted | at least 50% |
+| Area | at least 12% |
+| Width and height | at least 35% and 30% |
+| Center from the picture's center | within 12% across and 18% down |
+| Share of its bounding box | at least 65% |
+| A second area beside the largest | under 10% of the largest |
+| Distance to every picture edge | at least 10 px, as far as the rings reach |
+| Top, left and right that follow an edge in the picture | at least 60% of each |
+| What counts as an edge | a change of 12 of 255 across two pixels, within 4 px |
+| Least changed of the top, left and right, in any ring 5 to 10 px outside | up to 75% |
+
+[The tests](tests/reel-area.test.ts) hold the limits on synthetic pictures. The
+limits on the frame and on the painted share were then set by replaying the
+check over real paintings: 12 from the exploration and 12 from trusted runs. All
+24 count as already seen. The frame limits sit in the gap between the two groups:
+
+| Measured | Real frames | Added frames | Limit |
+| --- | --- | --- | --- |
+| Least of the top, left and right on an edge | 86% or more | 28% or less | 60% |
+| Least changed of the three, in the most changed ring | 67% or less | 85% or more | 75% |
+
+At an edge step of 20 the first gap narrows to 51% against 25%, so the step is
+12. That also accepts a dark frame that is close to its surroundings. The rings
+start at 5 px because the soft edge of the paint changes up to 98% of the rings
+nearer a real frame. At least 99% of the area was painted in every real frame. A
+painted outline alone covers a few percent, so half is asked for. The nearest
+that a real frame's opening came to a picture edge was 32 px. The far half of a
+drawn spire was at most 67% of its near half, and that of a leak at least 75%
+once it was 12 px long.
+
+One last trusted run used four new concepts, and all four answers were right. Two
+wide frames gave masks along their inner edges, one of them with no bottom rail.
+Two concepts had no frame. In a quiet one, Kontext added a frame about 6 px thick,
+which was refused as added. In a busy one it painted the sky, which was refused as
+off-center. The limits were frozen for that run. Afterwards the ornament, bleed,
+second area, picture edge and ring rules changed to fix faults that a review
+found on synthetic pictures. On replay, all 24 paintings kept their answers, so
+the changed rules have been tried on no new painting yet.
+
+### What the check can't tell
+
+- **A thin added frame.** The rings miss one under 5 px thick, and only the sides
+  can refuse it. Over a wall full of edges it can pass.
+- **A partly added frame.** One that changes less than 75% of the top, the left
+  or the right is not seen as added. Again only the sides can refuse it.
+- **A busy scene.** Scenery has edges too. In the last trusted run's busy scene
+  the left and right followed edges for over 90% of their length with no frame
+  there. Only the top, at 41%, fell short.
+- **A key-colored thing on the frame.** If it touches the opening, it joins the
+  mask. By its pixels it can't be told from one inside the opening.
+- **Something unpainted at the edge.** An object inside the opening that touches
+  the frame, or comes within 2 px of it, leaves a notch in the mask. Such a gap
+  looks like paint that bled across the foot of a keystone. The last trusted run
+  had one such notch, 9 px across.
+- **Leaks that join up.** Two leaks 3 or 4 px wide that meet a thin smudge
+  outside close a loop, and the piece of frame between them is filled.
+- **A short leak with a broad foot.** One up to about 8 px long whose foot is two
+  or more times as wide as the rest can look like an ornament and stay.
+- **A small or edge-to-edge opening.** A real frame is refused when its opening is
+  under the size limits or within 10 px of a picture edge.

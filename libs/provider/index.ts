@@ -6,8 +6,11 @@ import { z } from 'zod';
 import { OperationInput, OperationResult, Workflow, type Dimensions, type ImageOperations, type ProbeResult, type ReportOperationSteps } from '../contracts/index.ts';
 import { prepareLayer, type LayerResolver } from './layers.ts';
 import { observeSampler } from './progress.ts';
-import { lookup, outlineId, prepareConcept, ProviderError, segmenter } from './workflows.ts';
+import { lookup, lookupLayer, outlineId, prepareConcept, ProviderError, segmenter } from './workflows.ts';
 
+export { ReelAreaRefused } from './layers.ts';
+export { chooseKeyColor, findReelArea, keyColors, reelAreaLimits,
+  type KeyColor, type ReelArea, type ReelAreaRefusal } from './reel-area.ts';
 export { ConceptProvenance, ProviderError, selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow } from './workflows.ts';
 
 const jsonLimit = 512 * 1024;
@@ -110,12 +113,19 @@ async function waitForOutput(origin: URL, id: string, client: string, concept: S
 
 /** Worker configuration only. Never accept a service address from an operation. */
 export function createComfyProvider(endpoint: string, {
-  timeoutMs = 300_000, resolve, localRedesign = false,
-}: { timeoutMs?: number; resolve?: LayerResolver; localRedesign?: boolean | 'control' } = {}) {
+  timeoutMs = 300_000, resolve, localRedesign = false, localConceptLayers = false,
+}: { timeoutMs?: number; resolve?: LayerResolver; localRedesign?: boolean | 'control';
+  localConceptLayers?: boolean } = {}) {
   const origin = new URL(endpoint);
   if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password
     || origin.pathname !== '/' || origin.search || origin.hash) throw new Error('Expected a ComfyUI origin');
   z.int().positive().max(900_000).parse(timeoutMs);
+
+  /** A workflow without its grant is treated as one that doesn't exist. */
+  function granted<T extends ReturnType<typeof lookup>>(workflow: Workflow, entry: T) {
+    return (entry?.localRedesign && !allowsLocalRedesign(workflow))
+      || (entry?.conceptLayers && !localConceptLayers) ? undefined : entry;
+  }
 
   function allowsLocalRedesign(workflow: Workflow) {
     return localRedesign === true
@@ -125,8 +135,8 @@ export function createComfyProvider(endpoint: string, {
   async function probe(workflow: Workflow, cancellation?: AbortSignal): Promise<ProbeResult> {
     cancellation?.throwIfAborted();
     const parsed = Workflow.safeParse(workflow);
-    const entry = parsed.success && lookup(parsed.data);
-    if (!entry || (entry.localRedesign && !allowsLocalRedesign(parsed.data))) return 'unknown_workflow';
+    const entry = parsed.success && granted(parsed.data, lookup(parsed.data));
+    if (!entry) return 'unknown_workflow';
     const deadline = AbortSignal.timeout(Math.min(timeoutMs, 5000));
     const signal = cancellation ? AbortSignal.any([deadline, cancellation]) : deadline;
     try {
@@ -139,11 +149,12 @@ export function createComfyProvider(endpoint: string, {
         if (!info.success) return 'missing_dependency';
         const { required } = info.data.input;
         const supports = (key: string, value: string) => choices.safeParse(required[key]).data?.[0].includes(value);
-        const files = entry.localRedesign;
+        const files = entry.localRedesign ?? entry.conceptLayers;
         if (name === 'CheckpointLoaderSimple' && !supports('ckpt_name', files?.checkpoints ?? entry.model)) {
           return 'missing_dependency';
         }
-        if (name === 'ControlNetLoader' && (!files?.controlnet || !supports('control_net_name', files.controlnet))) {
+        const controlnet = entry.localRedesign?.controlnet;
+        if (name === 'ControlNetLoader' && (!controlnet || !supports('control_net_name', controlnet))) {
           return 'missing_dependency';
         }
         if (name === 'UNETLoader' && (!supports('unet_name', entry.model) || !supports('weight_dtype', 'default'))) {
@@ -160,7 +171,7 @@ export function createComfyProvider(endpoint: string, {
             .every(file => files.includes('BiRefNet/' + file))) return 'missing_dependency';
         }
       }
-      for (const [folder, file] of Object.entries(entry.localRedesign ?? {})) {
+      for (const [folder, file] of Object.entries(entry.localRedesign ?? entry.conceptLayers ?? {})) {
         const files = z.array(z.string()).parse(await readJson(new URL('/models/' + folder, origin), signal));
         if (!files.includes(file)) return 'missing_dependency';
       }
@@ -246,7 +257,8 @@ export function createComfyProvider(endpoint: string, {
   async function runLayer(raw: unknown, signal: AbortSignal) {
     signal.throwIfAborted();
     const client = randomUUID();
-    const job = await prepareLayer(raw, 'scenaria_' + client, resolve, signal).catch(error => {
+    const job = await prepareLayer(raw, 'scenaria_' + client, resolve, signal,
+      id => granted(id, lookupLayer(id))).catch(error => {
       signal.throwIfAborted();
       if (error instanceof ProviderError && error.kind !== 'interrupted') throw error;
       throw new ProviderError('failed', 'Cannot prepare layer source');
