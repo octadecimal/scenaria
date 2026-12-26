@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict';
+import test, { type TestContext } from 'node:test';
+import { tours } from '../apps/editor/tours/list.ts';
+import { createPlayer, playingTime, type Hands, type Step } from '../apps/editor/tours/player.ts';
+import { redesignSteps } from '../apps/editor/tours/redesign-steps.ts';
+
+const card = { body: '', side: 'left', before: 1000, after: 1000 } as const;
+// One step for each kind of action, on a page that remembers what was done to it.
+const steps: readonly Step[] = [
+  { ...card, title: 'Look' },
+  { ...card, title: 'Click', act: [{ click: 'layer-urn' }], done: see => see.pressed('layer-urn') },
+  { ...card, title: 'Type', act: [{ type: 'Bronze', into: 'prompt' }], done: see => !!see.value('prompt') },
+  { ...card, title: 'Drag', act: [{ drag: 'divider', by: [0.5, 0] }], done: see => see.usable('apply') },
+  { ...card, title: 'Wait', act: [{ click: 'generate' }, { until: see => see.usable('candidate') }, { rest: 2000 }], done: see => see.usable('candidate') },
+  { ...card, title: 'Last', act: [{ click: 'undo' }], done: () => true },
+];
+
+function open(t: TestContext, { reduced = false, list = steps }: { reduced?: boolean; list?: readonly Step[] } = {}) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  t.mock.method(console, 'error', () => {});
+  const page = { builds: 0, held: false, missing: '', log: [] as string[], text: '', clicked: new Set<string>(), drag: undefined as number | undefined, dragged: false, result: true };
+  const reset = () => Object.assign(page, { text: '', clicked: new Set(), drag: undefined, dragged: false, log: [] });
+  const see: Pick<Hands, 'usable' | 'pressed' | 'value'> = {
+    usable: control => control !== page.missing && (control === 'candidate' ? page.result && page.clicked.has('generate')
+      : control === 'apply' ? page.dragged : true),
+    pressed: control => page.clicked.has(control),
+    value: () => page.text,
+  };
+  const player = createPlayer({ steps: list, reduced: () => reduced, held: () => page.held,
+    async restage() { reset(); page.builds++; },
+    hands: { ...see, scene: () => { throw new Error('No scene here'); }, ready: () => true, reveal() {}, point() {}, press() {},
+      click(control) { page.clicked.add(control); page.log.push('click ' + control); },
+      write(_, text) { page.text = text; },
+      grab() { page.drag = 0; },
+      drag(part) { page.drag = part; },
+      drop() { page.drag = undefined; page.dragged = true; page.log.push('drop'); },
+      release() { if (page.drag !== undefined) page.log.push('cancel'); page.drag = undefined; } } });
+  t.after(player.stop);
+  void player.replay();
+  // Fire each timer in turn, and let everything that waits on it run.
+  async function run(ms: number) {
+    for (let time = 0; time <= ms; time += 20) {
+      for (let turn = 0; turn < 12; turn++) await Promise.resolve();
+      t.mock.timers.tick(20);
+    }
+    for (let turn = 0; turn < 12; turn++) await Promise.resolve();
+  }
+  const at = () => { const { step, status, busy } = player.state(); return [step, busy ?? status]; };
+  async function reach(step: number, status = 'playing') {
+    for (let time = 0; time < 60000 && at().join() !== [step, status].join(); time += 100) await run(80);
+    assert.deepEqual(at(), [step, status]);
+  }
+  // Play up to a step, then partway into its action.
+  async function into(step: number, ready: () => boolean) {
+    await reach(step);
+    for (let time = 0; time < 30000 && !ready(); time += 20) await run(0);
+    assert.ok(ready());
+  }
+  return { page, player, run, reach, into, at };
+}
+
+test('a tour plays every step once and ends', async t => {
+  const { page, reach, player } = open(t);
+  await reach(5, 'end');
+  assert.deepEqual(page.log, ['click layer-urn', 'drop', 'click generate', 'click undo']);
+  assert.deepEqual([page.text, page.builds], ['Bronze', 1]);
+  player.explore();
+  assert.equal(player.state().status, 'exploring');
+});
+
+test('pausing stops time in the middle of an action, and a hidden window does too', async t => {
+  const { page, player, run, into, reach } = open(t);
+  await into(2, () => page.text === 'Bro');
+  player.toggle();
+  await run(20000);
+  assert.equal(page.text, 'Bro');
+  player.toggle();
+  await into(3, () => !!page.drag);
+  page.held = true;
+  const { drag } = page;
+  await run(20000);
+  assert.deepEqual([page.drag, player.state().status], [drag, 'playing']);
+  page.held = false;
+  await reach(5, 'end');
+  assert.equal(page.builds, 1);
+});
+
+for (const [name, step, ready] of [
+  ['reading', 0, () => true],
+  ['clicking', 1, () => true],
+  ['typing', 2, page => page.text === 'Br'],
+  ['dragging', 3, page => (page.drag ?? 0) > 0.1],
+  ['waiting', 4, page => page.clicked.has('generate')],
+] as [string, number, (page: ReturnType<typeof open>['page']) => boolean][]) {
+  test('taking over while ' + name + ' stops the tour at once', async t => {
+    const { page, player, run, into, reach } = open(t);
+    page.result = name !== 'waiting';
+    await into(step, () => ready(page));
+    player.takeOver();
+    assert.equal(player.state().status, 'yours');
+    assert.equal(page.log.at(-1) === 'cancel', name === 'dragging');
+    const before = structuredClone(page);
+    await run(20000);
+    assert.deepEqual(structuredClone(page), before);
+    // The tour plays the step again on a new sample.
+    page.result = true;
+    player.toggle();
+    assert.deepEqual([player.state().busy, page.builds], ['rebuilding', 2]);
+    await reach(5, 'end');
+  });
+}
+
+test('Next goes straight on from a finished step, whoever finished it', async t => {
+  const { page, player, into, reach } = open(t);
+  await into(1, () => player.state().done);
+  player.next();
+  assert.deepEqual([player.state().step, player.state().busy], [2, undefined]);
+  player.takeOver();
+  page.text = 'Something else';
+  player.look();
+  assert.equal(player.state().done, true);
+  player.next();
+  assert.deepEqual([player.state().step, player.state().status, page.text, page.builds], [3, 'playing', 'Something else', 1]);
+  await reach(5, 'end');
+});
+
+test('Next performs an untouched step in place, and rebuilds after a half-done or changed one', async t => {
+  const { page, player, into, reach } = open(t);
+  await reach(1);
+  player.next();
+  assert.deepEqual(player.state().busy, 'performing');
+  await reach(2);
+  assert.deepEqual([page.log, page.builds], [['click layer-urn'], 1]);
+  await into(2, () => page.text === 'Br');
+  player.next();
+  assert.equal(player.state().busy, 'rebuilding');
+  await reach(3);
+  assert.deepEqual([page.text, page.builds], ['Bronze', 2]);
+  player.takeOver();
+  player.next();
+  await reach(4);
+  assert.deepEqual([page.log, page.builds], [['click layer-urn', 'drop'], 3]);
+  // Someone who undoes a finished step has not finished it.
+  player.takeOver();
+  page.clicked.add('generate');
+  player.look();
+  assert.equal(player.state().done, true);
+  page.clicked.delete('generate');
+  player.look();
+  assert.equal(player.state().done, false);
+});
+
+for (let step = 1; step < steps.length; step++) {
+  test('Back from step ' + (step + 1) + ' replays the earlier ones on a new sample', async t => {
+    const { page, player, reach } = open(t);
+    await reach(step);
+    player.back();
+    assert.deepEqual([player.state().step, player.state().busy], [step - 1, 'rebuilding']);
+    await reach(step - 1);
+    assert.equal(page.builds, 2);
+    assert.equal(page.text, step - 1 > 2 ? 'Bronze' : '');
+    assert.deepEqual(page.log, [[], [], ['click layer-urn'], ['click layer-urn'], ['click layer-urn', 'drop']][step - 1]);
+    await reach(5, 'end');
+  });
+}
+
+test('quick repeated presses move one step at a time and never overlap', async t => {
+  const { page, player, reach } = open(t);
+  player.next();
+  player.back();
+  await reach(0);
+  await reach(1);
+  for (let press = 0; press < 5; press++) player.next();
+  assert.equal(player.state().busy, 'performing');
+  await reach(2);
+  assert.deepEqual([page.log, page.builds], [['click layer-urn'], 1]);
+  for (let press = 0; press < 5; press++) player.back();
+  assert.deepEqual([player.state().step, player.state().busy], [1, 'rebuilding']);
+  await reach(1);
+  player.back();
+  await reach(0);
+  player.back();
+  assert.equal(player.state().busy, undefined);
+  await reach(5, 'end');
+  player.next();
+  assert.deepEqual([player.state().status, page.builds], ['end', 3]);
+  assert.deepEqual(page.log, ['click layer-urn', 'drop', 'click generate', 'click undo']);
+});
+
+test('a step that can’t finish in 10 seconds stops the tour, and time spent paused doesn’t count', async t => {
+  const { page, player, run, reach, into, at } = open(t);
+  page.missing = 'layer-urn';
+  await reach(1);
+  await run(6000);
+  player.toggle();
+  await run(30000);
+  player.toggle();
+  await run(4000);
+  assert.deepEqual(at(), [1, 'playing']);
+  await run(3000);
+  assert.deepEqual(at(), [1, 'failed']);
+  player.takeOver();
+  player.next();
+  assert.equal(player.state().status, 'failed');
+  page.missing = '';
+  player.replay();
+  // A result that never arrives fails the same way, and lets go of everything.
+  page.result = false;
+  await into(4, () => page.clicked.has('generate'));
+  await run(12000);
+  assert.deepEqual(at(), [4, 'failed']);
+});
+
+test('leaving midway ends a drag and leaves nothing running', async t => {
+  const { page, player, run, into } = open(t);
+  await into(3, () => (page.drag ?? 0) > 0.1);
+  player.stop();
+  assert.equal(page.log.at(-1), 'cancel');
+  const before = structuredClone(page);
+  await run(30000);
+  assert.deepEqual(structuredClone(page), before);
+});
+
+test('with reduced motion the tour waits, and Next performs each step without a new sample', async t => {
+  const { page, player, run, reach } = open(t, { reduced: true });
+  for (let step = 0; step < steps.length; step++) {
+    await reach(step, 'paused');
+    await run(5000);
+    assert.equal(player.state().step, step);
+    player.next();
+  }
+  await reach(5, 'end');
+  assert.deepEqual(page.log, ['click layer-urn', 'drop', 'click generate', 'click undo']);
+  assert.equal(page.builds, 1);
+});
+
+test('each tour takes 30 to 75 seconds, as the menu says', () => {
+  const lists = { redesign: redesignSteps };
+  for (const { id, time } of tours) {
+    const seconds = playingTime(lists[id]) / 1000;
+    assert.ok(seconds >= 30 && seconds <= 75, id + ' takes ' + seconds + ' seconds');
+    assert.equal(time, 'About ' + Math.max(1, Math.round(seconds / 60)) + ' min');
+  }
+});
