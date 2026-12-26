@@ -1206,3 +1206,201 @@ copied background props, and material requests now work through Structure
 Control. Carry the remaining misses into the next generation fidelity iteration.
 Both artist journeys remain open until they produce acceptable artwork with
 the required isolation and the owner verifies them through Scenerra.
+
+## How Build Scene works today
+
+This records what a member does and sees from an approved concept to the first
+editable scene, and every repair the editor offers, before
+[layers from the concept](plans/concept-layers.md) replaces it. Slice 8 of that
+plan classifies each name below as kept, changed or dropped. The words in
+quotes are the app's own. Everything here ran with the deterministic provider,
+so it says nothing about art quality.
+
+Proof names a test by file and by the start of its title. `build-scene 1`
+to `5` are the five journeys, in order, in
+[`build-scene.spec.ts`](../tests/browser/build-scene.spec.ts). Some proofs use
+a synthetic HTTP double or a seeded flag in place of a build.
+
+### Concept review
+
+| Name | What the member sees | Proof |
+| --- | --- | --- |
+| `review-proposed-layers` | Five layers, front to back: "Left subject", "Right subject", "Reel frame", "Runtime reels", "Background". Their regions are fixed shares of the picture, and the opening is a 5 × 3 grid. | `build-scene 1` |
+| `review-check-positions` | "Check the proposed opening and subject positions before building." | `build-scene 1` |
+| `review-adjust-regions` | "Edit", then drag a region or its corner, use arrow keys or type "X", "Y", "Width" and "Height". "Done" ends it. No layer can be added or deleted. | `concept.spec`: "corrects an opening and a subject"; `build-scene 1` |
+| `review-layer-names` | "Element name", with "Keep the default or guide the prop with a name like “Red enamel kettle”." and the like for the frame and background. The names guide the painting. | `journeys.spec`: "all four descriptive artwork names"; `build-scene 1` |
+| `review-group-and-order` | "Group selected", "Ungroup", "Move up", "Move down". "Choose adjacent elements at the same level to preserve layer order." | `concept.spec`: "only confirmation approves"; `build-scene 1` |
+| `review-reel-grid` | "Columns" and "Rows" under "Reel grid". | `concept.spec`: "typing dimensions" |
+| `review-invalid-plan` | "Keep the entire reel opening inside the frame. Adjust the opening or the frame region." or "Check names, required roles and source bounds. Use a valid grid with room for each cell." "Build Scene" is disabled. | `concept.spec`: "pending invalid dimensions", "a misplaced opening" |
+| `review-rail-room` | "Leave room for frame rails on all four sides of the reel opening." | `home.spec`: "new builds require room for the frame rails" |
+| `review-exact-grid` | "Exact grid" draws the symbols in the opening. "Original" removes them. | `home.spec`: "alternatives retain the prompt" |
+| `review-zoom` | "−" and "+" zoom the concept from 50% to 300%. The percentage between them goes back to 100%. | `build-scene 1`; `concept.spec`: "corrects an opening and a subject" |
+| `review-variations` | "Explore variations" and "Send variation" make more concepts. "Compare" shows two of them with a divider. | `build-scene 1`; `home.spec`: "lost variation reply"; `concept.spec`: "compares directions" |
+| `review-confirm` | Only "Build Scene" opens "Build scene from Concept 1?", with the size, the grid, the element count and revision, and "New builds generate the background first, then generate the frame and props as separate layers. The concept sets the visual direction. Final layers may differ." "Cancel" or "Confirm build". | `concept.spec`: "Escape returns focus", "only confirmation approves"; `build-scene 1` |
+| `review-prop-overlap` | The dialog adds "The reel opening overlaps the artwork region for …. Visible artwork over the reels can stop the build." | `journeys.spec`: "confirmation warns about named prop crops" |
+
+### Building
+
+| Name | What the member sees | Proof |
+| --- | --- | --- |
+| `build-from-words` | The background is painted first, then the frame and each prop, each from words. | `journeys.spec`: "two independent concepts"; `build.test`: "a new confirmation dispatches" |
+| `build-progress` | "Building scene", "Scene approved", "Build approved" in Chat, the five layer names and the "Approved concept". | `build-scene 2` |
+| `build-unavailable` | When building is turned off, confirming shows "Build unavailable · Approval saved. No job started." "Build Scene" stays on. Once building is back, confirming again starts the build. | `home.spec`: "only explicit reconfirmation starts" |
+| `build-previews` | "Preview asset 1" and so on appear as each layer is saved. | `build-scene 2`; `home.spec`: "preassembly shows the blocked stage" |
+| `build-first-scene` | The editor opens the first scene by itself, without a reload. | `assembly.spec`: "an in-flight build opens" |
+| `build-scene-unavailable` | If the finished scene can't be loaded: "Scene unavailable." with "Try again", which loads it again. | `live.spec`: "a stalled decode releases the initial scene" |
+| `build-controls` | "Pause", "Resume" and "Cancel job". "Pause" reads "Pausing…" until the layer being painted is saved. Cancelling keeps the saved layers. | `build-scene 4`; `assembly.spec`: "return to a waiting build" |
+| `build-interrupted` | "Build interrupted", with "Previous work may still be running. Retrying can run the operation again." "Retry anyway" runs the layer again. "Dismiss" cancels the build. | `build-scene 4`; `home.spec`: "job warnings, explicit retry" |
+| `build-chat-requests` | Chat records each request: "Pause requested", "Resume requested", "Cancellation requested", "Retry requested" and "Interruption dismissed". | `build-scene 4` |
+| `build-states` | Other headings: "Waiting for ComfyUI", "Build paused", "Build cancelled", "Build blocked" and "Opening scene". | `home.spec`: tests starting "preassembly"; `build-scene 3`, `4` |
+| `build-retries` | A rejected layer is painted again. A third rejection of one layer, or a seventh across the build, stops it. A frame with no measurable opening is rejected. | `build.test`: "an ambiguous independent frame", "rejects holes, blocked cells"; `build-scene 3` |
+| `build-stopped` | "Build blocked", "Stopped at Frame · Reel frame", "Use Edit plan to review the plan, then confirm a new build." Chat: "Build stopped. Inspect the region and opening, then confirm a corrected plan. Completed previews are saved." | `build-scene 3` |
+| `build-edit-plan` | "Edit plan" returns to concept review, and "Build Scene" starts another build. | `build-scene 3`; `home.spec`: "Edit plan reopens a failed build" |
+| `build-missing-dependency` | "The saved workflow or a required dependency is unavailable." with "Restore the workflow or dependency, then use Edit plan to review and confirm a new build." | `home.spec`: "preassembly distinguishes a paused build"; `build.test`: "losing a dependency" |
+| `build-ready-message` | Chat: "Scene ready for editing. Inspect the new background. Compare the assembly with the approved concept." With flags it adds "Inspect flagged areas on … before refining or retrying." | `build.test`: "a build never flags a smooth"; `build-scene 2` |
+| `build-stopped-after-save` | If the build stops after the scene is saved, the scene stays. Chat says "Review incomplete. Keep editing and compare flagged regions." The handler also has "The saved workflow or a required dependency is unavailable. Review stopped. Keep editing and compare flagged regions.", but today's last step uses no workflow, so the worker doesn't send it. If the artist cancels at that point, Chat says only "Cancellation requested", and the build's flags never appear. | `build.test`: "a build that stops after its scene is saved", "cancelling after the scene is saved" |
+| `build-once` | A project whose scene was built offers no "Edit plan" or "Build Scene". | `build-scene 2` |
+
+The editor also has a "Build failed" heading with "Edit plan", which
+`home.spec` proves with a seeded job in "Edit plan reopens a failed build".
+Today's worker doesn't reach it. A build that runs out of retries is blocked.
+
+### The first scene
+
+| Name | What the member sees | Proof |
+| --- | --- | --- |
+| `scene-layers` | "Layers", front to back: "Left subject" and "Right subject", each with "Artwork", "Glow" and "Shadow", then "Reel frame", "Runtime reels" and "Background". | `build-scene 2` |
+| `scene-reels` | The symbols fill the opening rectangle exactly. Nothing clips them, and there is no spin. | `journeys.spec`: "two independent concepts"; `scene-drawing.test`: "grid cells share edges"; `build-scene 2` |
+| `scene-select` | "Select a layer or click the canvas to edit. Double-click to go deeper, Ctrl-click for a single layer and Escape to move up." | `scene.spec`: "nested picking" |
+| `scene-move-resize` | Drag, or "X", "Y", "Scale X" and "Scale Y". | `scene.spec`: "drag and resize" |
+| `scene-hide-order` | "Hide", "Show", "Raise", "Lower". | `live.spec`: "a confirmed concept builds"; `scene.spec`: "drag and resize" |
+| `scene-lock` | "Lock", or "Protection": "Unlocked", "Lock layout", "Lock artwork", "Lock all". | `scene.spec`: "nested picking"; `build-scene 2` |
+| `scene-undo` | "Undo" and "Redo". | `shape.spec`: "a shape request opens the drawing step"; `scene.spec`: "reconnect replays two independent edits" |
+| `scene-solo` | "Solo" shows one layer. | `journeys.spec`: "two independent concepts" |
+| `scene-compare-concept` | "Compare concept", then "Done reviewing". | `live.spec`: "a confirmed concept builds" |
+| `scene-save-reopen` | "Saving…", "Saved" or "Offline · unsaved". Reopening keeps the scene. | `journeys.spec`: "two independent concepts", "provider outage" |
+| `scene-history` | "History": "Snapshot name", "Save snapshot", "Restore scene". | `scene.spec`: "save a grouped snapshot" |
+| `scene-artwork-variant` | "Artwork variant" switches a painted layer between its versions. | `journeys.spec`: "two independent concepts" |
+| `scene-pivot` | "Pivot X", "Pivot Y", "Reset pivot". | `live.spec`: "a lost Apply reply"; `scene.spec`: "drag and resize" |
+| `scene-light` | "Glow" and "Shadow" follow their prop and have "Opacity" and "Color". | `journeys.spec`: "two independent concepts"; `build-scene 2` |
+| `scene-tour` | Tours run on a sample scene with props. | `tours.spec`; `tours-home.spec` |
+
+### Flags
+
+A flag is a "!" on the layer in "Layers", and a Chat line "Layer · message"
+with a "Compare Layer" button.
+
+| Name | Exact words and when they appear | Proof |
+| --- | --- | --- |
+| `flag-rail-gap` | "The top frame rail may have a gap along the approved opening. Inspect this edge or retry the frame." The side varies. After a build, or a retry that paints the frame from words. A build says this even when the whole rail is absent. | `build.test`: "a build calls an absent rail a gap"; `build-scene 2` |
+| `flag-rail-restored` | "Parts of the frame rails were restored automatically. Check all four edges against the concept or retry using Regenerate frame." Only after "Extract again" on the frame, never after a build. | `build.test`: "extracting a frame again restores its rails" |
+| `flag-rail-missing` | "The top frame rail may be missing. Compare with the concept or retry using Regenerate frame." The side varies. Only after a retry that doesn't paint the frame from words, such as "Extract again". Never after a build. | `build.test`: "a build calls an absent rail a gap" |
+| `flag-glow-clip` | "The crop may clip the glow or shadow." After a build. | `build.test`: "tight lighting is flagged"; `build-scene 2` |
+| `flag-tight-crop` | "Tight crop. Inspect the shadow and glow at the edges." After a repair. | `build-scene 2` |
+| `flag-smooth-patch` | "Check this unusually smooth rectangle in the background. Compare with the surrounding scenery or Retry element." Only after a background retry, never after a build. | `build.test`: "a build never flags a smooth" |
+| `flag-local-fill` | After "Local fill": "Check the scenery here. The entire reel opening was filled to avoid keeping frame details or painted symbols." or "Check the background texture and color here. Local fill may differ from the surrounding scenery." After "Local fill" or "Regenerate entire background": "Check the repaired background texture for seams or repeated details." | `build.test`: "explicit Local fill" (two tests), "a build never flags a smooth" |
+| `flag-compare` | Choosing the "!" or "Compare Layer" shows the flagged area beside the concept, "Concept / Scene". For a repair that isn't applied yet, it shows the repair, "Current / Candidate". | `live.spec`: "a hierarchy flag uses", "earlier Chat issues keep", "source corrections and prompted" |
+| `flag-stays` | Applying a repair doesn't clear the old flag. The new result can add its own. | `build-scene 2` |
+
+### Repairs on each layer
+
+On a newly built scene, a flag is the only way to "Retry element". "Refine
+cutout" and the prompt box are offered on every prop with a mask.
+
+| Layer | Repairs offered |
+| --- | --- |
+| Background | None. A build never flags it. Retry appears only where a flag already exists. |
+| Reel frame | None unless flagged. Then "Retry element". |
+| Runtime reels | None. |
+| Prop | "Refine cutout" and "Refine Left subject" with "Generate variant". "Retry element" when flagged. |
+| Artwork, Glow, Shadow | None. Chat says "Select a prop to refine it.", as it does for every layer that isn't a prop. |
+
+| Name | What the member does and sees | Proof |
+| --- | --- | --- |
+| `repair-retry-prop` | On a flagged prop, "Retry method": "Saved method", "Extract again" or "Regenerate", then "Retry element". Chat: "Element retry requested". On a newly built prop, "Extract again" cuts the prop from its own generated picture, not from the concept. | `build-scene 2`; `build.test`: "current independent artwork keeps"; `live.spec`: "a lock applied while retrying" |
+| `repair-retry-frame` | The same on a flagged frame, with "Regenerate frame". On a newly built frame, that paints it from words again, as "Saved method" does. | `build-scene 2`; `build.test`: "a repair of a newly built frame"; `live.spec`: "a missing rail can regenerate the frame" |
+| `repair-retry-background` | On a flagged background, "Local fill" or "Regenerate entire background". | `live.spec`: "a plate warning offers"; `build.test`: "explicit Local fill", "a build never flags a smooth" |
+| `repair-retry-rejected` | When three attempts return no usable picture, the job shows "Failed". Chat adds nothing after "Element retry requested". The layer and its flag stay, and "Retry element" can be used again. | `build-scene 2` |
+| `repair-retry-blocked` | When a returned picture fails the worker's checks, the job shows "Blocked" after one attempt. A card above the Chat messages names the layer and workflow and says "The result failed the artwork or opening checks." The messages add nothing. The layer and its flag stay, and "Retry element" can be used again. | `build-scene 2`; `refinements.test`: "retrying the frame rejects" |
+| `repair-cutout` | "Refine cutout": "Keep", "Remove", "Radius", "Undo mark", "Refine marked area". | `journeys.spec`: "two independent concepts"; `build-scene 2` |
+| `repair-prompt` | "Refine Left subject", "Describe how the finished prop should look…", "Generate variant". | `journeys.spec`: "two independent concepts" |
+| `repair-color` | An exact color request recolors the prop on this computer. | `journeys.spec`: "provider outage" |
+| `repair-material` | A material request runs Structure Control in the local app. | `routing.spec`: "default local routing" |
+| `repair-shape` | In the local app, a shape request on a prop with room offers "Draw the change" and then "Paint from drawing". | `shape.spec`: "a shape request opens the drawing step" |
+| `repair-shape-fallback` | Otherwise the request keeps "Generate variant" and says why. Hosted app: "A shape change needs Structure Control, which isn’t available in the hosted app. The outline may stay the same." No room: "A shape change needs empty space around the prop. Left subject fills its source picture, so the outline may stay the same." | `build-scene 2`, `5`; `shape.spec`: "without the local generator" |
+| `repair-shape-again` | "Continue saved drawing" reopens a drawing kept in this browser. "Try again" and "Edit the drawing" repeat or change a painted result, or a rejected one from its card in Chat. The hosted app offers none of these. | `shape.spec`: "a shape request opens the drawing step", "a result that can’t be used", "the hosted app offers no repaint" |
+| `repair-compare-methods` | With a local trial on, "Compare both" runs two methods, or "Try Structure Control" runs one for a material. After a run ends without a result, "Start a new comparison" runs both again. After one is applied, "Restore Original" brings the first artwork back so another can be compared. | `redesign.spec`: "compare both in the editor", "a blocked or cancelled method"; `material.spec`: "empty Desktop trial" |
+| `repair-compare-apply` | "Compare candidate 1", "Isolated" or "In scene", then "Apply candidate" or "Done reviewing". Chat: "Candidate selected". | `journeys.spec`: "two independent concepts"; `build-scene 2` |
+| `repair-upgrade` | A blocked request whose workflow has a newer version offers "Use latest workflow". | `live.spec`: "a blocked workflow upgrade" |
+
+### The plan's table
+
+The rows of
+[Today's behavior](plans/concept-layers.md#todays-behavior-and-what-happens-to-it),
+in order, with the names above that record each one.
+
+| Row | Names |
+| --- | --- |
+| Proposed layers and regions | `review-proposed-layers` |
+| Draw regions, name props, make groups | `review-adjust-regions`, `review-layer-names`, `review-group-and-order` |
+| Reels fill the opening, no spin | `scene-reels` |
+| Exact grid preview | `review-exact-grid` |
+| Painted from words | `build-from-words` |
+| Previews, then the first scene | `build-progress`, `build-previews`, `build-first-scene` |
+| A frame without an opening | `build-retries`, `build-stopped` |
+| Rail and glow flags | `flag-rail-gap`, `flag-rail-restored`, `flag-rail-missing`, `flag-glow-clip` |
+| Smooth patch flag | `flag-smooth-patch` |
+| Layers list | `scene-layers` |
+| Move, resize, hide, lock, undo, compare, save, reopen, History | `scene-move-resize`, `scene-hide-order`, `scene-lock`, `scene-undo`, `scene-compare-concept`, `scene-save-reopen`, `scene-history` |
+| Retry one flagged layer | `repair-retry-prop`, `repair-retry-frame`, `repair-retry-background`, `repair-retry-rejected`, `repair-retry-blocked` |
+| Regenerate frame | `repair-retry-frame` |
+| Regenerate entire background | `repair-retry-background` |
+| Local fill | `repair-retry-background`, `flag-local-fill` |
+| Refine a cutout | `repair-cutout` |
+| Prompted, color, material and shape changes | `repair-prompt`, `repair-color`, `repair-material`, `repair-shape`, `repair-shape-fallback`, `repair-shape-again` |
+| Linked glow and shadow | `scene-light` |
+| Tours | `scene-tour` |
+
+### Where the app differs from the plan's table
+
+- The table says the artist draws subject regions. The artist can only move,
+  resize, rename, reorder and group the five proposed layers.
+- A build never says a rail "may be missing" or was restored. It reports only a
+  gap. "Extract again" on the frame can report the other two.
+- A build never flags a smooth patch in the background. Only a background retry
+  does, and a newly built scene offers none. So "Local fill" and "Regenerate
+  entire background" can't be reached on a newly built scene.
+- "Regenerate frame" and a prop's "Retry element" appear only on a flagged
+  layer.
+- Besides three rejections of one layer in a row, the seventh rejection across
+  all layers stops the build.
+
+### Behaviors the plan doesn't name
+
+Each needs the owner's answer before Slice 8 drops or changes it.
+
+| Name | Question for the owner |
+| --- | --- |
+| `review-check-positions` | Should concept review still ask the artist to check the proposed positions? |
+| `review-reel-grid` | Should the artist still set the number of columns and rows? |
+| `review-group-and-order` (order) | Groups are dropped, but should "Move up" and "Move down" go with them? |
+| `review-invalid-plan` | Which plan checks stay when a plan has no frame or props? |
+| `review-rail-room` | Should the grid placement still need room for rails when the plan has no frame? |
+| `review-zoom` | Keep zoom in concept review? |
+| `review-variations` | Keep more concepts and side-by-side comparison? |
+| `review-confirm` | What should the confirmation say once layers come from the concept? |
+| `review-prop-overlap` | Should this warning go, now that no prop has a region? |
+| `build-unavailable` | Keep the approval when building is turned off, and ask the artist to confirm again? |
+| `build-controls`, `build-states`, `build-interrupted`, `build-chat-requests` | Keep Pause, Resume, Cancel and recovery, with their Chat messages, for the new build? |
+| `build-retries` | Keep the limits for a layer with no measurable opening, or stop at the first refusal everywhere? |
+| `build-edit-plan`, `build-missing-dependency` | Keep correcting and restarting a stopped build this way? |
+| `build-ready-message`, `build-stopped-after-save` | What should Chat ask the artist to inspect, and should flags still appear if the artist cancels after the scene is saved? |
+| `build-scene-unavailable` | Keep "Try again" when the finished scene can't be loaded? |
+| `build-once` | Should a project still build only one scene? |
+| `scene-solo`, `scene-undo` (redo), `scene-hide-order` (order), `scene-pivot`, `scene-artwork-variant`, `scene-select` | Keep these on three-layer scenes? |
+| `flag-stays` | Should a flag clear once its repair is applied? |
+| `flag-compare` | Should a flag on a concept layer still open a comparison with the concept? |
+| `flag-tight-crop`, `flag-local-fill` | Keep these on scenes with props only? |
+| `repair-retry-prop` ("Extract again") | Keep cutting a prop again from its own generated picture on scenes with props? |
+| `repair-retry-rejected`, `repair-retry-blocked` | Should Chat explain a failed retry, as it explains a blocked one? |
+| `repair-compare-methods`, `repair-compare-apply`, `repair-upgrade` | Keep these on scenes with props only, or for concept layers too? |
