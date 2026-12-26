@@ -340,50 +340,117 @@ test('every gesture held in a project ends before a tour hides it', async ({ pag
   });
 });
 
-test('Tours stays in reach at every width, and never at the cost of Sign out', async ({ page }) => {
-  // The longest bar there is: generation is off, the name is long, and an edit waits for a connection.
-  let long = false;
+test('a scroll by touch, or a release the page never sees, does not hold a tour back', async ({ browser }) => {
+  const context = await browser.newContext({ hasTouch: true });
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    const ends: string[] = [];
+    Object.assign(window, { ends, lost: false });
+    // First in line, so this can lose a release before anything else sees it.
+    addEventListener('pointerup', event => {
+      if ((window as unknown as { lost: boolean }).lost) event.stopImmediatePropagation();
+      else ends.push('pointerup');
+    }, true);
+    addEventListener('pointercancel', () => ends.push('pointercancel'), true);
+  });
+  try {
+    await withLantern(page, async () => {
+      await page.evaluate(() => { (window as unknown as { ends: string[] }).ends.length = 0; });
+      const touch = await context.newCDPSession(page);
+      const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...touchPoints: { x: number; y: number }[]) =>
+        touch.send('Input.dispatchTouchEvent', { type, touchPoints });
+      const { x, y } = (await button(page, 'Right lantern').boundingBox())!;
+      await send('touchStart', { x: x + 20, y });
+      for (let up = 20; up <= 140; up += 20) await send('touchMove', { x: x + 20, y: y - up });
+      await send('touchEnd');
+      expect(await page.evaluate(() => (window as unknown as { ends: string[] }).ends)).toEqual(['pointercancel']);
+      await button(page, 'Tours').press('Enter');
+      await row(page).press('Enter');
+      await covered(page);
+      await exit(page);
+
+      await grab(page, page.locator('.scene-box'));
+      await startHeld(page);
+      await page.evaluate(() => { Object.assign(window, { lost: true }); });
+      await page.mouse.up();
+      await waits(page, 'Finish your drag to start the tour.');
+      await page.mouse.move(400, 400);
+      await covered(page);
+    });
+  } finally { await context.close(); }
+});
+
+/** Each control in the bar is whole and uncovered at every width, and the menu says why no tour can start. */
+async function fits(page: Page, ...panels: RegExp[]) {
+  for (const width of [1440, 1100, 1099, 800, 760, 759, 720, 520, 519, 412, 390, 320]) {
+    await test.step(width + ' px', async () => {
+      await page.setViewportSize({ width, height: 720 });
+      for (const name of ['Tours', 'Sign out', ...panels]) {
+        const control = page.locator('.app-bar').getByRole('button', { name, exact: true });
+        await expect(control).toBeInViewport({ ratio: 1 });
+        // Nothing covers either end of it.
+        expect(await control.evaluate(node => {
+          const { left, right, top, height } = node.getBoundingClientRect();
+          return [left + 3, right - 3].map(x => node.contains(document.elementFromPoint(x, top + height / 2)));
+        }), String(name)).toEqual([true, true]);
+      }
+      if (width >= 1100) return;
+      await button(page, 'Tours').press('Enter');
+      await expect(note(page)).toHaveText('Tours need a window at least 1100 px wide. Widen this window to start one.');
+      await expect(note(page)).toBeInViewport({ ratio: 1 });
+      await expect(row(page)).toBeDisabled();
+      await page.keyboard.press('Escape');
+    });
+  }
+}
+/** Load the page again with a long username. */
+async function lengthen(page: Page, generationDisabled: boolean) {
   await page.route('**/session', async route => {
-    if (!long || route.request().method() !== 'GET') return route.continue();
+    if (route.request().method() !== 'GET') return route.continue();
     const response = await route.fetch();
     const session = await response.json();
-    await route.fulfill({ response, json: { ...session, generationDisabled: true,
+    await route.fulfill({ response, json: { ...session, ...(generationDisabled && { generationDisabled }),
       account: { ...session.account, username: 'a.much.longer.username' } } });
   });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload();
+}
+
+test('in a project, Tours stays in reach at every width, and never at the cost of Sign out', async ({ page }) => {
   await withLantern(page, async () => {
-    const fits = async () => {
-      for (const width of [1440, 1100, 1099, 800, 760, 759, 720, 520, 519, 390, 320]) {
-        await test.step(width + ' px', async () => {
-          await page.setViewportSize({ width, height: 720 });
-          for (const name of ['Tours', 'Sign out', /(Hide|Show) Chat/, /(Hide|Show) Inspector/]) {
-            const control = page.locator('.workbench-bar').getByRole('button', { name, exact: true });
-            await expect(control).toBeInViewport({ ratio: 1 });
-            // Nothing covers either end of it.
-            expect(await control.evaluate(node => {
-              const { left, right, top, height } = node.getBoundingClientRect();
-              return [left + 3, right - 3].map(x => node.contains(document.elementFromPoint(x, top + height / 2)));
-            }), String(name)).toEqual([true, true]);
-          }
-          if (width >= 1100) return;
-          await button(page, 'Tours').press('Enter');
-          await expect(note(page)).toHaveText('Tours need a window at least 1100 px wide. Widen this window to start one.');
-          await expect(note(page)).toBeInViewport({ ratio: 1 });
-          await expect(row(page)).toBeDisabled();
-          await page.keyboard.press('Escape');
-        });
-      }
-    };
-    await fits();
-    long = true;
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.reload();
+    const panels = [/(Hide|Show) Chat/, /(Hide|Show) Inspector/];
+    await fits(page, ...panels);
+    // The longest bar there is also has an edit waiting for a connection.
+    await lengthen(page, true);
     await button(page, 'Left lantern').click();
     await page.route('**/scene/commands', route => route.abort());
     await button(page, 'Hide').click();
     await expect(page.getByText('Offline · unsaved')).toBeVisible();
-    await fits();
+    await fits(page, ...panels);
     page.once('dialog', dialog => dialog.accept());
   });
+});
+
+test('on Home and in concept review, Tours stays in reach at every width, and never at the cost of Sign out', async ({ page }) => {
+  const demo = await homePreview(0);
+  try {
+    await signIn(page, demo.server.resolvedUrls!.local[0]!);
+    const review = page.getByRole('heading', { name: 'Concept review' });
+    await expect(page.getByLabel('Scene prompt')).toBeVisible();
+    await lengthen(page, false);
+    await expect(page.getByLabel('Scene prompt')).toBeVisible();
+    await fits(page);
+    await page.getByLabel('Scene prompt').fill('A quiet harbor');
+    await button(page, 'Generate concept').click();
+    await expect(review).toBeVisible();
+    await fits(page);
+    await lengthen(page, true);
+    await expect(review).toBeVisible();
+    await fits(page);
+    await page.getByRole('link', { name: 'Scenaria Home' }).click();
+    await expect(page.getByRole('heading', { name: 'Open a saved project' })).toBeVisible();
+    await fits(page);
+  } finally { await demo.server.close(); }
 });
 
 test('a save confirmed just as the tour starts is saved once', async ({ page }) => {

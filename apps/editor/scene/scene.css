@@ -293,10 +293,7 @@
 @media (width < 760px) {
   .workbench-bar .app-location { display: none; }
   .workbench-bar .app-status { margin: 0; }
-  .workbench-bar .tour-button span { display: none; }
-  /* A second row, only when the first is full, keeps Sign out in reach. */
   .workbench { grid-template-rows: auto minmax(0, 1fr) auto; }
-  .workbench-bar.app-bar { flex-wrap: wrap; }
 }
 
 @media (width < 520px) {
@@ -315,5 +312,4 @@
   color: var(--muted);
   font: 600 11px/16px ui-monospace, Consolas, monospace;
 }
-.workbench-bar .user-menu { gap: 6px; min-width: 0; font-size: 12px; }
-.workbench-bar .user-menu > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workbench-bar .user-menu { gap: 6px; font-size: 12px; }

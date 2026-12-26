@@ -44,8 +44,7 @@ export function Tours({ session, scene, start, disabled = false, opened }: {
   useEffect(() => {
     const pointers = held.current;
     function press(event: PointerEvent) {
-      const { isTrusted, target, pointerId } = event;
-      if (isTrusted && target instanceof Node && !entry.current?.contains(target)) pointers.set(pointerId, event);
+      if (event.target instanceof Node && !entry.current?.contains(event.target)) pointers.set(event.pointerId, event);
     }
     function release({ buttons, pointerId }: PointerEvent) {
       const pressed = pointers.get(pointerId);
