@@ -1,5 +1,5 @@
 import { Dimensions } from '../contracts/index.ts';
-import { clipCoverage, transformPoint, type Clip, type Sprite } from './drawing.ts';
+import { clipCoverage, pixelAt, transformPoint, type Clip, type Sprite } from './drawing.ts';
 import { symbolImage } from './symbols.ts';
 
 // Clip to the transformed quad's bounding box, then inverse-sample pixel
@@ -17,8 +17,7 @@ export function composite(size: Dimensions, sprites: readonly Sprite[], images: 
     if (!pixels || pixels.length !== source.width * source.height * 4) {
       throw new RangeError('Missing or incorrectly sized RGBA image ' + imageId);
     }
-    const determinant = m.a * m.d - m.b * m.c;
-    if (!determinant || !Number.isFinite(determinant)) throw new RangeError('Invalid sprite transform');
+    const locate = pixelAt(m);
     const corners = [0, source.width].flatMap(x =>
       [0, source.height].map(y => transformPoint(m, { x, y })));
     const xs = corners.map(p => p.x);
@@ -33,15 +32,13 @@ export function composite(size: Dimensions, sprites: readonly Sprite[], images: 
     const tint = [1, 3, 5].map(i => Number.parseInt(sprite.tint.slice(i, i + 2), 16) / 255);
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
-        const dx = x + 0.5 - m.tx;
-        const dy = y + 0.5 - m.ty;
-        const u = Math.floor((m.d * dx - m.c * dy) / determinant);
-        const v = Math.floor((m.a * dy - m.b * dx) / determinant);
+        const point = { x: x + 0.5, y: y + 0.5 };
+        const { u, v } = locate(point);
         if (u < 0 || v < 0 || u >= source.width || v >= source.height) continue;
         const src = (v * source.width + u) * 4;
         const dst = (y * width + x) * 4;
         const alpha = sprite.opacity * pixels[src + 3]! / 255
-          * (coverage ? coverage({ x: x + 0.5, y: y + 0.5 }) : 1);
+          * (coverage ? coverage(point) : 1);
         if (!alpha) continue;
         for (let i = 0; i < 3; i++) {
           buffer[dst + i] = pixels[src + i]! * tint[i]! * alpha + buffer[dst + i]! * (1 - alpha);

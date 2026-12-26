@@ -4,12 +4,13 @@ import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { build } from 'vite';
 import type { BuiltScene } from '../../libs/contracts/index.ts';
-import { composite, drawScene, gridSprites } from '../../libs/scene/index.ts';
+import { clipCoverage, composite, drawScene, gridSprites } from '../../libs/scene/index.ts';
 import { approval, scene, syntheticImages } from '../../libs/testing/index.ts';
 import { slotImages, slotPictures, slotScene, slotSize, type SlotEdge } from '../slot-fixture.ts';
 
 declare const SceneRenderer: typeof import('../../libs/renderer/index.ts');
-declare global { interface Window { reels: { draw: (doc: BuiltScene, offset: number) => string; hit: (x: number, y: number) => string[] } } }
+declare global { interface Window { reels: {
+  draw: (doc: BuiltScene, offset: number, isolate?: string) => string; hit: (x: number, y: number) => string[] } } }
 
 // The renderer rounds to 8 bits once for each layer under a soft edge and once for the mask. The worker rounds once.
 const rounding = 3;
@@ -39,8 +40,8 @@ async function mount(page: Page, images: ReadonlyMap<string, Uint8Array>) {
     const renderer = await SceneRenderer.createSceneRenderer(canvas);
     let result: ReturnType<typeof renderer.render>;
     window.reels = {
-      draw(doc, offset) {
-        result = renderer.render(SceneRenderer.sceneView(doc, undefined, offset), pictures);
+      draw(doc, offset, isolate) {
+        result = renderer.render(SceneRenderer.sceneView(doc, isolate, offset), pictures);
         const copy = Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height });
         copy.getContext('2d')!.drawImage(canvas, 0, 0);
         return copy.toDataURL();
@@ -88,6 +89,80 @@ test('the renderer and the worker agree on a spin without a reel mask', async ({
   for (const offset of [0, 0.3, 0.5]) await expectSameDrawing(page, doc, offset, images);
   Object.assign(doc.layouts.landscape.placements.reels!, { position: { x: 250, y: -70 }, rotation: Math.PI / 2 });
   await expectSameDrawing(page, doc, 0.5, images);
+});
+
+/** The scene a review found leaking: 32 px cells, so half a pixel puts every pixel center between two texels. */
+function driftScene(masked: boolean) {
+  const doc = scene();
+  doc.grid.opening = { x: 80, y: 42, width: 160, height: 96 };
+  const { width, height } = doc.layouts.landscape.size;
+  const mask = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const value = x >= 77 && x < 241 && y >= 23 && y < 160 ? 255 : 0;
+      mask.set([value, value, value, 255], (y * width + x) * 4);
+    }
+  }
+  if (masked) doc.grid.maskId = 'mask';
+  return { doc, images: new Map([['mask', mask]]) };
+}
+
+for (const masked of [true, false]) {
+  test('reels at a fraction of a pixel draw and pick alike ' + (masked ? 'with a mask' : 'without a mask'), async ({ page }) => {
+    const { doc, images } = driftScene(masked);
+    await mount(page, images);
+    const reels = doc.layouts.landscape.placements.reels!;
+    const { width, height } = doc.layouts.landscape.size;
+    const fractions = [0, 0.25, 0.5, 0.75];
+    const places = [...fractions.flatMap(x => fractions.map(y => ({ position: { x, y } }))),
+      { position: { x: -20.25, y: -11.5 }, scaleX: 1.25, scaleY: 1.25 }, { position: { x: 60.5, y: 40.75 }, scaleX: 0.75, scaleY: 0.625 }];
+    for (const place of places) {
+      Object.assign(reels, { scaleX: 1, scaleY: 1 }, place);
+      for (const offset of masked ? [0, 0.5, 0.3] : [0.5, 0.3]) {
+        const name = JSON.stringify(place) + ' at ' + offset;
+        const { url, hits } = await page.evaluate(([doc, offset, width, height]) => {
+          const url = window.reels.draw(doc, offset, 'reels');
+          return { url, hits: Array.from({ length: width * height }, (_, i) =>
+            window.reels.hit(i % width, Math.floor(i / width)).length > 0 ? 1 : 0) };
+        }, [doc, offset, width, height] as const);
+        const shown = await rgba(Buffer.from(url.split(',')[1]!, 'base64'));
+        const { sprites } = drawScene(doc, offset);
+        const reelsOnly = sprites.filter(sprite => sprite.kind === 'reels');
+        const worker = composite({ width, height }, reelsOnly, images);
+        const tile = new Uint8Array(32 * 32 * 4).fill(255);
+        const cells = composite({ width, height }, reelsOnly.map(sprite => ({ ...sprite, kind: 'frame' as const, imageId: 'tile' })),
+          new Map([...images, ['tile', tile]]));
+        let differ = 0;
+        let picked = 0;
+        for (let i = 0; i < width * height; i++) {
+          if ([0, 1, 2, 3].some(c => Math.abs(shown[i * 4 + c]! - worker[i * 4 + c]!) > rounding)) differ++;
+          if (!!hits[i] !== !!cells[i * 4 + 3]) picked++;
+        }
+        expect.soft({ name, differ, picked }).toEqual({ name, differ: 0, picked: 0 });
+      }
+    }
+  });
+}
+
+test('no symbol shows outside the mask wherever the reels drift or turn', async ({ page }) => {
+  const { doc, images } = driftScene(true);
+  await mount(page, images);
+  const reels = doc.layouts.landscape.placements.reels!;
+  const { width, height } = doc.layouts.landscape.size;
+  for (const place of [{ position: { x: 0.137, y: 0.913 } }, { position: { x: -3.499, y: 2.501 }, scaleX: 1.013, scaleY: 0.987 },
+    { position: { x: 30.5, y: -20.5 }, rotation: 0.17 }, { position: { x: 250.5, y: -70.5 }, rotation: Math.PI / 2 }]) {
+    Object.assign(reels, { scaleX: 1, scaleY: 1, rotation: 0 }, place);
+    for (const offset of [0, 0.37, 0.5]) {
+      const url = await page.evaluate(([doc, offset]) => window.reels.draw(doc, offset, 'reels'), [doc, offset] as const);
+      const shown = await rgba(Buffer.from(url.split(',')[1]!, 'base64'));
+      const coverage = clipCoverage(drawScene(doc, offset).sprites.find(sprite => sprite.kind === 'reels')!.clip!, images);
+      let outside = 0;
+      for (let i = 0; i < width * height; i++) {
+        if (shown[i * 4 + 3] && !coverage({ x: i % width + 0.5, y: Math.floor(i / width) + 0.5 })) outside++;
+      }
+      expect(outside, JSON.stringify(place) + ' at ' + offset).toBe(0);
+    }
+  }
 });
 
 test('a partial symbol picks the reels, and a symbol the mask hides picks nothing', async ({ page }) => {

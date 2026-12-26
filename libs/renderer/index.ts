@@ -1,6 +1,6 @@
 import { BufferImageSource, Container, Graphics, Matrix, Sprite, Texture, WebGLRenderer } from 'pixi.js';
 import { contains, Region, type Dimensions, type Point } from '../contracts/index.ts';
-import { clipCoverage, symbolImage } from '../scene/index.ts';
+import { clipCoverage, pixelAt, symbolImage, type Clip } from '../scene/index.ts';
 import { layerPath, type View } from './views.ts';
 
 export { conceptView, sceneView, type View } from './views.ts';
@@ -12,27 +12,30 @@ export type RenderOptions = {
 };
 
 type Images = ReadonlyMap<string, Uint8Array>;
-type Hit = { sprite: Sprite; id: string; pixels: Uint8Array; cell: boolean; coverage?: ReturnType<typeof clipCoverage> };
+type Hit = { sprite: Sprite; id: string; pixels: Uint8Array; cell?: (point: Point) => boolean };
+type Rasterize = (clip: Clip, size: Dimensions, images: Images) => Uint8Array;
+
+// How far to move a clipped reel's symbols, in picture pixels, so that a pixel center
+// between two symbol pixels falls clearly on the one the worker picks. Graphics cards
+// round corners, to 1/16 of a pixel at worst, so a smaller step could be lost.
+const nudge = 1 / 16;
 
 function buildLayer(view: View, images: Images, texture: (bytes: Uint8Array, size: Dimensions) => Texture,
-  symbols: Map<string, Uint8Array>) {
+  symbols: Map<string, Uint8Array>, rasterize: Rasterize) {
   const layer = new Container();
   const targets: Hit[] = [];
   let reels: Container | undefined;
-  let coverage: Hit['coverage'];
+  let coverage: Uint8Array | undefined;
   for (const item of view.sprites) {
     const { elementId, imageId, size, transform: m, clip } = item;
     const cell = item.kind === 'reels';
     if (cell && !reels) {
       const window = layer.addChild(new Container());
       if (clip) {
-        coverage = clipCoverage(clip, images);
-        // A gray picture masks by its red channel, which is the coverage it stores.
-        const mask = clip.imageId === undefined ? new Graphics().rect(0, 0, clip.size.width, clip.size.height).fill(0xffffff)
-          : new Sprite(texture(images.get(clip.imageId)!, clip.size));
-        const { a, b, c, d, tx, ty } = clip.transform;
-        mask.setFromMatrix(new Matrix(a, b, c, d, tx, ty));
-        window.mask = layer.addChild(mask);
+        // The worker's own coverage, one pixel for each picture pixel. Placed without a
+        // fraction, every graphics card reads it back exactly, so no symbol can show outside.
+        coverage = rasterize(clip, view.size, images);
+        window.mask = layer.addChild(new Sprite(texture(coverage, view.size)));
       }
       // Hide the baked-in symbols only for the exact concept overlay.
       if (view.cover) {
@@ -48,22 +51,42 @@ function buildLayer(view: View, images: Images, texture: (bytes: Uint8Array, siz
     }
     const parent = cell ? reels! : layer;
     const sprite = parent.addChild(new Sprite({ texture: texture(pixels, size), label: cell ? imageId : elementId }));
-    sprite.setFromMatrix(new Matrix(m.a, m.b, m.c, m.d, m.tx, m.ty));
+    const matrix = new Matrix(m.a, m.b, m.c, m.d, m.tx, m.ty);
+    if (cell && clip) {
+      const x = -nudge / Math.hypot(m.a, m.b);
+      const y = -nudge / Math.hypot(m.c, m.d);
+      matrix.translate(m.a * x + m.c * y, m.b * x + m.d * y);
+    }
+    sprite.setFromMatrix(matrix);
     sprite.alpha = item.opacity;
     sprite.tint = item.tint;
-    targets.push({ sprite, id: elementId, pixels, cell, ...(cell && coverage && { coverage }) });
+    if (!cell) {
+      targets.push({ sprite, id: elementId, pixels });
+      continue;
+    }
+    // A reel owns its full cell, as far as its mask shows it.
+    const locate = pixelAt(m);
+    const shown = coverage;
+    targets.push({ sprite, id: elementId, pixels, cell(point) {
+      const { u, v } = locate(point);
+      return u >= 0 && v >= 0 && u < size.width && v < size.height
+        && (!shown || !!shown[(Math.floor(point.y) * view.size.width + Math.floor(point.x)) * 4]);
+    } });
   }
 
   function hitTest(point: Point) {
     for (let i = targets.length - 1; i >= 0; i--) {
-      const { sprite, id, pixels, cell, coverage } = targets[i]!;
+      const { sprite, id, pixels, cell } = targets[i]!;
       if (!sprite.alpha) continue;
+      if (cell) {
+        if (cell(layer.toLocal(point))) return layerPath(view, id);
+        continue;
+      }
       const { x, y } = sprite.toLocal(point);
       const { width, height } = sprite.texture;
       if (x < 0 || x >= width || y < 0 || y >= height) continue;
-      if (coverage && !coverage(layer.toLocal(point))) continue;
-      // A reel owns its full cell. Transparent artwork lets lower layers through.
-      if (cell || pixels[4 * (Math.floor(y) * width + Math.floor(x)) + 3]) return layerPath(view, id);
+      // Transparent artwork lets lower layers through.
+      if (pixels[4 * (Math.floor(y) * width + Math.floor(x)) + 3]) return layerPath(view, id);
     }
     return [];
   }
@@ -81,6 +104,8 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
   await renderer.init({ canvas, backgroundAlpha: 0, antialias: false, resolution: 1 });
   const symbols = new Map<string, Uint8Array>();
   const textures = new Map<Uint8Array, Texture>();
+  // A spin reuses its coverage, because only the symbols move.
+  let rasters = new Map<string, { mask: Uint8Array | undefined; coverage: Uint8Array }>();
   let stage = new Container();
   let destroyed = false;
 
@@ -106,8 +131,29 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
       return result;
     }
 
-    const current = buildLayer(view, images, texture, symbols);
-    const previous = compare && buildLayer(compare.before, images, texture, symbols);
+    const kept: typeof rasters = new Map();
+    const rasterize: Rasterize = (clip, size, images) => {
+      const key = JSON.stringify([clip, size]);
+      const mask = clip.imageId === undefined ? undefined : images.get(clip.imageId);
+      let raster = kept.get(key) ?? rasters.get(key);
+      if (!raster || raster.mask !== mask) {
+        const at = clipCoverage(clip, images);
+        const coverage = new Uint8Array(size.width * size.height * 4);
+        for (let y = 0; y < size.height; y++) {
+          for (let x = 0; x < size.width; x++) {
+            const value = Math.round(at({ x: x + 0.5, y: y + 0.5 }) * 255);
+            coverage.fill(value, (y * size.width + x) * 4, (y * size.width + x) * 4 + 3);
+            coverage[(y * size.width + x) * 4 + 3] = 255;
+          }
+        }
+        raster = { mask, coverage };
+      }
+      kept.set(key, raster);
+      return raster.coverage;
+    };
+    const current = buildLayer(view, images, texture, symbols, rasterize);
+    const previous = compare && buildLayer(compare.before, images, texture, symbols, rasterize);
+    rasters = kept;
     stage.destroy({ children: true });
     stage = new Container();
     const split = Math.round((compare?.split ?? 0) * crop.width);

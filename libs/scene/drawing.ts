@@ -30,17 +30,26 @@ function translation(tx: number, ty: number): Matrix {
   return { a: 1, b: 0, c: 0, d: 1, tx, ty };
 }
 
-/** Clip coverage from 0 to 1 at a point in the same coordinates as the sprites. */
-export function clipCoverage({ transform: m, size: { width, height }, imageId }: Clip, images: ReadonlyMap<string, Uint8Array>) {
+/** The image pixel under a point, whole numbers from the image's top left. It can lie outside the image. */
+export function pixelAt(m: Matrix) {
   const determinant = m.a * m.d - m.b * m.c;
-  if (!determinant || !Number.isFinite(determinant)) throw new RangeError('Invalid clip transform');
+  if (!determinant || !Number.isFinite(determinant)) throw new RangeError('Invalid transform');
+  return ({ x, y }: Point) => {
+    const dx = x - m.tx;
+    const dy = y - m.ty;
+    return { u: Math.floor((m.d * dx - m.c * dy) / determinant), v: Math.floor((m.a * dy - m.b * dx) / determinant) };
+  };
+}
+
+/** Clip coverage from 0 to 1 at a point in the same coordinates as the sprites. */
+export function clipCoverage({ transform, size: { width, height }, imageId }: Clip, images: ReadonlyMap<string, Uint8Array>) {
+  const locate = pixelAt(transform);
   const mask = imageId === undefined ? undefined : images.get(imageId);
   if (imageId !== undefined && mask?.length !== width * height * 4) {
     throw new RangeError('Missing or incorrectly sized mask ' + imageId);
   }
-  return ({ x, y }: Point) => {
-    const u = Math.floor((m.d * (x - m.tx) - m.c * (y - m.ty)) / determinant);
-    const v = Math.floor((m.a * (y - m.ty) - m.b * (x - m.tx)) / determinant);
+  return (point: Point) => {
+    const { u, v } = locate(point);
     if (u < 0 || v < 0 || u >= width || v >= height) return 0;
     return mask ? mask[(v * width + u) * 4]! / 255 : 1;
   };
@@ -62,7 +71,7 @@ function reelCells(input: Grid, window: Pick<Region, 'y' | 'height'>, offset = 0
   const part = offset - turned;
   const length = reelLength({ rows });
   const x = (i: number) => opening.x + i * opening.width / columns;
-  const y = (i: number) => opening.y + (i + part) * opening.height / rows;
+  const y = (i: number) => opening.y + i * opening.height / rows;
   const place = (at: number) => (at - opening.y) * rows / opening.height - part;
   const first = Math.floor(place(window.y));
   const last = Math.ceil(place(window.y + window.height));
@@ -73,8 +82,8 @@ function reelCells(input: Grid, window: Pick<Region, 'y' | 'height'>, offset = 0
     const end = provisionalSymbols.indexOf(symbols[(rows - 1) * columns + col]!);
     const symbol = index < rows ? symbols[index * columns + col]!
       : provisionalSymbols[(end + index - rows + 1) % provisionalSymbols.length]!;
-    return { symbol, x: x(col), y: y(row), width: x(col + 1) - x(col), height: y(row + 1) - y(row),
-      extra: row < 0 || row >= rows };
+    return { symbol, x: x(col), y: y(row) + part * opening.height / rows,
+      width: x(col + 1) - x(col), height: y(row + 1) - y(row), extra: row < 0 || row >= rows };
   }));
 }
 

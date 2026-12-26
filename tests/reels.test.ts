@@ -82,7 +82,10 @@ for (const kind of ['curved', 'ornate'] as SlotEdge[]) {
     const { grid } = slotScene();
     for (let tenth = 0; tenth < 10; tenth++) {
       const result = checkReels({ grid, size: slotSize, mask, offset: tenth / 10 });
-      assert.deepEqual(result, { uncovered: 0, outside: 0, missing: [], beyond: [], passes: true, fits: true }, tenth + '/10');
+      const { empty, ...rest } = result;
+      assert.deepEqual(rest, { uncovered: 0, outside: 0, missing: [], beyond: [], hidden: [], passes: true, fits: true }, tenth + '/10');
+      // At rest, a partial symbol shows at both ends of every reel.
+      if (!tenth) assert.deepEqual(empty, []);
     }
   });
 
@@ -124,9 +127,78 @@ test('the check fails symbols outside the mask', () => {
     delete sprite.clip;
     return sprite;
   });
-  const result = checkReels({ grid, size, mask: rows(20, 80), sprites: loose });
-  assert.equal(result.outside, 40 * 40);
+  const mask = rows(20, 80);
+  const result = checkReels({ grid, size, mask, sprites: loose });
+  const symbols = composite(size, loose, new Map());
+  const leaked = mask.reduce((count, value, i) => count + (value || !symbols[i * 4 + 3] ? 0 : 1), 0);
+  assert.ok(leaked > 300);
+  assert.equal(result.outside, leaked);
   assert.equal(result.passes, false);
+});
+
+test('empty space around a symbol outside the mask is not a leak', () => {
+  // A sun's artwork stays 3 px clear of its 32 px cell on every side.
+  const size = { width: 32, height: 32 };
+  const one = { opening: { x: 0, y: 0, ...size }, columns: 1, rows: 1, symbols: ['sun'], maskId: 'mask' };
+  const mask = new Uint8Array(32 * 32);
+  for (let y = 2; y < 30; y++) mask.fill(255, y * 32 + 2, y * 32 + 30);
+  const loose = gridSprites(one, size, 'reels').map(sprite => {
+    delete sprite.clip;
+    return sprite;
+  });
+  const clipped = composite(size, gridSprites(one, size, 'reels'), new Map([['mask', new Uint8Array(mask.length * 4)
+    .map((_, i) => i % 4 === 3 ? 255 : mask[i >> 2]!)]]));
+  assert.deepEqual(composite(size, loose, new Map()), clipped);
+  const result = checkReels({ grid: one, size, mask, sprites: loose });
+  assert.equal(result.outside, 0);
+  assert.equal(result.passes, true);
+});
+
+test('a soft edge lets through no more of a symbol than its coverage', () => {
+  const mask = rows(8, 92);
+  mask.fill(128, 14 * size.width, 15 * size.width);
+  assert.equal(checkReels({ grid, size, mask }).outside, 0);
+  const picture = { ...grid, maskId: 'hard' };
+  const clip = { size: { width: 60, height: 84 }, transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 8 } };
+  const hard = gridSprites(picture, size, 'reels').map(sprite => ({ ...sprite, clip }));
+  assert.ok(checkReels({ grid, size, mask, sprites: hard }).outside > 0);
+});
+
+test('a reel fails when its symbol past the grid is not drawn, and only reports empty space', () => {
+  // Tiles reach the mask in both drawings. Only the second leaves out the partial symbols.
+  const mask = rows(8, 90);
+  const drawn = gridSprites(grid, size, 'reels');
+  const blank = drawn.map(sprite => sprite.extra ? { ...sprite, opacity: 0 } : sprite);
+  assert.deepEqual(checkReels({ grid, size, mask, sprites: drawn }).missing, []);
+  const result = checkReels({ grid, size, mask, sprites: blank });
+  assert.equal(result.uncovered, 0);
+  assert.equal(result.missing.length, 4);
+  assert.equal(result.passes, false);
+  // One pixel past the grid shows only the space between two symbols.
+  const thin = checkReels({ grid, size, mask: rows(19, 81) });
+  assert.deepEqual(thin.empty, [0, 1].flatMap(reel => [{ reel, side: 'above' }, { reel, side: 'below' }]));
+  assert.deepEqual(thin.missing, []);
+  assert.equal(thin.passes, true);
+  assert.deepEqual(checkReels({ grid, size, mask: rows(20, 80) }).empty, []);
+});
+
+test('a grid placement with a cell mostly outside the mask does not fit', () => {
+  const columns = (from: number, to: number) => {
+    const mask = new Uint8Array(size.width * size.height);
+    for (let y = 20; y < 80; y++) mask.fill(255, y * size.width + from, y * size.width + to);
+    return checkReels({ grid, size, mask });
+  };
+  assert.deepEqual(columns(10, 50).hidden, []);
+  const shifted = columns(30, 60);
+  assert.deepEqual(shifted.hidden, [0, 1, 2].map(row => ({ reel: 0, row })));
+  assert.equal(shifted.fits, false);
+  assert.equal(shifted.passes, true);
+  // Exactly half of a cell still fits.
+  assert.deepEqual(columns(20, 50).hidden, []);
+  assert.deepEqual(columns(21, 50).hidden, [0, 1, 2].map(row => ({ reel: 0, row })));
+  // The flag describes the grid at rest, whatever the spin shows.
+  assert.deepEqual(checkReels({ grid, size, mask: rows(45, 80), offset: 0.5 }).hidden,
+    [{ reel: 0, row: 0 }, { reel: 1, row: 0 }]);
 });
 
 test('three quarters of a symbol past the grid passes mid-spin, which one extra symbol could not cover', () => {
