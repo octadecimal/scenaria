@@ -97,7 +97,7 @@ const clear = (page: Page) => expect(async () => {
   const size = page.viewportSize()!;
   expect(x >= 0 && y >= 0 && x + width <= size.width && y + height <= size.height).toBe(true);
   if (await card(page).locator('.tour-pair').count()) return;
-  await expect(page.locator('.tour-ring')).toBeVisible({ timeout: 1 });
+  expect(await page.locator('.tour-ring').isVisible()).toBe(true);
   for (const item of await page.locator('.tour-ring, .scene-board').all()) {
     const box = await item.boundingBox();
     if (box) expect(x + width <= box.x || box.x + box.width <= x || y + height <= box.y || box.y + box.height <= y).toBe(true);
@@ -179,22 +179,39 @@ test('at normal motion the tour plays to the end by itself, and the edge is clea
   await page.clock.install();
   await home(page);
   const finish = await start(page);
-  const steps = new Set<string>(), lengths = new Set<number>(), modes = new Set<string>();
+  // Every length of both strokes, because a slow machine misses most of them between two looks.
+  await page.evaluate(() => {
+    const lengths: Record<string, Set<number>> = {};
+    Object.assign(window, { lengths });
+    new MutationObserver(changes => {
+      for (const { target } of changes) if ((target as Element).matches('.live-marks polyline')) {
+        const mode = (target as Element).getAttribute('stroke') === '#4cf7ca' ? 'keep' : 'remove';
+        (lengths[mode] ??= new Set()).add((target as Element).getAttribute('points')!.split(' ').length);
+      }
+    }).observe(document, { subtree: true, attributeFilter: ['points'] });
+  });
+  const steps = new Set<string>();
   for (let time = 0; time < 200 && !await button(page, 'Try it in this sample').isVisible(); time++) {
     await page.clock.runFor(500);
-    for (const { mode, points } of await strokes(page)) {
-      modes.add(mode);
-      if (mode === 'remove') lengths.add(points.length);
-    }
     const heading = (await card(page).getByRole('heading').textContent())!;
     if (!steps.has(heading) && heading !== ending) await clear(page);
     steps.add(heading);
     expect(await page.evaluate(() => !!document.activeElement?.closest('.tour-card'))).toBe(true);
   }
+  // The tour can reach its end after the last look.
+  steps.add((await card(page).getByRole('heading').textContent())!);
   expect([...steps]).toEqual([...cutoutSteps.map(step => step.title), ending]);
-  expect([...modes]).toEqual(['remove', 'keep']);
-  // The stroke grew as the cursor moved.
-  expect(lengths.size).toBeGreaterThan(2);
+  // The end card moves to the middle, over the canvas.
+  await expect(async () => {
+    const { x, y, width, height } = (await card(page).boundingBox())!;
+    expect(Math.abs(x + width / 2 - 720)).toBeLessThan(1);
+    expect(Math.abs(y + height / 2 - 450)).toBeLessThan(1);
+  }).toPass({ timeout: 5000 });
+  // The strokes grew as the cursor moved.
+  const lengths = await page.evaluate(() => Object.entries((window as unknown as { lengths: Record<string, Set<number>> }).lengths)
+    .map(([mode, { size }]) => [mode, size] as const));
+  expect(lengths.map(([mode]) => mode)).toEqual(['remove', 'keep']);
+  for (const [, count] of lengths) expect(count).toBeGreaterThan(20);
   await expect(variant(page)).toHaveValue('sample-job-1-result');
   named(await finish());
 
@@ -223,6 +240,8 @@ async function draw(page: Page, path: readonly { x: number; y: number }[]) {
 
 /** Play up to the step that removes the strip, then stop time in the middle of its stroke. */
 async function midStroke(page: Page) {
+  // It plays at normal motion, which takes several times longer on a busy machine.
+  test.setTimeout(60_000);
   await page.clock.install();
   await home(page);
   await start(page);
@@ -230,7 +249,8 @@ async function midStroke(page: Page) {
     await expect(button(page, 'Next')).toBeEnabled();
     await next(page, step);
   }
-  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 500);
+  // Well before the stroke, and far enough ahead that a slow machine isn't past it already.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1000);
   await expect(async () => {
     await page.clock.runFor(100);
     expect((await strokes(page))[0]?.points.length).toBeGreaterThan(10);
