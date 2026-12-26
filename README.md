@@ -1,4 +1,12 @@
 # Scenaria
+
+> [!IMPORTANT]
+> **Scenaria has moved.** Since Dec 26, 2026 it is developed in
+> [`apps/scenaria`](https://github.com/octadecimal/slotbench/tree/main/apps/scenaria) of
+> [octadecimal/slotbench](https://github.com/octadecimal/slotbench), which also deploys
+> [www.scenaria.app](https://www.scenaria.app). This repository keeps the history up to the move and
+> takes no more changes. Everything below describes it as it was.
+
 Prompt-driven scene creation and art direction for slot games.
 
 The hosted development instance is at
