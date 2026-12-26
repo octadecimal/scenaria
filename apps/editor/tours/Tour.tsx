@@ -148,7 +148,8 @@ function Tour({ listing, session, pictures, tours, exit }: {
         }
         if (step.side === 'below') [left, top] = [target.left - 20, target.bottom + 16];
         const scene = step.side === 'canvas' && hands.find('scene')?.getBoundingClientRect();
-        if (scene) [left, top] = [scene.left + 18, scene.bottom - height - 14];
+        // A narrow canvas can't hold the whole card, which then gives way on the left, clear of the Inspector.
+        if (scene) [left, top] = [Math.min(scene.left + 18, scene.right - width - 18), scene.bottom - height - 14];
       }
       box.style.left = Math.max(12, Math.min(left, innerWidth - width - 12)) + 'px';
       box.style.top = Math.max(12, Math.min(top, innerHeight - height - 12)) + 'px';
