@@ -12,6 +12,15 @@ supplies provisional symbols.
 
 - Use `conceptView(conceptId, size)` for the original and pass the draft grid
   as a third argument for an exact overlay. Only the opening is covered.
+- A scene's grid can name a reel mask in `grid.maskId`: a gray picture the size
+  of the concept, where 255 shows the symbols and 0 hides them. Supply its RGBA
+  bytes in the same map. Only the mask cuts the symbols, and each reel draws
+  extra symbols above and below its cells to reach the mask's edge. Without a
+  mask, the opening is the mask. The worker's `composite` draws the same picture.
+- Pass a reel offset in cells as the third argument of `sceneView` to draw a spin.
+  A reel repeats after `reelLength(grid)` cells. `checkReels` measures whether
+  only the mask cuts the symbols, and flags reels whose mask reaches a whole
+  symbol past the grid.
 - Use `sceneView(scene)` for editing and supply a second argument with an
   element ID to isolate its visible subtree in place. The frame stays
   separate from the named Pixi reel container.
@@ -24,7 +33,7 @@ supplies provisional symbols.
   choosing the side of a comparison. The result lists IDs from root to leaf,
   or is empty on a miss. The editor chooses the selection depth.
   Art uses alpha and each reel cell owns its
-  full rectangle. The returned `reels` and hit targets last until the next render.
+  full rectangle, as far as the reel mask shows it. The returned `reels` and hit targets last until the next render.
 
 ## React lifecycle
 

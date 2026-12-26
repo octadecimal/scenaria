@@ -5,13 +5,15 @@ import { scene } from '../libs/testing/scenes.ts';
 // A whole synthetic slot screen, drawn as SVG. The frame, its panel and the reel
 // mask share one path, so the mask follows the frame's inner edge by construction.
 export const slotSize = { width: 1152, height: 672 };
-const opening = { x: 286, y: 170, width: 580, height: 360 };
+// Cells of 128 px keep every pixel center away from a boundary between two symbol
+// texels, where the renderer and the worker may round apart.
+const opening = { x: 256, y: 158, width: 640, height: 384 };
 export const slotMaskId = 'reel-mask';
 const edges = {
-  curved: 'M268 536V196C326 112 456 80 576 80C696 80 826 112 884 196V536C800 564 684 576 576 576C468 576 352 564 268 536Z',
-  ornate: 'M272 516V206Q300 200 304 164A49 62 0 0 1 402 164A58 72 0 0 1 518 164A58 86 0 0 1 634 164A58 72 0 0 1 750 164'
-    + 'A49 62 0 0 1 848 164Q852 200 880 206V516Q852 522 848 546A49 22 0 0 1 750 546A58 26 0 0 1 634 546A58 30 0 0 1 518 546'
-    + 'A58 26 0 0 1 402 546A49 22 0 0 1 304 546Q300 522 272 516Z',
+  curved: 'M238 546V186C300 100 440 66 576 66C712 66 852 100 914 186V546C824 572 700 586 576 586C452 586 328 572 238 546Z',
+  ornate: 'M242 524V200Q272 192 276 154A54 66 0 0 1 384 154A64 76 0 0 1 512 154A64 90 0 0 1 640 154A64 76 0 0 1 768 154'
+    + 'A54 66 0 0 1 876 154Q880 192 910 200V524Q880 530 876 556A54 22 0 0 1 768 556A64 26 0 0 1 640 556A64 30 0 0 1 512 556'
+    + 'A64 26 0 0 1 384 556A54 22 0 0 1 276 556Q272 530 242 524Z',
 };
 export type SlotEdge = keyof typeof edges;
 
@@ -24,7 +26,7 @@ function scenery(edge: string) {
   const glints = Array.from({ length: 46 }, (_, i) => {
     const y = 430 + i * 3.4;
     const width = 26 + (i * 37) % 90;
-    return `<rect x="${926 - width / 2 + Math.sin(i * 2.1) * 26}" y="${y}" width="${width}" height="1.6" rx=".8" fill="#ffe2ad" opacity="${0.5 - i * 0.008}"/>`;
+    return `<rect x="${1030 - width / 2 + Math.sin(i * 2.1) * 26}" y="${y}" width="${width}" height="1.6" rx=".8" fill="#ffe2ad" opacity="${0.5 - i * 0.008}"/>`;
   }).join('');
   return `<defs>
     <linearGradient id="sky" x2="0" y2="1"><stop offset="0" stop-color="#141a46"/><stop offset=".45" stop-color="#5a3f86"/>
@@ -37,7 +39,7 @@ function scenery(edge: string) {
     <linearGradient id="near" x2="0" y2="1"><stop offset="0" stop-color="#372a63"/><stop offset="1" stop-color="#5b3e77"/></linearGradient>
     </defs>
     <rect width="1152" height="672" fill="url(#sky)"/>${stars}
-    <circle cx="926" cy="300" r="190" fill="url(#halo)"/><circle cx="926" cy="300" r="52" fill="#fff0cf"/>
+    <circle cx="1030" cy="190" r="190" fill="url(#halo)"/><circle cx="1030" cy="190" r="52" fill="#fff0cf"/>
     <path d="M0 330L110 220L190 290L300 170L420 310L560 230L700 320L820 250L960 340L1060 270L1152 330V430H0Z" fill="url(#far)"/>
     <path d="M0 380L70 300L170 390L260 330L380 410L620 380L860 412L980 350L1080 392L1152 340V432H0Z" fill="url(#near)"/>
     <rect y="428" width="1152" height="244" fill="url(#sea)"/>${glints}
@@ -61,10 +63,10 @@ function frame(edge: string) {
       <path d="${edge}" fill="none" stroke="#ffe19a" stroke-width="5" stroke-dasharray="1 17" stroke-linecap="round" transform="translate(0 -14)"/>
       <path d="${edge}" fill="none" stroke="#5b2a12" stroke-width="22" stroke-linejoin="round"/>
       <path d="${edge}" fill="none" stroke="url(#gold)" stroke-width="16" stroke-linejoin="round"/>
-      ${rosette(256, 188)}${rosette(896, 188)}${rosette(256, 548)}${rosette(896, 548)}
+      ${rosette(226, 182)}${rosette(926, 182)}${rosette(226, 556)}${rosette(926, 556)}
     </g>
-    <path d="M536 62L576 12L616 62L576 84Z" fill="#6d3216"/><path d="M544 60L576 20L608 60L576 78Z" fill="url(#gold)"/>
-    <path d="M556 57L576 32L596 57L576 69Z" fill="#37c6c0"/><path d="M556 57L576 32L576 50Z" fill="#c9fff5"/>`;
+    <g transform="translate(0 -11)"><path d="M536 62L576 12L616 62L576 76Z" fill="#6d3216"/><path d="M544 60L576 20L608 60L576 71Z" fill="url(#gold)"/>
+    <path d="M556 56L576 32L596 56L576 64Z" fill="#37c6c0"/><path d="M556 56L576 32L576 50Z" fill="#c9fff5"/></g>`;
 }
 
 function lantern(x: number, y: number, scale: number) {
@@ -108,7 +110,7 @@ export type SlotPictures = { background: Uint8Array; frame: Uint8Array; foregrou
 export async function slotPictures(kind: SlotEdge): Promise<SlotPictures> {
   const edge = edges[kind];
   const [background, rails, foreground, mask] = await Promise.all([raw(scenery(edge)), raw(frame(edge)),
-    raw(lantern(118, 640, 1.35) + lantern(1040, 646, 1.35) + blossoms(236, 652, 0) + blossoms(930, 656, 1) + blossoms(30, 660, 2)),
+    raw(lantern(104, 640, 1.35) + lantern(1052, 646, 1.35) + blossoms(236, 652, 0) + blossoms(930, 656, 1) + blossoms(30, 660, 2)),
     slotMask(kind)]);
   return { background, frame: rails, foreground, mask };
 }

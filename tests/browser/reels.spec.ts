@@ -1,0 +1,217 @@
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
+import { expect, test, type Page } from '@playwright/test';
+import sharp from 'sharp';
+import { build } from 'vite';
+import type { BuiltScene } from '../../libs/contracts/index.ts';
+import { composite, drawScene, gridSprites } from '../../libs/scene/index.ts';
+import { approval, scene, syntheticImages } from '../../libs/testing/index.ts';
+import { slotImages, slotPictures, slotScene, slotSize, type SlotEdge } from '../slot-fixture.ts';
+
+declare const SceneRenderer: typeof import('../../libs/renderer/index.ts');
+declare global { interface Window { reels: { draw: (doc: BuiltScene, offset: number) => string; hit: (x: number, y: number) => string[] } } }
+
+// The renderer rounds to 8 bits once for each layer under a soft edge and once for the mask. The worker rounds once.
+const rounding = 3;
+
+let bundle: string;
+test.beforeAll(async () => {
+  const result = await build({
+    configFile: false, logLevel: 'error',
+    build: { write: false, lib: { entry: 'libs/renderer/index.ts', name: 'SceneRenderer', formats: ['iife'] } },
+  });
+  const built = Array.isArray(result) ? result[0] : result;
+  if (!built || !('output' in built)) throw new Error('Expected a renderer bundle');
+  bundle = built.output[0].code;
+});
+
+/** Mount one renderer on an empty page with these pictures. */
+async function mount(page: Page, images: ReadonlyMap<string, Uint8Array>) {
+  await page.route('**/reels-fixture', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
+  await page.route('**/reels-picture/*', route => route.fulfill({ contentType: 'application/octet-stream',
+    body: Buffer.from(images.get(route.request().url().split('/').at(-1)!)!) }));
+  await page.goto('/reels-fixture');
+  await page.addScriptTag({ content: bundle });
+  await page.evaluate(async ids => {
+    const pictures = new Map(await Promise.all(ids.map(async id =>
+      [id, new Uint8Array(await (await fetch('/reels-picture/' + id)).arrayBuffer())] as const)));
+    const canvas = document.createElement('canvas');
+    const renderer = await SceneRenderer.createSceneRenderer(canvas);
+    let result: ReturnType<typeof renderer.render>;
+    window.reels = {
+      draw(doc, offset) {
+        result = renderer.render(SceneRenderer.sceneView(doc, undefined, offset), pictures);
+        const copy = Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height });
+        copy.getContext('2d')!.drawImage(canvas, 0, 0);
+        return copy.toDataURL();
+      },
+      hit: (x, y) => result.hitTest({ x, y }),
+    };
+  }, [...images.keys()]);
+}
+async function rgba(png: Buffer) {
+  return sharp(png).ensureAlpha().raw().toBuffer();
+}
+function largestDifference(a: Uint8Array, b: Uint8Array) {
+  expect(a.length).toBe(b.length);
+  let most = 0;
+  for (let i = 0; i < a.length; i++) most = Math.max(most, Math.abs(a[i]! - b[i]!));
+  return most;
+}
+async function expectSameDrawing(page: Page, doc: BuiltScene, offset: number, images: ReadonlyMap<string, Uint8Array>) {
+  const url = await page.evaluate(([doc, offset]) => window.reels.draw(doc, offset), [doc, offset] as const);
+  const worker = composite(doc.layouts.landscape.size, drawScene(doc, offset).sprites, images);
+  expect(largestDifference(await rgba(Buffer.from(url.split(',')[1]!, 'base64')), worker), 'at ' + offset).toBeLessThanOrEqual(rounding);
+}
+
+for (const kind of ['curved', 'ornate'] as SlotEdge[]) {
+  test(`the renderer and the worker agree on a ${kind} mask at rest and through a spin`, async ({ page }) => {
+    const images = slotImages(await slotPictures(kind));
+    await mount(page, images);
+    const doc = slotScene();
+    for (let tenth = 0; tenth < 10; tenth++) await expectSameDrawing(page, doc, tenth / 10, images);
+    // The mask belongs to the reels, so it moves, turns and fades with them.
+    const reels = doc.layouts.landscape.placements.reels!;
+    Object.assign(reels, { position: { x: 900, y: -240 }, rotation: Math.PI / 2, opacity: 0.7 });
+    await expectSameDrawing(page, doc, 0.5, images);
+    Object.assign(reels, { position: { x: -300, y: -90 }, rotation: 0, scaleX: 2, scaleY: 2 });
+    await expectSameDrawing(page, doc, 0.5, images);
+  });
+}
+
+test('the renderer and the worker agree on a spin without a reel mask', async ({ page }) => {
+  const images = syntheticImages();
+  await mount(page, images);
+  const doc = scene();
+  // Cells of 32 px draw each symbol pixel once.
+  doc.grid.opening = { x: 80, y: 42, width: 160, height: 96 };
+  for (const offset of [0, 0.3, 0.5]) await expectSameDrawing(page, doc, offset, images);
+  Object.assign(doc.layouts.landscape.placements.reels!, { position: { x: 250, y: -70 }, rotation: Math.PI / 2 });
+  await expectSameDrawing(page, doc, 0.5, images);
+});
+
+test('a partial symbol picks the reels, and a symbol the mask hides picks nothing', async ({ page }) => {
+  const images = slotImages(await slotPictures('curved'));
+  await mount(page, images);
+  const doc = slotScene();
+  await page.evaluate(doc => window.reels.draw(doc, 0), doc);
+  const hit = (x: number, y: number) => page.evaluate(([x, y]) => window.reels.hit(x, y), [x, y] as const);
+  expect(await hit(576, 120)).toEqual(['reels']);
+  expect(await hit(576, 560)).toEqual(['reels']);
+  // Above the arch over the first reel, a hidden symbol would be in front of the scenery.
+  expect(await hit(300, 40)).toEqual(['plate']);
+});
+
+test('concept review covers the painting and clips the reels to a mask alike', async ({ page }) => {
+  const size = approval.source;
+  const mask = new Uint8Array(size.width * size.height * 4);
+  for (let y = 0; y < size.height; y++) {
+    for (let x = 0; x < size.width; x++) {
+      const inside = ((x - 160) / 104) ** 2 + ((y - 90) / 78) ** 2 < 1;
+      mask.set([inside ? 255 : 0, inside ? 255 : 0, inside ? 255 : 0, 255], (y * size.width + x) * 4);
+    }
+  }
+  const painting = syntheticImages().get(approval.conceptId)!;
+  // Cells of 32 px draw each symbol pixel once.
+  const grid = { ...approval.grid, opening: { x: 80, y: 42, width: 160, height: 96 }, maskId: 'mask' };
+  await mount(page, new Map([[approval.conceptId, painting], ['mask', mask]]));
+  const url = await page.evaluate(async ({ grid, conceptId, source }) => {
+    const pictures = new Map(await Promise.all([conceptId, 'mask'].map(async id =>
+      [id, new Uint8Array(await (await fetch('/reels-picture/' + id)).arrayBuffer())] as const)));
+    const canvas = document.createElement('canvas');
+    const renderer = await SceneRenderer.createSceneRenderer(canvas);
+    renderer.render(SceneRenderer.conceptView(conceptId, source, grid), pictures);
+    const copy = Object.assign(document.createElement('canvas'), source);
+    copy.getContext('2d')!.drawImage(canvas, 0, 0);
+    renderer.destroy();
+    return copy.toDataURL();
+  }, { grid, conceptId: approval.conceptId, source: size });
+  const expected = painting.slice();
+  for (let i = 0; i < mask.length; i += 4) if (mask[i]) expected.set([0x22, 0x17, 0x36, 255], i);
+  const symbols = composite(size, gridSprites(grid, size, 'reels'), new Map([['mask', mask]]));
+  for (let i = 0; i < mask.length; i += 4) if (symbols[i + 3]) expected.set(symbols.subarray(i, i + 4), i);
+  expect(largestDifference(await rgba(Buffer.from(url.split(',')[1]!, 'base64')), expected)).toBeLessThanOrEqual(2);
+});
+
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+
+/** Open a preview project in the real editor. */
+async function withEditor(page: Page, name: RegExp, check: (picture: () => Promise<Buffer>, writes: string[]) => Promise<void>) {
+  const server = fork('tests/reels-preview.ts', [], { execArgv: ['--import', 'tsx'] });
+  const writes: string[] = [];
+  try {
+    const [url] = await Promise.race([once(server, 'message'), once(server, 'exit').then(() => { throw new Error('Preview failed'); })]);
+    await page.setViewportSize({ width: 1500, height: 900 });
+    await page.goto(String(url));
+    await page.getByLabel('Username', { exact: true }).fill('artist');
+    await page.getByLabel('Password', { exact: true }).fill('test');
+    await page.getByLabel('Password', { exact: true }).press('Enter');
+    await page.getByRole('button', { name }).click();
+    await expect(button(page, 'Spin')).toBeEnabled();
+    page.on('request', request => { if (request.method() !== 'GET') writes.push(request.url()); });
+    // A picture at the scene's own size, without the board around it.
+    const picture = async () => {
+      const canvas = page.locator('.scene-board canvas');
+      const style = await page.addStyleTag({ content: `.scene-board canvas { position:fixed !important; inset:0 auto auto 0 !important;
+        width:auto !important; height:auto !important; max-width:none !important; z-index:9999 }` });
+      const image = await rgba(await canvas.screenshot());
+      await style.evaluate(node => (node as unknown as Element).remove());
+      return image;
+    };
+    await check(picture, writes);
+  } finally {
+    await page.close();
+    if (server.connected) {
+      const exit = once(server, 'exit');
+      server.disconnect();
+      await exit;
+    }
+  }
+}
+
+test('Spin turns the reels, Stop brings them to rest, and nothing is edited', async ({ page }) => {
+  await withEditor(page, /ornate frame/, async (picture, writes) => {
+    const images = slotImages(await slotPictures('ornate'));
+    const rest = await picture();
+    expect(largestDifference(rest, composite(slotSize, drawScene(slotScene()).sprites, images))).toBeLessThanOrEqual(rounding);
+    await button(page, 'Spin').focus();
+    await page.keyboard.press('Enter');
+    await expect(button(page, 'Stop')).toBeFocused();
+    await expect(page.getByText('Spin preview', { exact: true })).toBeVisible();
+    const first = await picture();
+    await expect.poll(async () => largestDifference(await picture(), first)).toBeGreaterThan(50);
+    await page.keyboard.press('Space');
+    await expect(button(page, 'Spin')).toBeFocused();
+    await expect.poll(async () => largestDifference(await picture(), rest), { timeout: 10_000 }).toBe(0);
+    await expect(button(page, 'Undo')).toBeDisabled();
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    expect(writes).toEqual([]);
+
+    // The selection box stays on the grid, which resizing uses, not on the partial symbols past it.
+    await button(page, 'Runtime reels').click();
+    const box = (await page.locator('.scene-box').boundingBox())!;
+    const board = (await page.locator('.scene-board').boundingBox())!;
+    expect(box.width / board.width).toBeCloseTo(640 / 1152, 2);
+    expect(box.height / board.height).toBeCloseTo(384 / 672, 2);
+
+    // Reviewing the concept needs the scene at rest.
+    await button(page, 'Spin').click();
+    await button(page, 'Compare concept').click();
+    await expect(button(page, 'Spin')).toBeDisabled();
+    await button(page, 'Done reviewing').first().click();
+    await expect(button(page, 'Spin')).toBeEnabled();
+    expect(largestDifference(await picture(), rest)).toBe(0);
+  });
+});
+
+test('with reduced motion, Spin holds the reels half a cell down until Stop', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await withEditor(page, /no reel mask/, async picture => {
+    const rest = await picture();
+    await button(page, 'Spin').click();
+    const half = composite(approval.source, drawScene(scene(), 0.5).sprites, syntheticImages());
+    await expect.poll(async () => largestDifference(await picture(), half)).toBeLessThanOrEqual(2);
+    await button(page, 'Stop').click();
+    await expect.poll(async () => largestDifference(await picture(), rest)).toBe(0);
+  });
+});

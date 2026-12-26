@@ -13,6 +13,18 @@ The preview has no operator data or external generation. **Update right glow**
 simulates a director edit. **Switch demo account** changes the injected
 identity and hides the workspace until the original account returns.
 
+## Spin
+
+**Spin** scrolls the reels in place until **Stop**. It is only a view: it saves
+nothing, adds no undo step and ends when a comparison or review opens. With
+reduced motion, the reels hold half a cell down instead of moving.
+
+To see it on whole slot screens, build and run
+`node --import tsx tests/reels-preview.ts 4317`, then sign in as `artist` with
+the password `test`. It has a curved frame, an ornate frame and a project with
+no reel mask. Add folders of pictures as further arguments, as the script's
+first lines describe. The console prints its stop file.
+
 ## Integration
 
 - Create one `SceneController` per open document from `await session.api.open()`.
