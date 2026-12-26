@@ -1,0 +1,18 @@
+# Scenaria has moved to octadecimal/slotbench. The protection of `master` still requires a check of
+# this name, and without it no pull request could merge, not even this one. It builds and deploys
+# nothing, and a push to `master` starts nothing.
+name: Moved
+
+on:
+  pull_request:
+    branches: [master]
+
+permissions: {}
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo 'Scenaria is developed at https://github.com/octadecimal/slotbench/tree/main/apps/scenaria'
