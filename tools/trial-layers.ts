@@ -251,15 +251,15 @@ export function matchColors(fill: Rgba, truth: Rgba, hidden: Mask, { width, heig
   for (let i = 0; i < hidden.length; i++) {
     if (hidden[i]) continue;
     const difference = [0, 1, 2].map(c => truth[i * 4 + c]! - fill[i * 4 + c]!);
-    // Something else stands there in one of the two pictures.
-    if (difference.some(value => Math.abs(value) > 40)) continue;
+    // More than a shade is something else that stands or glows there in one of the two.
+    if (difference.some(value => Math.abs(value) > 16)) continue;
     const x = i % width, at = Math.floor((i - x) / width / block) * small.width + Math.floor(x / block);
     difference.forEach((value, c) => { sums[c]![at]! += value; });
     sums[3]![at]!++;
   }
-  // Near the edge the closest pixels decide. Deep inside, the farther ones do.
+  // Near the edge the closest pixels decide, then the farther ones. Deep inside, the fill keeps its own color.
   const near = sums.map(plane => blur(plane, small, 2)), far = sums.map(plane => blur(plane, small, 9));
-  const weight = near[3]!.map((value, i) => value + .02 * far[3]![i]! + .001);
+  const weight = near[3]!.map((value, i) => value + .02 * far[3]![i]! + .5);
   const shift = [0, 1, 2].map(c => near[c]!.map((value, i) => (value + .02 * far[c]![i]!) / weight[i]!));
   const out = fill.slice();
   for (let i = 0; i < hidden.length; i++) {
@@ -403,13 +403,30 @@ export type Split = {
   carriesPanel?: boolean | undefined;
 };
 
-/** Every candidate's last step: Slice 3's function, then the drawing. `bare` is the picture without the foreground. */
+/**
+ * Every candidate's last step: Slice 3's function, then the drawing. `bare` is the
+ * picture without the foreground. The reel mask and a frame's coverage never meet
+ * exactly, and the concept's rail shows in between. That sliver belongs to the
+ * Frame, and what is behind it comes from the background's fill.
+ */
 export function assembleSplit(concept: Rgba, size: Dimensions, split: Split, bare: Rgba, reel: Uint8Array) {
-  const layers = splitLayers({
-    concept: picture(size, concept), foreground: split.foreground, background: split.background, frame: split.frame,
-    panel: split.frame && split.carriesPanel ? picture(size, reel.map(value => value ? 255 : 0)) : undefined,
-    panelFill: picture(size, bare), reelMask: picture(size, reel),
-  });
+  const input = { concept: picture(size, concept), foreground: split.foreground, background: split.background, frame: split.frame, reelMask: picture(size, reel) };
+  const panel = split.frame && split.carriesPanel ? picture(size, reel.map(value => value ? 255 : 0)) : undefined;
+  let panelFill = bare;
+  if (split.frame) {
+    const inside = reel.map(value => value ? 1 : 0);
+    const own = splitLayers({ ...input, foreground: empty(size), reelMask: empty(size) }).frame!;
+    const edge = grow(inside, size, 5), beside = grow(inside.map((_, i) => own[i * 4 + 3]! > 128 ? 1 : 0), size, 9);
+    const coverage = inside.map((_, i) => Math.max(own[i * 4 + 3]!, edge[i] && beside[i] && reel[i]! < 255 ? 255 : 0));
+    // A color picture any size becomes one of the concept's size where the foreground hides everything.
+    const scaled = (fill: Picture) => splitLayers({ ...input, frame: undefined, foreground: picture(size, new Uint8Array(reel.length).fill(255)), background: fill, reelMask: empty(size) }).background;
+    input.frame = { coverage: picture(size, coverage), fill: split.frame.fill };
+    if (!panel) {
+      const behind = scaled(split.background), deep = soften(shrink(reel.map(value => value === 255 ? 1 : 0), size, 6), size);
+      panelFill = bare.map((value, i) => Math.round((value * deep[i >> 2]! + behind[i]! * (255 - deep[i >> 2]!)) / 255));
+    }
+  }
+  const layers = splitLayers({ ...input, panel, panelFill: picture(size, panelFill) });
   return { layers, screen: layersScreen(layers, reel, fitGrid(reel, size, appPlan(size).grid)) };
 }
 
