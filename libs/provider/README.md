@@ -450,8 +450,8 @@ matches the key color, the color is strong and the pixel changed. So a tint
 that keeps the scene's light still counts, and a patch that already had the
 color doesn't. The largest joined area is kept, holes are filled, and leaks
 and specks are cut off. A frame must have been in the picture already, so a
-painting that changed nearly everything just outside the area is refused. A
-refusal begins "This concept has no clear reel area
+painting that changed nearly everything just outside the area is refused, as is
+one whose area has its edge where the picture showed none. A refusal begins "This concept has no clear reel area
 inside a frame." and says why. The provider throws it as `ReelAreaRefused`,
 with the painted pixels.
 
@@ -471,6 +471,8 @@ first counted run. Sizes are shares of the picture.
 | A second area beside the largest | under 10% of the largest |
 | Picture edge | never touched |
 | Band 4 to 10 px outside the area that may change | up to 80% |
+| Area's edge that was an edge in the picture | at least 70% |
+| What counts as an edge | a change of 20 of 255 across two pixels, within 4 px |
 
 [The tests](tests/reel-area.test.ts) set these on synthetic 576 x 336 pictures:
 an arched opening with bitten corners and a scalloped sill, painted flat and
@@ -479,9 +481,13 @@ of shapes and colors on either side of each limit. The hue, strength and change
 thresholds were also tried against the key-color pictures of the exploration,
 which count as already seen.
 
-The band limit was added after the first trusted run, where Kontext answered a
-concept without a frame by painting a frame of its own and filling it. The
-value was chosen with that painting and the exploration's in view: the added
-frame changed 99% of its band, the most a real frame changed was about 60%.
-A later run on new concepts tested it.
+Kontext answered every concept without a frame in the trusted runs by painting
+a frame of its own and filling it. So two limits were added after seeing
+trusted results, and each was chosen with those paintings and the
+exploration's in view. The band limit catches a thick added frame. A thin one
+passed it in the third run, which the limit on the picture's own edge now
+refuses: 59% of its edge was in the picture, against 80% or more for real
+frames. A scene full of edges could still slip past both. The same limit
+refuses a wide opening that lacks a whole bottom rail over a smooth background,
+where the symbols would be cut along a line with nothing there.
 

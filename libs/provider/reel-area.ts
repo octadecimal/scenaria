@@ -37,6 +37,12 @@ export const reelAreaLimits = Object.freeze({
   bandTo: 10,
   /** Share of that band that may change. A painting that adds its own frame changes nearly all of it. */
   maxBandChange: 0.8,
+  /** Least change across two pixels, in one channel, that counts as an edge of the picture. */
+  edgeStep: 20,
+  /** How far from the area's edge, in pixels, the picture's own edge may lie. */
+  edgeReach: 4,
+  /** Share of the area's edge that must follow an edge the picture already had. */
+  minOwnEdge: 0.7,
 });
 
 const reasons = {
@@ -47,6 +53,7 @@ const reasons = {
   split: 'The area found is split into separate parts.',
   broken: 'The area found is too irregular for the reels.',
   repainted: 'Its surroundings were painted over too, so no frame of the concept holds it.',
+  unframed: 'The concept has no edge of a frame around the area found.',
 };
 export type ReelAreaRefusal = keyof typeof reasons;
 
@@ -114,6 +121,31 @@ function flood(start: number, { width, height }: Dimensions, stack: Int32Array, 
     if (i < width * (height - 1) && take(i + width)) stack[size++] = i + width;
   }
   return visited;
+}
+
+/** Share of the area's edge where the picture itself changes, looking straight across it. */
+function ownEdge(picture: Uint8Array, filled: Uint8Array, { width, height }: Dimensions) {
+  const { edgeStep, edgeReach } = reelAreaLimits;
+  let sides = 0, edged = 0;
+  // The area never touches the picture's edge, so each of its pixels has four neighbors.
+  for (let p = 0; p < filled.length; p++) {
+    if (!filled[p]) continue;
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]] as const) {
+      if (filled[p + dy * width + dx]) continue;
+      sides++;
+      const at = (k: number) => 4 * (Math.min(height - 1, Math.max(0, Math.floor(p / width) + dy * k)) * width
+        + Math.min(width - 1, Math.max(0, p % width + dx * k)));
+      for (let k = -edgeReach; k <= edgeReach; k++) {
+        const a = at(k - 1), b = at(k + 1);
+        if (Math.abs(picture[a]! - picture[b]!) >= edgeStep || Math.abs(picture[a + 1]! - picture[b + 1]!) >= edgeStep
+          || Math.abs(picture[a + 2]! - picture[b + 2]!) >= edgeStep) {
+          edged++;
+          break;
+        }
+      }
+    }
+  }
+  return edged / sides;
 }
 
 /**
@@ -195,6 +227,8 @@ export function findReelArea(picture: Uint8Array, painted: Uint8Array, size: Dim
     repainted += changed[p]!;
   }
   if (repainted > band * limits.maxBandChange) return refuse('repainted');
+  // A thin added frame leaves the band alone, but it stands where the picture showed no edge.
+  if (ownEdge(picture, filled, size) < limits.minOwnEdge) return refuse('unframed');
 
   // One pixel of softening on each side of the edge.
   return { mask: Uint8Array.from(neighbors(filled, size, 1), set => Math.round(set * 255 / 9)) };
