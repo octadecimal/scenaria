@@ -44,8 +44,8 @@ export function pixelAt(m: Matrix) {
 /** A reel mask that is anything but a solid gray picture. Other kinds would read differently in a browser and in the worker. */
 export class ReelMaskError extends RangeError {}
 
-type Mask = { pixels: Uint8Array; shown: Region };
-// Pictures never change once loaded, so each mask is read through only once.
+type Mask = { pixels: Uint8Array; width: number; shown: Region };
+// Pictures never change once loaded, so each mask is read through only once at its size.
 const masks = new WeakMap<Uint8Array, Mask>();
 
 function clipMask({ size: { width, height }, imageId }: Clip, images: ReadonlyMap<string, Uint8Array>): Mask | undefined {
@@ -53,7 +53,8 @@ function clipMask({ size: { width, height }, imageId }: Clip, images: ReadonlyMa
   const pixels = images.get(imageId);
   if (pixels?.length !== width * height * 4) throw new RangeError('Missing or incorrectly sized mask ' + imageId);
   let mask = masks.get(pixels);
-  if (mask) return mask;
+  // The length is checked above, so the same width means the same size.
+  if (mask?.width === width) return mask;
   let left = width, top = height, right = 0, bottom = 0;
   for (let y = 0, i = 0; y < height; y++) {
     for (let x = 0; x < width; x++, i += 4) {
@@ -67,7 +68,7 @@ function clipMask({ size: { width, height }, imageId }: Clip, images: ReadonlyMa
       bottom = y + 1;
     }
   }
-  mask = { pixels, shown: { x: left, y: top, width: right - left, height: bottom - top } };
+  mask = { pixels, width, shown: { x: left, y: top, width: right - left, height: bottom - top } };
   masks.set(pixels, mask);
   return mask;
 }

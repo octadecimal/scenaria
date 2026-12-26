@@ -64,6 +64,18 @@ test("the renderer's coverage is the worker's, byte for byte, wherever the reels
   assert.ok(shown > poses.length, `only ${shown} pictures show anything`);
 });
 
+test('the same picture read at another size keeps every pixel it shows', () => {
+  const pixels = new Uint8Array(800).map((_, i) => i % 4 === 3 || i >> 2 === 35 ? 255 : 0);
+  const images = new Map([['mask', pixels]]);
+  for (const size of [{ width: 20, height: 10 }, { width: 10, height: 20 }]) {
+    const clip = { transform: pose(0, 1, 1, 0, 0), size, imageId: 'mask' };
+    const picture = coveragePicture(clip, size, images);
+    const at = clipCoverage(clip, images);
+    assert.equal(at({ x: 35 % size.width + 0.5, y: Math.floor(35 / size.width) + 0.5 }), 1);
+    assert.deepEqual(picture, pixels, `${size.width} × ${size.height}`);
+  }
+});
+
 test('coverage refuses a missing, misshapen or colored mask and a flat transform', () => {
   const at = (imageId: string, transform = pose(0, 1, 1, 0, 0)) => () => coveragePicture({ transform, size, imageId },
     size, new Map([['mask', mask], ['short', mask.subarray(4)], ['red', mask.map((v, i) => i % 4 ? v : 9)]]));
