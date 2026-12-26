@@ -237,267 +237,253 @@ view at 1440 × 900. Don't build a workaround into a tour.
 
 ### Slice 1: Run the editor on a sample scene
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #170
 - **Merge:** on green
 - **Risk:** data
 - **Touches:** `apps/editor/live/**`, `apps/editor/home/Jobs.tsx`, `apps/editor/tours/**`, `tests/workbench-*.ts`, `tests/tours*.test.ts`, `tests/browser/**`
 
-**Outcome** The real `LiveScene` runs on an in-memory sample that has no way to
-reach a project. Nothing changes for members. The new sample isn't linked from
-the app yet.
+The editor reaches a project only through `DocumentSession` and a narrowed
+client. The sample supplies in-memory versions of both.
 
-The slice covers:
+Rules:
 
-- Put the calls listed in
-  [The sample can't reach a project](#the-sample-cant-reach-a-project) behind
-  `DocumentSession`: reading and sending project data, loading a picture, and
-  keeping a drawing. Keep every error, retry and access rule, and the current
-  storage key for saved drawings. Keeping a drawing must still report failure.
-- Narrow the client that `LiveScene`, `useChatHistory` and `controlJob` accept.
-- Move the Saffron Quay scene and its artwork into `apps/editor/tours/`, and
-  point the tests at them.
-- Add the sample: edits, one job at a time with progress, applying a result, and
-  drawings kept in memory. Every sample starts fresh and shares nothing but
-  decoded artwork.
-- Give each tour its own input to the sample: a scene, its pictures, its Chat,
-  jobs and issues, and a function that returns a job's result. Later tours then
-  add a file instead of changing the sample. The first input is the urn's.
-- Mount it in a browser test the way `workbench-chat.tsx` mounts its story.
-
-`Risk` is data because **Save for later** closes the drawing step only when the
-browser confirms it kept the drawing. Losing that answer in the move would throw
-the drawing away, and no test covers it today. The server contract and stored
-data stay the same. Expect about 850 changed lines, many of them moved.
-
-**Verify** Before the move, add a test where browser storage fails: **Save for
-later** says so and the drawing stays open. It passes before and after the move.
-The existing editor suites pass without changed expectations. In the
-sample, selecting the urn, generating, comparing, applying, undoing and redoing
-work while the test blocks every request and fails on any attempt. Saving a
-drawing in the sample leaves `localStorage` untouched.
+- Editor code reads, sends, loads pictures and keeps drawings through
+  `DocumentSession` or `SceneClient`, never by calling `fetch` or
+  `localStorage` directly.
+- Each tour adds a file that exports a `SampleInput`. Its `result` function
+  returns RGBA, with a crop and pivot only when they differ from the original.
+  Returning nothing ends the job without a result.
+- A tour starts only with finished jobs. One that ended with a redesign
+  supplies `made`, its request and artwork, and the sample names the result
+  `<job>-result`.
+- Samples share decoded pictures. Never write to those bytes.
+- Whoever creates a sample closes it. `stepMs` sets how fast its jobs run.
+- A sample refuses saved history until Slice 6 adds it.
 
 ### Slice 2: Tours menu and Redesign a prop
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #172
 - **Merge:** on green
 - **Depends on:** Slice 1
 - **Risk:** data
 - **Touches:** `apps/editor/home/**`, `apps/editor/tours/**`, `apps/editor/live/**`, `apps/editor/scene/**`, `apps/editor/Workbench.tsx`, `libs/ui/**`, `tests/tours*.test.ts`, `tests/browser/**`
 
-Mockup: [Redesign a prop](mockups/guided-tours/2.html), with its
-[study notes](mockups/guided-tours/README.md)
+Tours start from Home and play over it in the real editor, on a sample. The
+player never repairs a sample that a person changed. It moves on, performs the
+step in place, or rebuilds.
 
-**Outcome** Tours opens from Home, and Redesign a prop plays from start to
-finish in the shipped app. [Slice 2a](#slice-2a-start-a-tour-from-an-open-project)
-adds starting from an open project.
+Rules:
 
-**Changes for members** A **Tours** button appears at the top right of Home. It
-opens a menu with one tour. Leaving the tour returns to Home as it was.
-
-The slice covers:
-
-- **What to keep from the study.** The menu, the "Sample scene" chip and
-  **Exit** in the bar, the card and its controls, the status lines, the eight
-  steps and their wording, the before and after pictures on the opening card,
-  and the end card. The [study notes](mockups/guided-tours/README.md#approved-choices)
-  list them.
-- **What not to copy.** The study replaced `window.fetch`, found controls by
-  their visible text, followed them with timers and showed times for tours that
-  didn't exist. It also skipped some actions when replaying quickly.
-- **Not shown yet.** **Play all** waits for Slice 3. The end card offers a next
-  tour only when there is one.
-- **Entry and return.** One button beside the account name on Home. Hide Home
-  and restore it, as proposed above, with the limits on leaving the page. Also
-  handle a sign-out in another tab during a tour. Slice 2a adds concept review
-  and the editor, with saving first.
-- **Drags.** Add the capture helper and make the divider end a drag on release
-  and cancel. The pane dividers use the same control, so check them too.
-- **Player.** Build the parts of [How a tour runs](#how-a-tour-runs) that this
-  tour needs. Keep the steps in their own file. The player is a small state
-  machine with one function for every jump, tested without a browser. If it
-  passes about 400 lines, simplify before adding features.
-- **Access and size**, as proposed above.
-
-`Risk` is data because a mistake in hiding or restoring an open project could
-lose someone's edits. Expect about 1,050 changed lines, a third of them tests.
-Keep it whole, because the owner can only judge the menu, player and first tour
-together. If it passes about 1,200, split where the risk is: ship tours from Home
-first, and add starting from an open project as Slice 2a.
-
-**Verify**
-
-- Unit tests with a fake clock cover pausing, taking over during every kind of
-  action, **Next** after a step is done, skipped or half done, **Back** from
-  each step, quick repeated presses, a failed step and leaving midway.
-- The browser journey passes both ways. It also takes over with a click, a key
-  and a click with no press before it. It takes over while the tour drags the
-  divider, then drags the same divider for real.
-- With reduced motion, **Next** through an untouched tour never rebuilds the
-  sample.
-- After the tour, an unsent prompt on Home is still there. The Scenaria name in
-  the sample goes nowhere, and **Tours** can't start while Home is creating a
-  project. Slice 2a checks starting from a project.
-- The tour also runs on the hosted server's test with its security policy, and
-  the browser reports no violation.
-- Opening Home loads no tour code or sample artwork.
-- Check by keyboard alone, with a screen reader, with reduced motion, at
-  1440 × 900 and 1100 × 720, and at 1099 px for the message. Check an account
-  with generation off.
-
-After it merges, invite the owner to play it and take over.
+- A tour finds controls by `data-tour` names from `tours/controls.ts`, never by
+  their wording.
+- Every jump goes through the player's `go`.
+- A step's `done` is true only when the next step can go on from the sample as
+  it is. Check the selection, the edits Undo would take back, any job still
+  going and anything covering the controls.
+- A step's card never covers what it asks a person to use, on the canvas as
+  well as in the panes.
+- The tour's own state never re-renders the editor. That would undo input React
+  hasn't read yet.
+- Anything that captures a pointer uses `capturePointer` and ends its drag on
+  release and cancel, so a simulated drag works and ends. It also sets
+  `touch-action: none`, which is how the tour tells a touch drag from a scroll.
+- A new tour adds a row to `tours/list.ts`, a steps file and a script in
+  `Tour.tsx`. Its steps join the length test and its journey joins
+  `tours-home.spec.ts`.
 
 ### Slice 2a: Start a tour from an open project
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #174
 - **Merge:** on green
 - **Depends on:** Slice 2
 - **Risk:** data
 - **Touches:** `apps/editor/home/**`, `apps/editor/tours/**`, `apps/editor/live/**`, `apps/editor/scene/**`, `tests/tours*.test.ts`, `tests/browser/**`
 
-Slice 2 passed about 1,200 changed lines, so it was split as its text directs.
-This part was in Slice 2 and keeps its authority and merge policy.
+Tours can start from an open project or concept review. The project is saved
+first, hidden, and restored as it was.
 
-**Outcome** Tours also opens from an open project and from concept review, and
-the project is intact when the tour ends.
+Rules:
 
-**Changes for members** The **Tours** button also appears in the editor's bar
-and in concept review. Starting a tour hides the open project until the tour
-ends. Nothing in the project changes.
-
-The slice covers saving first, hiding the project and restoring it, as
-[Where a tour lives](#where-a-tour-lives) proposes, and a sign-out in another
-tab while a tour covers a project.
-
-`Risk` is data because a mistake in hiding or restoring an open project could
-lose someone's edits.
-
-**Verify**
-
-- Starting from a project with a slow save waits for it. A conflict or lost
-  connection blocks the start.
-- After the tour, selection, an unsent prompt, a mark, a drawing and undo are
-  still there, a change made elsewhere has arrived, and one more edit saves.
-- Opening a project loads no tour code or sample artwork.
-- The entry works by keyboard, and at 1440 × 900, 1100 × 720 and 1099 px.
-
-After it merges, invite the owner to start a tour from a project with recent
-edits.
+- Check for unsaved work again after every wait, and hide the project in the
+  same step as the last check.
+- Leave the focused field before that check, because its value can still become
+  an edit.
+- Never hide a project while a pointer pressed in it is still held.
+- An effect that destroys something kept in state also clears that state,
+  because a hidden page keeps it.
 
 ### Slice 3: Arrange the scene and Play all
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #179
 - **Merge:** on green
 - **Depends on:** Slice 2
 - **Touches:** `apps/editor/tours/**`, `apps/editor/scene/**`, `tests/tours*.test.ts`, `tests/browser/**`
 
-**Outcome** A second tour covers placing props, and **Play all** runs every tour
-in the menu in order.
+What shipped:
 
-**Changes for members** The menu gains **Play all** and Arrange the scene. The
-end of a tour offers the next one.
+- **Arrange the scene** (6 steps, about 44 s plus reading): the arranged
+  result, select the urn on the canvas, drag it, resize it with its handle,
+  lock it, undo and redo. The cards say where to type exact values and that a
+  locked prop asks first. The card sits over Chat so the whole canvas stays in
+  view.
+- **Play all** runs the tours in the menu's list. Each end card names the next
+  one and moves on after about four seconds. Pause, a press in the editor, a
+  hidden tab or a narrow window hold it; Play continues. With reduced motion it
+  waits to be asked. Cards show "Tour 1 of 2". A tour on its own offers **Next:
+  …** without moving by itself.
+- **New kind of player action, `pick`:** the canvas has no control for a single
+  prop, so the tour presses the canvas where the sample keeps that prop.
+- **Test time:** both normal-motion tour journeys now allow 60 s. They are
+  slow, not stalled, without graphics hardware: at 0dfab03 they took 19–21 s
+  (Arrange) and 16–22 s (Redesign) on Linux with two cores and two workers,
+  mostly redrawing the canvas, and Arrange exceeded 30 s on the CI runner. The
+  tours' drags are unchanged.
+- **After review:** a Play all end card in a narrow window says why and holds
+  Play and Next; a change to either scale counts as a resize; focus is no
+  longer pulled back from a person who has stepped into the editor.
+- **Canvas** changes are small: capture through `capturePointer` (real drags
+  unchanged), and `data-tour` names on the board (only once there is a
+  renderer), the selection box and its handle.
+- **Follow-up, Escape in the first instant:** reproduced. The new editor took
+  focus and only a later timer gave it back, so a key pressed in between
+  reached the editor and counted as taking over. Focus is now restored at once
+  as well. Test added.
+- **Follow-up, paused mid-drag:** canvas drags cancel on take over, Exit, Next
+  and starting another tour, with no edit. Tests added. A press is now rendered
+  before anything can end it, or the canvas could stay held.
 
-The slice covers:
+At the end of Play all, **Replay** replays the last tour, as on every end card.
 
-- **Steps:** the arranged result, select a prop on the canvas, drag it, resize
-  it with its handle, lock it, then undo and redo. Say where to type exact
-  values. Say that an adjustment to a locked prop asks first.
-- **Canvas drags** through the shared capture helper. Real drags don't change.
-- **Play all.** Each end card stays for about four seconds, names the next tour
-  and moves on. Taking over or pausing stops that. The card shows which tour of
-  how many is playing. Every tour starts with a fresh sample. After the last
-  one, offer **Replay** and **Back to my work**.
+Some older tests changed because the menu is taller and **Play all** is now its
+first control: it takes focus when the menu opens, and one held-press test uses
+a layer the menu doesn't cover.
 
-**Verify** The journey for this tour passes, and a real drag, resize and locked
-adjustment still pass their existing tests. Taking over while the tour drags the
-prop cancels that drag, and a real drag of the same prop then works. **Play all**
-runs every tour in the list, read from the list itself, stops when someone takes
-over, resumes and ends correctly.
+Rules:
+
+- A tour of the canvas uses `pick` to press an element and drags `selection` or
+  `resize`. Drag distances are parts of the board's width.
+- A new tour also joins `Listing['id']`. Play all and the end cards follow the
+  list's order by themselves.
+- A simulated press is flushed with `flushSync` before the tour releases or
+  cancels it.
+- Anything that captures a pointer keeps using `capturePointer`.
 
 ### Slice 4: Draw a shape change
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #180
 - **Merge:** on green
 - **Depends on:** Slice 2
 - **Touches:** `apps/editor/tours/**`, `apps/editor/live/shape.tsx`, `apps/editor/live/LiveScene.tsx`, `tests/tours*.test.ts`, `tests/browser/**`
 
-**Outcome** A tour of the drawing step that merged in #164.
+What shipped:
 
-**Changes for members** The menu gains Draw a shape change. Outside the local
-app it says that this runs only there.
+- **Draw a shape change** (8 steps, about 56 s): the widened result, a prompt
+  that needs a drawing, the room around the urn, the Stretch box, its width
+  with a mention of Brush, **Paint from drawing**, side by side and in the
+  scene, then apply. The card sits over Chat, so the canvas and the drawing
+  tools stay in view.
+- **The result is the drawing.** It is made in the browser with `redraw`, from
+  the same pixels the drawing step shows, so whatever a person draws after
+  taking over is what they get. The card says the real one is painted again.
+- **Source picture.** The sample's concept already shows the urn in bronze, so
+  this tour puts the stone urn back from the sample's own layers. Each result
+  also brings its own source picture, as a real one does, so it can be drawn on
+  again after applying.
+- **"This runs only in the local app."** appears on the menu row and the
+  opening card, from `localMaterialRouting`. An account with both limits sees
+  only this line.
+- **New kind of player action, `slide`:** the plan lists setting a slider, and
+  no earlier tour needed it.
+- **Focus.** While a step's actions run, focus that moves into the editor by
+  itself goes back to the card. It stays in the editor when a person takes
+  over, or goes there with F6, Tab or a click. A click without a press, as a
+  screen reader or voice control can send, puts focus on the control it
+  activates, also after Pause. This replaces the late timer from
+  guided-tours/3. A simulated click on a drawing tool no longer schedules a
+  focus move. A person's own click still does.
+- **Moved, not changed:** `cutoutIn`, `basePicture` and `defaultPart` went from
+  `shape.tsx` to `live/cutout.ts`, so the sample and Node tests can use them.
+- **Small fix in the editor:** in a narrow canvas, such as at 1100 px, the
+  "Original" and "Result" titles of Side by side were cut off. They are whole
+  now.
 
-The slice covers:
+Rules:
 
-- **Steps:** the widened result, a prompt that opens the drawing step, the room
-  around the prop, the Stretch box and its width, a mention of Brush for added
-  parts, **Paint from drawing**, side by side and in the scene, then apply. Say
-  that the whole prop is painted again.
-- **Result.** Make it in the browser from the drawing itself, with `redraw` from
-  [shapes](../../libs/shapes/index.ts). It then matches whatever a person draws
-  after taking over. Say so on the card: "In this sample the result is your
-  drawing. The real one is painted again from it."
-- **Source picture.** The drawing step starts from the prop's source picture,
-  and the sample's concept shows the urn already in bronze. Build a source with
-  the original urn from the sample's own layers.
-- Stretch works by keyboard and slider, so this tour needs no simulated stroke.
-
-**Verify** The journey for this tour passes, and the result's outline is as wide
-as the drawing. A person who takes over and draws something else gets that
-shape. The note appears for a hosted account and not for a local one.
+- A step sets a slider with `slide`, as a part of its range from 0 to 1.
+- `settle` marks the end of a step's actions. Until then, also while paused,
+  focus that moves into the editor goes back to the card, unless a person's own
+  key, press or click moves it. An editor control that takes focus as it
+  appears does so in a layout effect, and one that takes it in a later frame
+  ignores clicks that aren't trusted.
+- A sample result that changes a prop's pixels can bring `source`, the whole
+  source picture with the new prop in it. Without one, the next drawing starts
+  from the old prop.
+- A tour's `result` also gets the pictures the sample holds by then, including
+  those of earlier results.
+- A `ring` names a control that is there in every state a person can reach, or
+  falls back to `scene`. Otherwise the card jumps to the middle.
+- With side `chat`, the card moves above a highlighted control that it would
+  cover.
+- A tour that needs the local app sets `localOnly` in the list.
 
 ### Slice 5: Fix a cutout
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #184
 - **Merge:** on green
 - **Depends on:** Slice 2
 - **Touches:** `apps/editor/tours/**`, `apps/editor/live/inspection.tsx`, `apps/editor/live/LiveScene.tsx`, `apps/editor/scene/SceneEditor.tsx`, `tests/tours*.test.ts`, `tests/browser/**`
 
-**Outcome** A tour of repairing a badly cut edge.
+Fix a cutout is the fourth tour. It repairs the right lantern's tassel with one
+Remove mark and one Keep mark drawn on the source.
 
-**Changes for members** The menu gains Fix a cutout.
+Rules:
 
-The slice covers:
-
-- **Steps:** the repaired edge, the flag in Layers, the comparison it opens,
-  **Refine cutout**, a Remove mark and a Keep mark, **Refine marked area**,
-  compare the candidate, then apply it.
-- **Sample.** Make the bad edge in the browser by leaving some of the sample's
-  concept around the right lantern's tassel. The clean lantern is the result
-  for any marks, and the card says this tour uses a saved result.
-- **Marks** through the shared capture helper, ending on release and cancel. A
-  canceled stroke leaves no mark. Real strokes don't change.
-
-**Verify** The journey for this tour passes, with both marks drawn on the
-source. Taking over during a simulated stroke leaves no mark, and a real stroke
-then works. Existing tests for marks, including interrupted ones, still pass.
+- A step draws on a picture with `mark`, through points in that picture's own
+  pixels.
+- `slide` leaves a slider that is already in place alone, so a step can set a
+  view it depends on again.
+- `see.marks('keep' | 'remove')` counts finished marks. A stroke still being
+  drawn doesn't count.
+- Anything drawn under the pointer that a cancel removes has
+  `pointer-events: none`, or the press that cancels it is lost.
+- A flagged element in a sample is an `issue` in its Chat. Its region sets what
+  the comparison centers on.
+- The menu's `.tour-list` scrolls and its note stays below it, in view. Put
+  anything new in the menu inside `.tour-list`.
+- `hands.ready` is true only once the canvas can draw. A rebuild runs its steps
+  at once, so anything a step needs that appears later gets an `until` before
+  it.
+- A normal-motion test records strokes and sliders with a `MutationObserver` in
+  the page, because a slow machine misses most positions between two looks.
+- A test that builds a project through `withLantern` has 60 seconds.
 
 ### Slice 6: Find earlier work
 
-- **Status:** authorized on Dec 25, 2026
+- **Status:** merged in #186
 - **Merge:** on green
 - **Depends on:** Slice 3, Slice 4, Slice 5
 - **Touches:** `apps/editor/tours/**`, `apps/editor/live/ConversationChat.tsx`, `apps/editor/live/LiveScene.tsx`, `apps/editor/scene/History.tsx`, `apps/editor/scene/SceneEditor.tsx`, `tests/tours*.test.ts`, `tests/browser/**`
 
-**Outcome** A tour of finding an old prompt, reopening its result and restoring
-an earlier scene. It completes the ungated set.
+Find earlier work is the fifth tour. Its sample holds a history that follows
+the server's restore rules.
 
-**Changes for members** The menu gains Find earlier work, and **Play all** runs
-five tours.
+Rules:
 
-The slice covers:
-
-- **Steps:** find a prompt in Chat, open it in the conversation, select its prop
-  and compare the saved candidate again, open History, compare a snapshot and
-  restore the scene.
-- **Ordinary results only.** Saved comparisons of two methods come only from a
-  local trial, so most people never see them. Use a normal candidate.
-- **History in the sample.** Add a named snapshot, comparing and restoring, with
-  the same rules as the server: locks stay, and `changesBetween` decides what
-  can be restored. The editor asks before restoring, and restoring clears undo.
-  The card says both.
-
-**Verify** The journey for this tour passes, and a lock set before restoring
-stays. After it merges, invite the owner to run **Play all** and judge the five
-tours together: pace, wording and order.
+- A rule that both the server and a sample must follow lives in
+  `libs/revisions/changes.ts`: `restorable`, `restoreScene`, `historyEntries`
+  and `sameJson`.
+- A tour's sample has a history. `input.history` lists the commits made before
+  the tour, oldest first. Without it, History holds only the build.
+- Chat's find results close when focus leaves the search, the tour's card
+  included. Type and choose a match within one step.
+- A comparison is closed before History opens. A step that needs History closes
+  any review itself.
+- A step's `done` asks the editor's own rules whether a later step can work,
+  such as a dry run of `restoreScene`, instead of listing the elements or locks
+  that matter. Keep the answer per scene, because `done` runs every frame.
+- Choosing a prop's layer doesn't close that prop's cutout marks, which hide
+  its saved results.
+- Give a test that plays every tour a time limit that grows with the list.
 
 ### Slice 7: Prompt to scene
 

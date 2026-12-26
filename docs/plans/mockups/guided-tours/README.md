@@ -1,8 +1,8 @@
 # Guided tour studies
 
-Each study belongs to a slice of [Guided tours](../../guided-tours.md). Open
-the HTML in a browser offline. The scene, generation and results are simulated,
-and nothing is saved.
+Each study belongs to a slice of [Guided tours](../../guided-tours.md). Slice 2
+has shipped, so its mockup stays in Git history under the file name shown here.
+Its scene, generation and results were simulated, and nothing was saved.
 
 ## Redesign a prop
 
