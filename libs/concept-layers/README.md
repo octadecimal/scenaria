@@ -20,18 +20,35 @@ method that separates no Frame or Panel leaves it out.
   range of its source, so a resize adds no halo. A four-channel fill is
   weighted by its alpha, so its clear pixels add no color. It is meant for
   enlarging: a much larger picture would alias.
-- **Colors.** A layer that nothing in front covers takes the concept's pixel. The
+- **Colors.** A layer that nothing in front covers takes the concept's pixel. Every
+  layer behind another takes the method's fill. Outside the reel area, the
   frontmost layer that covers a pixel gets the color that brings the stack back
-  to the concept's pixel, clamped to 0 to 255. Every layer behind it takes the
-  method's fill. A layer's clear pixels are zero.
-- **Reel mask.** Where it is 255, the Frame is cleared and the layer behind the
-  symbols (the Panel, or else the Background) takes the panel. A separated
-  Panel covers at least as much as the mask. Along the soft edge, that layer
-  mixes into the panel by the mask's value, and any layer in front is solved
-  against the mix.
+  to the concept's pixel, clamped to 0 to 255. A layer's clear pixels are zero.
+- **Soft front edges in the reel area.** Where the reel mask is above 0, the
+  concept may show a painted symbol, so no color is solved from it. This is how
+  the plan's rule for a pixel that a layer in front covers partly reads there.
+  - A front layer whose given coverage is full still takes the concept's pixel,
+    because that pixel is the layer.
+  - A soft one takes the concept's pixel at the layer's nearest solid pixel with
+    nothing in front, at most 8 px away. Ties go to the upper pixel, then the
+    left one. Frame pixels where the mask is full and Panel pixels where it is
+    above 0 don't count as solid, because they can hold a painted symbol.
+  - With none in reach, the Frame and Panel take their fill. The Foreground has
+    no fill and takes the color drawn behind it, so that edge disappears at rest
+    and adds no tint.
+- **Frame and reel mask.** The Frame keeps its coverage times
+  `1 − mask/255`, so it gives way along the mask's soft edge and is clear where
+  the mask is full.
+- **Panel and reel mask.** The painted panel is laid once, by the mask `m` from 0
+  to 1, over the layer behind the symbols: the Panel, or else the Background. Over
+  a layer with coverage `p`, the result covers `m + p(1 − m)` and its color is
+  `(painted × m + own × p(1 − m))` divided by that coverage.
 - **Panel color.** Without `panelFill`, the panel is the median color of the
-  concept just inside the mask's edge, skipping pixels that the Foreground or
-  Frame covers.
+  concept on the outermost ring of pixels where the mask is full. Only pixels
+  that the Foreground covers are skipped, since the mask wins over the Frame.
+  Where the Foreground covers the whole ring, the next ring inward counts, and
+  so on. If it covers every ring, the outermost one counts anyway. A mask that is
+  full nowhere uses the pixels where it is above 0.
 
 ## Measures
 
@@ -39,15 +56,17 @@ The layers are drawn without symbols and compared with the concept where the
 reel mask is 0.
 
 A soft edge over coverage `a` of 255 and a color `u` behind it can only reach
-`round(u × (1 − a/255))` to `round(a + u × (1 − a/255))`. Where the concept is
-more than 1 level outside that range in any channel, no color keeps the
-1-level rule, and the pixel counts as `clamped`. Any other difference above 1
-level counts as `faults`. `over10` is the share of compared pixels that differ
-by more than 10 levels, clamped ones included.
+`round(u × (1 − a/255))` to `round(a + u × (1 − a/255))`. Each channel is judged
+alone. Where the concept is more than 1 level outside that range, no color keeps
+the 1-level rule. A pixel is one of the `faults` if any channel is off by more
+than 1 level without being out of reach like that, and `clamped` if only
+channels out of reach are. `over10` is the share of compared pixels that differ
+by more than 10 levels in any channel, clamped ones included.
 
 A faint edge over a fill far from the concept is the usual clamped case. Tight
 coverage, or a fill that matches the concept near the edge, avoids it.
 
 `transparentBackground` counts Background pixels that a method's see-through
 background or background fill left short of opaque. `frameInReelArea` counts
-Frame pixels left where the reel mask is 255.
+reel area pixels with more Frame coverage than the mask leaves, which is none
+where the mask is full.

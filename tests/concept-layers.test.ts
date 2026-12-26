@@ -135,15 +135,109 @@ test('hiding or moving the foreground shows the fill, with no foreground color a
   });
 });
 
-test('a soft rail edge over the soft mask edge is solved against the panel it ends up on', () => {
-  const dimensions = { width: 1, height: 1 };
-  const exact = over(rail, 120, [70, 80, 90]).map(Math.round) as Rgb;
+test('the frame gives way steadily along the soft mask edge', () => {
+  const values = [0, 1, 64, 128, 253, 254, 255];
+  const dimensions = { width: values.length, height: 1 };
   const layers = splitLayers({
-    concept: flat(exact, dimensions), foreground: coverage(() => 0, dimensions), background: flat([0, 0, 0], dimensions),
-    frame: { coverage: coverage(() => 120, dimensions), fill: flat(rail, dimensions) },
-    panelFill: flat([140, 160, 180], dimensions), reelMask: coverage(() => 128, dimensions),
+    concept: flat(rail, dimensions), foreground: coverage(() => 0, dimensions), background: flat([0, 0, 0], dimensions),
+    frame: { coverage: coverage(() => 255, dimensions), fill: flat(rail, dimensions) },
+    reelMask: coverage(x => values[x]!, dimensions),
   });
-  within(rgbAt(reassemble(layers, dimensions), 0, 0, 1), exact, 1, 'at rest');
+  assert.deepEqual(values.map((_, x) => alphaAt(layers.frame!, x, 0, values.length)), [255, 254, 191, 127, 2, 0, 0]);
+  assert.deepEqual(rgbAt(layers.frame!, 3, 0, values.length), rail);
+  assert.equal(layers.measures.frameInReelArea, 0);
+});
+
+test('a separated panel takes the painted panel once, with or without a foreground over it', () => {
+  const dimensions = { width: 1, height: 1 };
+  const run = (over: number, own: number) => splitLayers({
+    concept: flat([0, 0, 0], dimensions), foreground: coverage(() => over, dimensions), background: flat([0, 0, 0], dimensions),
+    panel: coverage(() => own, dimensions), panelFill: flat([255, 255, 255], dimensions), reelMask: coverage(() => 128, dimensions),
+  });
+  // Half the panel's own coverage shows through the half that the mask leaves.
+  for (const layers of [run(0, 128), run(1, 128)]) {
+    assert.deepEqual([...layers.panel!], [255, 255, 255, 192]);
+    assert.deepEqual(rgbAt(reassemble(layers, dimensions, ['foreground']), 0, 0, 1), [192, 192, 192]);
+  }
+  // Without coverage of its own it is the painted panel. Fully covered, it mixes the concept in.
+  assert.deepEqual([...run(0, 0).panel!], [255, 255, 255, 128]);
+  assert.deepEqual([...run(0, 255).panel!], [128, 128, 128, 255]);
+});
+
+test('a painted symbol under a soft front edge in the reel area does not color the front layer', () => {
+  // An object with a soft edge three pixels wide, whose tip lies over the reel area.
+  const leaf = coverage((x, y) => y < 18 || y > 24 ? 0 : [255, 170, 90, 1][Math.max(0, x - 24)] ?? 0);
+  const run = (symbol: Rgb) => splitLayers({
+    ...input, foreground: leaf,
+    concept: paint(3, (x, y) => over(object, at(leaf, x, y), inBox(x, y, 25, 15, 34, 26) ? symbol : stack(x, y)).map(Math.round)),
+  });
+  const plain = run(panelColor);
+  assert.deepEqual(run([255, 0, 255]).foreground, plain.foreground);
+  for (const x of [24, 25, 26, 27]) assert.deepEqual(rgbAt(plain.foreground, x, 20), object);
+});
+
+test('a soft edge in the reel area takes the nearest solid pixel, the upper and then the left one on a tie', () => {
+  const dimensions = { width: 11, height: 5 };
+  const run = (solid: number[][]) => splitLayers({
+    concept: paint(3, (x, y) => [x * 20, y * 20, 7], dimensions), background: flat([0, 0, 0], dimensions),
+    foreground: coverage((x, y) => solid.some(([sx, sy]) => sx === x && sy === y) ? 255 : x === 2 && y === 2 ? 100 : 0, dimensions),
+    panelFill: flat([50, 60, 70], dimensions), reelMask: coverage(() => 255, dimensions),
+  });
+  const color = (solid: number[][]) => rgbAt(run(solid).foreground, 2, 2, 11);
+  assert.deepEqual(color([[3, 2], [2, 4]]), [60, 40, 7]);
+  assert.deepEqual(color([[3, 2], [1, 2], [2, 1], [2, 3]]), [40, 20, 7]);
+  assert.deepEqual(color([[3, 2], [1, 2], [2, 3]]), [20, 40, 7]);
+  assert.deepEqual(color([[10, 2]]), [200, 40, 7]);
+  // Out of reach: 8 across and 1 down. The edge then takes the color behind it.
+  assert.deepEqual(color([[10, 3]]), [50, 60, 70]);
+});
+
+test('the nearest solid pixel is the one a search of every pixel finds', () => {
+  const dimensions = { width: 48, height: 40 };
+  // Scattered single solid pixels, denser on the left, in a soft layer.
+  const solid = (x: number, y: number) => (x * 7919 + y * 104729 + x * y * 31) % (13 + x * 8) === 0;
+  const layers = splitLayers({
+    concept: paint(3, (x, y) => [x, y, 200], dimensions), background: flat([0, 0, 0], dimensions),
+    foreground: coverage((x, y) => solid(x, y) ? 255 : 90, dimensions),
+    panelFill: flat([250, 251, 252], dimensions), reelMask: coverage(() => 255, dimensions),
+  });
+  let missed = 0;
+  for (let y = 0; y < dimensions.height; y++) {
+    for (let x = 0; x < dimensions.width; x++) {
+      let best = 8 * 8, expected = [250, 251, 252];
+      for (let v = dimensions.height - 1; v >= 0; v--) {
+        for (let u = dimensions.width - 1; u >= 0; u--) {
+          const distance = (u - x) ** 2 + (v - y) ** 2;
+          if (solid(u, v) && distance <= best) [best, expected] = [distance, [u, v, 200]];
+        }
+      }
+      if (expected[2] === 252) missed++;
+      assert.deepEqual(rgbAt(layers.foreground, x, y, dimensions.width), expected, `${x},${y}`);
+    }
+  }
+  assert.ok(missed > 0 && missed < 1500, `${missed} out of reach`);
+});
+
+test('a soft rail in the reel area takes rail color that the foreground and the mask leave, or its fill', () => {
+  const dimensions = { width: 4, height: 1 };
+  const run = (front: number[], reel: number[]) => rgbAt(splitLayers({
+    concept: paint(3, x => [x * 50, 0, 0], dimensions), foreground: coverage(x => front[x]!, dimensions),
+    background: flat([0, 0, 0], dimensions), reelMask: coverage(x => reel[x]!, dimensions),
+    frame: { coverage: coverage(x => [100, 255, 255, 0][x]!, dimensions), fill: flat(rail, dimensions) },
+  }).frame!, 0, 0, 4);
+  assert.deepEqual(run([0, 0, 0, 0], [60, 60, 0, 0]), [50, 0, 0]);
+  assert.deepEqual(run([0, 9, 0, 0], [60, 60, 0, 0]), [100, 0, 0]);
+  assert.deepEqual(run([0, 0, 0, 0], [60, 255, 0, 0]), [100, 0, 0]);
+  assert.deepEqual(run([0, 9, 9, 0], [60, 60, 0, 0]), rail);
+});
+
+test('an object that crosses the mask edge keeps one color on both sides', () => {
+  const layers = splitLayers({ ...input, frame: undefined });
+  for (let y = 22; y <= 28; y++) {
+    for (let x = 6; x <= 24; x++) {
+      if (alphaAt(layers.foreground, x, y)) within(rgbAt(layers.foreground, x, y), object, 3, `${x},${y}`);
+    }
+  }
 });
 
 test('a fill that differs from the concept changes nothing at rest where nothing covers it', () => {
@@ -225,6 +319,37 @@ test('clamping is reported only when the 1-level rule is impossible', () => {
   assert.equal(run(125, 128, 255), 1);
 });
 
+test('a clamped channel does not excuse a fault in another', () => {
+  const dimensions = { width: 1, height: 1 };
+  // Red is out of reach over black. The clear background spoils every channel.
+  const run = (alpha: number) => splitLayers({
+    concept: flat([200, 80, 90], dimensions), foreground: coverage(() => 128, dimensions),
+    background: paint(4, () => [0, 0, 0, alpha], dimensions), reelMask: coverage(() => 0, dimensions),
+  }).measures.atRest;
+  assert.deepEqual(run(255), { over10: 1, clamped: 1, faults: 0 });
+  assert.deepEqual(run(0), { over10: 1, clamped: 0, faults: 1 });
+});
+
+test('the share over 10 levels counts 11 and not 10, among pixels outside the reel area', () => {
+  const dimensions = { width: 3, height: 1 };
+  // Coverage 1 over black reaches 1 at most, so these pixels are off by 10 and 11.
+  const layers = splitLayers({
+    concept: paint(3, x => Array(3).fill([11, 12, 200][x]), dimensions),
+    foreground: coverage(() => 1, dimensions), background: flat([0, 0, 0], dimensions),
+    reelMask: coverage(x => x === 2 ? 255 : 0, dimensions),
+  });
+  assert.deepEqual(layers.measures.atRest, { over10: 0.5, clamped: 2, faults: 0 });
+});
+
+test('coverage becomes full after scaling, not before', () => {
+  const dimensions = { width: 3, height: 1 };
+  const layers = splitLayers({
+    concept: flat([9, 9, 9], dimensions), foreground: coverage(x => [254, 252][x]!, { width: 2, height: 1 }),
+    background: flat([9, 9, 9], dimensions), reelMask: coverage(() => 0, dimensions),
+  });
+  assert.deepEqual([0, 1, 2].map(x => alphaAt(layers.foreground, x, 0, 3)), [255, 253, 252]);
+});
+
 test('transparent pixels in a method\'s background are kept and counted', () => {
   const background = paint(4, (x, y) => [...scenery(x, y), x === 0 ? 0 : 255]);
   const layers = splitLayers({ ...bare, background, foreground: coverage(x => x < 2 ? 255 : 0) });
@@ -260,6 +385,24 @@ test('the panel color skips pixels a front layer covers', () => {
     foreground: coverage((x, y) => inBox(x, y, 20, 12, 32, 30) ? 255 : 0),
   });
   assert.deepEqual(rgbAt(layers.background, 40, 20), panelColor);
+});
+
+test('the panel color ignores frame coverage and moves inward a ring at a time under the foreground', () => {
+  const dimensions = { width: 11, height: 11 };
+  const ring = (x: number, y: number) => Math.min(x, y, 10 - x, 10 - y);
+  const run = (colors: Rgb[], front: number, framed: boolean) => rgbAt(splitLayers({
+    concept: paint(3, (x, y) => colors[ring(x, y)] ?? [255, 0, 255], dimensions),
+    foreground: coverage((x, y) => ring(x, y) <= front ? 255 : 0, dimensions), background: flat([0, 0, 0], dimensions),
+    ...(framed && { frame: { coverage: coverage((x, y) => ring(x, y) <= 1 ? 255 : 0, dimensions), fill: flat(rail, dimensions) } }),
+    reelMask: coverage((x, y) => ring(x, y) >= 1 ? 255 : 0, dimensions),
+  }).background, 5, 5, 11);
+  const edge: Rgb = [10, 20, 30], next: Rgb = [40, 50, 60];
+  for (const framed of [false, true]) {
+    assert.deepEqual(run([[0, 0, 0], edge], -1, framed), edge);
+    assert.deepEqual(run([[0, 0, 0], edge, next], 1, framed), next);
+    // Covered throughout, it is the edge's own color.
+    assert.deepEqual(run([[0, 0, 0], edge, next], 5, framed), edge);
+  }
 });
 
 // The same bilinear sampling at pixel centers, written apart from the library.
