@@ -26,6 +26,13 @@ test('reels turn until they are stopped, then slow down and rest on the saved sc
   }
 });
 
+test('a stop that spans a hidden tab ends at rest', () => {
+  assert.deepEqual(turnReels({ offset: 3.5 }, 600, false, 9), { offset: 0 });
+  const stopping = turnReels({ offset: 8 }, 1 / 60, false, 9);
+  assert.ok(stopping.offset);
+  assert.deepEqual(turnReels(stopping, 600, false, 9), { offset: 0 });
+});
+
 test('a stopping reel can spin again, and a reel at rest stays there', () => {
   assert.deepEqual(turnReels({ offset: 0 }, 1 / 60, false, 9), { offset: 0 });
   const stopping = turnReels({ offset: 8 }, 1 / 60, false, 9);
@@ -39,6 +46,8 @@ test('slow frames get as much rest as they took, and stop the reels in the same 
   assert.equal(restAfter(16.7), 0);
   assert.equal(restAfter(50), 0);
   assert.equal(restAfter(300), 300);
+  // No callback comes while a tab is hidden or a computer sleeps, so the time away counts as one frame.
+  assert.equal(restAfter(600_000), 1000);
   for (const seconds of [1 / 60, 0.15, 0.6]) {
     let turn: Turn = { offset: 0.5 };
     let passed = 0;
