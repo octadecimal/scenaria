@@ -26,7 +26,10 @@ import { seedArtwork } from './revision-fixture.ts';
 import { layeredSlot, layeredSlotImages, layeredSlotPictures, slotImages, slotMaskId, slotPictures, slotScene, slotSize,
   type LayerPictures, type SlotPictures } from './slot-fixture.ts';
 
-const [port = '0', ...folders] = process.argv.slice(2);
+const [port = '0', ...rest] = process.argv.slice(2);
+// A test opens one project, so it asks for just that one with --only=<pattern>.
+const only = new RegExp(rest.find(value => value.startsWith('--only='))?.slice(7) ?? '');
+const folders = rest.filter(value => !value.startsWith('--only='));
 const dir = mkdtempSync(join(tmpdir(), 'reels-preview-'));
 const db = openDatabase(join(dir, 'demo.sqlite'));
 const store = artworkStore(db, join(dir, 'art'));
@@ -130,12 +133,17 @@ async function readFolder(folder: string) {
   } };
 }
 
-const plain = project('Lantern garden · no reel mask');
-build(await seedArtwork(db, dir, plain.projectId, plain.sceneId, 'left-2', syntheticImages()));
-await addSlot('Moonlit quay · ornate frame', await slotPictures('ornate'));
-await addSlot('Moonlit quay · curved frame', await slotPictures('curved'));
-await addLayers('Lantern bay · frame left in the background', await layeredSlotPictures('curved', false));
-await addLayers('Lantern bay · three layers', await layeredSlotPictures('ornate'));
+const projects: Record<string, (name: string) => Promise<void>> = {
+  'Lantern garden · no reel mask': async name => {
+    const { projectId, sceneId } = project(name);
+    build(await seedArtwork(db, dir, projectId, sceneId, 'left-2', syntheticImages()));
+  },
+  'Moonlit quay · ornate frame': async name => addSlot(name, await slotPictures('ornate')),
+  'Moonlit quay · curved frame': async name => addSlot(name, await slotPictures('curved')),
+  'Lantern bay · frame left in the background': async name => addLayers(name, await layeredSlotPictures('curved', false)),
+  'Lantern bay · three layers': async name => addLayers(name, await layeredSlotPictures('ornate')),
+};
+for (const [name, add] of Object.entries(projects)) if (only.test(name)) await add(name);
 for (const folder of folders) {
   const { name, opening, size, pictures } = await readFolder(folder);
   await addLayers(name, pictures, size, opening);

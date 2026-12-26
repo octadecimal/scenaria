@@ -4,6 +4,7 @@ import { editScene, openScene } from '../../libs/revisions/index.ts';
 import type { Change } from '../../apps/editor/scene/revisions.ts';
 import { homePreview } from '../home-preview.ts';
 import { redesignPreview } from '../redesign-preview.ts';
+import { expectTurning, glimpse } from './reels-page.ts';
 
 type Stack = Awaited<ReturnType<typeof redesignPreview>>;
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -142,8 +143,9 @@ for (const [width, height] of [[1440, 900], [1100, 720]] as const) {
       const spins = width === 1440;
       if (spins) {
         await page.emulateMedia({ reducedMotion: 'no-preference' });
+        const still = await glimpse(page);
         await button(page, 'Spin').click();
-        await expect.poll(async () => (await canvas(page)).equals(painted)).toBe(false);
+        await expectTurning(page, still);
         await button(page, 'Tours').focus();
       }
       await page.keyboard.press('Enter');
@@ -165,8 +167,7 @@ for (const [width, height] of [[1440, 900], [1100, 720]] as const) {
       await exit(page);
       if (spins) {
         // They carry on with the new canvas, and still stop on the saved scene.
-        const turning = await canvas(page);
-        await expect.poll(async () => (await canvas(page)).equals(turning)).toBe(false);
+        await expectTurning(page, await glimpse(page));
         await button(page, 'Stop').click();
       }
       await expect.poll(async () => (await canvas(page)).equals(painted)).toBe(true);

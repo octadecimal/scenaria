@@ -57,10 +57,22 @@ export function largestDifference(a: Uint8Array, b: Uint8Array) {
 
 export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
+/** A small part of the reels, to see whether they turn. A whole picture takes far longer while they do. */
+export async function glimpse(page: Page) {
+  const { x, y, width, height } = (await page.locator('.scene-board').filter({ visible: true }).boundingBox())!;
+  return rgba(await page.screenshot({ clip: { x: x + width / 2 - 60, y: y + height / 2 - 40, width: 120, height: 80 } }));
+}
+/** The reels turn: they left `still`, and they keep moving. */
+export async function expectTurning(page: Page, still: Uint8Array) {
+  await expect.poll(async () => largestDifference(await glimpse(page), still)).toBeGreaterThan(50);
+  const now = await glimpse(page);
+  await expect.poll(async () => largestDifference(await glimpse(page), now)).toBeGreaterThan(50);
+}
+
 /** Open a preview project in the real editor. */
 export async function withEditor(page: Page, name: RegExp, check: (picture: () => Promise<Buffer>, writes: string[]) => Promise<void>,
   prepare?: () => Promise<void>) {
-  const server = fork('tests/reels-preview.ts', [], { execArgv: ['--import', 'tsx'] });
+  const server = fork('tests/reels-preview.ts', ['0', '--only=' + name.source], { execArgv: ['--import', 'tsx'] });
   const writes: string[] = [];
   try {
     const [url] = await Promise.race([once(server, 'message'), once(server, 'exit').then(() => { throw new Error('Preview failed'); })]);

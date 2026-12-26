@@ -3,7 +3,7 @@ import type { BuiltScene } from '../../libs/contracts/index.ts';
 import { composite, drawScene } from '../../libs/scene/index.ts';
 import { layerImages, layerPicture, layerScene } from '../../libs/testing/index.ts';
 import { layeredSlot, layeredSlotImages, layeredSlotPictures, slotSize } from '../slot-fixture.ts';
-import { button, largestDifference, mount, rgba, withEditor } from './reels-page.ts';
+import { button, expectTurning, glimpse, largestDifference, mount, rgba, withEditor } from './reels-page.ts';
 
 async function drawn(page: Page, doc: BuiltScene, offset = 0) {
   const url = await page.evaluate(([doc, offset]) => window.reels.draw(doc, offset), [doc, offset] as const);
@@ -124,8 +124,9 @@ test('an artist hides, moves, locks and undoes each layer, and spins the reels',
     await expectScene();
 
     const rest = await picture();
+    const still = await glimpse(page);
     await button(page, 'Spin').click();
-    await expect.poll(async () => largestDifference(await picture(), rest)).toBeGreaterThan(50);
+    await expectTurning(page, still);
     await button(page, 'Stop').click();
     await expect.poll(async () => largestDifference(await picture(), rest), { timeout: 10_000 }).toBe(0);
     expect(errors).toEqual([]);

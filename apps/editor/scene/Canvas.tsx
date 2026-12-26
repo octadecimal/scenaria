@@ -6,7 +6,7 @@ import { drawScene, reelLength, ReelMaskError, transformPoint } from '../../../l
 import { Button, capturePointer, Divider, FieldError } from '../../../libs/ui/index.tsx';
 import { tour } from '../tours/controls.ts';
 import type { Change } from './revisions.ts';
-import { heldOffset, turnReels, type Turn } from './spin.ts';
+import { heldOffset, restAfter, turnReels, type Turn } from './spin.ts';
 
 type Renderer = Awaited<ReturnType<typeof createSceneRenderer>>;
 // Capture and bubble share the native event, even across a synchronous render.
@@ -190,15 +190,30 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     if (still || (!spinning && !turn.current.offset)) return;
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
     let last: number | undefined;
-    let frame = requestAnimationFrame(function step(now) {
-      // A hidden tab stops the frames. Don't jump ahead when they start again.
-      const seconds = Math.min(0.05, (now - (last ?? now)) / 1000);
+    // When the frame being drawn began, until the next callback shows how long it held up the page.
+    let drawing: number | undefined;
+    let ready = 0;
+    let frame = requestAnimationFrame(function step() {
+      const now = performance.now();
+      if (drawing !== undefined) ready = now + restAfter(now - drawing);
+      drawing = undefined;
+      if (now < ready) {
+        frame = requestAnimationFrame(step);
+        return;
+      }
+      // A hidden tab stops the frames. Don't jump ahead when they start again. Reels that are
+      // stopping follow the clock, so that slow frames can't keep them turning.
+      const passed = (now - (last ?? now)) / 1000;
+      const seconds = spinning ? Math.min(0.05, passed) : passed;
       last = now;
       const next = reduced.matches ? { offset: spinning ? heldOffset : 0 }
         : turnReels(turn.current, seconds, spinning, length);
       const moved = next.offset !== turn.current.offset;
       turn.current = next;
-      if (moved) paint.current?.();
+      if (moved) {
+        drawing = now;
+        paint.current?.();
+      }
       if (spinning || next.offset) frame = requestAnimationFrame(step);
     });
     return () => cancelAnimationFrame(frame);

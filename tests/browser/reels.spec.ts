@@ -3,7 +3,7 @@ import type { BuiltScene } from '../../libs/contracts/index.ts';
 import { clipCoverage, composite, drawScene, gridSprites } from '../../libs/scene/index.ts';
 import { approval, scene, syntheticImages } from '../../libs/testing/index.ts';
 import { badMasks, slotImages, slotPictures, slotScene, slotSize, type SlotEdge } from '../slot-fixture.ts';
-import { button, largestDifference, mount, rgba, withEditor } from './reels-page.ts';
+import { button, expectTurning, glimpse, largestDifference, mount, rgba, withEditor } from './reels-page.ts';
 
 declare const SceneRenderer: typeof import('../../libs/renderer/index.ts');
 
@@ -184,23 +184,56 @@ test('concept review covers the painting and clips the reels to a mask alike', a
   expect(largestDifference(await rgba(Buffer.from(url.split(',')[1]!, 'base64')), expected)).toBeLessThanOrEqual(2);
 });
 
+type Frame = { start: number; end: number };
+/** Make every frame that draws hold up the page for 120 ms, as a computer without a graphics card can. */
+async function slowFrames(page: Page) {
+  await page.addInitScript(() => {
+    const frames: Frame[] = [];
+    Object.assign(window, { frames });
+    let drew = false;
+    const draw = WebGL2RenderingContext.prototype.drawElements;
+    WebGL2RenderingContext.prototype.drawElements = function (...values) {
+      drew = true;
+      draw.apply(this, values);
+    };
+    const request = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = callback => request(time => {
+      const start = performance.now();
+      drew = false;
+      callback(time);
+      if (!drew) return;
+      while (performance.now() - start < 120);
+      frames.push({ start, end: performance.now() });
+    });
+  });
+  return () => page.evaluate(() => (window as unknown as { frames: Frame[] }).frames);
+}
+
 test('Spin turns the reels, Stop brings them to rest, and nothing is edited', async ({ page }) => {
   test.setTimeout(60_000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
+  const drawn = await slowFrames(page);
   await withEditor(page, /ornate frame/, async (picture, writes) => {
     const images = slotImages(await slotPictures('ornate'));
     const rest = await picture();
     expect(largestDifference(rest, composite(slotSize, drawScene(slotScene()).sprites, images))).toBeLessThanOrEqual(rounding);
+    const still = await glimpse(page);
     await button(page, 'Spin').focus();
     await page.keyboard.press('Enter');
     await expect(button(page, 'Stop')).toBeFocused();
     await expect(page.getByText('Spin preview', { exact: true })).toBeVisible();
-    const first = await picture();
-    await expect.poll(async () => largestDifference(await picture(), first)).toBeGreaterThan(50);
+    await expectTurning(page, still);
+    // However slow a frame is, the page is free for as long before the next one.
+    await expect.poll(async () => (await drawn()).length).toBeGreaterThan(3);
+    const turning = await drawn();
+    for (const [i, { end }] of turning.slice(0, -1).entries()) expect(turning[i + 1]!.start - end).toBeGreaterThan(100);
     await page.keyboard.press('Space');
     await expect(button(page, 'Spin')).toBeFocused();
+    const stopped = (await drawn()).length;
     await expect.poll(async () => largestDifference(await picture(), rest), { timeout: 10_000 }).toBe(0);
+    // They stop by the clock, within about two seconds, which is few frames of this length.
+    expect((await drawn()).length - stopped).toBeLessThan(15);
     await expect(button(page, 'Undo')).toBeDisabled();
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();
     expect(writes).toEqual([]);
