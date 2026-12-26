@@ -222,6 +222,40 @@ const own: [string, number, (page: Page) => Promise<unknown>, boolean][] = [
     await search(page, 'bronze');
     await button(page, 'Back to latest').click();
   }, false],
+  // Each of these leaves a later step unable to finish, so opening the prompt after it isn't enough.
+  ['locking the urn and then finding the prompt', 2, async page => {
+    await button(page, 'Stone urn').click();
+    await lock(page, 'Stone urn').click();
+    await search(page, 'bronze');
+  }, false],
+  ['applying the saved result and then finding the prompt', 2, async page => {
+    await button(page, 'Stone urn').click();
+    await compare(page);
+    await button(page, 'Apply candidate').click();
+    await search(page, 'bronze');
+  }, false],
+  ['restoring and then finding the prompt', 2, async page => {
+    await button(page, 'History').click();
+    await openSnapshot(page);
+    answer(page, true);
+    await restore(page).click();
+    await expect(restore(page)).toHaveCount(0);
+    await search(page, 'bronze');
+  }, false],
+  ['pausing a job and then finding the prompt', 2, async page => {
+    await button(page, 'Stone urn').click();
+    await page.getByLabel('Refinement prompt').fill('Make it mossy');
+    await button(page, 'Generate variant').click();
+    await button(page, 'Pause').and(page.locator('.project-info button')).click();
+    await expect(button(page, 'Resume')).toBeVisible();
+    await search(page, 'bronze');
+  }, false],
+  ['marking the urn’s cutout and then finding the prompt', 2, async page => {
+    await button(page, 'Stone urn').click();
+    await button(page, 'Refine cutout').click();
+    await expect(page.getByRole('img', { name: 'Mark source' })).toBeVisible();
+    await search(page, 'bronze');
+  }, false],
   ['selecting another prop', 3, page => button(page, 'Left lantern').click(), false],
   ['selecting the urn and leaving History open', 3, async page => {
     await button(page, 'Stone urn').click();
@@ -253,6 +287,26 @@ const own: [string, number, (page: Page) => Promise<unknown>, boolean][] = [
     await expect(page.getByRole('button', { name: /^Mine/ })).toBeVisible();
   }, false],
   ['comparing the snapshot themselves', 6, openSnapshot, true],
+  ['moving and locking another lantern', 6, async page => {
+    await button(page, 'Left lantern').click();
+    await x(page).fill('200');
+    await x(page).press('Enter');
+    await lock(page, 'Left lantern').click();
+    await button(page, 'History').click();
+    await openSnapshot(page);
+  }, false],
+  ['moving the locked Title sign', 6, async page => {
+    await button(page, 'Title sign').click();
+    answer(page, true);
+    await x(page).fill('500');
+    await x(page).press('Enter');
+    await button(page, 'History').click();
+    await openSnapshot(page);
+  }, false],
+  ['unlocking Title sign', 6, async page => {
+    await lock(page, 'Title sign').click();
+    await openSnapshot(page);
+  }, false],
   ['comparing their own edits instead', 6, page => page.getByRole('button', { name: /^Manual edits/ }).click(), false],
   ['leaving History', 6, page => button(page, 'History').click(), false],
   // Nothing follows the last step, so Finish ends the tour over whatever they did.

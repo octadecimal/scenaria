@@ -126,6 +126,11 @@ export function changesBetween(current: BuiltScene, target: BuiltScene, equal: (
 // Comparing and restoring follow these wherever a history is kept: on the server
 // and in a tour's sample.
 
+// Saved scenes are JSON, so this compares them as the server does, whatever order their keys are in.
+const ordered = (_: string, value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
+  ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value;
+export const sameJson = (a: unknown, b: unknown) => JSON.stringify(a, ordered) === JSON.stringify(b, ordered);
+
 /** What a restore would change, or null when the current edit commands can't represent it. */
 export function restorable(current: BuiltScene, target: BuiltScene, equal: (a: unknown, b: unknown) => boolean) {
   try {

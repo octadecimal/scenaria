@@ -1,4 +1,4 @@
-import { changesBetween } from '../../../libs/revisions/changes.ts';
+import { changesBetween, sameJson } from '../../../libs/revisions/changes.ts';
 import { arrangedUrn, loweredLantern } from './history-steps.ts';
 import { redesignSample } from './redesign.ts';
 import type { SampleInput, SampleJob, SamplePoint } from './sample.ts';
@@ -8,7 +8,8 @@ const day = 86_400_000;
 
 /** The title sign, a little warmer: the newer work that the urn's old prompt is found under. */
 function warmer(pictures: Pictures) {
-  return pictures.get('sign-1')!.map((value, i) => i % 4 === 0 ? value * 1.2 : i % 4 === 1 ? value * 1.05 : value);
+  // A byte array wraps what doesn't fit, which would turn the brightest pixels dark.
+  return pictures.get('sign-1')!.map((value, i) => Math.min(255, value * (i % 4 === 0 ? 1.2 : i % 4 === 1 ? 1.05 : 1)));
 }
 
 /**
@@ -29,7 +30,7 @@ export function historySample(pictures: Pictures): SampleInput {
     { commandId: 'build', kind: 'prompt', promptId: 'build', changes: [], at: Date.now() - 2 * day, scene: opening },
     { commandId: 'opening', kind: 'named', name: 'Opening layout', changes: [], at: Date.now() - 2 * day, scene: opening },
     { commandId: 'arrange', kind: 'manual', at: Date.now() - day, scene, changes: [
-      ...changesBetween(opening, scene, (a, b) => JSON.stringify(a) === JSON.stringify(b)),
+      ...changesBetween(opening, scene, sameJson),
       { target: 'sign', edit: { type: 'SetLock', lock: 'all' } }] },
   ];
   const redesigns = [

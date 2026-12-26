@@ -6,6 +6,8 @@ import { corner, strip } from '../apps/editor/tours/cutout-steps.ts';
 import { cutoutSample, roughLantern } from '../apps/editor/tours/cutout.ts';
 import { drawSample, widerUrn } from '../apps/editor/tours/draw.ts';
 import { historySample } from '../apps/editor/tours/history.ts';
+import { historySteps } from '../apps/editor/tours/history-steps.ts';
+import type { View } from '../apps/editor/tours/player.ts';
 import { manualIdleMs } from '../libs/revisions/changes.ts';
 import { redesignSample } from '../apps/editor/tours/redesign.ts';
 import { createSample, type Sample, type SampleJob } from '../apps/editor/tours/sample.ts';
@@ -409,4 +411,83 @@ test('in the cutout tour any marks on the flagged lantern bring the clean one', 
   assert.equal(sample.document.artwork().get(id + '-result'), pictures.get('right-1'));
   const other = await mark('left');
   await t.waitFor(() => assert.equal(job(sample, other.id).state, 'failed'));
+});
+
+// What the steps of Find earlier work see, with every control they name in reach and nothing over the urn.
+const viewOf = (sample: Sample): View => ({
+  scene: () => sample.controller.scene, edits: () => sample.controller.edits, jobs: () => sample.snapshot().jobs,
+  usable: control => control !== 'marks' && control !== 'close-review', pressed: control => control === 'layer-urn',
+  value: () => '', marks: () => 0,
+});
+// Steps 2, 3 and 6 are those whose controls this view can stand for.
+const done = (sample: Sample) => [1, 2, 5].map(index => historySteps[index]!.done!(viewOf(sample)));
+const childOf = (sample: Sample, id: string) => {
+  const element = sample.controller.scene.hierarchy.elements.find(item => item.id === id)!;
+  return 'children' in element ? element.children[0]! : assert.fail();
+};
+const move = (target: string, x: number, y: number) => ({ target, edit: { type: 'MoveElement' as const, position: { x, y } } });
+const lock = (target: string) => ({ target, edit: { type: 'SetLock' as const, lock: 'all' as const } });
+const unlock = (target: string) => ({ target, edit: { type: 'SetLock' as const, lock: null } });
+
+test('the history steps go on only while the snapshot can still be restored', async t => {
+  const cases: [string, (sample: Sample) => Parameters<Sample['controller']['edit']>[0][], boolean][] = [
+    ['as the sample starts', () => [], true],
+    ['a lock on something the restore leaves alone', () => [lock('left')], true],
+    ['a lock on the urn', () => [lock('urn')], false],
+    ['a lock on a child of the urn', sample => [lock(childOf(sample, 'urn'))], false],
+    ['another lantern moved and locked', () => [move('left', 200, 345), lock('left')], false],
+    ['a child of another prop moved and locked', sample => {
+      const child = childOf(sample, 'left');
+      return [move(child, 200, 345), lock(child)];
+    }, false],
+    ['Title sign unlocked', () => [unlock('sign')], false],
+  ];
+  for (const [name, edits, expected] of cases) {
+    const sample = open(t, pixels());
+    await ready(t, sample);
+    for (const edit of edits(sample)) {
+      sample.controller.edit(edit);
+      await ready(t, sample);
+    }
+    assert.deepEqual(done(sample), [expected, expected, expected], name);
+    assert.equal(historySteps[6]!.done!(viewOf(sample)), false, name);
+  }
+});
+
+test('the history steps don’t go on after a restore, or with a job running or paused', async t => {
+  const sample = open(t, pixels());
+  await ready(t, sample);
+  const { id } = await ask(sample);
+  assert.equal(job(sample, id).state, 'running');
+  assert.deepEqual(done(sample), [false, false, false]);
+  await sample.client.control(id, { kind: 'pause' });
+  assert.deepEqual(done(sample), [false, false, false]);
+  await sample.client.control(id, { kind: 'cancel' });
+  assert.deepEqual(done(sample), [true, true, true]);
+  sample.controller.restore(await reviewOf(sample));
+  await ready(t, sample);
+  assert.deepEqual(done(sample), [false, false, false]);
+  assert.equal(historySteps[6]!.done!(viewOf(sample)), true);
+});
+
+test('moving things back by hand doesn’t count as a restore', async t => {
+  const resize = (scale: { scaleX?: number; scaleY?: number }) => ({ target: 'urn', edit: { type: 'ResizeElement' as const, ...scale } });
+  for (const edits of [
+    [move('urn', 1405, 750), resize({ scaleX: 1 }), move('right', 1405, 345)],
+    [move('urn', 1405, 750), resize({ scaleX: 1, scaleY: 1 }), move('right', 1405, 345)],
+  ]) {
+    const sample = open(t, pixels());
+    await ready(t, sample);
+    for (const edit of edits) {
+      sample.controller.edit(edit);
+      await ready(t, sample);
+    }
+    assert.equal(historySteps[6]!.done!(viewOf(sample)), false);
+  }
+});
+
+test('the history sample’s brighter sign stops at white', t => {
+  const bright = new Uint8Array(432 * 112 * 4).fill(250);
+  const sample = open(t, historySample(new Map([['comparison-2-flux-control-result', bronze], ['sign-1', bright]])));
+  assert.deepEqual([...sample.document.artwork().get('glow-result')!.subarray(0, 4)], [255, 255, 250, 250]);
 });

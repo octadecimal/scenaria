@@ -1,33 +1,51 @@
+import type { BuiltScene } from '../../../libs/contracts/index.ts';
+import { restorable, restoreScene, sameJson } from '../../../libs/revisions/changes.ts';
+import { LockError, SceneConflict } from '../../../libs/scene/index.ts';
 import type { Step, View } from './player.ts';
+import { harborScene } from './saffron-quay.ts';
 
 /** Where the sample's urn has been moved to, and how much lower its right lantern hangs, since the snapshot. */
 export const arrangedUrn = { position: { x: 1120, y: 750 }, scaleX: 1.35, scaleY: 1.35 };
 export const loweredLantern = 90;
-// Where both were when the snapshot was saved.
-const urn = { x: 1405, y: 750 };
-const lantern = 345;
 // A word of the old prompt that nothing else in Chat has.
 const word = 'bronze';
 
-const placement = (see: View, id: string) => see.scene().layouts.landscape.placements[id]!;
-const restored = (see: View) => placement(see, 'urn').position.x === urn.x && placement(see, 'urn').position.y === urn.y &&
-  placement(see, 'urn').scaleX === 1 && placement(see, 'right').position.y === lantern;
-/** A lock on anything that the restore would move makes the editor refuse it. */
-function movable(see: View) {
-  const { elements } = see.scene().hierarchy;
-  const free = (id: string): boolean => {
-    const element = elements.find(node => node.id === id)!;
-    return !element.lock && (!('children' in element) || element.children.every(free));
-  };
-  return free('urn') && free('right');
+// The scene that the Opening layout snapshot holds.
+const opening = harborScene();
+type Standing = 'restorable' | 'restored' | 'refused';
+// Every frame asks, and a scene never changes once made.
+const standings = new WeakMap<BuiltScene, Standing>();
+/** What a restore of the snapshot would do now, by the rules that the restore itself follows. */
+function standing(see: View) {
+  const scene = see.scene();
+  let found = standings.get(scene);
+  if (!found) standings.set(scene, found = tryRestore(scene));
+  return found;
 }
+function tryRestore(scene: BuiltScene): Standing {
+  const changes = restorable(scene, opening, sameJson);
+  if (changes && !changes.length) return 'restored';
+  let revision = 0;
+  try {
+    restoreScene(scene, opening, sameJson, 'trial', () => 'trial-' + ++revision);
+    return 'restorable';
+  } catch (error) {
+    if (error instanceof LockError || error instanceof SceneConflict) return 'refused';
+    throw error;
+  }
+}
+// The last step says that this lock stays.
+const signLocked = (see: View) => !!see.scene().hierarchy.elements.find(element => element.id === 'sign')!.lock;
+// A restore leaves nothing to undo, which moving things back by hand doesn't.
+const restored = (see: View) => standing(see) === 'restored' && signLocked(see) && !see.edits();
 /** The urn still has its stone, the snapshot can still be restored, and no job is still going. */
 function ready(see: View) {
   const prop = see.scene().hierarchy.elements.find(element => element.id === 'urn');
-  return prop?.kind === 'prop' && prop.variantId === 'urn-1' && !restored(see) && movable(see) &&
+  return prop?.kind === 'prop' && prop.variantId === 'urn-1' && signLocked(see) && standing(see) === 'restorable' &&
     see.jobs().every(({ state }) => ['completed', 'failed', 'cancelled'].includes(state));
 }
-const found = (see: View) => see.usable('found') && see.usable('layer-urn');
+// Choosing the urn's layer doesn't close its own cutout marks, which hide its saved results.
+const found = (see: View) => ready(see) && see.usable('found') && see.usable('layer-urn') && !see.usable('marks');
 // Nothing is open over the urn yet.
 const selected = (see: View) => ready(see) && see.pressed('layer-urn') && !see.pressed('history') &&
   see.usable('candidate') && !see.usable('close-review');

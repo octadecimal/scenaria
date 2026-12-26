@@ -2,7 +2,7 @@ import { BuiltScene, ChatPage, JobControl, JobSnapshot, SubmitRefinement, type C
   type Point, type VariantRef, type Workflow } from '../../../libs/contracts/index.ts';
 import { JobHttpError } from '../../../libs/job-client/index.ts';
 import { outlineWorkflow, planRefinementRoute } from '../../../libs/refinements/routing.ts';
-import { historyEntries, restorable, restoreScene } from '../../../libs/revisions/changes.ts';
+import { historyEntries, restorable, restoreScene, sameJson } from '../../../libs/revisions/changes.ts';
 import { SnapshotName } from '../../../libs/revisions/snapshot.ts';
 import { applyEdit, LockError, SceneConflict, type EditCommand } from '../../../libs/scene/index.ts';
 import type { SavedDrawing } from '../live/drawings.ts';
@@ -57,10 +57,6 @@ export function chatPage(rows: readonly ChatEntry[], before = Number.MAX_SAFE_IN
 
 const steps = 5;
 const refused = (error: unknown) => error instanceof SceneConflict || error instanceof LockError;
-// Saved scenes are JSON, so this compares them as the server does, whatever order their keys are in.
-const ordered = (_: string, value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
-  ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value;
-const equal = (a: unknown, b: unknown) => JSON.stringify(a, ordered) === JSON.stringify(b, ordered);
 
 /**
  * A project that exists only in memory, for the real editor to run on. It can't
@@ -238,7 +234,7 @@ export function createSample(input: SampleInput, { confirm, stepMs = () => 480 }
   function restore({ commandId, expectedRevision, revisionId }: { commandId: string; expectedRevision: string; revisionId: string }) {
     if (expectedRevision !== scene.revisionId) throw changedScene(scene);
     try {
-      const restored = restoreScene(scene, revision(revisionId), equal, commandId, nextRevision);
+      const restored = restoreScene(scene, revision(revisionId), sameJson, commandId, nextRevision);
       scene = restored.scene;
       record({ commandId, kind: 'restore', changes: restored.changes });
       return scene;
@@ -256,7 +252,7 @@ export function createSample(input: SampleInput, { confirm, stepMs = () => 480 }
       list: async () => historyEntries(points, Date.now()),
       async compare(id) {
         const target = revision(id);
-        return { current: scene, target, changes: restorable(scene, target, equal) };
+        return { current: scene, target, changes: restorable(scene, target, sameJson) };
       },
       async save(write) {
         if (write.path === '/restore') return restore(write.body);
