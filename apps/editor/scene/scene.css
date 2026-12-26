@@ -85,6 +85,12 @@
 .workbench-tools { margin-left: auto; display: flex; flex: none; gap: 2px; }
 .workbench-tools > button { background: transparent; border-color: transparent; color: var(--secondary); }
 .workbench-tools > button:not(:disabled):hover { background: var(--raised); }
+.spin-button.ember-button { display: inline-flex; align-items: center; gap: 6px; }
+.spin-label { display: inline-grid; }
+.spin-label > span { grid-area: 1 / 1; text-align: left; }
+.spin-button:not(.spinning) .spin-label > :last-child, .spin-button.spinning .spin-label > :first-child { visibility: hidden; }
+.spin-button.spinning.ember-button { color: var(--accent); }
+.spin-button.spinning .workbench-icon { fill: currentColor; }
 .workbench-tools details { position: relative; }
 .workbench-tools summary {
   display: flex;
@@ -290,6 +296,10 @@
 .workbench-grid .artboard-image[data-preview="true"] { outline: 2px solid var(--workbench-preview); }
 .workbench :focus-visible { scroll-margin: 3px; }
 
+/* The whole toolbar shows from 1100 px. Until there is room, it gives up the words beside two icons. */
+@media (1100px <= width < 1280px) {
+  .workbench-tools > .spin-button .spin-label, .workbench-bar .brand-name { display: none; }
+}
 @media (width < 760px) {
   .workbench-bar .app-location { display: none; }
   .workbench-bar .app-status { margin: 0; }

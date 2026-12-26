@@ -83,7 +83,7 @@ test('grid cells share edges and symbols, with a single transform relative to th
   assert.equal(cells[14]!.x + cells[14]!.width, 261);
   assert.equal(cells[14]!.y + cells[14]!.height, 150);
   const first = () => drawScene(doc).sprites.find(s => s.kind === 'reels')!;
-  assert.deepEqual(drawScene(doc).sprites.filter(s => s.kind === 'reels'), gridSprites(doc.grid, 'reels'));
+  assert.deepEqual(drawScene(doc).sprites.filter(s => s.kind === 'reels'), gridSprites(doc.grid, doc.layouts.landscape.size, 'reels'));
   assert.deepEqual(transformPoint(first().transform, { x: 0, y: 0 }), { x: 60, y: 30 });
   placements.pair!.position.x = 8;
   assert.deepEqual(transformPoint(first().transform, { x: 0, y: 0 }), { x: 68, y: 30 });

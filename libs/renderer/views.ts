@@ -10,8 +10,9 @@ export type View = {
 };
 
 // Keep registration in scene pixels, including when showing just one subtree.
-export function sceneView(scene: BuiltScene, isolate?: string): View {
-  const { nodes, sprites } = drawScene(scene);
+// `offset` moves the reels down by that many cells.
+export function sceneView(scene: BuiltScene, isolate?: string, offset = 0): View {
+  const { nodes, sprites } = drawScene(scene, offset);
   if (isolate !== undefined && !nodes.has(isolate)) throw new RangeError('Unknown layer ' + isolate);
   const parents = new Map<string, string>();
   for (const node of scene.hierarchy.elements) {
@@ -49,8 +50,9 @@ export function conceptView(conceptId: string, source: Dimensions, grid?: Grid):
   if (!grid) return view;
   const { opening } = Grid.parse(grid);
   if (!contains(size, opening)) throw new RangeError('Opening exceeds painting');
-  view.cover = opening;
+  // Cover the painted symbols wherever the runtime symbols can show.
+  view.cover = grid.maskId ? { x: 0, y: 0, ...size } : opening;
   view.reelName = 'Runtime reels';
-  view.sprites.push(...gridSprites(grid, 'reels'));
+  view.sprites.push(...gridSprites(grid, size, 'reels'));
   return view;
 }

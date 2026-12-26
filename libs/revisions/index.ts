@@ -60,6 +60,10 @@ function validateArtwork(tx: Snapshot, project: Project, scene: BuiltScene) {
     (SELECT 1 FROM artwork_files WHERE project=? AND id=link.value) LIMIT 1`,
   JSON.stringify([...files]), project.projectId);
   if (missing) throw new RevisionMissing();
+  const { maskId } = scene.grid;
+  const { width, height } = scene.layouts.landscape.size;
+  if (maskId && !tx.get('SELECT 1 FROM artwork_files WHERE project=? AND id=? AND width=? AND height=?',
+    project.projectId, maskId, width, height)) throw new RevisionMissing();
   return scene;
 }
 

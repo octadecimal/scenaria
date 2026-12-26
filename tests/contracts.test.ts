@@ -73,6 +73,14 @@ test('checks required roles, tree and source bounds before approval', () => {
   assert.equal(ApprovedBreakdown.safeParse({ ...approval, source: { width: 300, height: 180 } }).success, false);
 });
 
+test('a built scene can carry a reel mask, which an approved plan cannot', () => {
+  const doc = scene();
+  doc.grid.maskId = 'reel-mask';
+  assert.deepEqual(SceneDocument.parse(JSON.parse(JSON.stringify(doc))), doc);
+  assert.equal(SceneDocument.safeParse({ ...doc, grid: { ...doc.grid, maskId: 'not an id' } }).success, false);
+  assert.equal(ApprovedBreakdown.safeParse({ ...approval, grid: doc.grid }).success, false);
+});
+
 test('rejects malformed event payloads even inside a valid journal envelope', () => {
   const event = { type: 'job', jobId: 'j1', state: 'waiting', progress: 0.25 };
   const valid = { projectId: 'p', sequence: 7, event };

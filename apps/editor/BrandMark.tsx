@@ -8,6 +8,6 @@ export function BrandMark() {
 export const HomeLink = createContext(true);
 
 export function Brand() {
-  const name = <><BrandMark />Scenaria</>;
+  const name = <><BrandMark /><span className="brand-name">Scenaria</span></>;
   return useContext(HomeLink) ? <a className="brand" href="/" aria-label="Scenaria Home">{name}</a> : <span className="brand">{name}</span>;
 }

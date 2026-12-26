@@ -30,14 +30,15 @@ export async function readImage(store: Store, project: string, id: string): Prom
   return { dimensions: { width, height }, rgba };
 }
 
-export async function renderBuild(store: Store, scene: BuiltScene): Promise<Image> {
-  const { sprites } = drawScene(scene);
+/** The assembled scene. `offset` moves the reels down by that many cells. */
+export async function renderBuild(store: Store, scene: BuiltScene, offset = 0): Promise<Image> {
+  const { sprites } = drawScene(scene, offset);
   const dimensions = scene.layouts.landscape.size;
   const images = new Map<string, Image['rgba']>();
-  for (const { kind, imageId } of sprites) {
-    if (kind !== 'reels' && !images.has(imageId)) {
-      images.set(imageId, (await readImage(store, scene.projectId, imageId)).rgba);
-    }
+  for (const { kind, imageId, clip } of sprites) {
+    // Symbols are built in. Their reel mask is a saved picture.
+    const id = kind === 'reels' ? clip?.imageId : imageId;
+    if (id && !images.has(id)) images.set(id, (await readImage(store, scene.projectId, id)).rgba);
   }
   return { dimensions, rgba: composite(dimensions, sprites, images) };
 }

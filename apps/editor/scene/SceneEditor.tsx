@@ -1,7 +1,7 @@
 import { Brand } from '../BrandMark.tsx';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Button, FieldError } from '../../../libs/ui/index.tsx';
-import { Workbench, WorkbenchSection, type PaneDestination } from '../Workbench.tsx';
+import { Workbench, WorkbenchIcon, WorkbenchSection, type PaneDestination } from '../Workbench.tsx';
 import '../workspace.css';
 import { Canvas, type Artwork, type Inspection } from './Canvas.tsx';
 import { SceneController, type Session } from './controller.ts';
@@ -30,6 +30,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   const selected = production?.selected ?? local;
   const select = production?.select ?? setLocal;
   const [solo, isolate] = useState(false);
+  const [spin, turn] = useState(false);
   const [history, show] = useState(false);
   const [layersOpen, setLayersOpen] = useState(true);
   const layersPanel = useRef<HTMLDivElement>(null);
@@ -41,6 +42,9 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   const current = review?.current.revisionId === scene.revisionId ? review : undefined;
   const inspection = !current && !conflict ? production?.inspection : undefined;
   const editable = controller.editable && !current && !inspection;
+  // Spin only changes the view. A comparison or review needs the reels at rest.
+  const canSpin = owner && !current && !conflict && !inspection;
+  useEffect(() => { if (!canSpin) turn(false); }, [canSpin]);
   useLayoutEffect(() => {
     const list = layersPanel.current?.querySelector<HTMLElement>(':scope > div');
     const selection = list?.querySelector<HTMLElement>('.scene-layer > button:first-child[aria-pressed="true"]');
@@ -163,6 +167,11 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           <Button {...tour('redo')} disabled={!controller.canRedo || !editable} onClick={() => controller.step('redo')}>Redo</Button>
           <Button disabled={!element || !!current || !!conflict || !!inspection} aria-pressed={solo && !!element}
             onClick={() => isolate(!solo)}>Solo</Button>
+          <Button className={'spin-button' + (spin ? ' spinning' : '')} aria-label={spin ? 'Stop' : 'Spin'} disabled={!canSpin}
+            title={spin ? 'Stop the reels' : 'Spin the reels to preview them. Nothing is saved.'} onClick={() => turn(!spin)}>
+            <WorkbenchIcon name={spin ? 'stop' : 'spin'} small />
+            {/* Both words hold their place, so the button keeps its width. */}
+            <span className="spin-label"><span>Spin</span><span>Stop</span></span></Button>
           <Button {...tour('history')} disabled={!!conflict || !!inspection || production?.pending} aria-pressed={history}
             onClick={() => { show(!history); compare(undefined); }}>History</Button>
           {!conflict && !history && production?.toolbar}
@@ -173,6 +182,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           : <div className="chat-content"><strong>{element?.name ?? 'Whole scene'}</strong>
             {chat(selected, controller.ready && !current && !history)}</div>}
         canvas={<Canvas {...{ scene, artwork, selected, solo, editable, inspection }}
+          spinning={spin && canSpin}
           currentArtwork={production?.currentArtwork}
           exitInspection={production?.exitInspection}
           localActions={controller.localActions}

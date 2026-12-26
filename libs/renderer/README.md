@@ -12,6 +12,30 @@ supplies provisional symbols.
 
 - Use `conceptView(conceptId, size)` for the original and pass the draft grid
   as a third argument for an exact overlay. Only the opening is covered.
+- A scene's grid can name a reel mask in `grid.maskId`: a solid gray picture the
+  size of the concept, where 255 shows the symbols and 0 hides them. Supply its
+  RGBA bytes in the same map. A mask with color or transparency throws
+  `ReelMaskError` in the renderer and the worker alike. Only the mask cuts the symbols, and each reel draws
+  extra symbols above and below its cells to reach the mask's edge. Without a
+  mask, the opening is the mask. The worker's `composite` draws the same picture.
+- Pass a reel offset in cells as the third argument of `sceneView` to draw a spin.
+  A reel repeats after `reelLength(grid)` cells.
+- A mask's edge is the same in the renderer, the worker and picking wherever the
+  reels stand. The renderer reads the worker's coverage back pixel for pixel. A
+  symbol's own pixels inside the mask can differ by one pixel when a boundary
+  between them falls within 1/16 of a pixel of a pixel's center.
+- `checkReels` measures the pass rule for reels cut by a mask:
+  - Rule 1, `uncovered`, uses solid tiles. The strip must cover the mask, and
+    the gaps in a symbol's artwork aren't gaps in the strip.
+  - Rule 2, `outside`, uses the symbols' own pixels, so only a visible leak counts.
+  - Rule 3, `missing`, uses the symbols' own pixels. A reel fails when its strip
+    has a symbol inside the mask past the grid but the picture shows none.
+    `empty` lists reels with only the space between two symbols there. That is
+    normal in a spin and doesn't fail, but look at it.
+  - `passes` covers rules 1 to 3. `fits` is about the grid placement at rest. It
+    is false when the mask reaches a whole symbol above or below the grid or a
+    whole reel beside it (`beyond`), or when less than half of a cell lies
+    inside the mask (`hidden`).
 - Use `sceneView(scene)` for editing and supply a second argument with an
   element ID to isolate its visible subtree in place. The frame stays
   separate from the named Pixi reel container.
@@ -24,7 +48,7 @@ supplies provisional symbols.
   choosing the side of a comparison. The result lists IDs from root to leaf,
   or is empty on a miss. The editor chooses the selection depth.
   Art uses alpha and each reel cell owns its
-  full rectangle. The returned `reels` and hit targets last until the next render.
+  full rectangle, as far as the reel mask shows it. The returned `reels` and hit targets last until the next render.
 
 ## React lifecycle
 

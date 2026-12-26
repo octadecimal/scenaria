@@ -14,7 +14,12 @@ export type Sprite = {
   transform: Matrix;
   opacity: number;
   tint: string;
+  clip?: Clip;
+  /** A symbol above or below the reel's cells. */
+  extra?: true;
 };
+/** Shows a sprite only inside this area: a whole rectangle, or a gray picture's coverage. */
+export type Clip = { transform: Matrix; size: Dimensions; imageId?: string };
 type Node = { world: Matrix; opacity: number; visible: boolean };
 
 export function transformPoint(m: Matrix, { x, y }: Point): Point {
@@ -25,16 +30,74 @@ function translation(tx: number, ty: number): Matrix {
   return { a: 1, b: 0, c: 0, d: 1, tx, ty };
 }
 
-export function gridCells(input: Grid) {
+/** The image pixel under a point, whole numbers from the image's top left. It can lie outside the image. */
+export function pixelAt(m: Matrix) {
+  const determinant = m.a * m.d - m.b * m.c;
+  if (!determinant || !Number.isFinite(determinant)) throw new RangeError('Invalid transform');
+  return ({ x, y }: Point) => {
+    const dx = x - m.tx;
+    const dy = y - m.ty;
+    return { u: Math.floor((m.d * dx - m.c * dy) / determinant), v: Math.floor((m.a * dy - m.b * dx) / determinant) };
+  };
+}
+
+/** A reel mask that is anything but a solid gray picture. Other kinds would read differently in a browser and in the worker. */
+export class ReelMaskError extends RangeError {}
+
+/** Clip coverage from 0 to 1 at a point in the same coordinates as the sprites. */
+export function clipCoverage({ transform, size: { width, height }, imageId }: Clip, images: ReadonlyMap<string, Uint8Array>) {
+  const locate = pixelAt(transform);
+  const mask = imageId === undefined ? undefined : images.get(imageId);
+  if (imageId !== undefined && mask?.length !== width * height * 4) {
+    throw new RangeError('Missing or incorrectly sized mask ' + imageId);
+  }
+  if (mask) for (let i = 0; i < mask.length; i += 4) {
+    if (mask[i] !== mask[i + 1] || mask[i] !== mask[i + 2] || mask[i + 3] !== 255) {
+      throw new ReelMaskError('Reel mask ' + imageId + ' must be a solid gray picture');
+    }
+  }
+  return (point: Point) => {
+    const { u, v } = locate(point);
+    if (u < 0 || v < 0 || u >= width || v >= height) return 0;
+    return mask ? mask[(v * width + u) * 4]! / 255 : 1;
+  };
+}
+
+/** Each reel repeats after this many cells: its own symbols, then the provisional set twice. */
+export function reelLength({ rows }: Pick<Grid, 'rows'>) {
+  return rows + 2 * provisionalSymbols.length;
+}
+
+// Every symbol needed to cover `window` when the reels have moved `offset` cells
+// down, starting with the grid's own places. A reel shows partial symbols wherever
+// the window is taller than the grid, and this is the only place that decides it.
+function reelCells(input: Grid, window: Pick<Region, 'y' | 'height'>, offset = 0) {
   const { opening, columns, rows, symbols } = Grid.parse(input);
+  const unknown = symbols.find(symbol => !provisionalSymbols.includes(symbol));
+  if (unknown !== undefined) throw new RangeError('Unknown provisional symbol ' + unknown);
+  const turned = Math.floor(offset);
+  const part = offset - turned;
+  const length = reelLength({ rows });
   const x = (i: number) => opening.x + i * opening.width / columns;
   const y = (i: number) => opening.y + i * opening.height / rows;
-  return symbols.map((symbol, i) => {
-    if (!provisionalSymbols.includes(symbol)) throw new RangeError('Unknown provisional symbol ' + symbol);
-    const col = i % columns;
-    const row = Math.floor(i / columns);
-    return { symbol, x: x(col), y: y(row), width: x(col + 1) - x(col), height: y(row + 1) - y(row) };
-  });
+  const place = (at: number) => (at - opening.y) * rows / opening.height - part;
+  const first = Math.floor(place(window.y));
+  const last = Math.ceil(place(window.y + window.height));
+  const own = Array.from({ length: rows }, (_, row) => row);
+  const added = Array.from({ length: last - first }, (_, i) => first + i).filter(row => row < 0 || row >= rows);
+  return [...own, ...added].flatMap(row => Array.from({ length: columns }, (_, col) => {
+    const index = ((row - turned) % length + length) % length;
+    const end = provisionalSymbols.indexOf(symbols[(rows - 1) * columns + col]!);
+    const symbol = index < rows ? symbols[index * columns + col]!
+      : provisionalSymbols[(end + index - rows + 1) % provisionalSymbols.length]!;
+    return { symbol, x: x(col), y: y(row) + part * opening.height / rows,
+      width: x(col + 1) - x(col), height: y(row + 1) - y(row), extra: row < 0 || row >= rows };
+  }));
+}
+
+/** The grid's cells at rest. */
+export function gridCells(grid: Grid) {
+  return reelCells(grid, grid.opening).map(({ symbol, x, y, width, height }) => ({ symbol, x, y, width, height }));
 }
 
 function multiply(p: Matrix, m: Matrix): Matrix {
@@ -58,22 +121,31 @@ function inherit(parent: Node, placement: Placement): Node {
 
 // The concept overlay uses identity. Runtime cells receive the transform from
 // rest scene coordinates to their current pose, including the reels' ancestors.
-export function gridSprites(grid: Grid, elementId: string, transform = translation(0, 0), opacity = 1): Sprite[] {
-  return gridCells(grid).map(cell => ({
+// `size` is the whole picture, which the reel mask also has. `offset` moves the reels
+// down by that many cells. Only the mask cuts the symbols, or the opening without one.
+export function gridSprites(grid: Grid, size: Dimensions, elementId: string, offset = 0,
+  transform = translation(0, 0), opacity = 1): Sprite[] {
+  const { maskId, opening } = grid;
+  const clip: Clip | undefined = maskId ? { transform, size, imageId: maskId }
+    // At rest the cells fill the opening exactly, so nothing needs cutting.
+    : Number.isInteger(offset) ? undefined
+    : { transform: multiply(transform, translation(opening.x, opening.y)), size: { width: opening.width, height: opening.height } };
+  return reelCells(grid, maskId ? { y: 0, height: size.height } : opening, offset).map(cell => ({
     elementId, kind: 'reels', imageId: cell.symbol, size: symbolSize,
     transform: multiply(transform, {
       a: cell.width / symbolSize.width, d: cell.height / symbolSize.height,
       b: 0, c: 0, tx: cell.x, ty: cell.y,
     }),
-    opacity, tint: '#ffffff',
+    opacity, tint: '#ffffff', ...(clip && { clip }), ...(cell.extra && { extra: true }),
   }));
 }
 
 // World matrices map anchor-local coordinates. Sprite matrices map actual
 // cropped pixels, so renderers never need to reapply a pivot or safe area.
-export function drawScene(input: BuiltScene) {
+// `offset` moves the reels down by that many cells, for a spin.
+export function drawScene(input: BuiltScene, offset = 0) {
   const { hierarchy, layouts, variants, grid } = BuiltScene.parse(input);
-  const { placements, safeArea } = layouts.landscape;
+  const { placements, safeArea, size } = layouts.landscape;
   const elements = new Map(hierarchy.elements.map(e => [e.id, e]));
   const artwork = new Map(variants.map(v => [v.id, v]));
   const nodes = new Map<string, Node>();
@@ -97,7 +169,7 @@ export function drawScene(input: BuiltScene) {
     if (!visible) continue;
     if (element.kind === 'reels') {
       const relative = multiply(world, translation(-safeArea.x, -safeArea.y));
-      for (const sprite of gridSprites(grid, id, relative, opacity)) sprites.push(sprite);
+      for (const sprite of gridSprites(grid, size, id, offset, relative, opacity)) sprites.push(sprite);
       continue;
     }
     const owner = 'variantId' in element ? element : prop!;

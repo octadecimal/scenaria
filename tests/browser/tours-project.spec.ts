@@ -138,12 +138,21 @@ for (const [width, height] of [[1440, 900], [1100, 720]] as const) {
       await expect(button(page, 'Sign out')).toBeInViewport({ ratio: 1 });
       await expect(button(page, 'Undo')).toBeInViewport({ ratio: 1 });
 
+      // At one size, the reels are spinning when the tour hides them.
+      const spins = width === 1440;
+      if (spins) {
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await button(page, 'Spin').click();
+        await expect.poll(async () => (await canvas(page)).equals(painted)).toBe(false);
+        await button(page, 'Tours').focus();
+      }
       await page.keyboard.press('Enter');
       await expect(button(page, 'Play all')).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(row(page)).toBeFocused();
       await page.keyboard.press('Enter');
       await covered(page);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
       await expect(prompt).toBeHidden();
       // The covered project asks for nothing. A change made elsewhere waits for its return.
       const quiet = requests.length;
@@ -152,8 +161,16 @@ for (const [width, height] of [[1440, 900], [1100, 720]] as const) {
       await expect(page.getByText('Step 2 of 8', { exact: true })).toBeVisible();
       expect(requests.slice(quiet).filter(url => url.includes('/projects/'))).toEqual([]);
 
+      if (spins) await page.emulateMedia({ reducedMotion: 'no-preference' });
       await exit(page);
+      if (spins) {
+        // They carry on with the new canvas, and still stop on the saved scene.
+        const turning = await canvas(page);
+        await expect.poll(async () => (await canvas(page)).equals(turning)).toBe(false);
+        await button(page, 'Stop').click();
+      }
       await expect.poll(async () => (await canvas(page)).equals(painted)).toBe(true);
+      await expect(button(page, 'Spin')).toBeEnabled();
       await expect(prompt).toHaveValue('Unsent words');
       await expect(button(page, 'Left lantern')).toHaveAttribute('aria-pressed', 'true');
       await expect(button(page, 'Lock Right lantern')).toHaveText('all');

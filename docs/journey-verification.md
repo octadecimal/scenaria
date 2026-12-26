@@ -1270,7 +1270,7 @@ Today's worker doesn't reach it. A build that runs out of retries is blocked.
 | Name | What the member sees | Proof |
 | --- | --- | --- |
 | `scene-layers` | "Layers", front to back: "Left subject" and "Right subject", each with "Artwork", "Glow" and "Shadow", then "Reel frame", "Runtime reels" and "Background". | `build-scene 2` |
-| `scene-reels` | The symbols fill the opening rectangle exactly. Nothing clips them, and there is no spin. | `journeys.spec`: "two independent concepts"; `scene-drawing.test`: "grid cells share edges"; `build-scene 2` |
+| `scene-reels` | At rest, the symbols fill the opening rectangle exactly. "Spin" scrolls them in place until "Stop", and saves nothing. Only the opening cuts them, or a reel mask when the scene has one. No build adds a mask yet. Changed by Slice 2a, which added "Spin" and the mask. | `journeys.spec`: "two independent concepts"; `scene-drawing.test`: "grid cells share edges"; `reels.test`: "existing scenes keep their pictures", "a scene without a reel mask spins"; `reels.spec`: "Spin turns the reels", "the renderer and the worker agree"; `build-scene 2` |
 | `scene-select` | "Select a layer or click the canvas to edit. Double-click to go deeper, Ctrl-click for a single layer and Escape to move up." | `scene.spec`: "nested picking" |
 | `scene-move-resize` | Drag, or "X", "Y", "Scale X" and "Scale Y". | `scene.spec`: "drag and resize" |
 | `scene-hide-order` | "Hide", "Show", "Raise", "Lower". | `live.spec`: "a confirmed concept builds"; `scene.spec`: "drag and resize" |
@@ -1343,7 +1343,7 @@ in order, with the names above that record each one.
 | --- | --- |
 | Proposed layers and regions | `review-proposed-layers` |
 | Draw regions, name props, make groups | `review-adjust-regions`, `review-layer-names`, `review-group-and-order` |
-| Reels fill the opening, no spin | `scene-reels` |
+| Reels fill the opening. Slice 2a added Spin | `scene-reels` |
 | Exact grid preview | `review-exact-grid` |
 | Painted from words | `build-from-words` |
 | Previews, then the first scene | `build-progress`, `build-previews`, `build-first-scene` |

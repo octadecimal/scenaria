@@ -25,12 +25,24 @@ export const CropTransform = z.strictObject({
 }).refine(crop => contains(crop.source, crop.region), 'Crop exceeds source dimensions');
 export type CropTransform = z.infer<typeof CropTransform>;
 
-export const Grid = z.strictObject({
+const cells = z.strictObject({
   opening: Region,
   columns: z.int().positive(),
   rows: z.int().positive(),
   symbols: z.array(Id), // row major
-}).refine(grid => grid.symbols.length === grid.columns * grid.rows, 'Expected one symbol per cell');
+});
+const filled = (grid: z.infer<typeof cells>) => grid.symbols.length === grid.columns * grid.rows;
+const unfilled = 'Expected one symbol per cell';
+/** Where the symbols sit at rest, as the artist approves it. */
+export const GridPlacement = cells.refine(filled, unfilled);
+export type GridPlacement = z.infer<typeof GridPlacement>;
+
+export const Grid = cells.extend({
+  // Where the symbols may show, added by the build as a solid gray picture the size
+  // of the concept: 255 shows them, 0 hides them and only the edge is soft. Without one, the
+  // opening is the mask.
+  maskId: Id.optional(),
+}).refine(filled, unfilled);
 export type Grid = z.infer<typeof Grid>;
 
 export const Transform = z.strictObject({

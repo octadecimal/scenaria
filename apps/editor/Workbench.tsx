@@ -8,12 +8,13 @@ export type PaneDestination = { side: Side; reveal: (pane: HTMLElement) => void 
 const sides = ['Chat', 'Inspector'] as const;
 
 export function WorkbenchIcon({ name, small }: {
-  name: 'left' | 'right' | 'down' | 'search' | 'warning' | Side; small?: boolean;
+  name: 'left' | 'right' | 'down' | 'search' | 'warning' | 'spin' | 'stop' | Side; small?: boolean;
 }) {
   const paths = {
     left: 'm15 18-6-6 6-6', right: 'm9 18 6-6-6-6', down: 'm6 9 6 6 6-6',
     search: 'M16 16l5 5m-3-10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
     warning: 'M12 3 2 21h20L12 3Zm0 6v5m0 3v1',
+    spin: 'M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5', stop: 'M7 7h10v10H7z',
     Chat: 'M4 5h16v11H9l-5 4z',
     Inspector: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4',
   };

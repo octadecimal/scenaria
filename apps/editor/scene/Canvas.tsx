@@ -2,10 +2,11 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { flushSync } from 'react-dom';
 import type { BuiltScene, Placement, Point } from '../../../libs/contracts/index.ts';
 import { createSceneRenderer, sceneView, type View } from '../../../libs/renderer/index.ts';
-import { drawScene, transformPoint } from '../../../libs/scene/index.ts';
+import { drawScene, reelLength, ReelMaskError, transformPoint } from '../../../libs/scene/index.ts';
 import { Button, capturePointer, Divider, FieldError } from '../../../libs/ui/index.tsx';
 import { tour } from '../tours/controls.ts';
 import type { Change } from './revisions.ts';
+import { heldOffset, turnReels, type Turn } from './spin.ts';
 
 type Renderer = Awaited<ReturnType<typeof createSceneRenderer>>;
 // Capture and bubble share the native event, even across a synchronous render.
@@ -49,7 +50,8 @@ function refreshDrag(drag: Drag, scene: BuiltScene): Drag | undefined {
 }
 
 function bounds(view: View, crop = { x: 0, y: 0, ...view.size }) {
-  const corners = view.sprites.flatMap(({ transform, size }) =>
+  // Partial symbols past the grid don't change the box that resizing uses.
+  const corners = view.sprites.filter(sprite => !sprite.extra).flatMap(({ transform, size }) =>
     [0, size.width].flatMap(x => [0, size.height].map(y => transformPoint(transform, { x, y }))));
   if (!corners.length) return;
   const xs = corners.map(p => p.x);
@@ -93,10 +95,12 @@ export type Inspection = {
 };
 
 export function Canvas({ scene, artwork, selected, select, edit, localActions, solo, before, editable, comparison, inspection,
-  exitInspection, currentArtwork }: {
+  exitInspection, currentArtwork, spinning = false }: {
   inspection?: Inspection | undefined;
   exitInspection?: (() => void) | undefined;
   currentArtwork?: string | undefined;
+  /** Scroll the reels in place. This is only a view of the scene. */
+  spinning?: boolean;
   scene: BuiltScene; artwork: Artwork; selected: string; select: (id: string) => void;
   localActions: number;
   edit: (change: Change) => void; solo: boolean; before: BuiltScene | undefined; editable: boolean; comparison: string;
@@ -111,6 +115,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   const splitKey = inspection?.sides ? 'labeled comparison' : inspection?.label;
   useLayoutEffect(() => { setSplit(undefined); }, [splitKey, selected]);
   const [drag, setDrag] = useState<Drag>();
+  const turn = useRef<Turn>({ offset: 0 });
+  const paint = useRef<() => void>(undefined);
   const [cancelled, setCancelled] = useState(false);
   const layout = scene.layouts.landscape;
   useLayoutEffect(() => { setCancelled(false); }, [localActions, selected]);
@@ -148,6 +154,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     }, () => { if (!disposed) setError('WebGL is unavailable. Check graphics support and reopen.'); });
     return () => {
       disposed = true;
+      // A spin can outlive this canvas. It draws again once the next one is ready.
+      paint.current = undefined;
       instance?.destroy();
       canvas.remove();
       // A hidden scene keeps its state, and must not draw with this renderer when it returns.
@@ -155,21 +163,46 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
       hit.current = undefined;
     };
   }, []);
+  // A comparison or review always shows the reels at rest.
+  const still = !!before || !!inspection;
   useLayoutEffect(() => {
     if (!renderer) return;
-    try {
-      const images = before ? new Map([...artwork(before), ...artwork(display)]) : artwork(display);
-      const previous = before ? sceneView(before) : inspection?.before;
-      hit.current = renderer.render(inspection?.view ?? sceneView(display, isolate), images, {
-        ...(inspection && { crop: inspection.crop }),
-        ...(previous && { compare: { before: previous, split: split / 100 } }),
-      });
-      setError('');
-    } catch {
-      hit.current = undefined;
-      setError('Artwork unavailable. Check the loaded scene.');
-    }
-  }, [renderer, display, isolate, before, split, artwork, inspection]);
+    if (still) turn.current = { offset: 0 };
+    paint.current = () => {
+      try {
+        const images = before ? new Map([...artwork(before), ...artwork(display)]) : artwork(display);
+        const previous = before ? sceneView(before) : inspection?.before;
+        hit.current = renderer.render(inspection?.view ?? sceneView(display, isolate, turn.current.offset), images, {
+          ...(inspection && { crop: inspection.crop }),
+          ...(previous && { compare: { before: previous, split: split / 100 } }),
+        });
+        setError('');
+      } catch (error) {
+        hit.current = undefined;
+        setError(error instanceof ReelMaskError ? 'This scene’s reel mask can’t be used. It must be a solid gray picture.'
+          : 'Artwork unavailable. Check the loaded scene.');
+      }
+    };
+    paint.current();
+  }, [renderer, display, isolate, before, split, artwork, inspection, still]);
+  const length = reelLength(scene.grid);
+  useEffect(() => {
+    if (still || (!spinning && !turn.current.offset)) return;
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    let last: number | undefined;
+    let frame = requestAnimationFrame(function step(now) {
+      // A hidden tab stops the frames. Don't jump ahead when they start again.
+      const seconds = Math.min(0.05, (now - (last ?? now)) / 1000);
+      last = now;
+      const next = reduced.matches ? { offset: spinning ? heldOffset : 0 }
+        : turnReels(turn.current, seconds, spinning, length);
+      const moved = next.offset !== turn.current.offset;
+      turn.current = next;
+      if (moved) paint.current?.();
+      if (spinning || next.offset) frame = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [spinning, still, length]);
 
   function point(event: { clientX: number; clientY: number }) {
     const rect = host.current!.getBoundingClientRect();
@@ -212,7 +245,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   }
   const box = layout.placements[selected] && !before && !inspection && !error && bounds(sceneView(display, selected));
   const candidateBox = !error && inspection?.candidateFocus && bounds(inspection.candidateFocus, inspection.crop);
-  const label = inspection?.label ?? (before ? comparison : isolate ? 'Solo' : 'Current scene');
+  const label = inspection?.label ?? (before ? comparison : spinning ? 'Spin preview' : isolate ? 'Solo' : 'Current scene');
   const selection = scene.hierarchy.elements.find(element => element.id === selected);
   return <>
     <div className="workbench-scene-status">
