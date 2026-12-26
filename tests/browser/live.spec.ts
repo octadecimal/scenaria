@@ -335,6 +335,7 @@ test('a stalled decode releases the initial scene for retry and closes the late 
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('data-stalled', 'true');
     await page.evaluate(() => window.dispatchEvent(new Event('expire-decode')));
+    await expect(page.getByRole('alert').filter({ hasText: 'Scene unavailable.' })).toBeVisible();
     await button(page, 'Try again').click({ timeout: 4000 });
     await expect(button(page, 'Garden')).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event('release-decode')));

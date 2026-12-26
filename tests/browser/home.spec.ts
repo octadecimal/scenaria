@@ -809,7 +809,7 @@ test('only explicit reconfirmation starts an available build from the frozen pla
   await button(page, 'Edit').click();
   await page.getByRole('spinbutton', { name: 'X', exact: true }).fill('62');
   await confirmBuild(page);
-  await expect(page.getByText(/Build unavailable/)).toBeVisible();
+  await expect(page.getByText('Build unavailable · Approval saved. No job started.', { exact: true })).toBeVisible();
   await confirmBuild(page);
   await expect(page.getByText(/Build unavailable/)).toBeVisible();
   await expect(button(page, 'Build Scene').first()).toBeEnabled();
@@ -1029,6 +1029,7 @@ test('Edit plan reopens a failed build with a new approval before submitting a r
   const previous = row.concepts.current!;
   previous.job!.state = 'failed';
   demo.publish(row, previous.job!);
+  await expect(page.getByRole('heading', { name: 'Build failed' })).toBeVisible();
   await button(page, 'Edit plan').click();
   await button(page, 'Edit').click();
   await page.getByRole('spinbutton', { name: 'X', exact: true }).fill('62');

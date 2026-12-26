@@ -9,7 +9,6 @@ import sharp from 'sharp';
 import { artworkStore, getArtwork } from '../libs/artwork/index.ts';
 import { buildDependencyUnavailable, FrozenApproval, JobResult, OperationResult, type ImageOperations, type OperationInput, type Region } from '../libs/contracts/index.ts';
 import { buildHandler, buildResolver, renderBuild } from '../apps/worker/build.ts';
-import { inspectFrame, plateWarnings } from '../apps/worker/build-art.ts';
 import { creativeWorker } from '../apps/worker/creative.ts';
 import { refinementHandler, refinementResolver } from '../apps/worker/refinements.ts';
 import { backupPoint, restorePoint, type PrivateStore } from '../apps/hosted/recovery.ts';
@@ -272,6 +271,8 @@ test('explicit Local fill and its repeat flag uncertain and repaired regions sep
   }
   const warnings = reports(repair, /texture and color/);
   assert.deepEqual(warnings.map(w => w.region), [op.regions[1]]);
+  assert.equal(warnings[0]!.text,
+    'Check the background texture and color here. Local fill may differ from the surrounding scenery.');
   assert.deepEqual(reports(repair, /repaired background texture/).map(w => w.region), [op.regions[2]]);
   const id = f.db.write(tx => {
     const retry = { kind: 'retryElement', elementId: 'plate', issueId: warnings[0]!.issueId } as const;
@@ -333,7 +334,8 @@ test('explicit Local fill masks a painted symbol and prompts a specific inspecti
   const id = localFill(f);
   await w.turn(refinementHandler(f.db, f.root));
   const issues = f.state().chat.entries.filter(e => e.jobId === id).map(e => e.message).filter(m => m.kind === 'issue');
-  assert.ok(issues.some(m => m.elementId === 'plate' && /entire reel opening was filled/i.test(m.text)));
+  assert.ok(issues.some(m => m.elementId === 'plate' && m.text
+    === 'Check the scenery here. The entire reel opening was filled to avoid keeping frame details or painted symbols.'));
 });
 
 function damage(w: ReturnType<typeof worker>, transform: (r: OperationResult) => void) {
@@ -1234,90 +1236,138 @@ test('losing a commit response never quarantines a committed plate', async t => 
   assert.equal(w.read().state, 'queued');
 });
 
-test('a build flags a rail gap and restored rails in these words', async t => {
+// Retries one built layer through the worker, as "Retry element" does, and returns the flags it publishes.
+async function retryLayer(f: Fixture, w: ReturnType<typeof worker>, elementId: string, strategy: 'extract' | 'inpaint') {
+  const { projectId } = f.scope;
+  const id = f.db.write(tx => {
+    const issueId = reportIssue(tx, projectId, f.id, { elementId, text: 'Inspect this layer.' });
+    const action = { kind: 'retryElement', elementId, issueId, strategy } as const;
+    const job = changeJob(tx, projectId, f.id, { ...action, requestId: 'retry-' + elementId });
+    freezeRetry(tx, f.scope, job.id, { ...action, jobId: f.id });
+    return job.id;
+  });
+  await w.turn(refinementHandler(f.db, f.root));
+  assert.equal(f.state().jobs.find(job => job.id === id)!.state, 'completed');
+  return flags(f, id, elementId);
+}
+
+function flags(f: Fixture, jobId: string, elementId: string) {
+  return f.state().chat.entries.filter(entry => entry.jobId === jobId).map(entry => entry.message)
+    .filter(m => m.kind === 'issue').filter(m => m.elementId === elementId).map(m => m.text);
+}
+
+test('a build calls an absent rail a gap, and only a frame retry says it may be missing', async t => {
   const f = await confirmed(t);
-  const w = worker(f, currentApproval);
-  damage(w, result => {
-    const layer = result.layer;
-    if (!layer?.opening || !layer.variant) return;
-    const { width } = result.dimensions;
-    for (let y = 0; y < 8; y++) for (let x = 0; x < width; x++) {
-      const pixel = y * width + x;
-      layer.variant.alpha[pixel] = result.rgba[pixel * 4 + 3] = 0;
-    }
-    layer.settings = { ...layer.settings, restoredRailPixels: 12 };
+  // Neither the matte nor the painted picture has a top rail, so extraction can't restore one.
+  const w = worker(f, currentApproval, (rgba, width, { operation }) => {
+    if (operation.kind === 'extract' && operation.region.width === 216) rgba.fill(0, 0, 8 * width * 4);
+  });
+  damage(w, ({ rgba, layer }) => {
+    if (layer?.operation.kind !== 'regenerate' || !layer.opening || !layer.variant) return;
+    const { alpha, unmasked } = layer.variant;
+    alpha.fill(0, 0, 8 * 216);
+    rgba.fill(0, 0, 8 * 216 * 4);
+    for (let i = 0; i < 8 * 216; i++) unmasked.set([0, 0, 0, 255], i * 4);
   });
   await w.until(() => w.read().state === 'completed');
-  const flags = f.state().chat.entries.map(entry => entry.message).filter(m => m.kind === 'issue')
-    .filter(m => m.elementId === 'frame').map(m => m.text);
-  // Even with the whole top rail gone, a build never says it "may be missing".
-  assert.deepEqual(flags, [
-    'The top frame rail may have a gap along the approved opening. Inspect this edge or retry the frame.',
-    'Parts of the frame rails were restored automatically. Check all four edges against the concept or retry using Regenerate frame.',
-  ]);
-});
-
-test('a frame retry that reads the concept names a missing rail in these words', () => {
-  const size = { width: 40, height: 40 };
-  const region = { x: 4, y: 4, width: 32, height: 32 };
-  const opening = { x: 10, y: 10, width: 20, height: 20 };
-  // The concept paints a top rail. The retried frame leaves it out.
-  const concept = new Uint8Array(40 * 40 * 4);
-  for (let y = region.y; y < opening.y; y++) concept.fill(255, (y * 40 + opening.x) * 4, (y * 40 + 30) * 4);
-  const rgba = new Uint8Array(32 * 32 * 4);
-  for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) {
-    if (y >= 26 || (y >= 6 && (x < 6 || x >= 26))) rgba[(y * 32 + x) * 4 + 3] = 255;
-  }
-  const advice = inspectFrame({
-    crop: { source: size, region, output: { width: 32, height: 32 } },
-    grid: { opening, columns: 1, rows: 1, symbols: approval.grid.symbols.slice(0, 1) },
-    concept: { dimensions: size, rgba: concept },
-    frame: { rgba, dimensions: { width: 32, height: 32 }, workflow: { id: 'flux-layer', version: 'v1' } } as OperationResult,
-  });
-  assert.deepEqual(advice?.warnings.map(warning => warning.text),
+  assert.deepEqual(flags(f, f.id, 'frame'),
+    ['The top frame rail may have a gap along the approved opening. Inspect this edge or retry the frame.']);
+  assert.deepEqual(await retryLayer(f, w, 'frame', 'extract'),
     ['The top frame rail may be missing. Compare with the concept or retry using Regenerate frame.']);
 });
 
-test('background flags use these words, and only a background retry raises them', async t => {
-  const region = { x: 1, y: 2, width: 3, height: 4 };
-  const layer = (processing: string, settings: object) => ({ processing, settings,
-    operation: { kind: 'inpaint', regions: [region, region, region] } }) as unknown as Parameters<typeof plateWarnings>[0];
-  const texts = (value: Parameters<typeof plateWarnings>[0], smooth = false) => plateWarnings(value,
-    smooth ? [{ category: 'smooth-patch', region }] as Parameters<typeof plateWarnings>[1] : []).map(w => w.text);
-  assert.deepEqual(texts(layer('other', {}), true), [
-    'Check this unusually smooth rectangle in the background. Compare with the surrounding scenery or Retry element.',
-  ]);
-  assert.deepEqual(texts(layer('plate-v8', { preservedInterior: null, uncertainRegions: [1], repairedRegions: [2] })), [
-    'Check the scenery here. The entire reel opening was filled to avoid keeping frame details or painted symbols.',
-    'Check the background texture and color here. Local fill may differ from the surrounding scenery.',
-    'Check the repaired background texture for seams or repeated details.',
-  ]);
-  // A build assesses no smooth patch: a clean run flags nothing on the background.
+test('extracting a frame again restores its rails and says so, and a build does not', async t => {
   const f = await confirmed(t);
-  const w = worker(f, currentApproval);
+  // Leave the same hole in the top rail of the build's matte and the extraction's matte.
+  const w = worker(f, currentApproval, (rgba, width, { operation }) => {
+    if (operation.kind !== 'extract' || operation.region.width !== 216) return;
+    for (let y = 0; y < 8; y++) rgba.fill(0, (y * width + 60) * 4, (y * width + 120) * 4);
+  });
+  damage(w, ({ rgba, layer }) => {
+    if (layer?.operation.kind !== 'regenerate' || !layer.opening || !layer.variant) return;
+    for (let y = 0; y < 8; y++) for (let x = 60; x < 120; x++) {
+      const pixel = y * 216 + x;
+      layer.variant.alpha[pixel] = rgba[pixel * 4 + 3] = 0;
+    }
+  });
   await w.until(() => w.read().state === 'completed');
-  const messages = f.state().chat.entries.map(entry => entry.message);
-  assert.ok(!messages.some(m => m.kind === 'issue' && m.elementId === 'plate'));
-  const last = messages.at(-1)!;
+  assert.deepEqual(flags(f, f.id, 'frame'),
+    ['The top frame rail may have a gap along the approved opening. Inspect this edge or retry the frame.']);
+  assert.deepEqual(await retryLayer(f, w, 'frame', 'extract'),
+    ['Parts of the frame rails were restored automatically. Check all four edges against the concept or retry using Regenerate frame.']);
+});
+
+test('a build never flags a smooth or repaired background patch, and Regenerate entire background flags both', async t => {
+  const f = await confirmed(t);
+  // Grain everywhere except two flat patches where the props stood. The
+  // right one also stands out, so the background retry repairs it.
+  const w = worker(f, currentApproval, (rgba, width, { operation }) => {
+    if (operation.kind !== 'inpaint') return;
+    for (let y = 0; y < source.height; y++) for (let x = 0; x < width; x++) {
+      const flat = y >= 84 && y < 164 && (x >= 6 && x < 46 ? 100 : x >= 274 && x < 314 ? 200 : 0);
+      const i = (y * width + x) * 4;
+      rgba.fill(flat || ((x + y) % 2 ? 80 : 120), i, i + 3);
+    }
+  });
+  await w.until(() => w.read().state === 'completed');
+  assert.deepEqual(flags(f, f.id, 'plate'), []);
+  const last = f.state().chat.entries.at(-1)!.message;
   assert.ok(last.kind === 'summary');
   assert.equal(last.text, 'Scene ready for editing. Inspect the new background. Compare the assembly with the approved concept.');
+  const found = await retryLayer(f, w, 'plate', 'inpaint');
+  assert.deepEqual(w.calls.at(-1)!.workflow, { id: 'flux-empty', version: 'v2' });
+  assert.deepEqual(found, [
+    'Check this unusually smooth rectangle in the background. Compare with the surrounding scenery or Retry element.',
+    'Check the repaired background texture for seams or repeated details.',
+  ]);
 });
+
+// The build with a gap in its frame has saved its scene, but its last step hasn't run.
+async function assembled(t: TestContext) {
+  const f = await confirmed(t);
+  const w = worker(f, currentApproval);
+  damage(w, ({ rgba, layer }) => {
+    if (!layer?.opening || !layer.variant) return;
+    layer.variant.alpha.fill(0, 0, 8 * 216);
+    rgba.fill(0, 0, 8 * 216 * 4);
+  });
+  await w.until(() => f.state().jobs.find(job => job.id === f.id)!.result?.kind === 'build');
+  assert.equal(w.read().state, 'queued');
+  return { f, w };
+}
 
 for (const [reason, text] of [
   ['missing_dependency', buildDependencyUnavailable + ' Review stopped. Keep editing and compare flagged regions.'],
   [undefined, 'Review incomplete. Keep editing and compare flagged regions.'],
 ] as const) {
-  test('a stop after the scene is saved keeps it and says: ' + text, async t => {
-    const f = await confirmed(t);
-    const w = worker(f, currentApproval);
-    await w.until(() => f.state().jobs.find(job => job.id === f.id)!.result?.kind === 'build');
+  test('a build that stops after its scene is saved keeps the scene and says: ' + text, async t => {
+    const { f, w } = await assembled(t);
+    const before = w.scene();
     f.db.write(tx => {
-      const running = claimNext(tx, Date.now())!;
-      w.handler.stopped!(tx, running, Date.now(), reason);
+      const now = Date.now();
+      const claim = claimNext(tx, now)!;
+      assert.equal(claim.id, f.id);
+      settle(tx, claim, { kind: 'blocked', ...(reason && { reason }) }, w.handler, now);
     });
+    assert.equal(w.read().state, 'blocked');
+    assert.equal(before.state, 'built');
+    assert.deepEqual(w.scene(), before);
+    assert.equal(flags(f, f.id, 'frame').length, 1);
     const last = f.state().chat.entries.at(-1)!.message;
     assert.ok(last.kind === 'summary');
     assert.equal(last.text, text);
-    assert.equal(w.scene().state, 'built');
   });
 }
+
+test('cancelling after the scene is saved keeps it, and Chat adds the request but no summary or flags', async t => {
+  const { f, w } = await assembled(t);
+  const before = w.scene();
+  const chat = f.state().chat.entries.length;
+  f.db.write(tx => changeJob(tx, f.scope.projectId, f.id, { kind: 'cancel' }));
+  assert.equal(await w.turn(), false);
+  assert.equal(w.read().state, 'cancelled');
+  assert.equal(before.state, 'built');
+  assert.deepEqual(w.scene(), before);
+  assert.deepEqual(f.state().chat.entries.slice(chat).map(entry => entry.message),
+    [{ kind: 'action', action: { kind: 'cancel' } }]);
+});

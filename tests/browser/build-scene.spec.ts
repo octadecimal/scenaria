@@ -1,11 +1,14 @@
 // Today's Build Scene, from an approved concept to the first editable scene.
 // docs/journey-verification.md names the behaviors these journeys prove.
 import { expect, test, type Page } from '@playwright/test';
+import sharp from 'sharp';
 import type { ImageOperations } from '../../libs/contracts/index.ts';
 import { journeyPreview } from '../journey-preview.ts';
 import { themes } from '../journey-provider.ts';
+import { redesignPreview } from '../redesign-preview.ts';
 
 type Stack = Awaited<ReturnType<typeof journeyPreview>>;
+const shapePrompt = 'Make the base much wider with two steps';
 type Change = (result: Awaited<ReturnType<ImageOperations['run']>>) => void | Promise<void>;
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const region = (page: Page, name: string) => page.getByRole('spinbutton', { name, exact: true });
@@ -27,16 +30,14 @@ async function confirmBuild(page: Page) {
   await button(page, 'Confirm build').click();
 }
 
-// Changes what the synthetic provider returns for one layer of the build.
-function changeLayer(stack: Stack, layer: 'background' | 'frame', change: Change) {
+// Changes what the synthetic provider returns for the frame.
+function changeFrame(stack: Stack, change: Change) {
   const provider = stack.fixture!.provider;
   const run = provider.run;
   provider.run = async (input, signal, report) => {
     const result = await run(input, signal, report);
     const { operation } = input;
-    const matches = layer === 'background' ? operation.kind === 'inpaint'
-      : operation.kind === 'regenerate' && operation.region.width > operation.dimensions.width / 2;
-    if (matches) await change(result);
+    if (operation.kind === 'regenerate' && operation.region.width > operation.dimensions.width / 2) await change(result);
     return result;
   };
   return () => { provider.run = run; };
@@ -71,6 +72,16 @@ test('concept review proposes fixed layers and offers these corrections before a
         + 'The concept sets the visual direction. Final layers may differ.',
     ]);
     await button(page, 'Cancel').click();
+
+    const fit = button(page, 'Fit concept');
+    await button(page, 'Zoom in').click();
+    await expect(fit).toHaveText('150%');
+    await fit.click();
+    await expect(fit).toHaveText('100%');
+    await button(page, 'Zoom out').click();
+    await expect(fit).toHaveText('50%');
+    await expect(button(page, 'Zoom out')).toBeDisabled();
+    await fit.click();
 
     await button(page, 'Edit').click();
     await expect(page.getByText('Drag a region or its corner. Arrow keys adjust one source pixel.')).toBeVisible();
@@ -126,7 +137,7 @@ test('a build shows saved layers, then a scene with these layers, flags and repa
   const stack = await journeyPreview();
   const held = Promise.withResolvers<void>();
   // Hold the frame so the first preview stays on screen, then leave a gap in its top rail.
-  changeLayer(stack, 'frame', async result => {
+  changeFrame(stack, async result => {
     await held.promise;
     const { width } = result.dimensions;
     for (let y = 0; y < 90; y++) {
@@ -145,6 +156,9 @@ test('a build shows saved layers, then a scene with these layers, flags and repa
     await expect(button(page, 'Cancel job')).toBeVisible();
     await expect(button(page, 'Pause')).toBeVisible();
     await expect(button(page, 'Approved concept')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.panel-copy > p')).toHaveText([
+      'Left subject', 'Right subject', 'Reel frame', 'Runtime reels', 'Background',
+    ]);
     await button(page, 'Preview asset 1').click();
     await expect(page.getByRole('img', { name: 'Asset preview' })).toBeVisible();
     held.resolve();
@@ -212,6 +226,13 @@ test('a build shows saved layers, then a scene with these layers, flags and repa
     await expect(button(page, 'Generate variant')).toBeVisible();
     await expect(page.getByLabel('Refinement prompt'))
       .toHaveAttribute('placeholder', 'Describe how the finished prop should look…');
+    // This journey runs as the hosted app does, where a shape request can't be drawn.
+    await page.getByLabel('Refinement prompt').fill(shapePrompt);
+    await expect(page.locator('.conversation-route')).toHaveText('Will run: Standard variant'
+      + 'A shape change needs Structure Control, which isn’t available in the hosted app. The outline may stay the same.');
+    await expect(button(page, 'Generate variant')).toBeEnabled();
+    await none('Draw the change');
+    await page.getByLabel('Refinement prompt').fill('');
     await button(page, 'Refine cutout').click();
     for (const name of ['Keep', 'Remove', 'Undo mark', 'Refine marked area', 'Done reviewing']) {
       await expect(button(page, name)).toBeVisible();
@@ -237,18 +258,45 @@ test('a build shows saved layers, then a scene with these layers, flags and repa
     await button(page, 'Apply candidate').click();
     await expect(page.getByLabel('Artwork variant')).not.toHaveValue(original);
     await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    await expect(chat).toContainText('Candidate selected');
     // Flags stay after a repair. The new result brings its own.
     await expect(button(page, 'Inspect Right subject'))
       .toHaveAttribute('title', 'Tight crop. Inspect the shadow and glow at the edges.');
     await expect(inspector).toContainText(clipped);
     await expect(button(page, 'Retry element')).toHaveCount(2);
 
-    // The synthetic variant is solid, so it can't serve as a frame. Only the job status says so.
+    // The synthetic provider returns no usable frame here. Only the job status says so.
+    const entries = () => chat.locator('.conversation-entry').allTextContents();
+    const before = await entries();
+    const calls = stack.fixture!.calls.length;
     await select('Reel frame');
     await page.getByLabel('Retry method').selectOption({ label: 'Regenerate frame' });
     await button(page, 'Retry element').click();
     await expect(page.getByRole('status').filter({ hasText: /^Failed$/ })).toBeVisible({ timeout: 20_000 });
     await expect(button(page, 'Compare candidate 1')).toHaveCount(0);
+    // It paints the frame from words again, as the build did, and tries three times.
+    expect(stack.fixture!.calls.slice(calls).map(call => call.workflow)).toEqual(Array(3).fill('flux-artwork/v2'));
+    await expect(page.locator('.live-issue').filter({ hasText: 'flux-artwork' })).toHaveCount(0);
+    expect(await entries()).toEqual([...before, expect.stringContaining('Element retry requested')]);
+    await expect(button(page, 'Retry element')).toBeEnabled();
+
+    // A returned frame that covers part of the opening fails the worker's checks at once.
+    const run = stack.fixture!.provider.run;
+    stack.fixture!.provider.run = async (input, signal) => {
+      const result = await run(input, signal);
+      const { variant } = result.layer!;
+      const pixel = Math.floor(result.dimensions.height / 2) * result.dimensions.width + result.dimensions.width / 2;
+      variant!.alpha[pixel] = result.rgba[pixel * 4 + 3] = 255;
+      return result;
+    };
+    await page.getByLabel('Retry method').selectOption({ label: 'Extract again' });
+    await button(page, 'Retry element').click();
+    const stopped = page.locator('.live-issue').filter({ hasText: 'biref-cut v4' });
+    await expect(stopped).toHaveText('Reel frame · biref-cut v4The result failed the artwork or opening checks.', { timeout: 20_000 });
+    await expect(page.getByRole('status').filter({ hasText: /^Blocked$/ })).toBeVisible();
+    await expect(button(page, 'Compare candidate 1')).toHaveCount(0);
+    expect(await entries()).toEqual([...before, ...Array(2).fill(expect.stringContaining('Element retry requested'))]);
+    await expect(button(page, 'Retry element')).toBeEnabled();
 
     await page.reload();
     await expect(chat).toContainText(summary);
@@ -265,7 +313,7 @@ test('three rejected frames stop the build, and Edit plan starts another', async
   test.setTimeout(120_000);
   const stack = await journeyPreview();
   // A frame with no clear pixel has no opening to measure.
-  const restore = changeLayer(stack, 'frame', result => {
+  const restore = changeFrame(stack, result => {
     result.layer!.variant!.alpha.fill(255);
     for (let i = 3; i < result.rgba.length; i += 4) result.rgba[i] = 255;
   });
@@ -288,6 +336,98 @@ test('three rejected frames stop the build, and Edit plan starts another', async
     await confirmBuild(page);
     await expect(page.getByRole('region', { name: 'Chat' }))
       .toContainText('Scene ready for editing.', { timeout: 40_000 });
+    // Without a flag, the frame offers no repair.
+    await expect(button(page, 'Inspect Reel frame')).toHaveCount(0);
+    await button(page, 'Reel frame').click();
+    await expect(page.getByLabel('Artwork variant')).toBeVisible();
+    for (const name of ['Retry element', 'Refine cutout', 'Generate variant']) {
+      await expect(button(page, name)).toHaveCount(0);
+    }
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('an artist can pause, resume, cancel, retry or dismiss a build, and Chat records each request', async ({ page }) => {
+  test.setTimeout(120_000);
+  const stack = await journeyPreview();
+  const { provider } = stack.fixture!;
+  const run = provider.run;
+  const chat = page.getByRole('region', { name: 'Chat' });
+  const heading = (name: string) => expect(page.getByRole('heading', { name, exact: true })).toBeVisible({ timeout: 20_000 });
+  const lost: ImageOperations['run'] = async () => { throw new Error('Connection lost'); };
+  let gate = Promise.withResolvers<void>();
+  try {
+    await concept(page, stack);
+    // The connection drops while a layer is being painted.
+    provider.run = lost;
+    await confirmBuild(page);
+    const warning = page.getByRole('alert')
+      .filter({ hasText: 'Previous work may still be running. Retrying can run the operation again.' });
+    await heading('Build interrupted');
+    await expect(warning).toBeVisible();
+    await expect(chat.locator('p')).toHaveText([themes[0].prompt, 'Build approved']);
+    await button(page, 'Retry anyway').click();
+    await expect(chat).toContainText('Retry requested');
+    await heading('Build interrupted');
+    await button(page, 'Dismiss').click();
+    await expect(chat).toContainText('Interruption dismissed');
+    await heading('Build cancelled');
+    await expect(warning).toHaveCount(0);
+
+    await button(page, 'Edit plan').first().click();
+    provider.run = async (input, signal) => {
+      await gate.promise;
+      return run(input, signal);
+    };
+    await confirmBuild(page);
+    await expect(page.getByText('Running', { exact: true })).toBeVisible();
+    await button(page, 'Pause').click();
+    await expect(button(page, 'Pausing…')).toBeDisabled();
+    await expect(chat).toContainText('Pause requested');
+    // The layer being painted is finished and saved before the pause.
+    gate.resolve();
+    await heading('Build paused');
+    await expect(button(page, 'Preview asset 1')).toBeVisible();
+    gate = Promise.withResolvers<void>();
+    await button(page, 'Resume').click();
+    await expect(chat).toContainText('Resume requested');
+    await heading('Building scene');
+    await button(page, 'Cancel job').click();
+    await expect(chat).toContainText('Cancellation requested');
+    await heading('Build cancelled');
+    await expect(button(page, 'Preview asset 1')).toBeVisible();
+    await expect(chat.locator('p')).toHaveText([themes[0].prompt, 'Build approved', 'Retry requested', 'Interruption dismissed',
+      'Build approved', 'Pause requested', 'Resume requested', 'Cancellation requested']);
+    await expect(button(page, 'Edit plan').first()).toBeEnabled();
+  } finally {
+    gate.resolve();
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('a shape request on a prop without room keeps the standard variant and says why', async ({ page }) => {
+  const stack = await redesignPreview(0, undefined, 'default-routing');
+  try {
+    // The lantern's artwork fills its whole crop, so nothing can be drawn around it.
+    await page.route('**/files/left-1', async route => {
+      const response = await route.fetch();
+      const body = await sharp(await response.body()).flatten({ background: '#744028' }).ensureAlpha().png().toBuffer();
+      await route.fulfill({ response, body });
+    });
+    await page.goto(stack.origin);
+    await page.getByLabel('Username').fill('artist');
+    await page.getByLabel('Password').fill('test');
+    await button(page, 'Sign in').click();
+    await page.getByRole('button', { name: /Redesign baseline/ }).click();
+    await button(page, 'Left lantern').click();
+    await page.getByLabel('Refinement prompt').fill(shapePrompt);
+    await expect(page.locator('.conversation-route')).toHaveText('Will run: Standard variant'
+      + 'A shape change needs empty space around the prop. Left lantern fills its source picture, so the outline may stay the same.');
+    await expect(button(page, 'Generate variant')).toBeEnabled();
+    await expect(button(page, 'Draw the change')).toHaveCount(0);
   } finally {
     await page.close();
     await stack.close();
