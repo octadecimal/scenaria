@@ -138,6 +138,7 @@ export function Tours({ session, scene, start, disabled = false, opened }: {
     {open && <div className="tour-menu" role="dialog" aria-label="Tours" tabIndex={-1} ref={menu}>
       <h2>Tours</h2>
       <p>Short walkthroughs in a sample scene. Your own projects aren’t touched.</p>
+      <Button className="tour-all" disabled={!wide} onClick={() => begin({ ...tours[0]!, series: true })}>Play all</Button>
       <ul>{tours.map(listing => {
         const limit = watchOnly(listing, session);
         return <li key={listing.id}><button type="button" className="tour-row" disabled={!wide} onClick={() => begin(listing)}>

@@ -113,7 +113,7 @@ test('with reduced motion and only a keyboard, Next performs every step on one s
   // The menu opens and closes from the keyboard, and starts the tour.
   await button(page, 'Tours').focus();
   await page.keyboard.press('Enter');
-  await expect(row(page)).toBeFocused();
+  await expect(button(page, 'Play all')).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog', { name: 'Tours', exact: true })).toHaveCount(0);
   await expect(button(page, 'Tours')).toBeFocused();
@@ -177,6 +177,8 @@ test('with reduced motion and only a keyboard, Next performs every step on one s
 });
 
 test('at normal motion the tour plays to the end by itself', async ({ page }) => {
+  // Drawing without graphics hardware takes about 20 s on two cores, and the CI runner is slower.
+  test.setTimeout(60_000);
   await page.clock.install();
   await home(page);
   const finish = await start(page);
@@ -585,7 +587,7 @@ test('Home keeps its own messages apart, and closes the menu, when a tour or a f
   await page.route('**/concepts', route => route.abort());
   await page.getByLabel('Scene prompt').fill('A quiet harbor');
   await button(page, 'Tours').press('Enter');
-  await expect(row(page)).toBeFocused();
+  await expect(button(page, 'Play all')).toBeFocused();
   await button(page, 'Generate concept').press('Enter');
   await expect(page.getByText(unsure)).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Tours', exact: true })).toHaveCount(0);
@@ -632,4 +634,20 @@ test('another tab’s account change ends the tour at once, and its sign-out sig
   await button(tab, 'Sign out').click();
   await expect(page.getByRole('heading', { name: 'Sign in to Scenaria' })).toBeVisible();
   await expect(page.locator('.tour-stage, .tour-card')).toHaveCount(0);
+});
+
+test('focus is in the card as soon as the sample appears, so Escape leaves', async ({ page }) => {
+  await home(page);
+  // Press Escape the moment the sample is on screen, before any timer the player set can run.
+  await page.evaluate(() => {
+    new MutationObserver((_, observer) => {
+      if (!document.querySelector('.tour-stage .workbench')) return;
+      observer.disconnect();
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    }).observe(document.body, { subtree: true, childList: true });
+  });
+  await button(page, 'Tours').click();
+  await row(page).click();
+  await expect(button(page, 'Tours')).toBeFocused();
+  await expect(page.locator('.tour-stage')).toHaveCount(0);
 });

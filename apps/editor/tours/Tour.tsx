@@ -2,11 +2,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { flushSync } from 'react-dom';
 import { Button } from '../../../libs/ui/index.tsx';
 import { HomeLink } from '../BrandMark.tsx';
+import { arrangeSteps } from './arrange-steps.ts';
+import { arrangeSample } from './arrange.ts';
 import type { Session } from '../home/http.ts';
 import { createHands } from './hands.ts';
-import { roomy, tooNarrow, watchOnly, type Listing } from './list.ts';
+import { roomy, tooNarrow, tours as listed, watchOnly, type Listing } from './list.ts';
 import { useMedia } from './Menu.tsx';
-import { saffronPictures } from './pictures.ts';
+import { pictureSize, saffronPictures } from './pictures.ts';
 import { createPlayer, type Step } from './player.ts';
 import { redesignSteps } from './redesign-steps.ts';
 import { redesignSample } from './redesign.ts';
@@ -18,22 +20,45 @@ type Pictures = SampleInput['pictures'];
 /** What one tour brings: its sample, its steps, the opening card's pictures and the words at its end. */
 type Script = {
   sample: (pictures: Pictures) => SampleInput; steps: readonly Step[];
-  pair: { before: string; after: string; width: number; height: number };
+  pair: { width: number; height: number; before: readonly Layer[]; after: readonly Layer[] };
   end: { title: string; body: string };
 };
+/** A picture placed on the opening card, in the card picture's own pixels. */
+type Layer = { id: string; x: number; y: number; width: number; height: number };
+
+const urn = { id: 'urn-1', x: 0, y: 0, width: 218, height: 220 };
+// The corner of the scene that the second tour arranges, from 1100 × 460 of the 1600 × 900 scene.
+const corner = [
+  { id: 'plate-1', x: -1098, y: -458, width: 1596, height: 896 },
+  { id: 'frame-1', x: -750, y: -310, width: 900, height: 560 },
+  { id: 'right-1', x: 188, y: -330, width: 234, height: 430 },
+];
 const scripts: Record<Listing['id'], Script> = {
   redesign: { sample: redesignSample, steps: redesignSteps,
-    pair: { before: 'urn-1', after: 'comparison-2-flux-control-result', width: 218, height: 220 },
+    pair: { width: 218, height: 220, before: [urn], after: [{ ...urn, id: 'comparison-2-flux-control-result' }] },
     end: { title: 'That’s a redesign', body: 'Select, describe, compare, apply. Your original stays saved if you change your mind.' } },
+  arrange: { sample: arrangeSample, steps: arrangeSteps,
+    pair: { width: 500, height: 440, before: [...corner, { ...urn, x: 196, y: 180 }],
+      after: [...corner, { id: 'urn-1', x: -47, y: 145, width: 288, height: 290 }] },
+    end: { title: 'That’s the scene arranged', body: 'Select, drag, resize and lock. Undo takes back one change at a time.' } },
 };
 
 export async function openTour() {
-  return { Tour, pictures: await saffronPictures() };
+  return { Tour: Series, pictures: await saffronPictures() };
 }
 
-function Picture({ pixels, width, height }: { pixels: Uint8Array; width: number; height: number }) {
+/** One of the opening card's pictures, each layer scaled from the size it was drawn at. */
+function Picture({ layers, pictures, width, height }: { layers: readonly Layer[]; pictures: Pictures; width: number; height: number }) {
   return <canvas aria-hidden="true" width={width} height={height} ref={canvas => {
-    canvas?.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0);
+    const context = canvas?.getContext('2d');
+    for (const layer of context ? layers : []) {
+      const source = pictureSize(layer.id);
+      const art = document.createElement('canvas');
+      art.width = source.width;
+      art.height = source.height;
+      art.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(pictures.get(layer.id)!), source.width, source.height), 0, 0);
+      context!.drawImage(art, layer.x, layer.y, layer.width, layer.height);
+    }
   }} />;
 }
 
@@ -57,12 +82,24 @@ function personal(event: Event) {
     (target.scrollHeight > target.clientHeight || target.scrollWidth > target.clientWidth));
 }
 
-/** Plays one tour over a sample of its own. Whatever was open stays hidden underneath until `exit`. */
-function Tour({ listing, session, pictures, tours, exit }: {
+type Props = {
   listing: Listing; session: Session; pictures: Pictures; exit: () => void;
   tours: (opened: () => void) => ReactNode;
-}) {
+};
+
+/** The tour that was started, then each one that follows it, every one new and on a sample of its own. */
+function Series({ listing: started, ...props }: Props) {
+  const [listing, play] = useState(started);
+  return <Tour key={listing.id} {...props} listing={listing} play={play} />;
+}
+
+/** Plays one tour over a sample of its own. Whatever was open stays hidden underneath until `exit`. */
+function Tour({ listing, session, pictures, tours, exit, play }: Props & { play: (listing: Listing) => void }) {
   const { steps, pair, end, sample: input } = scripts[listing.id];
+  const { series } = listing;
+  const place = listed.findIndex(({ id }) => id === listing.id);
+  const following = listed[place + 1];
+  const onward = () => play({ ...following!, ...(series && { series }) });
   const stage = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLElement>(null);
   const ring = useRef<HTMLDivElement>(null);
@@ -71,8 +108,10 @@ function Tour({ listing, session, pictures, tours, exit }: {
   const [shown, show] = useState<{ sample: Sample; count: number }>();
   const [{ hands, player }] = useState(() => {
     const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const hands = createHands({ stage: () => stage.current!, cursor: () => cursor.current, sample: () => current.current!, reduced });
+    const hands = createHands({ stage: () => stage.current!, cursor: () => cursor.current, sample: () => current.current!, reduced,
+      acting: () => player.acting() });
     const player = createPlayer({ steps, hands, reduced, held: () => document.hidden || !matchMedia(roomy).matches,
+      onward: series && following ? onward : undefined,
       async restage() {
         // The first sample opens from an effect, where React can't render at once.
         await Promise.resolve();
@@ -86,7 +125,7 @@ function Tour({ listing, session, pictures, tours, exit }: {
       } });
     return { hands, player };
   });
-  const { step: index, status, busy, done } = useSyncExternalStore(player.subscribe, player.state);
+  const { step: index, status, busy, done, onward: counting } = useSyncExternalStore(player.subscribe, player.state);
   const wide = useMedia(roomy);
   const step = steps[index]!;
   const over = status === 'end' || status === 'exploring';
@@ -147,9 +186,11 @@ function Tour({ listing, session, pictures, tours, exit }: {
           [left, top] = [pane.left - width - 18, target.top - 20];
         }
         if (step.side === 'below') [left, top] = [target.left - 20, target.bottom + 16];
-        const scene = step.side === 'canvas' && hands.find('scene')?.getBoundingClientRect();
+        const scene = (step.side === 'canvas' || step.side === 'chat') && hands.find('scene')?.getBoundingClientRect();
+        // Beside the canvas, over Chat, when the step needs the whole scene in view.
+        if (scene && step.side === 'chat') [left, top] = [scene.left - width - 18, scene.bottom - height - 14];
         // A narrow canvas can't hold the whole card, which then gives way on the left, clear of the Inspector.
-        if (scene) [left, top] = [Math.min(scene.left + 18, scene.right - width - 18), scene.bottom - height - 14];
+        else if (scene) [left, top] = [Math.min(scene.left + 18, scene.right - width - 18), scene.bottom - height - 14];
       }
       box.style.left = Math.max(12, Math.min(left, innerWidth - width - 12)) + 'px';
       box.style.top = Math.max(12, Math.min(top, innerHeight - height - 12)) + 'px';
@@ -182,8 +223,11 @@ function Tour({ listing, session, pictures, tours, exit }: {
       <Button tone="quiet" onClick={exit}>Exit</Button>
     </div>} />, [shown, player, tours, exit]);
   // Screen readers hear a step from one string of its own. The parts on screen would each be read, and then all again.
-  const spoken = !shown || busy === 'rebuilding' ? '' : (over ? [end.title + '.', end.body]
-    : [`Step ${index + 1} of ${steps.length}. ${step.title}.`, step.body, step.note, !index && limit]).filter(Boolean).join(' ');
+  const part = series && `Tour ${place + 1} of ${listed.length}`;
+  const next = following && 'Next: ' + following.name;
+  const spoken = !shown || busy === 'rebuilding' ? '' : (over ? [end.title + '.', end.body, series && next && next + '.']
+    : [!index && part && part + '.', `Step ${index + 1} of ${steps.length}. ${step.title}.`, step.body, step.note, !index && limit])
+    .filter(Boolean).join(' ');
   const leave = <Button tone="quiet" onClick={exit}>Back to my work</Button>;
   return <>
     <HomeLink value={false}><div className="tour-stage" ref={stage} aria-busy={!!busy}>
@@ -198,8 +242,12 @@ function Tour({ listing, session, pictures, tours, exit }: {
       </div>
       <section className="tour-card" ref={card} role="dialog" aria-label={listing.name + ' tour'} aria-describedby="tour-hint"
         onKeyDown={event => { if (event.key === 'Escape') exit(); }}>
-        {over ? <><h2>{end.title}</h2><p>{end.body}</p></> : <>
-          <div className="tour-count"><span>{listing.name}</span><span><span className="tour-hint">Step </span>{index + 1} of {steps.length}</span></div>
+        {over ? <>
+          {part && <div className="tour-count"><span>{part} · {listing.name}</span></div>}
+          <h2>{end.title}</h2><p>{end.body}</p>
+        </> : <>
+          <div className="tour-count"><span>{part && part + ' · '}{listing.name}</span>
+            <span><span className="tour-hint">Step </span>{index + 1} of {steps.length}</span></div>
           <h2>{step.title}</h2>
           <p>{step.body}</p>
           {step.note && <p className="tour-aside">{step.note}</p>}
@@ -208,14 +256,23 @@ function Tour({ listing, session, pictures, tours, exit }: {
         <div className="tour-hint" aria-live="polite" aria-atomic="true">{spoken}</div>
         <p id="tour-hint" className="tour-hint">Press F6 to move between this card and the highlighted control. Press Escape here to leave the tour.</p>
         {!over && !index && <div className="tour-pair">
-          <div><Picture {...pair} pixels={pictures.get(pair.before)!} />Before</div>
+          <div><Picture {...pair} layers={pair.before} pictures={pictures} />Before</div>
           <span aria-hidden="true">→</span>
-          <div><Picture {...pair} pixels={pictures.get(pair.after)!} />After</div>
+          <div><Picture {...pair} layers={pair.after} pictures={pictures} />After</div>
         </div>}
         {!over && <div className="tour-parts" aria-hidden="true">{steps.map(({ title }, part) =>
           <i key={title} className={part <= index ? 'on' : ''} />)}</div>}
         {over ? <div className="tour-end" key="end">
-          <Button data-first tone="primary" onClick={player.explore}>Try it in this sample</Button>
+          {counting ? <>
+            <Button tone="primary" aria-disabled={still} onClick={() => { if (!still) onward(); }}>{next}</Button>
+            {/* Focus starts here, where the next tour can be held back. */}
+            <Button data-first aria-disabled={still} onClick={() => { if (!still) void player.toggle(); }}>
+              {counting === 'counting' ? 'Pause' : 'Play'}</Button>
+            <Button onClick={player.explore}>Try it in this sample</Button>
+          </> : <>
+            <Button data-first tone="primary" onClick={player.explore}>Try it in this sample</Button>
+            {next && <Button aria-disabled={still} onClick={() => { if (!still) onward(); }}>{next}</Button>}
+          </>}
           <div className="tour-actions"><Button tone="quiet" onClick={player.replay}>Replay</Button>{leave}</div>
         </div> : status === 'failed' ? <div className="tour-actions" key="failed">
           <Button data-first tone="primary" onClick={player.replay}>Replay</Button>{leave}
@@ -227,6 +284,8 @@ function Tour({ listing, session, pictures, tours, exit }: {
             onClick={() => { if (!still) void player.next(); }}>{index === steps.length - 1 ? 'Finish' : 'Next'}</Button>
         </div>}
         {!over && <div className={'tour-state' + (status === 'yours' && done ? ' done' : '')} role="status">{state}</div>}
+        {over && (counting || (!wide && next)) && <div className="tour-state" role="status">
+          {!wide ? tooNarrow : counting === 'counting' ? 'The next tour starts in a few seconds.' : 'Paused. The next tour waits for you.'}</div>}
       </section>
     </div>}
   </>;

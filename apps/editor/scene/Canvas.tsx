@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import type { BuiltScene, Placement, Point } from '../../../libs/contracts/index.ts';
 import { createSceneRenderer, sceneView, type View } from '../../../libs/renderer/index.ts';
 import { drawScene, transformPoint } from '../../../libs/scene/index.ts';
-import { Button, Divider, FieldError } from '../../../libs/ui/index.tsx';
+import { Button, capturePointer, Divider, FieldError } from '../../../libs/ui/index.tsx';
 import { tour } from '../tours/controls.ts';
 import type { Change } from './revisions.ts';
 
@@ -198,7 +198,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     const target = resize ? selected : event.ctrlKey ? path.at(-1) : path.includes(selected) ? selected : path[0];
     select(target ?? '');
     if (!target) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
+    capturePointer(event);
     setDrag({ resize, id: event.pointerId, base: scene, target, pose: layout.placements[target]!,
       clientX: event.clientX, clientY: event.clientY });
   }
@@ -225,7 +225,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     </div>
     <div className="workbench-grid">
       <div className="artboard" style={{ '--art-ratio': layout.size.width / layout.size.height } as CSSProperties}>
-        <div className="artboard-image scene-board" data-preview={!!inspection}
+        {/* A tour can press the canvas only once there is a renderer to find what is under the pointer. */}
+        <div {...renderer && tour('board')} className="artboard-image scene-board" data-preview={!!inspection}
           data-comparison={!!inspection?.previewStatus} style={{ '--split': split + '%' } as CSSProperties}
           onPointerDownCapture={prepareSelection} onPointerDown={start}
           onDoubleClick={event => {
@@ -251,7 +252,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
           onLostPointerCapture={cancel}
           onPointerUp={finish}>
           <div id={id} ref={host} hidden={!!error} />
-          {box && <div className="scene-box" style={box}><button aria-label="Resize selection" disabled={!editable}
+          {box && <div {...tour('selection')} className="scene-box" style={box}><button {...tour('resize')} aria-label="Resize selection" disabled={!editable}
             onKeyDown={event => {
               const direction = event.key === 'ArrowUp' ? 1 : event.key === 'ArrowDown' ? -1 : 0;
               if (!direction) return;

@@ -19,6 +19,8 @@ export type Action =
   | { type: string; into: Control }
   // Each number is how far from its start the control goes next, as a part of the scene's width.
   | { drag: Control; by: readonly number[] }
+  // Press a scene element on the canvas, where no control stands for it.
+  | { pick: string }
   | { until: Test }
   | { rest: number };
 
@@ -28,7 +30,7 @@ export type Step = {
   ask?: string;
   // The control to highlight, and where the card goes.
   ring?: Control | ((see: View) => Control);
-  side: 'center' | 'left' | 'right' | 'below' | 'canvas';
+  side: 'center' | 'left' | 'right' | 'below' | 'canvas' | 'chat';
   // Reading time before and after the actions.
   before: number; after: number;
   act?: readonly Action[];
@@ -46,6 +48,9 @@ export type Hands = View & {
   press: () => void;
   click: (control: Control) => void;
   write: (control: Control, text: string) => void;
+  // The cursor on a scene element, and a press on it there.
+  aim: (element: string) => void;
+  pick: (element: string) => void;
   grab: (control: Control) => void;
   drag: (part: number) => void;
   drop: () => void;
@@ -59,11 +64,15 @@ export type State = {
   status: 'playing' | 'paused' | 'yours' | 'failed' | 'end' | 'exploring';
   busy?: 'performing' | 'rebuilding' | undefined;
   done: boolean;
+  // At the end of a tour that another follows: whether the time until it starts is running.
+  onward?: 'counting' | 'paused' | undefined;
 };
 
 const frame = 20;
 const limit = 10_000;
 const lead = 500, travel = 780, push = 260, settle = 300, letter = 40, leg = 880;
+// How long an end card stays before the next tour.
+const stay = 4000;
 
 /** How long a tour takes to watch, without the time its sample's jobs run. */
 export function playingTime(steps: readonly Step[]) {
@@ -76,8 +85,10 @@ export function playingTime(steps: readonly Step[]) {
  * Plays the steps, and stops when a person takes over. Nothing here repairs a sample that a person changed:
  * every jump goes through `go`, which moves straight on, performs the current step, or rebuilds the sample.
  */
-export function createPlayer({ steps, hands, restage, held, reduced }: {
+export function createPlayer({ steps, hands, restage, held, reduced, onward }: {
   steps: readonly Step[]; hands: Hands;
+  // Start the tour that follows this one.
+  onward?: (() => void) | undefined;
   // Replace the sample with a new one.
   restage: () => Promise<void>;
   // The window can't show the tour now, so its time stands still.
@@ -106,7 +117,7 @@ export function createPlayer({ steps, hands, restage, held, reduced }: {
 
   // Quick steps ignore Pause, because they only prepare the sample.
   async function wait(mine: number, quick: boolean, over: (waited: number) => boolean) {
-    const going = () => !held() && (quick || state.status === 'playing');
+    const going = () => !held() && (quick || state.status === 'playing' || state.onward === 'counting');
     for (let waited = 0; !(going() && over(waited));) {
       const last = Date.now();
       await new Promise(resolve => { setTimeout(resolve, frame); });
@@ -125,16 +136,18 @@ export function createPlayer({ steps, hands, restage, held, reduced }: {
     const rest = (ms: number) => wait(mine, quick, waited => waited >= (quick ? 1 : ms));
     if ('rest' in action) return quick ? undefined : rest(action.rest);
     if ('until' in action) return until(mine, quick, () => action.until(hands));
-    const control = 'click' in action ? action.click : 'type' in action ? action.into : action.drag;
+    const control = 'click' in action ? action.click : 'type' in action ? action.into : 'drag' in action ? action.drag : 'board';
     await until(mine, quick, () => hands.usable(control));
     if ('type' in action && hands.value(control) === action.type) return;
-    hands.point(control);
+    if ('pick' in action) hands.aim(action.pick);
+    else hands.point(control);
     if (!quick) await rest(travel);
     const whole = quick || reduced();
-    if ('click' in action) {
+    if ('click' in action || 'pick' in action) {
       hands.press();
       if (!quick) await rest(push);
-      hands.click(control);
+      if ('pick' in action) hands.pick(action.pick);
+      else hands.click(control);
     } else if ('type' in action) {
       for (let length = whole ? action.type.length : 1; length <= action.type.length; length++) {
         hands.write(control, action.type.slice(0, length));
@@ -158,8 +171,8 @@ export function createPlayer({ steps, hands, restage, held, reduced }: {
 
   /** The one way to move to a step. A target past the last step ends the tour. */
   async function go(target: number, how: 'straight' | 'performing' | 'rebuilding') {
-    const mine = stop();
-    set({ status: reduced() || held() ? 'paused' : 'playing', busy: how === 'straight' ? undefined : how, done: false,
+    let mine = stop();
+    set({ status: reduced() || held() ? 'paused' : 'playing', busy: how === 'straight' ? undefined : how, done: false, onward: undefined,
       ...(how === 'rebuilding' && { step: target }) });
     try {
       if (how === 'rebuilding') {
@@ -184,8 +197,12 @@ export function createPlayer({ steps, hands, restage, held, reduced }: {
         set({ done: true });
         await wait(mine, false, waited => waited >= step.after);
       }
-      stop();
-      set({ status: 'end', busy: undefined });
+      mine = stop();
+      set({ status: 'end', busy: undefined, ...(onward && { onward: reduced() || held() ? 'paused' : 'counting' }) });
+      if (onward) {
+        await wait(mine, false, waited => waited >= stay);
+        onward();
+      }
     } catch (error) {
       if (mine !== run) return;
       console.error('Tour step failed', error);
@@ -214,14 +231,18 @@ export function createPlayer({ steps, hands, restage, held, reduced }: {
       if (moving() && state.step) return go(state.step - 1, 'rebuilding');
     },
     toggle() {
+      if (state.onward) return set({ onward: state.onward === 'counting' ? 'paused' : 'counting' });
       if (!moving()) return;
       if (state.status === 'yours') return go(state.step, 'rebuilding');
       set({ status: state.status === 'playing' ? 'paused' : 'playing' });
     },
     pause() {
       if (state.status === 'playing') set({ status: 'paused' });
+      if (state.onward) set({ onward: 'paused' });
     },
     takeOver() {
+      // At the end there is nothing to hand over, only the next tour to hold back.
+      if (state.onward) return set({ onward: 'paused' });
       if (!state.busy && !['playing', 'paused'].includes(state.status)) return;
       stop();
       set({ status: 'yours', busy: undefined, done: false });
@@ -230,7 +251,10 @@ export function createPlayer({ steps, hands, restage, held, reduced }: {
     look() {
       if (state.status === 'yours' && finished() !== state.done) set({ done: finished() });
     },
-    explore: () => set({ status: 'exploring' }),
+    explore() {
+      stop();
+      set({ status: 'exploring', onward: undefined });
+    },
     stop: () => { stop(); },
   };
 }

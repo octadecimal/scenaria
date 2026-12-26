@@ -22,6 +22,12 @@ async function decode() {
   return pictures;
 }
 
+/** The width and height a picture was drawn at. */
+export function pictureSize(id: string) {
+  const [, , width, height] = (regions as Record<string, number[]>)[id]!;
+  return { width: width!, height: height! };
+}
+
 /** Saffron Quay's artwork, decoded once and shared by every sample. Never write to these bytes. */
 export function saffronPictures() {
   return decoded ??= decode().catch(error => {
