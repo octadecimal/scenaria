@@ -21,8 +21,10 @@ export const reelAreaLimits = Object.freeze({
   minChange: 40,
   /** Parts up to twice this wide, in pixels, are thin: leaks and specks, unless they narrow to a point. */
   trim: 2,
-  /** How much of its length times its foot a thin part may cover. A leak covers all, a point half. */
-  maxTaper: 0.8,
+  /** Joins up to this wide, in pixels, are bleeds: they never close a loop around something unpainted. */
+  bleed: 2,
+  /** The far half of a thin part against its near half. A leak's is as large, a point's a third. */
+  maxTaper: 0.7,
   minArea: 0.12,
   minWidth: 0.35,
   minHeight: 0.3,
@@ -47,8 +49,8 @@ export const reelAreaLimits = Object.freeze({
    */
   ringFrom: 5,
   ringTo: 10,
-  /** Share of any one ring that may change. A painting that adds a frame changes nearly all of one. */
-  maxRingChange: 0.8,
+  /** An added frame changes more than this of the top, left and right, all in one ring. */
+  maxRingChange: 0.75,
 });
 
 const reasons = {
@@ -141,18 +143,29 @@ function fillHoles(mask: Uint8Array, size: Dimensions, stack: Int32Array) {
   return filled;
 }
 
-/** The largest part of the mask that is thicker than a leak, the other such parts, and their sizes. */
-function thickParts(mask: Uint8Array, size: Dimensions, stack: Int32Array) {
+/** The pixels whose whole square of `radius` is set. */
+function erode(mask: Uint8Array, size: Dimensions, radius: number) {
+  const counts = neighbors(mask, size, radius);
+  return mask.map((_, i) => counts[i] === (2 * radius + 1) ** 2 ? 1 : 0);
+}
+
+/**
+ * The largest part of the mask that is thicker than a leak, the other such parts,
+ * and their sizes. Only pixels the painting changed count toward a size.
+ */
+function thickParts(mask: Uint8Array, changed: Uint8Array, size: Dimensions, stack: Int32Array) {
   const { trim } = reelAreaLimits;
-  const full = (2 * trim + 1) ** 2;
-  const counts = neighbors(mask, size, trim);
-  const core = mask.map((_, i) => counts[i] === full ? 1 : 0);
+  const core = erode(mask, size, trim);
   const labels = new Int32Array(mask.length);
   const sizes: number[] = [];
   for (let p = 0; p < mask.length; p++) {
     if (!core[p] || labels[p]) continue;
-    const label = sizes.length + 1;
-    sizes.push(flood(p, size, stack, i => !!core[i] && !labels[i] && !!(labels[i] = label)));
+    const label = sizes.push(0);
+    flood(p, size, stack, i => {
+      if (!core[i] || labels[i]) return false;
+      sizes[label - 1]! += changed[i]!;
+      return !!(labels[i] = label);
+    });
   }
   const largest = 1 + sizes.reduce((best, count, i) => count > sizes[best]! ? i : best, 0);
   const grown = (wanted: Test) => neighbors(core.map((set, i) => set && wanted(i) ? 1 : 0), size, trim);
@@ -167,38 +180,49 @@ function thickParts(mask: Uint8Array, size: Dimensions, stack: Int32Array) {
 }
 
 /** The painted area with its holes filled and its leaks cut, before any limit but the split. */
-function areaOf(marked: Uint8Array, size: Dimensions) {
+function areaOf(marked: Uint8Array, changed: Uint8Array, size: Dimensions) {
   const { width } = size;
   const stack = new Int32Array(marked.length);
-  const painted = thickParts(marked, size, stack);
+  const painted = thickParts(marked, changed, size, stack);
   if (!painted.largest) return { ...painted, filled: painted.main };
   // Fill from the area alone, so leaks to a patch outside never close a loop around a rail.
   const joined = new Uint8Array(marked.length);
   flood(painted.first, size, stack, i => !!marked[i] && !painted.rest[i] && !joined[i] && !!(joined[i] = 1));
-  const whole = fillHoles(joined, size, stack);
-  const { main: filled, rest } = thickParts(whole, size, stack);
+  const { bleed } = reelAreaLimits;
+  const broad = neighbors(erode(joined, size, bleed / 2), size, bleed / 2);
+  const whole = fillHoles(joined.map((set, i) => set && broad[i] ? 1 : 0), size, stack);
+  joined.forEach((set, i) => { if (set) whole[i] = 1; });
+  const { main: filled, rest } = thickParts(whole, changed, size, stack);
 
+  // How many steps each thin pixel lies from the area it hangs on.
+  const depth = new Uint16Array(marked.length);
+  const beside = (i: number) => [i - 1, i + 1, i - width, i + width];
+  const thin: Test = i => !!whole[i] && !filled[i] && !rest[i];
+  let end = 0;
+  for (let i = 0; i < whole.length; i++) if (thin(i) && beside(i).some(j => filled[j])) { depth[i] = 1; stack[end++] = i; }
+  for (let next = 0; next < end; next++) {
+    const i = stack[next]!;
+    for (const j of beside(i)) if (thin(j) && !depth[j]) { depth[j] = depth[i]! + 1; stack[end++] = j; }
+  }
   // Give back the thin parts that narrow to a point. A leak keeps its width, or ends in other paint.
   const seen = new Uint8Array(marked.length);
   for (let p = 0; p < whole.length; p++) {
-    if (!whole[p] || filled[p] || rest[p] || seen[p]) continue;
+    if (!depth[p] || seen[p]) continue;
     const part: number[] = [];
-    let base = 0, leaks = false, left = width, right = 0, bottom = 0;
+    let leaks = false, deepest = 0;
     flood(p, size, stack, i => {
       if (painted.rest[i] || rest[i]) leaks = true;
-      if (!whole[i] || filled[i] || rest[i] || seen[i]) return false;
+      if (!depth[i] || seen[i]) return false;
       part.push(i);
+      deepest = Math.max(deepest, depth[i]!);
       return !!(seen[i] = 1);
     });
+    let near = 0, far = 0;
     for (const i of part) {
-      if (filled[i - 1] || filled[i + 1] || filled[i - width] || filled[i + width]) base++;
-      left = Math.min(left, i % width);
-      right = Math.max(right, i % width);
-      bottom = Math.max(bottom, Math.floor(i / width));
+      if (depth[i]! * 2 < deepest + 1) near++;
+      if (depth[i]! * 2 > deepest + 1) far++;
     }
-    // The first pixel met is in the part's top row.
-    const length = Math.max(right - left, bottom - Math.floor(p / width)) + 1;
-    if (!leaks && part.length <= base * length * reelAreaLimits.maxTaper) for (const i of part) filled[i] = 1;
+    if (!leaks && far <= near * reelAreaLimits.maxTaper) for (const i of part) filled[i] = 1;
   }
   return { ...painted, filled };
 }
@@ -227,11 +251,15 @@ export function measureReelArea(picture: Uint8Array, painted: Uint8Array, size: 
     let count = 0;
     return tone.findIndex(n => (count += n) * 2 >= total);
   });
-  for (let p = 0, i = 0; p < pixels; p++, i += 4) if (!changed[p] && !differ(painted, i, paint, 0, minChange)) marked[p] = 1;
+  for (let p = 0, i = 0; p < pixels; p++, i += 4) {
+    if (!changed[p] && hasHue(painted, i, key.hue) && !differ(painted, i, paint, 0, minChange)) marked[p] = 1;
+  }
 
-  const { filled, largest, second } = areaOf(marked, size);
+  const { filled, largest, second } = areaOf(marked, changed, size);
   let count = 0, real = 0, sumX = 0, sumY = 0, left = width, top = height, right = -1, bottom = -1;
   const edges = { top: [0, 0], left: [0, 0], right: [0, 0] };
+  const reach = Array.from({ length: ringTo - ringFrom + 1 }, (_, i) => ringFrom + i);
+  const beyond = reach.map(() => ({ top: [0, 0], left: [0, 0], right: [0, 0] }));
   const offset = (x: number, y: number) =>
     4 * (Math.min(height - 1, Math.max(0, y)) * width + Math.min(width - 1, Math.max(0, x)));
   for (let p = 0; p < pixels; p++) {
@@ -249,6 +277,12 @@ export function measureReelArea(picture: Uint8Array, painted: Uint8Array, size: 
     for (const [side, dx, dy] of [['top', 0, -1], ['left', -1, 0], ['right', 1, 0]] as const) {
       if (filled[p + dy * width + dx]) continue;
       edges[side][1]!++;
+      reach.forEach((r, i) => {
+        const q = offset(x + dx * r, y + dy * r) / 4;
+        if (filled[q]) return;
+        beyond[i]![side][0]! += changed[q]!;
+        beyond[i]![side][1]!++;
+      });
       for (let k = -edgeReach; k <= edgeReach; k++) {
         if (!differ(picture, offset(x + dx * (k - 1), y + dy * (k - 1)),
           picture, offset(x + dx * (k + 1), y + dy * (k + 1)), edgeStep)) continue;
@@ -257,25 +291,17 @@ export function measureReelArea(picture: Uint8Array, painted: Uint8Array, size: 
       }
     }
   }
-  const rings: number[] = [];
-  let inner = neighbors(filled, size, ringFrom - 1);
-  for (let r = ringFrom; r <= ringTo; r++) {
-    const outer = neighbors(filled, size, r);
-    let ring = 0, repainted = 0;
-    for (let p = 0; p < pixels; p++) if (outer[p] && !inner[p]) { ring++; repainted += changed[p]!; }
-    rings.push(ring ? repainted / ring : 0);
-    inner = outer;
-  }
   const share = ([edged, sides]: number[]) => edged! / sides!;
   const boxWidth = right - left + 1, boxHeight = bottom - top + 1;
   return {
     filled, area: count / pixels, second: second / largest, painted: real / count,
     width: boxWidth / width, height: boxHeight / height, boxFill: count / (boxWidth * boxHeight),
     offsetX: Math.abs(sumX / count / width - 0.5), offsetY: Math.abs(sumY / count / height - 0.5),
-    // A frame stands between its opening and the picture's edge.
-    held: left > 0 && top > 0 && right < width - 1 && bottom < height - 1,
+    // A frame stands between its opening and the picture's edge, and the rings need room to see it.
+    margin: Math.min(left, top, width - 1 - right, height - 1 - bottom),
     edges: { top: share(edges.top), left: share(edges.left), right: share(edges.right) },
-    rings,
+    // The least changed of the three sides, ring by ring. A side with nothing to see is never unchanged.
+    rings: beyond.map(sides => Math.min(...Object.values(sides).map(side => side[1] ? share(side) : 1))),
   };
 }
 
@@ -289,7 +315,7 @@ export function findReelArea(picture: Uint8Array, painted: Uint8Array, size: Dim
   if (!found.area || found.painted < limits.minPainted) return refuse('missing');
   // Two patches too small to be a reel area are not a reel area split in two.
   if (found.second >= limits.maxSecondArea) return refuse(found.area < limits.minArea ? 'small' : 'split');
-  if (!found.held) return refuse('large');
+  if (found.margin < limits.ringTo) return refuse('large');
   if (found.area < limits.minArea || found.width < limits.minWidth || found.height < limits.minHeight) {
     return refuse('small');
   }

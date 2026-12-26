@@ -90,6 +90,9 @@ function edgeDistance(mask: Uint8Array, shape: Shape) {
   return Math.max(farthest(found, truth), farthest(truth, found));
 }
 
+/** The picture and its painting, as `findReelArea` takes them. */
+const pair = (over: typeof scene, shape: Shape, color = [0, 255, 0]) => [over, paint(shape, color, { over })] as const;
+
 function found(shape: Shape, over = opening(shape), options = {}) {
   const area = findReelArea(over, paint(shape, [0, 255, 0], { over, ...options }), size, green);
   assert.ok(area.mask, area.mask ? '' : area.message);
@@ -132,6 +135,27 @@ test('a patch that already had the key color belongs to the area it lies in', ()
   assert.ok(edgeDistance(mask, shape) <= 2);
 });
 
+test('gray stone never counts as paint, however dark the tint', () => {
+  const shape = box(120, 80, 456, 260);
+  const tint = [40, 110, 40], gray = [75, 75, 75];
+  const rails = without(box(87, 47, 489, 293), shape);
+  const railed = findReelArea(...pair(paint(rails, gray, { over: opening(shape) }), shape, tint), size, green);
+  assert.ok(railed.mask && edgeDistance(railed.mask, shape) <= 2);
+  // Gray scenery beyond a brown frame.
+  const scenery = paint(without(box(0, 0, 576, 336), box(87, 47, 489, 293)), gray, { over: opening(shape) });
+  const behind = findReelArea(...pair(scenery, shape, tint), size, green);
+  assert.ok(behind.mask && edgeDistance(behind.mask, shape) <= 2);
+});
+
+test('a key-colored patch the painting left alone is not a second area', () => {
+  const shape = box(120, 80, 456, 260);
+  for (const patch of [box(486, 60, 566, 280), box(0, 0, 100, 336)]) {
+    const over = paint(patch, [0, 255, 0], { over: opening(shape) });
+    const area = findReelArea(...pair(over, shape), size, green);
+    assert.ok(area.mask && edgeDistance(area.mask, shape) <= 2);
+  }
+});
+
 test('a pointed ornament is kept to its tip', () => {
   const spire = (rise: number, base: number): Shape => (x, y) =>
     y < 110 && y >= 110 - rise && Math.abs(x - 288) <= base / 2 * (1 - (110 - y) / rise);
@@ -153,9 +177,24 @@ test('leaks across a rail to paint outside are cut, however short', () => {
   }
 });
 
-test('an unpainted hole is filled at every distance from the edge', () => {
+test('a leak with a slightly wider foot is cut at any length', () => {
   const shape = box(120, 80, 456, 260);
-  for (let gap = 1; gap <= 8; gap++) {
+  for (const length of [12, 44, 120]) {
+    const leak = either(box(456, 150, 457, 154), box(457, 150, 456 + length, 153));
+    const area = findReelArea(...pair(opening(shape), either(shape, leak)), size, green);
+    assert.ok(area.mask && edgeDistance(area.mask, shape) <= 2, `${length}`);
+  }
+});
+
+test('a keystone stays out of the area when paint bleeds across its foot', () => {
+  const shape = without(box(120, 80, 456, 260), box(276, 80, 300, 104));
+  const area = findReelArea(...pair(opening(shape), either(shape, box(276, 80, 300, 82))), size, green);
+  assert.ok(area.mask && edgeDistance(area.mask, shape) <= 2);
+});
+
+test('an unpainted hole is filled from 3 px inside the edge', () => {
+  const shape = box(120, 80, 456, 260);
+  for (let gap = 3; gap <= 8; gap++) {
     const over = opening(shape);
     const mask = findReelArea(over, paint(without(shape, box(275, 80 + gap, 301, 139)), [0, 255, 0], { over }),
       size, green).mask;
@@ -171,6 +210,8 @@ const refused: [string, string, Shape][] = [
   ['a thin upright strip', 'small', box(260, 20, 316, 316)],
   ['an area split by a post', 'split', without(box(100, 70, 476, 270), box(270, 0, 306, 336))],
   ['paint that reaches the picture edge', 'large', box(120, 80, 456, 336)],
+  ['paint 1 px from the picture edge', 'large', box(1, 1, 575, 335)],
+  ['paint 9 px from one picture edge', 'large', box(120, 80, 456, 327)],
   ['a ragged cross', 'broken', either(box(110, 140, 466, 200), box(250, 40, 326, 300))],
 ];
 for (const [name, refusal, shape] of refused) {
@@ -291,17 +332,30 @@ test('refuses a frame that only the painting has, thick or thin, on a busy wall'
       assert.equal(answer(wall, (x, y) => screen(x, y) ? key : added(x, y) ? 255 : wall(x, y)), 'repainted', `${rim}`);
     }
   }
-  // Rails on part of the way around, from the left, of a ring about 2200 px long.
+  // Both sides and part of the top, which is 800 px long.
   const wall: Color = x => Math.floor(x / 8) % 2 ? 120 : 90;
-  const added = box(168, 188, 984, 484);
   const picture: Color = (x, y) => screen(x, y) ? 20 : wall(x, y);
   const around = (right: number) => answer(picture, (x, y) =>
-    screen(x, y) ? key : added(x, y) && x < right ? 255 : picture(x, y));
-  assert.equal(around(740), 'mask');
-  assert.equal(around(940), 'repainted');
+    screen(x, y) ? key : either(box(168, 188, 176, 484), box(976, 188, 984, 484), box(168, 188, right, 196))(x, y)
+      ? 255 : picture(x, y));
+  assert.equal(around(740), 'mask'); // 71%
+  assert.equal(around(810), 'repainted'); // 79%
   // Thinner than the paint's own soft edge, it still stands where a plain wall had no edge.
   const plain: Color = () => 90, thin = box(173, 193, 979, 479);
   assert.equal(answer(plain, (x, y) => screen(x, y) ? key : thin(x, y) ? 255 : 90), 'unframed');
+});
+
+test('refuses an added frame that stands on the ground, with no bottom rail', () => {
+  const screen = box(176, 196, 976, 476);
+  const wall: Color = (x, y) => Math.floor((Math.floor(x / 8) * 8 + y) / 8) % 2 ? 120 : 90;
+  for (const rim of [8, 24, 48]) {
+    const added = box(176 - rim, 196 - rim, 976 + rim, 476);
+    assert.equal(answer(wall, (x, y) => screen(x, y) ? key : added(x, y) ? 255 : wall(x, y)), 'repainted', `${rim}`);
+  }
+});
+
+test('accepts an opening just inside the reach of the rings', () => {
+  assert.equal(check(box(10, 10, 566, 326)).refusal, undefined);
 });
 
 test('asks for the key color the picture uses least', () => {
