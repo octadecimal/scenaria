@@ -412,6 +412,36 @@ test('Tab out of the card takes a person into the editor while the tour acts', a
   expect(await inside()).toBe(true);
 });
 
+// Screen readers and voice control can move focus and then send a click alone.
+for (const when of ['while the tour acts', 'after Pause', 'after the window got too narrow'] as const) {
+  test('a click without a press ' + when + ' leaves focus on the control it activates', async ({ page }) => {
+    await page.addInitScript(() => {
+      for (const kind of ['pointerdown', 'mousedown']) addEventListener(kind, event => {
+        if (document.documentElement.dataset.clickOnly) event.stopImmediatePropagation();
+      }, true);
+    });
+    await typing(page);
+    if (when === 'after Pause') await card(page).getByRole('button', { name: 'Pause', exact: true }).click();
+    if (when === 'after the window got too narrow') {
+      await page.setViewportSize({ width: 1099, height: 900 });
+      await expect(status(page)).toHaveText(/^Tours need a window/);
+    }
+    const prompt = page.getByLabel('Refinement prompt');
+    // Focus that the tour's own click moves late still goes back to the card.
+    await prompt.evaluate(field => { field.focus(); });
+    expect(await page.evaluate(() => !!document.activeElement!.closest('.tour-card'))).toBe(true);
+    await page.evaluate(() => { document.documentElement.dataset.clickOnly = 'yes'; });
+    await prompt.click();
+    await expect(prompt).toBeFocused();
+    if (when === 'after the window got too narrow') await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(status(page)).toHaveText(/^(Your turn|✓ Done)/);
+    await page.clock.runFor(500);
+    await expect(prompt).toBeFocused();
+    await page.keyboard.type(' now');
+    await expect(prompt).toHaveValue(/ now/);
+  });
+}
+
 test('the Tours menu takes focus from its own button while the tour acts', async ({ page }) => {
   await typing(page, () => button(page, 'Tours').focus());
   await expect(button(page, 'Tours')).toBeFocused();

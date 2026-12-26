@@ -49,8 +49,10 @@ export function createHands({ stage, cursor, sample, reduced }: {
   function watchFocus(event: Event) {
     const { type, target } = event;
     if (type === 'click') {
-      // The tour's bar moves focus itself, such as into the Tours menu.
-      if (event.isTrusted && target instanceof Element && target.closest('.tour-bar')) held = null;
+      if (!held || !event.isTrusted || !(target instanceof Element && inside(target))) return;
+      // Assistive technology can move focus and then click without a press. That focus went back to the card, so it moves again.
+      held = null;
+      target.closest<HTMLElement>('button, input, textarea, select, summary, a[href], [tabindex]')?.focus({ preventScroll: true });
       return;
     }
     if (type !== 'focusin') {

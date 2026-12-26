@@ -157,9 +157,10 @@ function Tour({ listing, session, pictures, tours, exit, play }: Props & { play:
         : card.current?.querySelector<HTMLElement>('[data-first]'))?.focus();
     }
     const kinds = ['pointerdown', 'click', 'keydown', 'input'];
+    // First, because taking over ends the hold on focus that a click has to undo.
+    for (const kind of focusEvents) addEventListener(kind, hands.watchFocus, true);
     // Before the editor sees the event, so a simulated drag has ended when a real one begins.
     for (const kind of kinds) addEventListener(kind, takeOver, true);
-    for (const kind of focusEvents) addEventListener(kind, hands.watchFocus, true);
     addEventListener('keydown', move, true);
     return () => {
       for (const kind of kinds) removeEventListener(kind, takeOver, true);
